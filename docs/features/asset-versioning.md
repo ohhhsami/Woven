@@ -198,8 +198,9 @@ Why: every version entry names a snapshot under `workflow/runs/`, which never sy
 Consequences:
 
 - **History, labels and pins are local.** A teammate or a fresh clone starts with no history; the first load synthesizes `v0` from the files on disk (§7.3).
+- **Git never touches the version list.** A git discard or rollback restores files under `source/`, but it no longer removes version entries: versions are local history. Woven's parallel branches are separate worktrees, each with its own `workflow/runs/`, so their version lists stay apart. Only a plain `git checkout` of another branch in the same folder shares one list across both branches.
 - **`workflow.json` stays still.** The file watcher, run completion, `/__asset_generate` and the pin / label / revert / switch / delete endpoints write only the index. Branching writes the new sibling node into `workflow.json` (its index goes to the sidecar), and `/size` writes `w`/`h`, because both change the graph.
-- **The wire shape is unchanged.** GET `/__workflow` attaches each versionable node's index, so the editor reads `node.versions` / `node.activeVersionId` as before. The canvas save (POST `/__workflow`) drops whatever version fields the editor echoes back; only the daemon's versioning paths write the index.
+- **The wire shape is unchanged.** GET `/__workflow` attaches each versionable node's index, so the editor reads `node.versions` / `node.activeVersionId` as before. The canvas save (POST `/__workflow`) drops whatever version fields the editor echoes back, so a stale echo can never roll the history back; only the daemon's versioning paths write the index.
 - **Helpers.** `kinds/versioning.py` owns the index: `load_node_versions` / `save_node_versions` for one node, `hydrate_workflow_versions` to attach every index to a loaded graph, `strip_workflow_versions` to save the changed ones and drop the fields before `workflow.json` is written. `snapshot_changed_assets`, `snapshot_downstream_assets` and `snapshot_asset_by_output_path` do both themselves, so callers get the graph back in its `workflow.json` shape.
 
 ## 5. Adaptive sizing
@@ -346,7 +347,7 @@ All endpoints take the same `?project=` requirement as existing workflow endpoin
 `apply_versioning_migration` runs on every GET `/__workflow`, under the workflow lock (skipped when the lock is busy; the next GET retries).
 
 - Load each versionable node's index. A node whose index still sits inline in `workflow.json` (written before §4.5) has it moved into `index.json`, and `workflow.json` is rewritten once without it.
-- Recover orphan snapshot dirs under `workflow/runs/<nodeId>/` that the index doesn't list. A dir marked `.surfaced` was listed once and removed on purpose, so it is skipped, except for a node with no index and no inline copy (a pull dropped the inline index before this machine moved it out): then every snapshot on disk is recovered.
+- Recover every snapshot dir under `workflow/runs/<nodeId>/` that the index doesn't list. Eviction and the delete endpoint remove the dir together with its entry, and git never rewrites the index, so an unlisted dir is always a lost entry (a lost write, an index that won't parse, or a pull that dropped a legacy inline index before this machine moved it out). Older daemons left an empty `.surfaced` file in each snapshot dir to stop git-discarded entries coming back; it is no longer written or read.
 - Migrate legacy asset nodes lacking `versions[]`:
   - If `node.paths[]` and canonical files exist on disk → synthesize `versions[0]` from the current state (no thumb yet; captured next time the canvas loads it).
   - Set `activeVersionId` to the synthesized version.

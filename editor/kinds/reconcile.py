@@ -1134,7 +1134,8 @@ def apply_versioning_migration(project_root):
       1. If no versions exist yet AND the canonical file is on disk → synthesize v0.
       2. Walk workflow/runs/<nodeId>/ and append any orphan version dirs that
          aren't already in versions[] (recovers snapshots whose entries were
-         lost to a since-fixed /__workflow POST write race).
+         lost: the since-fixed /__workflow POST write race, or a pull that
+         dropped a legacy inline index before this machine moved it out).
 
     workflow.json is rewritten only to drop inline indexes: the one-time
     migration for projects written before the split. Steady state writes
@@ -1163,10 +1164,6 @@ def apply_versioning_migration(project_root):
         if not had_index and (n.get("versions") or n.get("activeVersionId")):
             changed.add(nid)
             actions.append({"nodeId": nid, "action": "move-index-to-sidecar"})
-        # No index on this machine and no inline copy: a fresh clone, or a
-        # pull that dropped the legacy inline index before this machine
-        # migrated it. Whatever snapshots exist on disk are all that is left.
-        recover_all = not had_index and not n.get("versions")
         try:
             if _vsn.migrate_legacy_asset(project_root, n):
                 changed.add(nid)
@@ -1174,8 +1171,7 @@ def apply_versioning_migration(project_root):
         except Exception:
             pass
         try:
-            recovered = _vsn.reconcile_orphan_versions(
-                project_root, n, include_surfaced=recover_all)
+            recovered = _vsn.reconcile_orphan_versions(project_root, n)
             if recovered > 0:
                 changed.add(nid)
                 actions.append({"nodeId": nid,

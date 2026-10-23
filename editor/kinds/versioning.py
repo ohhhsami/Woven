@@ -645,10 +645,6 @@ def snapshot_asset(project_root: str, node: Dict[str, Any], *,
     os.makedirs(runs_dir(project_root, node_id, vid, cid), exist_ok=True)
     with open(os.path.join(snap_dir, "meta.json"), "w", encoding="utf-8") as f:
         json.dump(version_entry, f, indent=2)
-    # Stamp "this vid has appeared in versions[]" so reconcile_orphan_versions
-    # never mistakes an intentionally-removed version for a race-lost orphan
-    # and resurrects it (see SURFACED_MARKER).
-    _mark_surfaced(snap_dir)
     with open(os.path.join(runs_dir(project_root, node_id, vid, cid), "meta.json"),
               "w", encoding="utf-8") as f:
         json.dump(composition_entry, f, indent=2)
@@ -870,45 +866,27 @@ def _purge_composition_dirs(project_root: str, node_id: str,
 
 # ── Migration ──────────────────────────────────────────────────────────────
 
-# Marker file inside a runs/<nodeId>/<vid>/ snapshot dir meaning "this vid has
-# already appeared in versions[] on this machine". reconcile_orphan_versions
-# skips marked dirs: a marked dir absent from versions[] was removed ON
-# PURPOSE, not lost to the since-fixed /__workflow write race. The marker
-# dates from when the index lived in the committed workflow.json, where a git
-# discard / branch switch could drop entries whose gitignored snapshot dirs
-# survived; recovering those would have resurrected discarded state on every
-# /__workflow GET. The per-machine index is out of git's reach, so the one
-# exception is a node with no index at all (include_surfaced below).
-SURFACED_MARKER = ".surfaced"
-
-def _mark_surfaced(snap_dir: str) -> None:
-    try:
-        with open(os.path.join(snap_dir, SURFACED_MARKER), "w", encoding="utf-8") as f:
-            f.write("")
-    except Exception:
-        pass
+# Empty marker file older daemons dropped into each runs/<nodeId>/<vid>/ dir
+# ("this vid was listed once"), so orphan recovery could skip entries a git
+# discard / branch switch had removed from the then-tracked index. The index
+# is per-machine now and git never rewrites it, so nothing writes or reads
+# the marker; existing ones are only skipped when listing a snapshot's files.
+_LEGACY_SURFACED_MARKER = ".surfaced"
 
 
-def reconcile_orphan_versions(project_root: str, node: Dict[str, Any], *,
-                              include_surfaced: bool = False) -> int:
+def reconcile_orphan_versions(project_root: str, node: Dict[str, Any]) -> int:
     """Walk workflow/runs/<nodeId>/ on disk and append any version dirs that
     aren't already in node.versions[]. Returns the number of recovered
     versions. Idempotent - orphans only get added once.
 
-    The orphan scenario: snapshot_asset successfully wrote bytes + dir, but
-    a concurrent /__workflow POST stomped the appended versions[] entry
-    back to a stale state. The dirs remain on disk; this helper recovers
-    them so the picker UI shows them.
-
-    Recovery is a LEGACY heal (the write race is since-fixed): a dir
-    carrying the SURFACED_MARKER already showed in versions[] once, so its
-    absence now is intentional - skip it. Dirs still referenced by
-    versions[] get the marker backfilled here.
-
-    include_surfaced=True recovers marked dirs too. The caller passes it for
-    a node with no index on this machine and no inline copy: a pull dropped
-    the legacy inline index from workflow.json before this machine moved it
-    into its sidecar, and the snapshots on disk are all that is left of it.
+    Every snapshot dir the index doesn't list is recovered: eviction and
+    the delete endpoint remove the dir together with the entry, and git
+    never rewrites the per-machine index, so an unlisted dir is always a
+    lost entry. Cases: a write lost to the since-fixed /__workflow POST race,
+    an index that won't parse, or a pull that dropped the legacy inline
+    index from workflow.json before this machine moved it into its sidecar.
+    A snapshot that a git discard removed from the old tracked index comes
+    back too: versions are local history.
 
     Recovered versions are inserted in createdAt order (from meta.json
     inside each dir, falling back to dir mtime). The active version is
@@ -925,15 +903,6 @@ def reconcile_orphan_versions(project_root: str, node: Dict[str, Any], *,
         if not entry.is_dir(): continue
         vid = entry.name
         if vid in known_vids:
-            # Backfill: this vid is live in versions[] right now - stamp the
-            # dir so a future git discard/branch switch can drop it for good.
-            if not os.path.isfile(os.path.join(entry.path, SURFACED_MARKER)):
-                _mark_surfaced(entry.path)
-            continue
-        if (not include_surfaced
-                and os.path.isfile(os.path.join(entry.path, SURFACED_MARKER))):
-            # Was surfaced before and is now gone from versions[] - removed
-            # deliberately. Not an orphan; leave it out.
             continue
         # Try to load meta.json for a faithful version entry; else synthesize
         # a minimal one from filesystem inspection.
@@ -955,7 +924,7 @@ def reconcile_orphan_versions(project_root: str, node: Dict[str, Any], *,
             for root, _, names in os.walk(entry.path):
                 rel_root = os.path.relpath(root, entry.path)
                 for name in names:
-                    if name in ("meta.json", "thumb.png", SURFACED_MARKER): continue
+                    if name in ("meta.json", "thumb.png", _LEGACY_SURFACED_MARKER): continue
                     if rel_root == ".":
                         rel = name
                     else:
@@ -984,9 +953,6 @@ def reconcile_orphan_versions(project_root: str, node: Dict[str, Any], *,
                 "activeCompositionId": None,
             }
         recovered.append(version_entry)
-        # One-shot: a recovered legacy orphan is now surfaced - if the user
-        # discards it later, that removal is final.
-        _mark_surfaced(entry.path)
     if not recovered: return 0
     # Sort recovered + existing together by createdAt to keep the array
     # chronologically ordered.
@@ -1414,7 +1380,7 @@ def _snapshot_downstream(project_root, workflow, producer, nodes_by_id,
         if not os.path.isdir(snap): return out
         for root, _, files in os.walk(snap):
             for name in files:
-                if name in ("meta.json", SURFACED_MARKER): continue
+                if name in ("meta.json", _LEGACY_SURFACED_MARKER): continue
                 p = os.path.join(root, name)
                 rel = os.path.relpath(p, snap)
                 # Skip composition meta files.

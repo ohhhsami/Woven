@@ -368,8 +368,8 @@ def test_migration_moves_inline_index_out_of_workflow_json():
 
 def test_migration_recovers_index_lost_to_a_pull():
     """A pull dropped the inline index before this machine migrated it: no
-    index, no inline copy, but snapshot dirs (all marked surfaced) on disk.
-    The migration recovers them instead of losing the history."""
+    index, no inline copy, but snapshot dirs on disk. The migration
+    recovers them instead of losing the history."""
     proj = tempfile.mkdtemp(prefix="vsn-pull-")
     try:
         _touch(proj, "source/a.html", "v1")
@@ -377,13 +377,38 @@ def test_migration_recovers_index_lost_to_a_pull():
         v1 = V.snapshot_asset(proj, node)
         _write(os.path.join(proj, "source/a.html"), "v2")
         v2 = V.snapshot_asset(proj, node)
-        assert os.path.isfile(os.path.join(V.runs_dir(proj, "a", v1["id"]), V.SURFACED_MARKER))
         wf_path = os.path.join(proj, "workflow", "workflow.json")
         _write(wf_path, json.dumps({"nodes": [{"id": "a", "kind": "asset",
                                                "path": "source/a.html"}]}))
         R.apply_versioning_migration(proj)
         ids = {v["id"] for v in V.load_node_versions(proj, "a")["versions"]}
         assert {v1["id"], v2["id"]} <= ids, f"lost history: {ids}"
+    finally:
+        shutil.rmtree(proj, ignore_errors=True)
+
+
+def test_orphans_recovered_despite_legacy_surfaced_marker():
+    """Older daemons marked every listed snapshot dir with `.surfaced` and
+    never recovered a marked dir. With the index out of git's reach, an
+    unlisted dir is always a lost entry: recover it, and never list the
+    leftover marker as one of the snapshot's files."""
+    proj = tempfile.mkdtemp(prefix="vsn-legacy-mark-")
+    try:
+        _touch(proj, "source/a.html", "v1")
+        node = {"id": "a", "kind": "asset", "path": "source/a.html"}
+        v1 = V.snapshot_asset(proj, node)
+        snap = V.runs_dir(proj, "a", v1["id"])
+        _write(os.path.join(snap, ".surfaced"), "")
+        os.remove(os.path.join(snap, "meta.json"))   # force the synthesized path
+        lost = {"id": "a", "kind": "asset", "path": "source/a.html", "versions": []}
+        assert V.reconcile_orphan_versions(proj, lost) == 1
+        entry = lost["versions"][0]
+        assert entry["id"] == v1["id"]
+        assert all(".surfaced" not in f["path"] for f in entry["files"]), entry["files"]
+        assert not hasattr(V, "_mark_surfaced"), "marker writer should be gone"
+        assert not os.path.exists(os.path.join(
+            V.runs_dir(proj, "a", V.snapshot_asset(proj, node)["id"]), ".surfaced")), \
+            "new snapshots must not write the legacy marker"
     finally:
         shutil.rmtree(proj, ignore_errors=True)
 
@@ -446,6 +471,7 @@ def main():
         test_index_hydrate_and_strip,
         test_migration_moves_inline_index_out_of_workflow_json,
         test_migration_recovers_index_lost_to_a_pull,
+        test_orphans_recovered_despite_legacy_surfaced_marker,
         test_watcher_snapshot_leaves_workflow_json_untouched,
     ]
     passed = 0

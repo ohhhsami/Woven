@@ -19057,7 +19057,9 @@ class H(http.server.SimpleHTTPRequestHandler):
             # The version index (versions[] + activeVersionId) is per-machine
             # state in workflow/runs/<id>/index.json, written only by the
             # daemon's versioning paths. The editor echoes it back from the
-            # last GET; drop it so workflow.json never carries it.
+            # last GET, possibly stale; drop it so workflow.json never
+            # carries it and a stale echo can never roll the history back
+            # (the guarantee the disk-preserve guard used to give).
             for n in clean_nodes:
                 n.pop("versions", None)
                 n.pop("activeVersionId", None)
