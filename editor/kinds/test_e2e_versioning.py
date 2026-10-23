@@ -9,7 +9,10 @@ Verifies that:
   3. A frontend /__workflow POST with stale state (no versions[]) does NOT
      stomp the version history.
   4. /__asset_generate-style writes also accumulate versions.
-  5. workflow.json always agrees with the runs/ dirs on disk.
+  5. The version index (workflow/runs/<nodeId>/index.json) always agrees
+     with the runs/ dirs on disk.
+  6. workflow.json never carries versions[] / activeVersionId: the index is
+     per-machine, so a watcher-minted version leaves git status clean.
 
 Run: python kinds/test_e2e_versioning.py
 """
@@ -119,6 +122,26 @@ def fail(msg: str):
     sys.exit(1)
 
 
+def disk_workflow(pdir: str) -> dict:
+    with open(os.path.join(pdir, "workflow", "workflow.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def disk_index(pdir: str, node_id: str) -> dict:
+    p = os.path.join(pdir, "workflow", "runs", node_id, "index.json")
+    if not os.path.isfile(p):
+        return {}
+    with open(p, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def assert_graph_has_no_versions(pdir: str, step: str):
+    for n in disk_workflow(pdir).get("nodes") or []:
+        if "versions" in n or "activeVersionId" in n:
+            fail(f"[{step}] workflow.json carries version fields on {n.get('id')!r}; "
+                 f"the index belongs in workflow/runs/<id>/index.json")
+
+
 def main():
     workspace = tempfile.mkdtemp(prefix="vsn-e2e-")
     pid = "e2e"
@@ -141,7 +164,10 @@ def main():
         assert len(asset.get("versions") or []) == 1, \
             f"[step1] expected 1 version after migration, got {len(asset.get('versions') or [])}"
         v1_id = asset["versions"][0]["id"]
-        print(f"[step1] migration synthesized v1={v1_id[:8]}")
+        assert_graph_has_no_versions(pdir, "step1")
+        if disk_index(pdir, "asset1").get("activeVersionId") != v1_id:
+            fail(f"[step1] index.json doesn't hold v1: {disk_index(pdir, 'asset1')}")
+        print(f"[step1] migration synthesized v1={v1_id[:8]} into index.json")
 
         # ── Step 2: simulate the frontend's debounced /__workflow POST. ──
         # Stale state: no versions[], no activeVersionId. THIS IS THE BUG.
@@ -185,6 +211,7 @@ def main():
             time.sleep(0.4)
         if n_versions < 2:
             fail(f"[step3] expected ≥2 versions after regenerate, got {n_versions}")
+        assert_graph_has_no_versions(pdir, "step3")
         v2_id = asset["versions"][-1]["id"]
         print(f"[step3] PASS - got {n_versions} versions, newest v2={v2_id[:8]}")
 
@@ -214,14 +241,17 @@ def main():
             fail(f"[step5] expected 3 versions after second regen, got {n_versions}")
         print(f"[step5] PASS - third regen produced version #3")
 
-        # ── Step 6: confirm workflow.json + runs/ agree. ────────────────
+        # ── Step 6: confirm the index + runs/ agree. ────────────────────
         runs_dir = os.path.join(pdir, "workflow", "runs", "asset1")
         dirs_on_disk = sorted([d for d in os.listdir(runs_dir)
                                 if os.path.isdir(os.path.join(runs_dir, d))])
         version_ids = sorted([v["id"] for v in asset["versions"]])
         if set(dirs_on_disk) != set(version_ids):
             fail(f"[step6] versions[] {version_ids} mismatch with runs/ dirs {dirs_on_disk}")
-        print(f"[step6] PASS - versions[] and runs/ agree: {len(version_ids)} entries")
+        index_ids = sorted(v["id"] for v in disk_index(pdir, "asset1").get("versions") or [])
+        if index_ids != version_ids:
+            fail(f"[step6] index.json {index_ids} disagrees with GET versions[] {version_ids}")
+        print(f"[step6] PASS - versions[], index.json and runs/ agree: {len(version_ids)} entries")
 
         # ── Step 7: revert + verify file restored. ──────────────────────
         v1 = asset["versions"][0]
@@ -234,8 +264,13 @@ def main():
         # ── Step 8: pin a version. The disk MUST reflect pinned=true
         # immediately (this is bug "pin doesn't refresh"). ─────────────
         v2 = asset["versions"][1]
+        with open(os.path.join(pdir, "workflow", "workflow.json"), "rb") as f:
+            graph_before_pin = f.read()
         daemon.post_json(f"/__workflow/node/asset1/version/{v2['id']}/pin?project={pid}",
                           {"pinned": True})
+        with open(os.path.join(pdir, "workflow", "workflow.json"), "rb") as f:
+            if f.read() != graph_before_pin:
+                fail("[step8] pin rewrote workflow.json; it should only touch index.json")
         wf = daemon.get_json(f"/__workflow?project={pid}")
         asset = next(n for n in wf["nodes"] if n["id"] == "asset1")
         pinned_state = next(v for v in asset["versions"] if v["id"] == v2["id"]).get("pinned")
@@ -453,8 +488,8 @@ def main():
         time.sleep(2)
         new_file = os.path.join(pdir, "source", "index.html")
         with open(new_file, "w") as f: f.write("<html><body>v1 of prototype</body></html>")
-        # Wait for watcher.
-        deadline = time.time() + 8
+        # Wait for watcher (prototype scopes wait for 15s of quiescence).
+        deadline = time.time() + 25
         while time.time() < deadline:
             wf = daemon.get_json(f"/__workflow?project={pid}")
             proto = next(n for n in wf["nodes"] if n["id"] == "proto1")
@@ -490,7 +525,7 @@ def main():
         time.sleep(1.5)
         with open(os.path.join(ds_dir, "styles.css"), "w") as f:
             f.write(":root { --color-bg: black; }")
-        deadline = time.time() + 8
+        deadline = time.time() + 25   # design-system scopes wait for quiescence too
         while time.time() < deadline:
             wf = daemon.get_json(f"/__workflow?project={pid}")
             ds = next(n for n in wf["nodes"] if n["id"] == "ds_ds1")
@@ -604,7 +639,39 @@ def main():
             fail(f"[step20] DS revert didn't restore white styles.css; got {css_now[:80]!r}")
         print(f"[step20] PASS - DS revert restored styles.css content")
 
-        print("\nALL 20 STEPS PASSED - full versioning surface verified end-to-end")
+        # ── Step 21: a watcher-minted version leaves git status clean. ──
+        # The reported bug: a git pull rewrote a file under source/, the
+        # watcher minted a version and workflow.json showed changes nobody
+        # made. Commit the project, rewrite a source file, wait for the
+        # snapshot, and require workflow.json to still match HEAD.
+        import subprocess as _sp
+        def _git(*args):
+            return _sp.run(["git", "-C", pdir, *args], capture_output=True,
+                           text=True, check=True).stdout
+        _git("init", "-q")
+        _git("-c", "user.email=e2e@example.com", "-c", "user.name=e2e",
+             "add", "-A")
+        _git("-c", "user.email=e2e@example.com", "-c", "user.name=e2e",
+             "commit", "-qm", "baseline")
+        wf = daemon.get_json(f"/__workflow?project={pid}")
+        asset = next(n for n in wf["nodes"] if n["id"] == "asset1")
+        before = len(asset.get("versions") or [])
+        time.sleep(2)
+        with open(img, "wb") as f: f.write(b"\x89PNG\r\n\x1a\nIMAGE_V4_FROM_A_PULL" * 50)
+        deadline = time.time() + 8
+        while time.time() < deadline:
+            wf = daemon.get_json(f"/__workflow?project={pid}")
+            asset = next(n for n in wf["nodes"] if n["id"] == "asset1")
+            if len(asset.get("versions") or []) > before: break
+            time.sleep(0.4)
+        if len(asset.get("versions") or []) <= before:
+            fail(f"[step21] watcher didn't mint a version after the rewrite")
+        dirty = _git("status", "--porcelain", "--", "workflow/").strip()
+        if dirty:
+            fail(f"[step21] watcher-minted version dirtied the tracked graph:\n{dirty}")
+        print(f"[step21] PASS - watcher-minted version left workflow/ clean in git")
+
+        print("\nALL 21 STEPS PASSED - full versioning surface verified end-to-end")
         return 0
     finally:
         daemon.shutdown()

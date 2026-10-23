@@ -9,6 +9,10 @@ Two-tier model per asset node:
 
 Storage layout per project:
 
+  workflow/runs/<nodeId>/index.json         ← the node's version index
+                                             (versions[] + activeVersionId),
+                                             per-machine, never in
+                                             workflow.json
   workflow/runs/<nodeId>/<versionId>/
       meta.json
       thumb.png
@@ -93,14 +97,134 @@ def view_dir(project_root: str, node_id: str, version_id: str,
     )
 
 
+# ── Per-machine version index ──────────────────────────────────────────────
+# A node's version index (`versions[]` + `activeVersionId`) is PER-MACHINE
+# state: every entry points at a snapshot dir under workflow/runs/, which is
+# gitignored, so a synced index points at directories other machines don't
+# have. It lives beside those snapshots in workflow/runs/<nodeId>/index.json
+# (ignored with the rest of runs/) and NEVER in the synced workflow.json. When
+# it sat in workflow.json, every watcher-minted version (say, after a git pull
+# rewrote a file under source/) appended an entry, evicted another and moved
+# activeVersionId, so the tracked file showed changes nobody made.
+#
+# Readers attach the index to the node dicts (hydrate_workflow_versions);
+# writers save it back and drop it before workflow.json is written
+# (strip_workflow_versions). The /__workflow wire shape is unchanged: the
+# editor still reads node.versions / node.activeVersionId.
+
+VERSION_FIELDS = ("versions", "activeVersionId")
+VERSION_INDEX_FILENAME = "index.json"
+
+
+def version_index_path(project_root: str, node_id: str) -> str:
+    return os.path.join(runs_dir(project_root, node_id), VERSION_INDEX_FILENAME)
+
+
+def load_node_versions(project_root: str, node_id: Optional[str]) -> Optional[Dict[str, Any]]:
+    """Return {"versions": [...], "activeVersionId": ...} from the node's
+    index, or None when this machine has none (or it won't parse)."""
+    if not isinstance(node_id, str) or not node_id:
+        return None
+    try:
+        with open(version_index_path(project_root, node_id), "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        return None
+    if not isinstance(data, dict):
+        return None
+    versions = data.get("versions")
+    active = data.get("activeVersionId")
+    return {"versions": versions if isinstance(versions, list) else [],
+            "activeVersionId": active if isinstance(active, str) and active else None}
+
+
+def save_node_versions(project_root: str, node: Dict[str, Any]) -> bool:
+    """Write the node's version fields to its index (atomic replace)."""
+    nid = node.get("id") if isinstance(node, dict) else None
+    if not isinstance(nid, str) or not nid:
+        return False
+    versions = node.get("versions")
+    data = {"versions": versions if isinstance(versions, list) else [],
+            "activeVersionId": node.get("activeVersionId") or None}
+    path = version_index_path(project_root, nid)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.{secrets.token_hex(4)}.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            try: os.remove(tmp)
+            except OSError: pass
+    return True
+
+
+def has_version_fields(node: Dict[str, Any]) -> bool:
+    return isinstance(node, dict) and any(f in node for f in VERSION_FIELDS)
+
+
+def pop_version_fields(node: Dict[str, Any]) -> None:
+    if isinstance(node, dict):
+        for f in VERSION_FIELDS:
+            node.pop(f, None)
+
+
+def hydrate_node_versions(project_root: str, node: Dict[str, Any]) -> bool:
+    """Attach this machine's index to `node`. The index wins over any inline
+    copy (one written by an older daemon or pulled from another machine,
+    whose entries point at snapshots this machine may not have). With no
+    index, an inline copy is left in place: a legacy node that has not
+    migrated yet. Returns True when an index was found."""
+    idx = load_node_versions(project_root, node.get("id") if isinstance(node, dict) else None)
+    if idx is None:
+        return False
+    node["versions"] = idx["versions"]
+    node["activeVersionId"] = idx["activeVersionId"]
+    return True
+
+
+def hydrate_workflow_versions(project_root: str, workflow: Dict[str, Any]) -> None:
+    """Attach the index to every versionable node in `workflow`."""
+    for n in (workflow.get("nodes") or []) if isinstance(workflow, dict) else []:
+        if is_versionable(n):
+            hydrate_node_versions(project_root, n)
+
+
+def strip_workflow_versions(project_root: str, workflow: Dict[str, Any],
+                            changed_ids: Iterable[str] = ()) -> bool:
+    """Save, then remove, the version fields on every node, leaving
+    `workflow` in its workflow.json shape. A node in `changed_ids` is saved
+    (its in-memory index is the newest). So is a node whose inline copy has
+    no index yet: moving it out is the legacy migration. Any other inline
+    copy is dropped, because the index is authoritative. Returns True when
+    any node carried version fields."""
+    changed = set(changed_ids or ())
+    found = False
+    for n in (workflow.get("nodes") or []) if isinstance(workflow, dict) else []:
+        if not has_version_fields(n):
+            continue
+        found = True
+        nid = n.get("id")
+        if nid in changed:
+            save_node_versions(project_root, n)
+        elif ((n.get("versions") or n.get("activeVersionId"))
+              and isinstance(nid, str) and nid
+              and not os.path.isfile(version_index_path(project_root, nid))):
+            save_node_versions(project_root, n)
+        pop_version_fields(n)
+    return found
+
+
 # ── inline-manifest slimming ────────────────────────────────────────────────
 # A version entry's per-file manifest (`files` + `canonicalPaths`) is written
 # TWICE: into the snapshot dir's meta.json (authoritative, one file per
-# version) and inline into workflow.json. The inline copy is pure duplication,
-# and on a build with many files it dominates the whole document: example's
-# prototype node reached 21 versions x 167 files = 767 KB of manifest inside a
-# 1.2 MB workflow.json that the editor re-fetches and re-parses on every SSE
-# change broadcast (one ingredient of the browser-tab OOM crashes).
+# version) and inline into the node's version index, which GET /__workflow
+# serves on every node. The inline copy is pure duplication, and on a build
+# with many files it dominates the whole document: one prototype node reached
+# 21 versions x 167 files = 767 KB of manifest inside a 1.2 MB /__workflow
+# payload that the editor re-fetches and re-parses on every SSE change
+# broadcast (one ingredient of the browser-tab OOM crashes).
 #
 # So the inline copy is SLIMMED: `files` dropped, `canonicalPaths` cut to its
 # first element (the only one any frontend reader uses - the picker's
@@ -522,9 +646,8 @@ def snapshot_asset(project_root: str, node: Dict[str, Any], *,
     with open(os.path.join(snap_dir, "meta.json"), "w", encoding="utf-8") as f:
         json.dump(version_entry, f, indent=2)
     # Stamp "this vid has appeared in versions[]" so reconcile_orphan_versions
-    # never mistakes an intentionally-removed version (git discard / branch
-    # switch drops it from the committed workflow.json, but this gitignored
-    # snapshot dir survives) for a race-lost orphan and resurrects it.
+    # never mistakes an intentionally-removed version for a race-lost orphan
+    # and resurrects it (see SURFACED_MARKER).
     _mark_surfaced(snap_dir)
     with open(os.path.join(runs_dir(project_root, node_id, vid, cid), "meta.json"),
               "w", encoding="utf-8") as f:
@@ -750,10 +873,12 @@ def _purge_composition_dirs(project_root: str, node_id: str,
 # Marker file inside a runs/<nodeId>/<vid>/ snapshot dir meaning "this vid has
 # already appeared in versions[] on this machine". reconcile_orphan_versions
 # skips marked dirs: a marked dir absent from versions[] was removed ON
-# PURPOSE (git discard / branch switch rewrote the committed workflow.json;
-# the gitignored snapshot dir survives), not lost to the since-fixed
-# /__workflow write race - recovering it would resurrect discarded state on
-# every /__workflow GET, making "discard changes" impossible to land.
+# PURPOSE, not lost to the since-fixed /__workflow write race. The marker
+# dates from when the index lived in the committed workflow.json, where a git
+# discard / branch switch could drop entries whose gitignored snapshot dirs
+# survived; recovering those would have resurrected discarded state on every
+# /__workflow GET. The per-machine index is out of git's reach, so the one
+# exception is a node with no index at all (include_surfaced below).
 SURFACED_MARKER = ".surfaced"
 
 def _mark_surfaced(snap_dir: str) -> None:
@@ -764,7 +889,8 @@ def _mark_surfaced(snap_dir: str) -> None:
         pass
 
 
-def reconcile_orphan_versions(project_root: str, node: Dict[str, Any]) -> int:
+def reconcile_orphan_versions(project_root: str, node: Dict[str, Any], *,
+                              include_surfaced: bool = False) -> int:
     """Walk workflow/runs/<nodeId>/ on disk and append any version dirs that
     aren't already in node.versions[]. Returns the number of recovered
     versions. Idempotent - orphans only get added once.
@@ -774,11 +900,15 @@ def reconcile_orphan_versions(project_root: str, node: Dict[str, Any]) -> int:
     back to a stale state. The dirs remain on disk; this helper recovers
     them so the picker UI shows them.
 
-    Recovery is a LEGACY heal (the write race is since-fixed) and must never
-    fight git: a dir carrying the SURFACED_MARKER already showed in
-    versions[] once, so its absence now is intentional (discard / branch
-    switch) - skip it. Dirs still referenced by versions[] get the marker
-    backfilled here so pre-marker snapshots become discardable too.
+    Recovery is a LEGACY heal (the write race is since-fixed): a dir
+    carrying the SURFACED_MARKER already showed in versions[] once, so its
+    absence now is intentional - skip it. Dirs still referenced by
+    versions[] get the marker backfilled here.
+
+    include_surfaced=True recovers marked dirs too. The caller passes it for
+    a node with no index on this machine and no inline copy: a pull dropped
+    the legacy inline index from workflow.json before this machine moved it
+    into its sidecar, and the snapshots on disk are all that is left of it.
 
     Recovered versions are inserted in createdAt order (from meta.json
     inside each dir, falling back to dir mtime). The active version is
@@ -800,9 +930,10 @@ def reconcile_orphan_versions(project_root: str, node: Dict[str, Any]) -> int:
             if not os.path.isfile(os.path.join(entry.path, SURFACED_MARKER)):
                 _mark_surfaced(entry.path)
             continue
-        if os.path.isfile(os.path.join(entry.path, SURFACED_MARKER)):
-            # Was surfaced before and is now gone from versions[] - the user
-            # (or git) removed it deliberately. Not an orphan; leave it out.
+        if (not include_surfaced
+                and os.path.isfile(os.path.join(entry.path, SURFACED_MARKER))):
+            # Was surfaced before and is now gone from versions[] - removed
+            # deliberately. Not an orphan; leave it out.
             continue
         # Try to load meta.json for a faithful version entry; else synthesize
         # a minimal one from filesystem inspection.
@@ -998,7 +1129,9 @@ def snapshot_changed_assets(project_root: str, workflow: Dict[str, Any],
     back writes within the watcher debounce don't double-snap).
 
     Returns a list of {nodeId, versionId} for snapshots that were created.
-    Mutates workflow in place when versions are appended.
+    New versions land in each node's per-machine index; `workflow` is left
+    in its workflow.json shape (no version fields), so the caller has
+    nothing to write back.
     """
     out: List[Dict[str, Any]] = []
     if not changed_paths: return out
@@ -1092,53 +1225,68 @@ def snapshot_changed_assets(project_root: str, workflow: Dict[str, Any],
     now_wall = _t.time()
     project_key = os.path.abspath(project_root)
     project_pending = _PENDING_SCOPE_SNAPSHOTS.setdefault(project_key, {})
-    for nid, node in affected.items():
-        file_mtime = _file_mtime(node)
-        if file_mtime <= 0:
-            project_pending.pop(nid, None)
-            continue
-        kind = node.get("kind")
-        if kind in ("prototype", "design-system"):
-            if (now_wall - file_mtime) < SCOPE_QUIESCENCE_SEC:
-                # Scope is still being actively written - defer until quiet.
-                # Record the deferral so the watcher's next tick checks it
-                # again. We store the file_mtime we observed so the watcher
-                # can detect when quiescence is satisfied without needing
-                # to know anything about scope internals.
-                project_pending[nid] = file_mtime
+    hydrated = False
+    touched: set = set()
+    try:
+        for nid, node in affected.items():
+            file_mtime = _file_mtime(node)
+            if file_mtime <= 0:
+                project_pending.pop(nid, None)
                 continue
-            # We're past quiescence; clear the deferral marker.
-            project_pending.pop(nid, None)
-        last_v_ts = _latest_version_created_at(node)
-        # Skip if the file hasn't been touched since the last version was
-        # taken (with a 1s slop for clock skew between filesystem and snap
-        # timestamps).
-        if last_v_ts > 0 and file_mtime <= last_v_ts + 1.0:
-            continue
+            kind = node.get("kind")
+            if kind in ("prototype", "design-system"):
+                if (now_wall - file_mtime) < SCOPE_QUIESCENCE_SEC:
+                    # Scope is still being actively written - defer until quiet.
+                    # Record the deferral so the watcher's next tick checks it
+                    # again. We store the file_mtime we observed so the watcher
+                    # can detect when quiescence is satisfied without needing
+                    # to know anything about scope internals.
+                    project_pending[nid] = file_mtime
+                    continue
+                # We're past quiescence; clear the deferral marker.
+                project_pending.pop(nid, None)
+            # Load the indexes only once a node is actually due (a deferred
+            # scope is re-checked every watcher tick). All of them, because
+            # sub-asset pins below read upstream nodes' activeVersionId.
+            if not hydrated:
+                hydrate_workflow_versions(project_root, workflow)
+                hydrated = True
+            last_v_ts = _latest_version_created_at(node)
+            # Skip if the file hasn't been touched since the last version was
+            # taken (with a 1s slop for clock skew between filesystem and snap
+            # timestamps).
+            if last_v_ts > 0 and file_mtime <= last_v_ts + 1.0:
+                continue
 
-        # Compute non-asset upstream lineage from this asset's edges.
-        consumed: Dict[str, Dict[str, str]] = {}
-        for e in (workflow.get("edges") or []):
-            if (e.get("to") or "").split(".", 1)[0] != nid: continue
-            from_id = (e.get("from") or "").split(".", 1)[0]
-            up = nodes_by_id.get(from_id)
-            if not up: continue
-            if up.get("kind") == "asset": continue
-            text = up.get("output") if isinstance(up.get("output"), str) else (up.get("text") or "")
-            consumed[from_id] = {"outputHash": hash_text(text)}
+            # Compute non-asset upstream lineage from this asset's edges.
+            consumed: Dict[str, Dict[str, str]] = {}
+            for e in (workflow.get("edges") or []):
+                if (e.get("to") or "").split(".", 1)[0] != nid: continue
+                from_id = (e.get("from") or "").split(".", 1)[0]
+                up = nodes_by_id.get(from_id)
+                if not up: continue
+                if up.get("kind") == "asset": continue
+                text = up.get("output") if isinstance(up.get("output"), str) else (up.get("text") or "")
+                consumed[from_id] = {"outputHash": hash_text(text)}
 
-        # Auto-derive sub-asset pins from edges when no manifest exists.
-        sub_pins, sub_mounts = _auto_sub_assets_from_edges(workflow, nid, nodes_by_id)
-        try:
-            v = snapshot_asset(project_root, node,
-                               consumed_versions=consumed,
-                               sub_asset_pins=sub_pins or None,
-                               sub_asset_mounts=sub_mounts or None,
-                               run_id=run_id)
-            if v:
-                out.append({"nodeId": nid, "versionId": v["id"]})
-        except Exception:
-            continue
+            # Auto-derive sub-asset pins from edges when no manifest exists.
+            sub_pins, sub_mounts = _auto_sub_assets_from_edges(workflow, nid, nodes_by_id)
+            # Save this node's index even if the snapshot raises part-way
+            # (snapshot_asset appends before it materialises + evicts).
+            touched.add(nid)
+            try:
+                v = snapshot_asset(project_root, node,
+                                   consumed_versions=consumed,
+                                   sub_asset_pins=sub_pins or None,
+                                   sub_asset_mounts=sub_mounts or None,
+                                   run_id=run_id)
+                if v:
+                    out.append({"nodeId": nid, "versionId": v["id"]})
+            except Exception:
+                continue
+    finally:
+        if hydrated:
+            strip_workflow_versions(project_root, workflow, touched)
     return out
 
 
@@ -1151,7 +1299,9 @@ def snapshot_asset_by_output_path(project_root: str, workflow: Dict[str, Any],
     `output_path` and snapshot it. Used by file-writing endpoints that
     don't go through the normal node-run dispatch (e.g. /__asset_generate).
 
-    Returns `{nodeId, versionId}` if a snapshot was taken, else None.
+    Returns `{nodeId, versionId}` if a snapshot was taken, else None. Like
+    snapshot_changed_assets, the version lands in the node's per-machine
+    index and `workflow` is left without version fields.
     """
     if not isinstance(output_path, str) or not output_path:
         return None
@@ -1170,24 +1320,28 @@ def snapshot_asset_by_output_path(project_root: str, workflow: Dict[str, Any],
             target = n; break
     if not target:
         return None
-    # Build non-asset upstream lineage from this asset's own incoming edges.
-    nodes_by_id = {n.get("id"): n for n in nodes if isinstance(n, dict) and n.get("id")}
-    consumed: Dict[str, Dict[str, str]] = {}
-    for e in (workflow.get("edges") or []):
-        if (e.get("to") or "").split(".", 1)[0] != target.get("id"): continue
-        from_id = (e.get("from") or "").split(".", 1)[0]
-        up = nodes_by_id.get(from_id)
-        if not up: continue
-        if up.get("kind") == "asset": continue
-        text = up.get("output") if isinstance(up.get("output"), str) else (up.get("text") or "")
-        consumed[from_id] = {"outputHash": hash_text(text)}
-    # Auto-derive sub-asset pins from edges.
-    sub_pins, sub_mounts = _auto_sub_assets_from_edges(workflow, target.get("id"))
-    v = snapshot_asset(project_root, target,
-                       consumed_versions=consumed,
-                       sub_asset_pins=sub_pins or None,
-                       sub_asset_mounts=sub_mounts or None,
-                       run_id=run_id, author=author)
+    hydrate_workflow_versions(project_root, workflow)
+    try:
+        # Build non-asset upstream lineage from this asset's own incoming edges.
+        nodes_by_id = {n.get("id"): n for n in nodes if isinstance(n, dict) and n.get("id")}
+        consumed: Dict[str, Dict[str, str]] = {}
+        for e in (workflow.get("edges") or []):
+            if (e.get("to") or "").split(".", 1)[0] != target.get("id"): continue
+            from_id = (e.get("from") or "").split(".", 1)[0]
+            up = nodes_by_id.get(from_id)
+            if not up: continue
+            if up.get("kind") == "asset": continue
+            text = up.get("output") if isinstance(up.get("output"), str) else (up.get("text") or "")
+            consumed[from_id] = {"outputHash": hash_text(text)}
+        # Auto-derive sub-asset pins from edges.
+        sub_pins, sub_mounts = _auto_sub_assets_from_edges(workflow, target.get("id"))
+        v = snapshot_asset(project_root, target,
+                           consumed_versions=consumed,
+                           sub_asset_pins=sub_pins or None,
+                           sub_asset_mounts=sub_mounts or None,
+                           run_id=run_id, author=author)
+    finally:
+        strip_workflow_versions(project_root, workflow, {target.get("id")})
     if not v: return None
     return {"nodeId": target.get("id"), "versionId": v["id"]}
 
@@ -1195,7 +1349,9 @@ def snapshot_asset_by_output_path(project_root: str, workflow: Dict[str, Any],
 def snapshot_downstream_assets(project_root: str, workflow: Dict[str, Any],
                                producer_node_id: str) -> List[Dict[str, Any]]:
     """After a producer node completes, walk outgoing edges to asset nodes
-    and snapshot each one. Mutates workflow.nodes in place.
+    and snapshot each one. New versions land in each node's per-machine
+    index; `workflow` is left without version fields, so the caller can
+    write it as workflow.json.
 
     Returns a list of (asset_node_id, version_id) tuples for the snapshots
     that were created. Best-effort: a failure on one asset does not abort
@@ -1219,7 +1375,19 @@ def snapshot_downstream_assets(project_root: str, workflow: Dict[str, Any],
             downstream_asset_ids.append(to_id)
 
     if not downstream_asset_ids: return created
+    hydrate_workflow_versions(project_root, workflow)
+    try:
+        _snapshot_downstream(project_root, workflow, producer, nodes_by_id,
+                             downstream_asset_ids, created)
+    finally:
+        strip_workflow_versions(project_root, workflow, downstream_asset_ids)
+    return created
 
+
+def _snapshot_downstream(project_root, workflow, producer, nodes_by_id,
+                         downstream_asset_ids, created):
+    """snapshot_downstream_assets' per-asset loop, run with every node's
+    index loaded. Appends {nodeId, versionId} to `created`."""
     def _non_asset_upstream_of(target_id: str) -> Dict[str, Dict[str, str]]:
         """Walk incoming edges of `target_id`, returning a non-asset lineage
         map. Asset upstream is excluded - it belongs in compositions."""
@@ -1305,4 +1473,3 @@ def snapshot_downstream_assets(project_root: str, workflow: Dict[str, Any],
         except Exception:
             # Best-effort: keep going.
             continue
-    return created

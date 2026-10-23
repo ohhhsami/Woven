@@ -1126,12 +1126,19 @@ def apply_auto_heals(project_root):
 
 
 def apply_versioning_migration(project_root):
-    """Idempotently bring asset nodes' versions[] into sync with disk state.
-    Two steps per asset node:
+    """Idempotently bring each versionable node's version index into sync
+    with disk state. The index is per-machine (workflow/runs/<nodeId>/
+    index.json, see versioning.py). Steps per node:
+      0. Load the index. A legacy node whose index still sits inline in
+         workflow.json moves it into the sidecar.
       1. If no versions exist yet AND the canonical file is on disk → synthesize v0.
       2. Walk workflow/runs/<nodeId>/ and append any orphan version dirs that
          aren't already in versions[] (recovers snapshots whose entries were
          lost to a since-fixed /__workflow POST write race).
+
+    workflow.json is rewritten only to drop inline indexes: the one-time
+    migration for projects written before the split. Steady state writes
+    nothing to it.
 
     Returns a list of {nodeId, action} entries describing what changed.
     """
@@ -1144,25 +1151,43 @@ def apply_versioning_migration(project_root):
     except Exception:
         return []
     nodes = workflow.get("nodes") or []
+    inline = any(_vsn.has_version_fields(n) for n in nodes)
     actions = []
+    changed = set()
     for n in nodes:
         if not isinstance(n, dict): continue
         # Versioning covers asset, prototype, design-system kinds.
         if not _vsn.is_versionable(n): continue
+        nid = n.get("id")
+        had_index = _vsn.hydrate_node_versions(project_root, n)
+        if not had_index and (n.get("versions") or n.get("activeVersionId")):
+            changed.add(nid)
+            actions.append({"nodeId": nid, "action": "move-index-to-sidecar"})
+        # No index on this machine and no inline copy: a fresh clone, or a
+        # pull that dropped the legacy inline index before this machine
+        # migrated it. Whatever snapshots exist on disk are all that is left.
+        recover_all = not had_index and not n.get("versions")
         try:
             if _vsn.migrate_legacy_asset(project_root, n):
-                actions.append({"nodeId": n.get("id"), "action": "synthesize-v0"})
+                changed.add(nid)
+                actions.append({"nodeId": nid, "action": "synthesize-v0"})
         except Exception:
             pass
         try:
-            recovered = _vsn.reconcile_orphan_versions(project_root, n)
+            recovered = _vsn.reconcile_orphan_versions(
+                project_root, n, include_surfaced=recover_all)
             if recovered > 0:
-                actions.append({"nodeId": n.get("id"),
+                changed.add(nid)
+                actions.append({"nodeId": nid,
                                 "action": "recover-orphans",
                                 "count": recovered})
         except Exception:
             continue
-    if actions:
+    try:
+        _vsn.strip_workflow_versions(project_root, workflow, changed)
+    except Exception:
+        return []
+    if inline:
         try:
             _write_json_atomic(wf_path, workflow)
         except Exception:

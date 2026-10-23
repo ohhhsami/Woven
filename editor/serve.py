@@ -171,7 +171,7 @@ WOVEN_SYNC_VERSION = 1
 _GITIGNORE_LOCAL = [
     "workflow/viewport.json",   # per-machine camera pan/zoom only (see _workflow_save); node position/size sync in workflow.json
     "workflow/scratch/",        # scratchpad canvases - deliberate thinking space, never synced (see _scratch_list)
-    "workflow/runs/",           # generated run artifacts (assets/thumbnails) - GBs
+    "workflow/runs/",           # generated run artifacts (assets/thumbnails) - GBs; also each node's per-machine version index (runs/<id>/index.json)
     "workflow/views/",          # generated per-version prototype snapshots - GBs
     "plan-splits/",             # one split manifest per planning run (<runId>.json) - per-thread scratch, see spawnPlanSplitRuns
     "editor/chat.jsonl",        # local chat transcript - large, machine-local, never sync
@@ -10123,11 +10123,12 @@ def _file_watcher_scan_one(project_root: str) -> dict:
             continue
         for dirpath, dirnames, filenames in os.walk(root):
             dirnames[:] = [d for d in dirnames if not _file_watcher_should_skip_dir(d)]
-            # workflow/runs (version snapshots - immutable by design) and
-            # workflow/views (derived hardlink views) can hold tens of
-            # thousands of files per project; statting them every poll
-            # pins a core for nothing. Snapshot/version changes always
-            # surface via workflow.json, which stays in the walk.
+            # workflow/runs (version snapshots - immutable by design - plus
+            # each node's version index) and workflow/views (derived
+            # hardlink views) can hold tens of thousands of files per
+            # project; statting them every poll pins a core for nothing.
+            # Every writer of a version index broadcasts workflow-changed
+            # itself, so the canvas still refetches.
             if sub == "workflow" and dirpath == root:
                 dirnames[:] = [d for d in dirnames if d not in ("runs", "views")]
             for fn in filenames:
@@ -10280,6 +10281,12 @@ def _file_watcher_loop():
                                 # what guarantees every visible asset has a
                                 # version, regardless of which endpoint or
                                 # subprocess wrote the bytes.
+                                # New versions land in each node's per-machine
+                                # index (workflow/runs/<id>/index.json), never
+                                # in workflow.json: a git pull that rewrote a
+                                # file under source/ must not dirty the tracked
+                                # graph. The workflow-changed broadcast below
+                                # still makes the canvas refetch the new dots.
                                 try:
                                     wf_path = os.path.join(project_root, "workflow", "workflow.json")
                                     if os.path.isfile(wf_path):
@@ -10298,7 +10305,6 @@ def _file_watcher_loop():
                                         snaps += flush_pending_scope_snapshots(
                                             project_root, wf_for_vsn)
                                         if snaps:
-                                            _write_json_atomic(wf_path, wf_for_vsn)
                                             print(f"[asset-versioning] project={project_id} "
                                                   f"snapshots={len(snaps)}", flush=True)
                                 except Exception as _vsn_err:
@@ -10332,7 +10338,8 @@ def _file_watcher_loop():
                                 deferred = flush_pending_scope_snapshots(
                                     project_root, wf_for_flush)
                                 if deferred:
-                                    _write_json_atomic(wf_path, wf_for_flush)
+                                    # Index-only change (see above): nothing
+                                    # to write to workflow.json.
                                     print(f"[asset-versioning] project={project_id} "
                                           f"deferred-flush={len(deferred)}", flush=True)
                                     to_emit_workflow = True
@@ -13818,6 +13825,8 @@ def _fire_node_completion_hook(state, *, exit_code, error_detail=None, stopped=F
      target["runRunId"] = state.run_id
      # asset-versioning snapshot hook for async agent runs. Only fires
      # on success; failure leaves the run in error state with no snapshot.
+     # Versions go to each node's per-machine index; wf comes back without
+     # version fields, so the write below carries only the status flip.
      if exit_code == 0 and not stopped:
          try:
              from kinds.versioning import snapshot_downstream_assets
@@ -18240,12 +18249,20 @@ class H(http.server.SimpleHTTPRequestHandler):
         path = os.path.join(project_root, "workflow", "workflow.json")
         if not os.path.isfile(path):
             return self._reply(200, {"pan": {"x": 0, "y": 0}, "zoom": 1, "nodes": [], "edges": []})
-        # asset-versioning migration. Idempotent; writes back only when
-        # an asset node was synthesized to carry versions[0] + activeVersionId.
-        # See docs/features/asset-versioning.md §11.
+        # asset-versioning migration. Idempotent; writes a node's per-machine
+        # version index only when it synthesized v0 / recovered orphans, and
+        # rewrites workflow.json only to move a legacy inline index out of it.
+        # Under the workflow lock so it can't interleave with the watcher's
+        # index writes; on contention skip it (the next GET retries) - the
+        # reply below still carries every index. See
+        # docs/features/asset-versioning.md §11.
         try:
             from kinds.reconcile import apply_versioning_migration
-            apply_versioning_migration(project_root)
+            with _workflow_lock_timeout(os.path.basename(project_root.rstrip("/")),
+                                        timeout_sec=1.0):
+                apply_versioning_migration(project_root)
+        except LockTimeoutError:
+            pass
         except Exception as e:
             print(f"[asset-versioning] migration error: {e}", flush=True)
         try:
@@ -18270,6 +18287,11 @@ class H(http.server.SimpleHTTPRequestHandler):
                 served = (json.loads(json.dumps(cached)) if isinstance(cached, dict)
                           else {"pan": {"x": 0, "y": 0}, "zoom": 1,
                                 "nodes": [], "edges": [], "wb": []})
+                try:
+                    from kinds.versioning import hydrate_workflow_versions
+                    hydrate_workflow_versions(project_root, served)
+                except Exception:
+                    pass
                 served["conflictPending"] = True
                 served["conflictKind"] = status   # "conflict" | "corrupt"
                 print(f"[workflow] {path} has an unresolved {status} ({e}); freezing the "
@@ -18284,6 +18306,15 @@ class H(http.server.SimpleHTTPRequestHandler):
         data.setdefault("nodes", [])
         data.setdefault("edges", [])
         data.setdefault("wb", [])  # whiteboard layer (legacy files lack the key)
+        # Attach each versionable node's per-machine version index
+        # (workflow/runs/<id>/index.json) so the editor keeps reading
+        # node.versions / node.activeVersionId off this payload. Never in
+        # workflow.json itself.
+        try:
+            from kinds.versioning import hydrate_workflow_versions
+            hydrate_workflow_versions(project_root, data)
+        except Exception as e:
+            print(f"[asset-versioning] index hydrate error: {e}", flush=True)
         # Hydrate the per-machine canvas viewport from the local sidecar written
         # by _workflow_save. Falls back to any pan/zoom still in workflow.json
         # (legacy / pre-split files, which migrate out on the next save) or the
@@ -18783,6 +18814,17 @@ class H(http.server.SimpleHTTPRequestHandler):
                         n.get("id"): n for n in (_existing.get("nodes") or [])
                         if isinstance(n, dict) and isinstance(n.get("id"), str)
                     }
+                    # A legacy workflow.json may still carry a node's version
+                    # index inline. Move it into the per-machine sidecar
+                    # BEFORE this write drops it (disk is the authority here,
+                    # never the editor's posted echo). No-op once migrated.
+                    # Strips _existing in place: the guard below never reads
+                    # version fields off disk nodes.
+                    try:
+                        from kinds.versioning import strip_workflow_versions
+                        strip_workflow_versions(project_root, _existing)
+                    except Exception as _vsn_err:
+                        print(f"[asset-versioning] save-time index migration error: {_vsn_err}", flush=True)
                     # Live Session HARD LOCK - when a live session is active,
                     # reject changes to any node currently leased by someone
                     # OTHER than this writer (keep the canonical node verbatim).
@@ -18809,15 +18851,13 @@ class H(http.server.SimpleHTTPRequestHandler):
                                 n.clear(); n.update(disk_n)
                                 continue
                         # Always preserve daemon-owned status fields if disk has
-                        # them. `versions` + `activeVersionId` are mutated ONLY
-                        # by the daemon (snapshot_asset / revert / branch
-                        # endpoints); the frontend reads them but never re-posts
-                        # authoritative values. Without this preservation, the
-                        # frontend's debounced /__workflow POST (which echoes
-                        # back the asset node from React state at FETCH time)
-                        # overwrites the version history with a stale snapshot.
-                        for daemon_field in ("output", "runRunId", "runId",
-                                              "versions", "activeVersionId"):
+                        # them, so the frontend's debounced /__workflow POST
+                        # (which echoes the node from React state at FETCH
+                        # time) can't overwrite them with a stale snapshot.
+                        # `versions` + `activeVersionId` are not here: they live
+                        # in the per-machine version index, and the posted
+                        # echoes are dropped before the write below.
+                        for daemon_field in ("output", "runRunId", "runId"):
                             if daemon_field in disk_n:
                                 disk_val = disk_n.get(daemon_field)
                                 # Only override if the disk value is non-None;
@@ -19014,6 +19054,13 @@ class H(http.server.SimpleHTTPRequestHandler):
                             n["x"] = prev["x"]
                         if n.get("y") is None and prev.get("y") is not None:
                             n["y"] = prev["y"]
+            # The version index (versions[] + activeVersionId) is per-machine
+            # state in workflow/runs/<id>/index.json, written only by the
+            # daemon's versioning paths. The editor echoes it back from the
+            # last GET; drop it so workflow.json never carries it.
+            for n in clean_nodes:
+                n.pop("versions", None)
+                n.pop("activeVersionId", None)
             out = {"nodes": clean_nodes, "edges": clean_edges, "wb": clean_wb}
             if clean_dismissed:
                 out["dismissedPrototypeSlugs"] = clean_dismissed
@@ -20582,7 +20629,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                 node.pop("runError", None)
                 # asset-versioning snapshot hook. Walk outgoing edges to
                 # asset nodes and snapshot their canonical files into
-                # workflow/runs/. Best-effort; failures don't fail the run.
+                # workflow/runs/ (the index too - wf comes back without
+                # version fields). Best-effort; failures don't fail the run.
                 try:
                     from kinds.versioning import snapshot_downstream_assets
                     snapshot_downstream_assets(project_root, wf, node_id)
@@ -21623,15 +21671,18 @@ class H(http.server.SimpleHTTPRequestHandler):
     # Every endpoint follows the same shape:
     #   1. resolve project + body
     #   2. acquire per-project semaphore + workflow lock (5s/2s timeouts)
-    #   3. read workflow.json, find target node/version/composition
+    #   3. read workflow.json + each node's version index, find target
+    #      node/version/composition
     #   4. mutate
-    #   5. persist + _broadcast_workflow_change
+    #   5. persist (the index; workflow.json only when the graph changed)
+    #      + _broadcast_workflow_change
     # ═══════════════════════════════════════════════════════════════════════
 
     def _versioning_open(self, qs):
         """Common boilerplate for all versioning endpoints. Resolves project,
-        acquires lock + sem, loads workflow.json, returns (project_root,
-        project_id, wf_path, wf, release_fn) or raises _VersioningHTTPError.
+        acquires lock + sem, loads workflow.json with every node's per-machine
+        version index attached, returns (project_root, project_id, wf_path,
+        wf, release_fn) or raises _VersioningHTTPError.
 
         The release_fn MUST be called in a finally block (lock + sem release).
         """
@@ -21662,19 +21713,33 @@ class H(http.server.SimpleHTTPRequestHandler):
         if wf is None:
             lk.release(); sem.release()
             raise _VersioningHTTPError(404, {"error": "workflow.json not found"})
+        try:
+            from kinds.versioning import hydrate_workflow_versions
+            hydrate_workflow_versions(project_root, wf)
+        except Exception as e:
+            lk.release(); sem.release()
+            raise _VersioningHTTPError(500, {"error": f"failed to read version index: {e}"})
         def _release():
             try: lk.release()
             finally: sem.release()
         return project_root, project_id, wf_path, wf, _release
 
-    def _versioning_persist(self, project_root, project_id, wf_path, wf, label):
-        """Persist workflow.json wrapped in a history bracket; broadcast SSE."""
-        with _history_bracket(project_root, ["workflow/workflow.json"],
-                              kind="workflow-op",
-                              label=label,
-                              source="versioning",
-                              extra={"requestId": getattr(self, "request_id", None)}):
-            _write_json_atomic(wf_path, wf)
+    def _versioning_persist(self, project_root, project_id, wf_path, wf, label,
+                            node_ids=(), graph_changed=False):
+        """Save the version index of each node in `node_ids` (per-machine,
+        never synced), then broadcast SSE. workflow.json is rewritten, in a
+        history bracket, only when `graph_changed` (a branch adds a node,
+        /size sets w/h): pin / label / revert / switch must leave the
+        tracked file alone."""
+        from kinds.versioning import strip_workflow_versions
+        strip_workflow_versions(project_root, wf, node_ids)
+        if graph_changed:
+            with _history_bracket(project_root, ["workflow/workflow.json"],
+                                  kind="workflow-op",
+                                  label=label,
+                                  source="versioning",
+                                  extra={"requestId": getattr(self, "request_id", None)}):
+                _write_json_atomic(wf_path, wf)
         _broadcast_workflow_change(project_id)
 
     def _versioning_body(self):
@@ -21725,7 +21790,8 @@ class H(http.server.SimpleHTTPRequestHandler):
             except Exception as e:
                 print(f"[asset-versioning] revert refresh error: {e}", flush=True)
             self._versioning_persist(project_root, project_id, wf_path, wf,
-                                     f"Revert: {node.get('title') or node_id} → {vid[:8]}")
+                                     f"Revert: {node.get('title') or node_id} → {vid[:8]}",
+                                     node_ids=(node_id,))
             return self._reply(200, {"ok": True, "nodeId": node_id, "activeVersionId": vid,
                                      "activeCompositionId": version.get("activeCompositionId")})
         except _VersioningHTTPError as e:
@@ -21747,7 +21813,8 @@ class H(http.server.SimpleHTTPRequestHandler):
             else:
                 version["pinned"] = not bool(version.get("pinned"))
             self._versioning_persist(project_root, project_id, wf_path, wf,
-                                     f"Pin v={vid[:8]} pinned={version['pinned']}")
+                                     f"Pin v={vid[:8]} pinned={version['pinned']}",
+                                     node_ids=(node_id,))
             return self._reply(200, {"ok": True, "pinned": version["pinned"]})
         except _VersioningHTTPError as e:
             return self._reply(e.status, e.body)
@@ -21810,7 +21877,8 @@ class H(http.server.SimpleHTTPRequestHandler):
             version["pinned"] = True
             self._versioning_persist(
                 project_root, project_id, wf_path, wf,
-                f"Pin original before compress: {node.get('title') or node.get('id')} v={str(avid)[:8]}")
+                f"Pin original before compress: {node.get('title') or node.get('id')} v={str(avid)[:8]}",
+                node_ids=(node.get("id"),))
             return self._reply(200, {"ok": True, "pinned": True,
                                      "nodeId": node.get("id"), "versionId": avid})
         except _VersioningHTTPError as e:
@@ -21832,7 +21900,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                 return self._reply(400, {"error": "label must be a string or null"})
             version["label"] = (label or None)
             self._versioning_persist(project_root, project_id, wf_path, wf,
-                                     f"Label v={vid[:8]} → {version['label']!r}")
+                                     f"Label v={vid[:8]} → {version['label']!r}",
+                                     node_ids=(node_id,))
             return self._reply(200, {"ok": True, "label": version["label"]})
         except _VersioningHTTPError as e:
             return self._reply(e.status, e.body)
@@ -21888,7 +21957,8 @@ class H(http.server.SimpleHTTPRequestHandler):
             node["versions"] = [v for v in node.get("versions") or []
                                 if isinstance(v, dict) and v.get("id") != vid]
             self._versioning_persist(project_root, project_id, wf_path, wf,
-                                     f"Delete v={vid[:8]}")
+                                     f"Delete v={vid[:8]}",
+                                     node_ids=(node_id,))
             return self._reply(200, {"ok": True, "deleted": vid})
         except _VersioningHTTPError as e:
             return self._reply(e.status, e.body)
@@ -22122,7 +22192,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                 pass
 
             self._versioning_persist(project_root, project_id, wf_path, wf,
-                                     f"Branch from {node_id} v={src_vid[:8]} → {new_id}")
+                                     f"Branch from {node_id} v={src_vid[:8]} → {new_id}",
+                                     node_ids=(new_id,), graph_changed=True)
             return self._reply(200, {"ok": True, "newNodeId": new_id,
                                      "newVersionId": new_vid,
                                      "newCompositionId": new_cid,
@@ -22149,7 +22220,8 @@ class H(http.server.SimpleHTTPRequestHandler):
             except Exception as e:
                 print(f"[asset-versioning] comp switch refresh error: {e}", flush=True)
             self._versioning_persist(project_root, project_id, wf_path, wf,
-                                     f"Switch comp v={vid[:8]} → {cid[:8]}")
+                                     f"Switch comp v={vid[:8]} → {cid[:8]}",
+                                     node_ids=(node_id,))
             return self._reply(200, {"ok": True, "activeCompositionId": cid})
         except _VersioningHTTPError as e:
             return self._reply(e.status, e.body)
@@ -22170,7 +22242,8 @@ class H(http.server.SimpleHTTPRequestHandler):
             else:
                 comp["pinned"] = not bool(comp.get("pinned"))
             self._versioning_persist(project_root, project_id, wf_path, wf,
-                                     f"Pin comp v={vid[:8]} c={cid[:8]} → {comp['pinned']}")
+                                     f"Pin comp v={vid[:8]} c={cid[:8]} → {comp['pinned']}",
+                                     node_ids=(node_id,))
             return self._reply(200, {"ok": True, "pinned": comp["pinned"]})
         except _VersioningHTTPError as e:
             return self._reply(e.status, e.body)
@@ -22191,7 +22264,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                 return self._reply(400, {"error": "label must be a string or null"})
             comp["label"] = (label or None)
             self._versioning_persist(project_root, project_id, wf_path, wf,
-                                     f"Label comp v={vid[:8]} c={cid[:8]} → {comp['label']!r}")
+                                     f"Label comp v={vid[:8]} c={cid[:8]} → {comp['label']!r}",
+                                     node_ids=(node_id,))
             return self._reply(200, {"ok": True, "label": comp["label"]})
         except _VersioningHTTPError as e:
             return self._reply(e.status, e.body)
@@ -22263,7 +22337,8 @@ class H(http.server.SimpleHTTPRequestHandler):
             except Exception as e:
                 print(f"[asset-versioning] comp-save view error: {e}", flush=True)
             self._versioning_persist(project_root, project_id, wf_path, wf,
-                                     f"Save comp v={vid[:8]} → {cid[:8]}")
+                                     f"Save comp v={vid[:8]} → {cid[:8]}",
+                                     node_ids=(node_id,))
             return self._reply(200, {"ok": True, "compositionId": cid})
         except _VersioningHTTPError as e:
             return self._reply(e.status, e.body)
@@ -22289,7 +22364,8 @@ class H(http.server.SimpleHTTPRequestHandler):
             version["compositions"] = [c for c in (version.get("compositions") or [])
                                        if isinstance(c, dict) and c.get("id") != cid]
             self._versioning_persist(project_root, project_id, wf_path, wf,
-                                     f"Delete comp v={vid[:8]} c={cid[:8]}")
+                                     f"Delete comp v={vid[:8]} c={cid[:8]}",
+                                     node_ids=(node_id,))
             return self._reply(200, {"ok": True, "deleted": cid})
         except _VersioningHTTPError as e:
             return self._reply(e.status, e.body)
@@ -22321,7 +22397,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                 sz["scale"] = "custom"
                 msg = f"w={node.get('w')} h={node.get('h')}"
             self._versioning_persist(project_root, project_id, wf_path, wf,
-                                     f"Size {node_id} → {msg}")
+                                     f"Size {node_id} → {msg}",
+                                     graph_changed=True)
             return self._reply(200, {"ok": True, "w": node.get("w"), "h": node.get("h"),
                                      "size": node.get("size")})
         except _VersioningHTTPError as e:
@@ -25762,13 +25839,13 @@ class H(http.server.SimpleHTTPRequestHandler):
                             _v_author = self.headers.get("X-Th-Writer-Name") or "Host"
                     except Exception:
                         _v_author = None
+                    # The version lands in the node's per-machine index;
+                    # workflow.json is untouched, so nothing to write back.
                     snapshot_info = snapshot_asset_by_output_path(
                         project_root, wf, output,
                         run_id=getattr(self, "request_id", None),
                         author=_v_author,
                     )
-                    if snapshot_info:
-                        _write_json_atomic(wf_path, wf)
                 if snapshot_info:
                     _broadcast_workflow_change(project_id)
         except Exception as _vsn_err:

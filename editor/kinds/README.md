@@ -160,7 +160,7 @@ The `asset` kind carries two extra contract blocks - `versioning` and `adaptiveS
 }
 ```
 
-Each asset node carries:
+Each asset node carries (as GET `/__workflow` serves it; `versions[]` + `activeVersionId` are the per-machine version index, stored in the gitignored `workflow/runs/<nodeId>/index.json` and never in `workflow.json`):
 
 - `versions[]` - chronologically appended snapshots of the asset's canonical files. Capped at 20 unpinned per node; active version is always protected from eviction.
 - `compositions[]` per version - tuples of `(sub-asset → sub-versionId)` describing which upstream sub-asset versions this view is pinned against. Free-cost JSON entries + view-dir hardlinks. Capped at 50 unpinned per parent version.

@@ -28,6 +28,8 @@ For an asset with no sub-asset upstream (e.g. a single image), the composition a
 
 ### 3.1 Asset node shape (additions)
 
+This is the node as GET `/__workflow` serves it. `versions` and `activeVersionId` are the node's **version index**: the daemon attaches them from `workflow/runs/<nodeId>/index.json` and they are never stored in `workflow.json` (see §4.5).
+
 ```jsonc
 {
   "id": "br_remix_p1_set",
@@ -132,9 +134,10 @@ project-root/
 │   ├── _shared/chrome.html
 │   └── _assets/img_hero/hero.png
 ├── workflow/
-│   ├── workflow.json
-│   ├── runs/                               ← version archive
+│   ├── workflow.json                       ← durable graph only, no versions[] / activeVersionId
+│   ├── runs/                               ← version archive (gitignored)
 │   │   └── <nodeId>/
+│   │       ├── index.json                  ← the node's version index: { versions, activeVersionId }
 │   │       ├── <versionId>/
 │   │       │   ├── meta.json               ← copy of versions[] entry
 │   │       │   ├── thumb.png
@@ -185,6 +188,19 @@ When a composition is created or switched to, daemon ensures `workflow/views/<no
 Hardlinks are zero-cost; fallback to copy on filesystems that don't support them (rare; macOS + Linux fine). The iframe in the canvas loads from this view dir so relative imports inside the HTML just work without rewriting.
 
 The "live" `source/` tree is treated as the materialised view of the currently-active version + active composition: when the user reverts or switches, daemon refreshes `source/` from the corresponding view dir.
+
+### 4.5 The version index is per-machine and does not sync
+
+A node's version index (`versions[]` + `activeVersionId`) lives in `workflow/runs/<nodeId>/index.json`, next to the snapshot dirs its entries point at. All of `workflow/runs/` and `workflow/views/` is gitignored, so the index never reaches git, a collaborator, or a fresh clone. It is the same split as the canvas camera in `workflow/viewport.json`: `workflow.json` carries the durable graph, per-machine state stays out of it.
+
+Why: every version entry names a snapshot under `workflow/runs/`, which never syncs, so a synced index pointed at directories other machines don't have. And with the index inside the tracked file, every watcher-minted version (a git pull rewriting a file under `source/` is enough) appended an entry, evicted the oldest and moved `activeVersionId`, so `workflow.json` showed uncommitted changes nobody made.
+
+Consequences:
+
+- **History, labels and pins are local.** A teammate or a fresh clone starts with no history; the first load synthesizes `v0` from the files on disk (§7.3).
+- **`workflow.json` stays still.** The file watcher, run completion, `/__asset_generate` and the pin / label / revert / switch / delete endpoints write only the index. Branching writes the new sibling node into `workflow.json` (its index goes to the sidecar), and `/size` writes `w`/`h`, because both change the graph.
+- **The wire shape is unchanged.** GET `/__workflow` attaches each versionable node's index, so the editor reads `node.versions` / `node.activeVersionId` as before. The canvas save (POST `/__workflow`) drops whatever version fields the editor echoes back; only the daemon's versioning paths write the index.
+- **Helpers.** `kinds/versioning.py` owns the index: `load_node_versions` / `save_node_versions` for one node, `hydrate_workflow_versions` to attach every index to a loaded graph, `strip_workflow_versions` to save the changed ones and drop the fields before `workflow.json` is written. `snapshot_changed_assets`, `snapshot_downstream_assets` and `snapshot_asset_by_output_path` do both themselves, so callers get the graph back in its `workflow.json` shape.
 
 ## 5. Adaptive sizing
 
@@ -290,7 +306,7 @@ Two-pane layout: versions on the left, compositions on the right.
   - Materialise `workflow/views/<nodeId>/<vid>/<compId>/` (hardlink fallback to copy).
   - Set `node.activeVersionId = vid`.
   - Run version eviction (§4.3 - cascades to per-version composition dirs).
-  - Persist workflow.json, emit SSE.
+  - Save the node's version index (§4.5), emit SSE. `workflow.json` only changes for the run's own status fields.
 - Failed runs do **not** create a version or composition.
 
 ### 7.2 Endpoints
@@ -323,11 +339,15 @@ Two-pane layout: versions on the left, compositions on the right.
 |---|---|---|
 | POST | `/__workflow/node/<id>/size` | Body: `{w, h}` or `{auto: true}`. Persist sizing override. |
 
-All endpoints take the same `?project=` requirement as existing workflow endpoints in workspace mode.
+All endpoints take the same `?project=` requirement as existing workflow endpoints in workspace mode. The version and composition endpoints write only the version index (§4.5); branch also writes the new sibling node to `workflow.json`, and `/size` writes the node's `w`/`h`.
 
 ### 7.3 Reconciler ([editor/kinds/reconcile.py](../../editor/kinds/reconcile.py))
 
-- On load, migrate legacy asset nodes lacking `versions[]`:
+`apply_versioning_migration` runs on every GET `/__workflow`, under the workflow lock (skipped when the lock is busy; the next GET retries).
+
+- Load each versionable node's index. A node whose index still sits inline in `workflow.json` (written before §4.5) has it moved into `index.json`, and `workflow.json` is rewritten once without it.
+- Recover orphan snapshot dirs under `workflow/runs/<nodeId>/` that the index doesn't list. A dir marked `.surfaced` was listed once and removed on purpose, so it is skipped, except for a node with no index and no inline copy (a pull dropped the inline index before this machine moved it out): then every snapshot on disk is recovered.
+- Migrate legacy asset nodes lacking `versions[]`:
   - If `node.paths[]` and canonical files exist on disk → synthesize `versions[0]` from the current state (no thumb yet; captured next time the canvas loads it).
   - Set `activeVersionId` to the synthesized version.
 - Validate: every `activeVersionId` resolves; every `versions[].id` is unique; pinned + active relationship sane.
@@ -403,3 +423,4 @@ This is additive - existing subagents keep working until updated; the fallback h
 
 - On first daemon start after upgrade: walk every project's `workflow.json`, run the reconciler migration in §7.3 for each asset node. Idempotent.
 - No data loss: legacy `paths[]` becomes `versions[0]`, file contents on disk become the snapshot, current state becomes active.
+- Projects whose `workflow.json` still carries `versions[]` / `activeVersionId`: the first GET `/__workflow` moves each node's index into `workflow/runs/<nodeId>/index.json` and rewrites `workflow.json` without it. That one rewrite is the only `workflow.json` change the move causes; commit it once. An inline copy that turns up later (a pull from a machine on an older daemon) is ignored in favour of the local index and dropped on the next load.
