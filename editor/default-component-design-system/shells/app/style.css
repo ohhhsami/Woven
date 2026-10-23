@@ -1,0 +1,7 @@
+/* app */
+.app{display:grid;grid-template-columns:var(--sidebar-w) 1fr;min-height:100vh;}
+.app.is-collapsed{--sidebar-w:64px;}
+.app.is-collapsed .nav-label,.app.is-collapsed .sidebar__logo .sep,.app.is-collapsed .sidebar__logo .title,.app.is-collapsed .sidebar__section{display:none;}
+.app.is-collapsed .nav-link{justify-content:center;}
+.main{display:flex;flex-direction:column;min-width:0;background:var(--surface);}
+.content{padding:var(--space-l);max-width:var(--max-content);width:100%;box-sizing:border-box;}

@@ -1,0 +1,61 @@
+{
+  "id": "simulation-orchestrator",
+  "label": "Simulation",
+  "tagline": "Intuitive visualisation of real-world physical or temporal systems",
+  "version": "v3.5",
+  "defaultEnabled": true,
+  "directionImpact": "owns-surface",
+  "subagentName": "simulation-orchestrator",
+  "playbookPath": ".claude/agents/simulation-orchestrator.md",
+  "description": "Researches the right representation paradigm for a domain (2d-spatial-map / 2d-isometric / 3d-environment / iconographic-anim / text-art / hybrid), commits a buildTier (simple|standard|full), and scaffolds a tier-sized builder set (entities / scene / loop / controls / overlay / runtime) + container, then HANDS BACK. The build-driver (workflow-mode chat) dispatches the builders in dependency order with NO per-drawer lens; the runtime/composer builder assembles runtime.html LAST; a SINGLE final QA+lens gate (integration QA + the craft/aesthetic/concept trio ONCE) judges the assembled runtime, not fragments. 2d-isometric for stacked / axonometric briefs (layered city simulations); text-art for TUI / ASCII / resource monitors where the terminal aesthetic IS the medium. Cold-isolated per simId; never self-drives the build (permission-wall guard).",
+  "triggers": [
+    {
+      "mode": "chat",
+      "title": "build an app",
+      "rule": "User says \"build a web app / dashboard / page that monitors X system\" with app-framing words. Top-level Claude scaffolds the app shell first (with sim-placeholder slot), then dispatches simulation-orchestrator per slot . After the orchestrator returns the hand-off envelope, top-level Claude drives the build phase per simulation-orchestrator.md §5.1.0 and embeds the runtime per §5.1.1.",
+      "ruleSource": "editor/kinds/capabilities.py - 'Live view, 3D, real-world map, or living system: dispatch simulation-orchestrator FIRST'"
+    }
+  ],
+  "dispatches": {
+    "research": [
+      "sim-research-technique"
+    ],
+    "components": [
+      "sim-entities-author",
+      "sim-2d-spatial-scene-builder",
+      "sim-2d-isometric-scene-builder",
+      "sim-3d-scene-builder",
+      "sim-iconographic-anim-builder",
+      "sim-text-art-scene-builder",
+      "sim-loop-author",
+      "sim-controls-author",
+      "sim-overlay-author",
+      "sim-runtime-composer"
+    ],
+    "lenses": [
+      "craft-lens",
+      "aesthetic-lens",
+      "concept-lens"
+    ]
+  },
+  "skills": [],
+  "nodeKinds": {
+    "container": [
+      "simulation"
+    ],
+    "agent_overrides": [
+      "sim_research_*",
+      "sim_entities_*",
+      "sim_scene_*",
+      "sim_loop_*",
+      "sim_controls_*",
+      "sim_overlay_*",
+      "sim_runtime_*",
+      "cp_sim_gate_*"
+    ]
+  },
+  "documents": {
+    "designDoc": null,
+    "calibration": ".claude/lens-calibration/fixtures/sim-*"
+  }
+}

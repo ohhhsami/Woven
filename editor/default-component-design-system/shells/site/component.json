@@ -1,0 +1,27 @@
+{
+  "name": "site",
+  "title": "Site shell",
+  "layer": "shell",
+  "oneLine": "Marketing page layout: masthead, main content, footer.",
+  "useWhen": "Landing pages, marketing sites, product homepages.",
+  "notForUseWhen": "Signed-in app screens (ds-app).",
+  "rootClass": "site",
+  "props": {},
+  "slots": {
+    "header": {
+      "accepts": [
+        "topbar",
+        "notice-banner"
+      ]
+    },
+    "default": {
+      "accepts": "any"
+    },
+    "footer": {
+      "accepts": [
+        "footer",
+        "site-footer"
+      ]
+    }
+  }
+}

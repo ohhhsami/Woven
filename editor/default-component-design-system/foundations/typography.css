@@ -1,0 +1,24 @@
+/* foundations/typography - split from the template's styles.css. */
+.display{font-size:var(--text-display);font-weight:var(--w-light);line-height:var(--lh-tight);}
+.h1{font-size:var(--text-h1);font-weight:var(--w-light);line-height:var(--lh-tight);margin:0;}
+.h2{font-size:var(--text-h2);font-weight:var(--w-regular);line-height:var(--lh-tight);margin:0;}
+.h3{font-size:var(--text-h3);font-weight:var(--w-regular);line-height:var(--lh-tight);margin:0;}
+.h4{font-size:var(--text-h4);font-weight:var(--w-semibold);line-height:var(--lh-tight);margin:0;}
+.h5{font-size:var(--text-h5);font-weight:var(--w-semibold);line-height:var(--lh-tight);margin:0;}
+.h6{font-size:var(--text-h6);font-weight:var(--w-semibold);line-height:var(--lh-tight);margin:0;}
+.text-base{font-size:var(--text-base);}
+.text-s{font-size:var(--text-s);}
+.text-xs{font-size:var(--text-xs);}
+.text-strong{font-weight:var(--w-medium);}
+.text-stronger{font-weight:var(--w-semibold);}
+.text-muted{color:var(--fg-muted);}
+.text-subtle{color:var(--fg-subtle);}
+.title-page{font-size:var(--text-h3);font-weight:var(--w-semibold);}
+.title-overlay{font-size:var(--text-h4);font-weight:var(--w-semibold);}
+.title-paragraph{font-size:var(--text-h5);font-weight:var(--w-semibold);}
+.title-mini{font-size:var(--text-xs);font-weight:var(--w-semibold);text-transform:uppercase;letter-spacing:.04em;color:var(--fg-subtle);}
+.display,.h1,.h2,.h3,.h4,.h5,.h6,.title-page,.title-overlay,.title-paragraph{font-family:var(--font-heading);}
+.mono{font-family:var(--font-mono);}
+.tnum{font-variant-numeric:tabular-nums;}
+.bignum__label{font-size:var(--text-xs);font-weight:var(--w-medium);color:var(--fg-subtle);text-transform:uppercase;letter-spacing:.04em;margin:0;}
+.bignum{font-size:var(--text-h3);font-weight:var(--w-semibold);line-height:var(--lh-tight);color:var(--fg-default);font-variant-numeric:tabular-nums;margin:0;}

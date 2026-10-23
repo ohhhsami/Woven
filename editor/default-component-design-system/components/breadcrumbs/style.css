@@ -1,0 +1,9 @@
+/* breadcrumbs */
+.breadcrumbs{display:flex;align-items:center;gap:var(--space-xs);font-size:var(--text-s);flex-wrap:wrap;}
+.breadcrumbs a,.breadcrumbs .current,.breadcrumbs .sep{white-space:nowrap;}
+.breadcrumbs a{color:var(--primary-fg);}
+.breadcrumbs .sep{color:var(--fg-subtle);}
+.breadcrumbs .current{color:var(--fg-muted);}
+.breadcrumbs a:hover{text-decoration:underline;}
+.breadcrumbs .crumb-more{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;cursor:pointer;color:var(--fg-muted);}
+.breadcrumbs .crumb-more:hover{background:var(--interactive-hover);}

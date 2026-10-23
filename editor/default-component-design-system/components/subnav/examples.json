@@ -1,0 +1,21 @@
+[
+  {
+    "title": "Default",
+    "props": {
+      "active": "Assigned to me",
+      "items": [
+        {
+          "label": "Assigned to me",
+          "count": 8
+        },
+        {
+          "label": "Team",
+          "count": 23
+        },
+        {
+          "label": "Completed"
+        }
+      ]
+    }
+  }
+]

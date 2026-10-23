@@ -1,0 +1,27 @@
+[
+  {
+    "title": "Horizontal radios",
+    "props": {
+      "type": "radio",
+      "name": "plan",
+      "options": [
+        "Monthly",
+        "Yearly"
+      ],
+      "value": "Monthly"
+    }
+  },
+  {
+    "title": "Vertical checkboxes",
+    "props": {
+      "type": "checkbox",
+      "options": [
+        "Email",
+        "SMS",
+        "Push"
+      ],
+      "direction": "vertical",
+      "value": "Email"
+    }
+  }
+]

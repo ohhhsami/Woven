@@ -1,0 +1,10 @@
+/* progress */
+.progress{height:8px;border-radius:var(--radius-pill);background:var(--surface-strong);overflow:hidden;}
+.progress__fill{height:100%;border-radius:var(--radius-pill);background:var(--primary-fg-emphasis);}
+.progress--pending .progress__fill{background:var(--attention-500);}
+.progress--error .progress__fill{background:var(--error-500);}
+.progress--success .progress__fill{background:var(--success-500);}
+.progress.is-light{background:var(--surface-medium);}
+
+/* added for the component markup */
+.progress__fill{width:var(--progress,0%);}

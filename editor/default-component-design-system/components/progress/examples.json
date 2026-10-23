@@ -1,0 +1,29 @@
+[
+  {
+    "title": "Default",
+    "props": {
+      "value": 60
+    }
+  },
+  {
+    "title": "Pending",
+    "props": {
+      "value": 45,
+      "tone": "pending"
+    }
+  },
+  {
+    "title": "Error",
+    "props": {
+      "value": 30,
+      "tone": "error"
+    }
+  },
+  {
+    "title": "Success",
+    "props": {
+      "value": 100,
+      "tone": "success"
+    }
+  }
+]

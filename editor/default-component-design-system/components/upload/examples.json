@@ -1,0 +1,14 @@
+[
+  {
+    "title": "Dashed",
+    "props": {
+      "hint": "PDF, DOCX, max 3 MB"
+    }
+  },
+  {
+    "title": "Soft",
+    "props": {
+      "look": "soft"
+    }
+  }
+]

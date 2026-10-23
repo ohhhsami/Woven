@@ -1,0 +1,32 @@
+[
+  {
+    "title": "Checked",
+    "props": {
+      "checked": true
+    }
+  },
+  {
+    "title": "Off",
+    "props": {}
+  },
+  {
+    "title": "Disabled",
+    "props": {
+      "checked": true,
+      "disabled": true
+    }
+  },
+  {
+    "title": "Error",
+    "props": {
+      "error": true
+    }
+  },
+  {
+    "title": "Circle",
+    "props": {
+      "checked": true,
+      "shape": "circle"
+    }
+  }
+]

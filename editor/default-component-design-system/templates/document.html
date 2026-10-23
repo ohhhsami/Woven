@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Document</title>
+<link rel="stylesheet" href="../build/ds.css">
+<script src="../build/ds-runtime.js"></script>
+<style>
+  .spec-props{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-2xs) var(--space-l);margin-left:var(--space-l);padding:var(--space-3xs) 0;}
+  .spec-props__wide{grid-column:1 / -1;}
+  .spec-note{margin:0 0 var(--space-2xs) var(--space-l);}
+  .rail-head{margin:0 0 var(--space-2xs);text-transform:uppercase;letter-spacing:.06em;}
+  .rail-links{display:flex;flex-direction:column;gap:var(--space-3xs);margin-bottom:var(--space-l);}
+  .rail-comments{display:flex;flex-direction:column;gap:var(--space-base);}
+  .rail-who{display:flex;align-items:center;gap:6px;margin-bottom:2px;color:var(--fg-default);}
+  .rail-comments p{margin:0;}
+</style>
+</head>
+<body>
+<ds-app>
+  <ds-sidebar slot="rail" brand="Brand" title="Workspace" user="Marcus Vale" items='[{"section":"Private"},{"label":"Spec, boxless editor","icon":"file","active":true},{"label":"Meeting notes","icon":"file"},{"label":"Roadmap","icon":"file"},{"section":"Shared"},{"label":"Team wiki","icon":"users"},{"label":"Design reviews","icon":"layers"}]'></ds-sidebar>
+  <ds-topbar slot="topbar" title="Spec, boxless editor">
+    <ds-button slot="actions" variant="text" size="s" label="Share"></ds-button>
+  </ds-topbar>
+
+  <ds-doc title="Boxless editor, product spec">
+    <ds-doc-toolbar slot="toolbar" items='[{"icon":"bold","label":"Bold"},{"icon":"italic","label":"Italic"},{"icon":"underline","label":"Underline"},{"divider":true},{"icon":"bullets","label":"Bulleted list"},{"icon":"quote","label":"Quote"},{"icon":"link","label":"Link"}]'></ds-doc-toolbar>
+    <ds-doc-block>This document describes the <strong>boxless editing</strong> surface: a writing canvas where forms have no visible chrome. You click the text to edit it. Nothing reads as an input until you hover it.</ds-doc-block>
+    <ds-doc-block kind="h2" text="Summary"></ds-doc-block>
+    <ds-doc-block>We are replacing the bordered field grid on the project brief screen with a document register. Every value (owner, status, due date) is plain text inline, editable on click.</ds-doc-block>
+    <ds-doc-block kind="quote"><strong>Principle.</strong> The form should disappear. If a teammate can read the page top to bottom without noticing a single control, the chrome did its job.</ds-doc-block>
+    <ds-doc-block kind="h2" text="Goals"></ds-doc-block>
+    <ds-doc-block kind="list" items='["Reads as a document at rest: no borders, no fills, no labels in boxes.","Hover reveals the editable region with a faint tinted pad.","Focus shows a single low-key underline; the box outline never returns.","Slash menu for inserting blocks; drag handle for re-ordering."]'></ds-doc-block>
+    <ds-doc-block kind="h2" text="Project properties"></ds-doc-block>
+    <p class="text-s text-subtle spec-note">These are real fields: click any value to edit. The whole row is the affordance.</p>
+    <div class="spec-props">
+      <ds-field bare label="Owner"><ds-input bare value="Elena Marsh" placeholder="Unassigned"></ds-input></ds-field>
+      <ds-field bare label="Status"><ds-input bare value="In review" placeholder="Not started"></ds-input></ds-field>
+      <ds-field bare label="Due date"><ds-input bare value="June 30, 2026" placeholder="No date"></ds-input></ds-field>
+      <ds-field bare label="Priority"><ds-input bare value="High" placeholder="None"></ds-input></ds-field>
+      <ds-field bare label="Description" class="spec-props__wide"><ds-textarea bare rows="3" placeholder="Add a short description" value="A boxless brief surface for product specs and meeting notes, chromeless until you reach for it."></ds-textarea></ds-field>
+    </div>
+    <ds-doc-block kind="placeholder"></ds-doc-block>
+    <ds-doc-block kind="h2" text="Next steps"></ds-doc-block>
+    <ds-doc-block>Marcus to prototype the slash menu by Thursday. Elena to spec the hover and focus tokens against every style. Review at next week's sync; see the open thread in the margin.</ds-doc-block>
+
+    <div slot="rail">
+      <p class="text-xs text-subtle rail-head">On this page</p>
+      <div class="rail-links">
+        <ds-link label="Summary" href="#"></ds-link>
+        <ds-link label="Goals" href="#"></ds-link>
+        <ds-link label="Project properties" href="#"></ds-link>
+        <ds-link label="Next steps" href="#"></ds-link>
+      </div>
+      <p class="text-xs text-subtle rail-head">Comments</p>
+      <div class="rail-comments">
+        <div><div class="rail-who"><ds-avatar size="sm" initials="MV"></ds-avatar><strong>Marcus</strong></div><p>Should the underline animate in, or just appear on focus? Leaning toward instant.</p></div>
+        <div><div class="rail-who"><ds-avatar size="sm" initials="EM" tone="secondary"></ds-avatar><strong>Elena</strong></div><p>Instant. Resolved on the due date row: we keep plain text, no calendar box.</p></div>
+      </div>
+    </div>
+  </ds-doc>
+</ds-app>
+</body>
+</html>

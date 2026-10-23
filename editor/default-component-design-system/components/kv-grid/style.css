@@ -1,0 +1,8 @@
+/* kv-grid */
+.kv-grid{display:grid;grid-template-columns:repeat(var(--kv-cols,4),1fr);gap:20px var(--space-m);}
+@media (max-width:640px){
+  .kv-grid{grid-template-columns:1fr !important;}
+}
+
+/* added for the component markup */
+.kv-grid--1{--kv-cols:1;} .kv-grid--2{--kv-cols:2;} .kv-grid--3{--kv-cols:3;} .kv-grid--4{--kv-cols:4;}

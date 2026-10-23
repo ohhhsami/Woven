@@ -1,0 +1,31 @@
+[
+  {
+    "title": "Phone prefix",
+    "props": {
+      "prefix": "+1",
+      "placeholder": "xxxxxxxx"
+    }
+  },
+  {
+    "title": "Unit",
+    "props": {
+      "value": "100",
+      "suffix": "kg"
+    }
+  },
+  {
+    "title": "Stepper",
+    "props": {
+      "value": "3",
+      "stepper": true
+    }
+  },
+  {
+    "title": "Password",
+    "props": {
+      "type": "password",
+      "value": "secret123",
+      "reveal": true
+    }
+  }
+]

@@ -1,0 +1,1 @@
+<span class="legend">{{#each items as it}}<span class="legend__item">{{#if marker == "swatch"}}<span class="legend__swatch{{#if it.series}} legend__swatch--{{it.series}}{{else}} legend__dot--{{it.tone}}{{/if}}"></span>{{else}}<span class="dot{{#if it.series}} legend__swatch--{{it.series}}{{else}} legend__dot--{{it.tone}}{{/if}}"></span>{{/if}}{{it.label}}</span>{{/each}}</span>

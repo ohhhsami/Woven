@@ -1,0 +1,15 @@
+{
+  "name": "spinner",
+  "title": "Spinner",
+  "layer": "atom",
+  "oneLine": "Indeterminate loading indicator.",
+  "useWhen": "A short wait on a button, panel or modal.",
+  "notForUseWhen": "Known progress (ds-progress).",
+  "rootClass": "spinner",
+  "props": {
+    "label": {
+      "type": "string",
+      "default": "Loading"
+    }
+  }
+}

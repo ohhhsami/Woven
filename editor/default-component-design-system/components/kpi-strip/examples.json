@@ -1,0 +1,32 @@
+[
+  {
+    "title": "Market strip",
+    "props": {
+      "items": [
+        {
+          "label": "Top 500",
+          "value": "5,447.82",
+          "delta": "+38.41  +0.71%",
+          "trend": "up"
+        },
+        {
+          "label": "Industrials",
+          "value": "38,834.86",
+          "delta": "-92.51  -0.24%",
+          "trend": "down"
+        },
+        {
+          "label": "10Y yield",
+          "value": "4.281%",
+          "delta": "-0.034",
+          "trend": "down"
+        },
+        {
+          "label": "Open portfolios",
+          "value": "7",
+          "delta": "unchanged"
+        }
+      ]
+    }
+  }
+]

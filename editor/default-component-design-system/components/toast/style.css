@@ -1,0 +1,20 @@
+/* toast */
+.toast{display:flex;align-items:flex-start;gap:10px;padding:var(--space-s) 14px;border-radius:var(--radius-base);font-size:var(--text-s);line-height:1.5;}
+.toast__icon{width:18px;height:18px;flex:none;margin-top:1px;}
+.toast__body{flex:1;min-width:0;display:flex;flex-direction:column;gap:var(--space-3xs);}
+.toast__title{font-weight:var(--w-semibold);font-size:var(--text-base);color:inherit;}
+.toast__close{flex:none;width:18px;height:18px;padding:0;border:0;background:transparent;cursor:pointer;color:currentColor;opacity:.55;margin-top:1px;}
+.toast__close:hover{opacity:.85;}
+.toast__close svg{width:16px;height:16px;}
+.toast--success{background:var(--success-50);color:var(--success-700);}
+.toast--success .toast__icon{color:var(--success-500);}
+.toast--error{background:var(--error-50);color:var(--error-700);}
+.toast--error .toast__icon{color:var(--error-500);}
+.toast--info{background:var(--info-50);color:var(--info-700);}
+.toast--info .toast__icon{color:var(--info-500);}
+.toast--attention,.toast--warning{background:var(--attention-50);color:var(--attention-700);}
+.toast--attention .toast__icon,.toast--warning .toast__icon{color:var(--attention-500);}
+
+/* added for the component markup */
+.toast-stack{position:fixed;right:var(--space-m);bottom:var(--space-m);z-index:1100;display:flex;flex-direction:column;gap:var(--space-xs);width:min(380px,calc(100vw - 32px));}
+.toast-stack .toast{box-shadow:var(--shadow-base);}

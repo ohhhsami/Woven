@@ -1,0 +1,9 @@
+/* spinner */
+@keyframes spin{to{transform:rotate(360deg)}}
+.spinner{animation:spin 1s linear infinite;}
+@media (prefers-reduced-motion:reduce){
+  .spinner{animation:none;}
+}
+
+/* added for the component markup */
+.spinner{width:20px;height:20px;}

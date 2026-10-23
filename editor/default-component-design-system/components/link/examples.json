@@ -1,0 +1,22 @@
+[
+  {
+    "title": "Default",
+    "props": {
+      "label": "View details"
+    }
+  },
+  {
+    "title": "Mono",
+    "props": {
+      "label": "Mono link",
+      "variant": "mono"
+    }
+  },
+  {
+    "title": "Disabled",
+    "props": {
+      "label": "Disabled",
+      "disabled": true
+    }
+  }
+]

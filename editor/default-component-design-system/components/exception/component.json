@@ -1,0 +1,120 @@
+{
+  "name": "exception",
+  "title": "Exception",
+  "layer": "organism",
+  "oneLine": "Status card for 404, no access, session timeout and maintenance.",
+  "useWhen": "Error and unavailable pages; page=true fills the viewport.",
+  "notForUseWhen": "Empty lists inside a page (ds-empty-state).",
+  "rootClass": "exception",
+  "classRoots": [
+    "exception-bg"
+  ],
+  "props": {
+    "title": {
+      "type": "string",
+      "required": true
+    },
+    "sub": {
+      "type": "string"
+    },
+    "icon": {
+      "type": "enum",
+      "values": [
+        "arrow-down",
+        "arrow-left",
+        "arrow-right",
+        "arrow-up",
+        "attention",
+        "bell",
+        "bold",
+        "building",
+        "bullets",
+        "calendar",
+        "card",
+        "cart",
+        "chart",
+        "check",
+        "chevron-down",
+        "chevron-left",
+        "chevron-right",
+        "chevron-up",
+        "clock",
+        "close",
+        "disabled",
+        "discard",
+        "download",
+        "edit",
+        "error",
+        "eye",
+        "file",
+        "globe",
+        "grid",
+        "home",
+        "info",
+        "info-mark",
+        "italic",
+        "layers",
+        "link",
+        "list",
+        "lock",
+        "logout",
+        "mail",
+        "menu",
+        "minus",
+        "more",
+        "noaccess",
+        "nodata",
+        "noresults",
+        "panel",
+        "paperclip",
+        "plus",
+        "question",
+        "quote",
+        "reply",
+        "search",
+        "send",
+        "settings",
+        "signal",
+        "sort",
+        "star",
+        "success",
+        "tag",
+        "trash",
+        "trend",
+        "unavailable",
+        "underline",
+        "upload",
+        "user",
+        "users",
+        "warn"
+      ],
+      "desc": "Icon name from icons/ (see the Icons section of the gallery).",
+      "default": "info-mark"
+    },
+    "tone": {
+      "type": "enum",
+      "values": [
+        "info",
+        "attention",
+        "error"
+      ],
+      "default": "info"
+    },
+    "page": {
+      "type": "boolean",
+      "desc": "Full-viewport grey background."
+    }
+  },
+  "slots": {
+    "actions": {
+      "accepts": [
+        "button",
+        "link"
+      ]
+    }
+  },
+  "contains": [
+    "icon",
+    "button"
+  ]
+}

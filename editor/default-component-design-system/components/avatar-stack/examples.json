@@ -1,0 +1,8 @@
+[
+  {
+    "title": "Group",
+    "slots": {
+      "default": "<ds-avatar initials=\"AL\"></ds-avatar><ds-avatar initials=\"BK\" tone=\"secondary\"></ds-avatar><ds-avatar initials=\"CM\" tone=\"tertiary\"></ds-avatar><ds-avatar initials=\"+5\" tone=\"neutral\"></ds-avatar>"
+    }
+  }
+]

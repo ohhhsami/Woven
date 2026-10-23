@@ -1,0 +1,5 @@
+/* grid-badge */
+.dg-badge{display:inline-flex;align-items:center;height:20px;padding:0 var(--space-2xs);border-radius:var(--radius-xs);font:var(--w-medium) var(--text-xs)/1.6 var(--font);}
+.dg-badge--primary{background:var(--primary-surface-subtle);color:var(--primary-fg);}
+.dg-badge--secondary{background:color-mix(in srgb,var(--secondary-500) 14%,var(--surface));color:var(--chip-secondary-fg);}
+.dg-badge--tertiary{background:color-mix(in srgb,var(--tertiary-500) 14%,var(--surface));color:var(--chip-tertiary-fg);}

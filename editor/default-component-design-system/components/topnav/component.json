@@ -1,0 +1,41 @@
+{
+  "name": "topnav",
+  "title": "Top menu",
+  "layer": "organism",
+  "oneLine": "Horizontal app navigation on the brand gradient, with logo, items and log out.",
+  "useWhen": "Apps that navigate across the top instead of a side rail; the mobile menu bar (burger).",
+  "notForUseWhen": "Marketing sites (ds-topbar look=marketing).",
+  "rootClass": "topnav",
+  "classRoots": [
+    "caret"
+  ],
+  "props": {
+    "items": {
+      "type": "json",
+      "desc": "[{label, icon?, href?, active?, caret?}] or {divider: true}."
+    },
+    "brand": {
+      "type": "string",
+      "default": "Brand"
+    },
+    "title": {
+      "type": "string"
+    },
+    "burger": {
+      "type": "boolean",
+      "desc": "Menu button for the mobile bar."
+    },
+    "logout": {
+      "type": "string",
+      "desc": "Log out label; leave out to hide it."
+    },
+    "logout-href": {
+      "type": "string",
+      "default": "#"
+    }
+  },
+  "contains": [
+    "logo",
+    "icon"
+  ]
+}

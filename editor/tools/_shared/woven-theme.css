@@ -1,0 +1,221 @@
+/* ───────────────────────────────────────────────────────────────────────────
+   Woven shared design system for app-node tool iframes.
+
+   All editor tools (font / image / pixel / voxel / splat / material / mm-composer
+   / spline / synth / music) are served same-origin under /editor/tools/, so each
+   can <link> this file to inherit the canonical Woven tokens instead of shipping
+   its own ad-hoc palette. The token values are copied verbatim from
+   editor/styles.css :root so the tools read as ONE design system with the editor
+   chrome - warm paper-white surfaces, hairline borders, a single vivid green
+   accent, Space Grotesk / Space Mono type.
+
+   Usage in a tool:
+     <link rel="stylesheet" href="/editor/tools/_shared/woven-theme.css">
+   then map the tool's local vars onto these, e.g.
+     :root { --bg: var(--wv-bg); --panel: var(--wv-surface); --accent: var(--wv-accent); ... }
+   The native control kit below (sliders / checkboxes / colour swatches) and
+   the .wv-acc accordion apply automatically; everything else is tokens.
+
+   NB: tools render a LIGHT chrome to match the editor. A 3D / pixel / canvas
+   viewport may keep a dark *content* background - that's content, not chrome.
+   ─────────────────────────────────────────────────────────────────────────── */
+
+@import url("https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap");
+
+:root {
+  /* Surfaces - warm paper-white, faintly neutral (TE light hardware) */
+  --wv-bg:          oklch(98.6% 0.003 70);
+  --wv-surface:     oklch(100% 0 0);
+  --wv-surface-2:   oklch(97% 0.004 70);
+  --wv-surface-3:   oklch(94% 0.005 70);
+  --wv-border:      oklch(90% 0.005 70);
+  --wv-border-strong: oklch(83% 0.006 70);
+
+  /* Dark viewport surfaces - for canvas/3D content areas that stay dark */
+  --wv-viewport:    oklch(22% 0.006 70);
+  --wv-viewport-2:  oklch(27% 0.006 70);
+
+  /* Text - near-black ink, faintly warm */
+  --wv-text:        oklch(22% 0.008 60);
+  --wv-text-muted:  oklch(47% 0.008 60);
+  --wv-text-faint:  oklch(64% 0.007 60);
+  --wv-text-on-accent: oklch(100% 0 0);
+
+  /* Accent - GREEN is the signature/primary accent (pervasive chrome). */
+  --wv-accent:        oklch(56% 0.14 159);
+  --wv-accent-soft:   oklch(95% 0.038 162);
+  --wv-accent-text:   oklch(45% 0.125 162);
+  --wv-accent-strong: oklch(48% 0.145 160);
+  /* Hot - bright gold. Reserved for the primary Run / record action only. */
+  --wv-hot:           oklch(85% 0.17 89);
+  --wv-hot-soft:      oklch(96% 0.055 92);
+  --wv-hot-text:      oklch(58% 0.14 82);
+  --wv-hot-strong:    oklch(78% 0.18 88);
+  /* Semantic */
+  --wv-success:       oklch(63% 0.16 150);
+  --wv-success-soft:  oklch(95% 0.04 150);
+  --wv-warning:       oklch(76% 0.13 85);
+  --wv-warning-soft:  oklch(96% 0.05 85);
+  --wv-danger:        oklch(57% 0.20 22);
+  --wv-danger-soft:   oklch(95% 0.04 22);
+
+  /* Type */
+  --wv-font-sans:    "Space Grotesk", "Inter", system-ui, -apple-system, sans-serif;
+  --wv-font-mono:    "Space Mono", "JetBrains Mono", ui-monospace, monospace;
+  --wv-font-display: "Space Grotesk", "Inter", system-ui, sans-serif;
+
+  /* Radii */
+  --wv-radius-sm: 4px;
+  --wv-radius:    6px;
+  --wv-radius-lg: 10px;
+
+  /* Shadows */
+  --wv-shadow-sm: 0 1px 0 oklch(0% 0 0 / 0.04), 0 0 0 0.5px oklch(0% 0 0 / 0.04);
+  --wv-shadow-md: 0 4px 12px oklch(0% 0 0 / 0.06), 0 1px 0 oklch(0% 0 0 / 0.04);
+  --wv-shadow-lg: 0 12px 32px oklch(0% 0 0 / 0.08), 0 2px 0 oklch(0% 0 0 / 0.04);
+
+  /* Spacing */
+  --wv-pad:    14px;
+  --wv-pad-sm: 10px;
+  --wv-pad-xs: 6px;
+  --wv-gap:    8px;
+}
+
+/* ── DARK SCHEME ────────────────────────────────────────────────────────────
+   Mirrors the editor chrome dark block (editor/styles.css :root[data-theme=dark]).
+   Activated when the tool iframe's <html> gets data-theme="dark" - done by
+   _shared/tool-theme.js, which self-resolves the editor's scheme from the shared
+   same-origin localStorage and live-updates on storage/OS change. Any tool that
+   drives its chrome through the --wv-* tokens (map local vars onto these) flips
+   for free. Auto-derived: surface/text lightness curved, GREEN accent hue/chroma
+   preserved (only lightness lifted), soft tints flipped to dark hue-washes.
+   Viewport tokens stay dark in BOTH schemes (they back canvas/3D content). */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --wv-bg:            oklch(15% 0 0);
+  --wv-surface:       oklch(19% 0 0);
+  --wv-surface-2:     oklch(22% 0.004 70);
+  --wv-surface-3:     oklch(26% 0.005 70);
+  --wv-border:        oklch(32% 0.005 70);
+  --wv-border-strong: oklch(42% 0.006 70);
+
+  /* Content viewports: keep dark (a hair deeper than the chrome base for depth). */
+  --wv-viewport:      oklch(13% 0.004 70);
+  --wv-viewport-2:    oklch(17% 0.005 70);
+
+  --wv-text:          oklch(92% 0.006 60);
+  --wv-text-muted:    oklch(72% 0.006 60);
+  --wv-text-faint:    oklch(58% 0.006 60);
+  /* Ink ON a --wv-accent fill: accent is a bright green in dark, so ink flips DARK
+     (was white) to stay readable. Tool buttons should use this, not literal #fff. */
+  --wv-text-on-accent: oklch(22% 0.04 159);
+
+  --wv-accent:        oklch(64% 0.15 159);
+  --wv-accent-soft:   oklch(28% 0.05 159);
+  --wv-accent-text:   oklch(78% 0.12 160);
+  --wv-accent-strong: oklch(70% 0.15 159);
+
+  --wv-hot:           oklch(84% 0.17 89);
+  --wv-hot-soft:      oklch(30% 0.06 88);
+  --wv-hot-text:      oklch(80% 0.14 82);
+  --wv-hot-strong:    oklch(82% 0.18 88);
+
+  --wv-success:       oklch(68% 0.16 150);
+  --wv-success-soft:  oklch(28% 0.05 150);
+  --wv-warning:       oklch(78% 0.13 85);
+  --wv-warning-soft:  oklch(30% 0.05 85);
+  --wv-danger:        oklch(64% 0.20 22);
+  --wv-danger-soft:   oklch(28% 0.07 22);
+
+  --wv-shadow-sm: 0 1px 0 oklch(0% 0 0 / 0.30), 0 0 0 0.5px oklch(0% 0 0 / 0.45);
+  --wv-shadow-md: 0 4px 12px oklch(0% 0 0 / 0.45), 0 1px 0 oklch(0% 0 0 / 0.30);
+  --wv-shadow-lg: 0 12px 32px oklch(0% 0 0 / 0.55), 0 2px 0 oklch(0% 0 0 / 0.30);
+}
+
+/* ── Native control kit (applies to EVERY tool, no opt-in class needed) ──────
+   The single source of truth so sliders / checkboxes / colour swatches read the
+   same green across all tools instead of the browser's default blue. Sliders use
+   the native accent fill (green track up to the thumb + green thumb) - the look
+   in the Woven reference panels. A tool that wants a bespoke slider can still
+   override `input[type=range]` in its own (later-loaded) <style>. */
+/* The Woven slider: thin track with a bright-teal fill (--wv-fill set by the
+   fill setter above) + a teal handle wearing a light-teal halo ring. */
+input[type="range"] {
+  -webkit-appearance: none; appearance: none;
+  width: 100%; height: 20px; background: transparent; cursor: pointer; margin: 0;
+}
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 5px; border-radius: 999px;
+  background: linear-gradient(to right, var(--wv-accent) var(--wv-fill, 0%), var(--wv-surface-3) var(--wv-fill, 0%));
+}
+input[type="range"]::-moz-range-track { height: 5px; border-radius: 999px; background: var(--wv-surface-3); }
+input[type="range"]::-moz-range-progress { height: 5px; border-radius: 999px; background: var(--wv-accent); }
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: 12px; height: 12px; margin-top: -3.5px; border-radius: 50%;
+  background: var(--wv-accent); border: 0;
+  box-shadow: 0 0 0 4px color-mix(in oklab, var(--wv-accent) 26%, var(--wv-surface));
+  cursor: grab;
+}
+input[type="range"]::-moz-range-thumb {
+  width: 12px; height: 12px; border-radius: 50%; background: var(--wv-accent); border: 0;
+  box-shadow: 0 0 0 4px color-mix(in oklab, var(--wv-accent) 26%, var(--wv-surface));
+  cursor: grab;
+}
+input[type="range"]:active::-webkit-slider-thumb { cursor: grabbing; }
+input[type="range"]:disabled { opacity: 0.5; cursor: default; }
+input[type="checkbox"], input[type="radio"] { accent-color: var(--wv-accent); }
+input[type="color"] {
+  -webkit-appearance: none; appearance: none;
+  width: 30px; height: 22px; padding: 0;
+  border: 1px solid var(--wv-border); border-radius: var(--wv-radius-sm);
+  background: none; cursor: pointer;
+}
+input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 3px; }
+input[type="color"]::-moz-color-swatch { border: 0; border-radius: 3px; }
+
+/* ── Collapsible panel section ──────────────────────────────────────────────
+   Native <details>-based accordion so a long right panel can collapse its
+   sections (no JS needed):
+     <details class="wv-acc" open><summary>Title</summary>
+       <div class="wv-acc-body"> …controls… </div>
+     </details>
+   A rotating chevron sits in the summary; the body shows only when [open]. */
+.wv-acc { border-bottom: 1px solid var(--wv-border); }
+.wv-acc > summary {
+  list-style: none; cursor: pointer; user-select: none;
+  display: flex; align-items: center; gap: 8px;
+  padding: 9px 12px;
+  font-family: var(--wv-font-mono);
+  font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--wv-text-muted);
+}
+.wv-acc > summary::-webkit-details-marker { display: none; }
+.wv-acc > summary::before {
+  content: ""; flex: 0 0 auto; width: 6px; height: 6px; margin-left: 2px;
+  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg); transition: transform 0.15s ease;
+}
+.wv-acc[open] > summary::before { transform: rotate(45deg); }
+.wv-acc > summary:hover { color: var(--wv-text); }
+.wv-acc-body { padding: 2px 12px 12px; }
+
+/* Instant custom tooltip (driven by _shared/tooltip.js). Appended to <body> as
+   position:fixed so it escapes any panel/toolbar overflow clipping. */
+#wv-tip {
+  position: fixed;
+  display: none;
+  z-index: 2147483647;
+  pointer-events: none;
+  background: oklch(24% 0.01 60);
+  color: #fff;
+  font: 600 11px var(--wv-font-sans);
+  letter-spacing: 0.01em;
+  padding: 4px 8px;
+  border-radius: 6px;
+  box-shadow: 0 4px 14px oklch(0% 0 0 / 0.28);
+  white-space: nowrap;
+  max-width: 280px;
+}

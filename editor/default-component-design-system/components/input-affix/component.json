@@ -1,0 +1,53 @@
+{
+  "name": "input-affix",
+  "title": "Input with affix",
+  "layer": "molecule",
+  "oneLine": "Text input with a prefix, a unit suffix, a stepper or a show-password toggle.",
+  "useWhen": "Phone prefixes, units (kg, %), number steppers, passwords.",
+  "notForUseWhen": "Leading search or date icons (ds-input-icon).",
+  "rootClass": "input-affix",
+  "classRoots": [
+    "stepper-btn"
+  ],
+  "props": {
+    "prefix": {
+      "type": "string"
+    },
+    "suffix": {
+      "type": "string"
+    },
+    "stepper": {
+      "type": "boolean"
+    },
+    "reveal": {
+      "type": "boolean",
+      "desc": "Show-password toggle."
+    },
+    "type": {
+      "type": "string",
+      "default": "text",
+      "desc": "Input type: text, password, number, tel, email."
+    },
+    "name": {
+      "type": "string"
+    },
+    "value": {
+      "type": "string"
+    },
+    "placeholder": {
+      "type": "string"
+    },
+    "disabled": {
+      "type": "boolean"
+    }
+  },
+  "contains": [
+    "icon"
+  ],
+  "parts": {
+    "input": "The text input: input:id, input:oninput."
+  },
+  "events": [
+    "ds:change"
+  ]
+}

@@ -1,0 +1,270 @@
+/* ==========================================================================
+   Pastel theme - a STYLE OVERLAY for the Template Design System.
+   Apply via <html data-theme="pastel">.
+
+   Soft, desaturated wash: surfaces are faint tints (never pure white), brand
+   accents are soft tint fills with a DEEP-HUE text (never white-on-saturated),
+   no gradients, gentle radii, soft low-contrast shadows.
+
+   COLOUR FOLLOWS THE SELECTED SCHEME. This file never re-defines the
+   --primary-/--secondary-/--tertiary- ramps the customizer writes; instead it
+   DERIVES every surface + accent from those ramps via color-mix(), exactly like
+   glassmorphism. Pick a blue scheme → soft periwinkle; pick a green scheme →
+   soft sage; etc. Dark mode is handled by a parallel block scoped to
+   :root.ds-scheme-dark (the class the editor toggles for dark previews).
+
+   Load AFTER styles.css. Every component override is scoped with the
+   [data-theme="pastel"] attribute so it only fires when the theme is active.
+   ========================================================================== */
+
+:root[data-theme="pastel"]{
+  /* ---- Gentle radii (slightly increased) ---- */
+  --radius-xs:3px; --radius-s:6px; --radius-base:10px; --radius-m:14px; --radius-l:18px;
+  --radius-xl:26px; --radius-2xl:34px;
+
+  /* ---- Semantic surfaces → faint wash of the SCHEME hue, never pure white ---- */
+  --surface:color-mix(in srgb, var(--primary-500) 4%, #ffffff);
+  --surface-default:color-mix(in srgb, var(--primary-500) 8%, #ffffff);
+  --surface-medium:color-mix(in srgb, var(--primary-500) 12%, #ffffff);
+  --surface-strong:color-mix(in srgb, var(--primary-500) 17%, #ffffff);
+  --surface-inverse:#2B2A36;
+  --fg-default:#332F45; --fg-muted:#5E5A72; --fg-subtle:#8B879D; --fg-on-surface:#332F45;
+  --border-default:color-mix(in srgb, var(--primary-500) 15%, #ffffff);
+  --border-subtle:color-mix(in srgb, var(--primary-500) 9%, #ffffff);
+  --interactive-hover:color-mix(in srgb, var(--primary-500) 9%, #ffffff);
+  --interactive-active:color-mix(in srgb, var(--primary-500) 15%, #ffffff);
+
+  /* soft neutrals tilt toward the scheme hue (used as tinted backgrounds) */
+  --neutral-50:color-mix(in srgb, var(--primary-500) 4%, #ffffff);
+  --neutral-70:color-mix(in srgb, var(--primary-500) 7%, #ffffff);
+  --neutral-80:color-mix(in srgb, var(--primary-500) 10%, #ffffff);
+  --neutral-100:color-mix(in srgb, var(--primary-500) 14%, #ffffff);
+  --neutral-150:color-mix(in srgb, var(--primary-500) 19%, #ffffff);
+  --neutral-200:color-mix(in srgb, var(--primary-500) 25%, #ffffff);
+
+  /* ---- Brand roles → soft tint fill + DEEP-HUE text (no white-on-saturated) ---- */
+  --primary-surface:color-mix(in srgb, var(--primary-400) 34%, #ffffff);   /* soft tint fill */
+  --primary-surface-muted:color-mix(in srgb, var(--primary-400) 20%, #ffffff);
+  --primary-surface-subtle:color-mix(in srgb, var(--primary-400) 11%, #ffffff);
+  --primary-fg:var(--primary-800);                 /* deep-hue foreground */
+  --primary-fg-emphasis:var(--primary-700);
+  --primary-border:color-mix(in srgb, var(--primary-400) 45%, #ffffff);
+  --primary-hover:color-mix(in srgb, var(--primary-400) 48%, #ffffff);
+  --primary-active:color-mix(in srgb, var(--primary-400) 60%, #ffffff);
+
+  /* ---- on-colours → the DEEP hue, never white; gradients go FLAT pastel ---- */
+  --on-primary:var(--primary-800); --on-secondary:var(--secondary-800); --on-tertiary:var(--tertiary-800);
+  --secondary-surface:color-mix(in srgb, var(--secondary-400) 28%, #ffffff);
+  --tertiary-surface:color-mix(in srgb, var(--tertiary-400) 28%, #ffffff);
+  --primary-grad-from:var(--primary-surface); --primary-grad-to:var(--primary-surface);   /* flat - no gradient */
+  --chip-primary-fg:var(--primary-800); --chip-secondary-fg:var(--secondary-800); --chip-tertiary-fg:var(--tertiary-800);
+
+  /* style helpers (flip in dark) */
+  --pastel-rail:color-mix(in srgb, var(--primary-400) 20%, #ffffff);   /* nav rail surface */
+  --pastel-rail-line:color-mix(in srgb, var(--primary-500) 22%, #ffffff);
+  --pastel-ring:color-mix(in srgb, var(--primary-400) 22%, transparent); /* focus ring */
+
+  /* ---- Soft, low-contrast shadows (cool-tinted, gentle) ---- */
+  --shadow-xs:0 1px 2px rgba(86,83,104,.08); --shadow-s:0 2px 6px rgba(86,83,104,.08);
+  --shadow-base:0 4px 12px rgba(86,83,104,.10); --shadow-m:0 4px 10px rgba(86,83,104,.09);
+  --shadow-l:0 8px 18px rgba(86,83,104,.10); --shadow-xl:0 12px 28px rgba(86,83,104,.12);
+  --shadow-hard:0 4px 10px rgba(86,83,104,.18);
+
+  /* ---- Chart series → scheme accents + soft supporting hues ---- */
+  --series-1:var(--primary-400);
+  --series-2:var(--tertiary-400);
+  --series-3:#E6A85C;   /* peach */
+  --series-4:#6FBBD0;   /* sky   */
+  --series-5:var(--secondary-400);
+  --chart-grid:var(--border-subtle);
+  --chart-axis:var(--fg-subtle);
+}
+
+/* ==========================================================================
+   DARK pastel - the editor toggles html.ds-scheme-dark for a dark preview while
+   data-theme stays "pastel". Remap surfaces dark + brand roles to lighter ramp
+   steps; accents still follow the scheme via --primary-*.
+   ========================================================================== */
+:root.ds-scheme-dark[data-theme="pastel"]{
+  --surface:color-mix(in srgb, var(--primary-500) 12%, #23222C);
+  --surface-default:color-mix(in srgb, var(--primary-500) 8%, #1C1B24);
+  --surface-medium:color-mix(in srgb, var(--primary-500) 15%, #2A2935);
+  --surface-strong:color-mix(in srgb, var(--primary-500) 20%, #343341);
+  --surface-inverse:#F4F2FB;
+  --fg-default:#ECEAF4; --fg-muted:#ADA9BE; --fg-subtle:#7E7A8E; --fg-on-surface:#1C1B24;
+  --border-default:color-mix(in srgb, var(--primary-500) 24%, #3A3947);
+  --border-subtle:color-mix(in srgb, var(--primary-500) 16%, #2C2B37);
+  --interactive-hover:color-mix(in srgb, var(--primary-500) 18%, #2C2B37);
+  --interactive-active:color-mix(in srgb, var(--primary-500) 26%, #343341);
+
+  --neutral-50:color-mix(in srgb, var(--primary-500) 8%, #1C1B24);
+  --neutral-70:color-mix(in srgb, var(--primary-500) 11%, #23222C);
+  --neutral-80:color-mix(in srgb, var(--primary-500) 14%, #2A2935);
+  --neutral-100:color-mix(in srgb, var(--primary-500) 20%, #343341);
+  --neutral-150:color-mix(in srgb, var(--primary-500) 26%, #3A3947);
+  --neutral-200:color-mix(in srgb, var(--primary-500) 32%, #45444F);
+
+  --primary-surface:color-mix(in srgb, var(--primary-400) 36%, #23222C);
+  --primary-surface-muted:color-mix(in srgb, var(--primary-500) 26%, #23222C);
+  --primary-surface-subtle:color-mix(in srgb, var(--primary-500) 16%, #23222C);
+  --primary-fg:var(--primary-200); --primary-fg-emphasis:var(--primary-100);
+  --primary-border:color-mix(in srgb, var(--primary-400) 50%, transparent);
+  --primary-hover:color-mix(in srgb, var(--primary-400) 46%, #23222C);
+  --primary-active:color-mix(in srgb, var(--primary-400) 56%, #23222C);
+  --on-primary:var(--primary-100); --on-secondary:var(--secondary-100); --on-tertiary:var(--tertiary-100);
+  --secondary-surface:color-mix(in srgb, var(--secondary-400) 34%, #23222C);
+  --tertiary-surface:color-mix(in srgb, var(--tertiary-400) 34%, #23222C);
+  --primary-grad-from:var(--primary-surface); --primary-grad-to:var(--primary-surface);
+  --chip-primary-fg:var(--primary-200); --chip-secondary-fg:var(--secondary-200); --chip-tertiary-fg:var(--tertiary-200);
+
+  --pastel-rail:color-mix(in srgb, var(--primary-500) 16%, #23222C);
+  --pastel-rail-line:color-mix(in srgb, var(--primary-500) 30%, #23222C);
+  --pastel-ring:color-mix(in srgb, var(--primary-400) 36%, transparent);
+
+  --shadow-xs:0 1px 2px rgba(0,0,0,.45); --shadow-s:0 2px 6px rgba(0,0,0,.45);
+  --shadow-base:0 4px 12px rgba(0,0,0,.5); --shadow-m:0 4px 10px rgba(0,0,0,.45);
+  --shadow-l:0 8px 18px rgba(0,0,0,.5); --shadow-xl:0 12px 28px rgba(0,0,0,.55);
+
+  --chart-grid:var(--border-subtle); --chart-axis:var(--fg-subtle);
+}
+
+/* ==========================================================================
+   Scoped component overrides - every rule guarded by [data-theme="pastel"].
+   Colours reference tokens (above) so they flip automatically in dark.
+   ========================================================================== */
+
+/* ---- Main nav: pastel-surface rails, NOT a bold brand fill ---- */
+[data-theme="pastel"] .sidebar{
+  background:var(--pastel-rail);
+  color:var(--primary-fg);
+  border-right:1px solid var(--pastel-rail-line);
+}
+[data-theme="pastel"] .sidebar__wave{opacity:.25;}
+[data-theme="pastel"] .sidebar__logo .title{color:var(--primary-fg);}
+[data-theme="pastel"] .sidebar__logo .sep{background:color-mix(in srgb, var(--primary-fg) 25%, transparent);}
+[data-theme="pastel"] .sidebar__section{color:var(--primary-fg-emphasis);opacity:.7;}
+[data-theme="pastel"] .sidebar__user{border-top:1px solid color-mix(in srgb, var(--primary-fg) 16%, transparent);}
+
+[data-theme="pastel"] .nav-link{color:var(--primary-fg);box-shadow:none;}
+[data-theme="pastel"] .nav-link:hover{
+  background:color-mix(in srgb, var(--surface) 70%, transparent);box-shadow:none;backdrop-filter:none;color:var(--primary-fg-emphasis);
+}
+[data-theme="pastel"] .nav-link.is-active{
+  background:var(--primary-surface);color:var(--primary-fg);box-shadow:none;backdrop-filter:none;
+}
+
+[data-theme="pastel"] .topbar{
+  background:var(--surface-default);border-bottom:1px solid var(--border-default);
+}
+
+/* ---- Cards & sections: pastel tints, soft shadows ---- */
+[data-theme="pastel"] .card{background:var(--surface-default);box-shadow:var(--shadow-xs);}
+[data-theme="pastel"] .card--plain{background:var(--surface);border:1px solid var(--border-default);}
+[data-theme="pastel"] .card--filled{background:var(--primary-surface);color:var(--primary-fg);}
+[data-theme="pastel"] .section-card{
+  background:var(--surface);border:1px solid var(--border-default);box-shadow:var(--shadow-xs);
+}
+
+/* ---- Tables: soft tinted header + gentle row hover/selection ---- */
+[data-theme="pastel"] .table th{background:var(--surface-default);color:var(--fg-muted);}
+[data-theme="pastel"] .table td{background:var(--surface);border-top:1px solid var(--border-default);}
+[data-theme="pastel"] .table tbody tr:hover td{background:var(--primary-surface-subtle);}
+[data-theme="pastel"] .table tr.is-selected td{background:var(--primary-surface-muted);}
+[data-theme="pastel"] .table--flat{border-color:var(--border-default);}
+[data-theme="pastel"] .table--flat th{background:var(--surface-default);color:var(--fg-muted);}
+[data-theme="pastel"] .table--flat td{border-color:var(--border-subtle);}
+[data-theme="pastel"] .table--flat tbody tr:hover td{background:var(--surface-default);}
+
+/* ---- Inputs: pastel surface, soft borders, scheme focus ---- */
+[data-theme="pastel"] .input,
+[data-theme="pastel"] .select,
+[data-theme="pastel"] .textarea{
+  background:var(--surface);border:1px solid var(--border-default);color:var(--fg-default);
+}
+[data-theme="pastel"] .input:hover,
+[data-theme="pastel"] .select:hover,
+[data-theme="pastel"] .textarea:hover{border-color:var(--primary-border);}
+[data-theme="pastel"] .input:focus,
+[data-theme="pastel"] .select:focus,
+[data-theme="pastel"] .textarea:focus,
+[data-theme="pastel"] .input.is-focus{border-color:var(--primary-hover);box-shadow:0 0 0 3px var(--pastel-ring);}
+[data-theme="pastel"] .input--bare{background:transparent;border-color:transparent;}
+[data-theme="pastel"] .input--bare:focus,
+[data-theme="pastel"] .input--bare.is-focus{border-color:var(--primary-hover);}
+
+/* ---- Buttons: pastel tints + deeper-hue text, no saturated fills ---- */
+[data-theme="pastel"] .btn--primary{background:var(--primary-surface);color:var(--on-primary);}
+[data-theme="pastel"] .btn--primary:hover,
+[data-theme="pastel"] .btn.is-hover.btn--primary{background:var(--primary-hover);color:var(--on-primary);}
+[data-theme="pastel"] .btn--primary:active,
+[data-theme="pastel"] .btn.is-pressed.btn--primary{background:var(--primary-active);color:var(--on-primary);}
+[data-theme="pastel"] .btn--outline{background:var(--surface);border-color:var(--primary-border);color:var(--primary-fg);}
+[data-theme="pastel"] .btn--outline:hover{background:var(--primary-surface-subtle);}
+[data-theme="pastel"] .btn--light{background:var(--primary-surface-subtle);color:var(--primary-fg);}
+[data-theme="pastel"] .btn--light:hover{background:var(--primary-surface-muted);}
+
+/* ---- Tags: pastel tint + deep-hue text (no bold fill) ---- */
+[data-theme="pastel"] .tag{background:var(--primary-surface-muted);color:var(--primary-fg);}
+[data-theme="pastel"] .tag--light{background:var(--primary-surface-subtle);color:var(--primary-fg);}
+[data-theme="pastel"] .tag--outline{background:transparent;border-color:var(--primary-border);color:var(--primary-fg);}
+[data-theme="pastel"] .tag--secondary{background:var(--secondary-surface);color:var(--chip-secondary-fg);}
+[data-theme="pastel"] .tag--secondary.tag--light{background:color-mix(in srgb, var(--secondary-surface) 55%, var(--surface));color:var(--chip-secondary-fg);}
+[data-theme="pastel"] .tag--tertiary{background:var(--tertiary-surface);color:var(--chip-tertiary-fg);}
+[data-theme="pastel"] .tag--tertiary.tag--light{background:color-mix(in srgb, var(--tertiary-surface) 55%, var(--surface));color:var(--chip-tertiary-fg);}
+[data-theme="pastel"] .tag--mono{background:var(--neutral-100);color:var(--fg-default);}
+
+/* ---- Badges: same pastel-tint + deep-hue treatment ---- */
+[data-theme="pastel"] .badge{background:var(--primary-surface-muted);color:var(--primary-fg);}
+[data-theme="pastel"] .badge--light{background:var(--primary-surface-subtle);color:var(--primary-fg);}
+[data-theme="pastel"] .badge--outline{background:transparent;border-color:var(--primary-border);color:var(--primary-fg);}
+[data-theme="pastel"] .badge--secondary{background:var(--secondary-surface);color:var(--chip-secondary-fg);}
+[data-theme="pastel"] .badge--tertiary{background:var(--tertiary-surface);color:var(--chip-tertiary-fg);}
+[data-theme="pastel"] .badge--mono{background:var(--neutral-100);color:var(--fg-default);}
+[data-theme="pastel"] .badge--positive{background:color-mix(in srgb, var(--success-500) 22%, var(--surface));color:var(--success-700);}
+[data-theme="pastel"] .badge--attention{background:color-mix(in srgb, var(--attention-500) 22%, var(--surface));color:var(--attention-700);}
+[data-theme="pastel"] .badge--negative{background:color-mix(in srgb, var(--error-500) 22%, var(--surface));color:var(--error-700);}
+
+/* ---- Modal: pastel surface, soft shadow ---- */
+[data-theme="pastel"] .modal{
+  background:var(--surface);border:1px solid var(--border-default);box-shadow:var(--shadow-l);
+}
+[data-theme="pastel"] .modal__close:hover{background:var(--surface-default);}
+[data-theme="pastel"] .modal__foot--form{background:var(--surface-medium);}
+[data-theme="pastel"] .modal__status--question,
+[data-theme="pastel"] .modal__status--info{background:var(--info-500);}
+[data-theme="pastel"] .modal__status--success{background:var(--success-500);}
+[data-theme="pastel"] .modal__status--stop{background:var(--error-500);}
+
+/* ---- KPI strip ---- */
+[data-theme="pastel"] .kpi{border-left-color:var(--border-default);}
+
+/* ---- Stat hero & chart card ---- */
+[data-theme="pastel"] .stat-hero{
+  background:var(--surface);border:1px solid var(--border-default);box-shadow:var(--shadow-s);
+}
+[data-theme="pastel"] .chart-card{
+  background:var(--surface);border:1px solid var(--border-default);box-shadow:var(--shadow-xs);
+}
+
+/* ---- Chart legend swatches ride the pastel --series-* tokens ---- */
+[data-theme="pastel"] .legend__swatch--1{background:var(--series-1);}
+[data-theme="pastel"] .legend__swatch--2{background:var(--series-2);}
+[data-theme="pastel"] .legend__swatch--3{background:var(--series-3);}
+[data-theme="pastel"] .legend__swatch--4{background:var(--series-4);}
+[data-theme="pastel"] .legend__swatch--5{background:var(--series-5);}
+
+/* ---- Mobile shell: phone frame + tab bar ---- */
+[data-theme="pastel"] .phone{
+  background:var(--surface);color:var(--fg-default);box-shadow:var(--shadow-xl);
+}
+[data-theme="pastel"] .tabbar__item.is-active{color:var(--primary-fg);}
+[data-theme="pastel"] .tabbar__item.is-active .tabbar__icon{color:var(--primary-fg);}
+
+/* ---- Split-dropdown caret - matches the soft pastel primary button (token-
+   driven, so it flips with dark) instead of the default dark-fill/white-chevron. */
+[data-theme="pastel"] .btn-split__caret{
+  background:var(--primary-surface);
+  color:var(--on-primary);
+  border-left:1px solid color-mix(in srgb, var(--on-primary) 18%, transparent);
+}
+[data-theme="pastel"] .btn-split__caret:hover{background:var(--primary-hover);}

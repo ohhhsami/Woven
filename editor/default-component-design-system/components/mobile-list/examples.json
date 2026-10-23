@@ -1,0 +1,53 @@
+[
+  {
+    "title": "Transactions",
+    "props": {
+      "items": [
+        {
+          "title": "Northbank Market",
+          "sub": "Groceries, 8:12 AM",
+          "icon": "cart",
+          "meta": "-$48.20"
+        },
+        {
+          "title": "Jules Rivera",
+          "sub": "Transfer received",
+          "initials": "JR",
+          "meta": "+$120.00",
+          "positive": true
+        },
+        {
+          "title": "Aster Pro",
+          "sub": "Subscription, yesterday",
+          "icon": "card",
+          "tone": "neutral",
+          "meta": "-$9.99"
+        }
+      ]
+    }
+  },
+  {
+    "title": "Settings rows",
+    "props": {
+      "items": [
+        {
+          "title": "Personal details",
+          "sub": "Name, email, phone",
+          "icon": "user",
+          "chevron": true
+        },
+        {
+          "title": "Security",
+          "sub": "Passcode, Face ID",
+          "icon": "lock",
+          "chevron": true
+        },
+        {
+          "title": "Notifications",
+          "icon": "bell",
+          "chevron": true
+        }
+      ]
+    }
+  }
+]

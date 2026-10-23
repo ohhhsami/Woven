@@ -1,0 +1,4 @@
+/* filter-chip */
+.dg-chip{display:inline-flex;align-items:center;gap:var(--space-xs);height:34px;padding:var(--space-2xs) var(--space-s);border:1px solid var(--border-default);border-radius:var(--radius-pill);background:var(--surface);color:var(--fg-default);font:var(--w-regular) var(--text-base)/1 var(--font);cursor:pointer;white-space:nowrap;}
+.dg-chip svg{width:16px;height:16px;color:var(--fg-muted);}
+.dg-chip--more{padding:var(--space-2xs);min-width:34px;justify-content:center;}

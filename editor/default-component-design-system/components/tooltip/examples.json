@@ -1,0 +1,29 @@
+[
+  {
+    "title": "Open, below",
+    "props": {
+      "text": "Tooltip content",
+      "open": true,
+      "placement": "bottom"
+    },
+    "slots": {
+      "default": "<ds-button variant=\"outline-mono\" icon=\"settings\" icon-only label=\"Settings\"></ds-button>"
+    },
+    "frame": {
+      "height": 120
+    }
+  },
+  {
+    "title": "Open, above",
+    "props": {
+      "text": "Shown on hover",
+      "open": true
+    },
+    "frame": {
+      "height": 120
+    },
+    "slots": {
+      "default": "<span class=\"text-s\">Hover target</span>"
+    }
+  }
+]

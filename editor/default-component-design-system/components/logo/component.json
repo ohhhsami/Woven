@@ -1,0 +1,33 @@
+{
+  "name": "logo",
+  "title": "Logo",
+  "layer": "atom",
+  "oneLine": "The brand mark, drawn in the text colour of the chrome it sits in (so it reads on light and dark), or a given image.",
+  "useWhen": "Brand slots in the sidebar, top menu, masthead, footer and login card.",
+  "notForUseWhen": "Product imagery or icons.",
+  "rootClass": "logo",
+  "props": {
+    "label": {
+      "type": "string",
+      "default": "Brand",
+      "desc": "Accessible name."
+    },
+    "src": {
+      "type": "string",
+      "desc": "Image URL, when the page shows a different logo."
+    },
+    "size": {
+      "type": "enum",
+      "values": [
+        "s",
+        "m",
+        "l"
+      ],
+      "default": "m"
+    },
+    "tile": {
+      "type": "boolean",
+      "desc": "The mark on a brand-gradient tile, so it reads on white surfaces."
+    }
+  }
+}

@@ -1,0 +1,59 @@
+[
+  {
+    "title": "Primary",
+    "props": {
+      "label": "Value"
+    }
+  },
+  {
+    "title": "Light",
+    "props": {
+      "label": "Value",
+      "look": "light"
+    }
+  },
+  {
+    "title": "Outline",
+    "props": {
+      "label": "Value",
+      "look": "outline"
+    }
+  },
+  {
+    "title": "Secondary",
+    "props": {
+      "label": "Value",
+      "color": "secondary"
+    }
+  },
+  {
+    "title": "Tertiary light",
+    "props": {
+      "label": "Value",
+      "color": "tertiary",
+      "look": "light"
+    }
+  },
+  {
+    "title": "Mono outline",
+    "props": {
+      "label": "Value",
+      "color": "mono",
+      "look": "outline"
+    }
+  },
+  {
+    "title": "Small",
+    "props": {
+      "label": "Small",
+      "size": "sm"
+    }
+  },
+  {
+    "title": "XS",
+    "props": {
+      "label": "XS",
+      "size": "xs"
+    }
+  }
+]

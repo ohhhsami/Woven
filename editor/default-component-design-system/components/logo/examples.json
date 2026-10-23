@@ -1,0 +1,29 @@
+[
+  {
+    "title": "Default mark",
+    "props": {
+      "label": "Brand"
+    }
+  },
+  {
+    "title": "Tile, for light surfaces",
+    "props": {
+      "label": "Brand",
+      "tile": true
+    }
+  },
+  {
+    "title": "Small",
+    "props": {
+      "label": "Brand",
+      "size": "s"
+    }
+  },
+  {
+    "title": "Large",
+    "props": {
+      "label": "Brand",
+      "size": "l"
+    }
+  }
+]

@@ -1,0 +1,10 @@
+[
+  {
+    "title": "Search, scope, filters and export",
+    "props": {},
+    "slots": {
+      "default": "<ds-input-icon placeholder=\"Search symbols\"></ds-input-icon><ds-segmented options=\"Equities,FX,Crypto\" value=\"Equities\"></ds-segmented><ds-filter-chip label=\"Sector\"></ds-filter-chip><ds-filter-chip label=\"Exchange\"></ds-filter-chip>",
+      "end": "<ds-button variant=\"outline\" size=\"s\" label=\"Export\"></ds-button>"
+    }
+  }
+]

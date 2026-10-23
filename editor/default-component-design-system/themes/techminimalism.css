@@ -1,0 +1,104 @@
+/* ==========================================================================
+   TECH-MINIMALISM - style overlay. Apply via <html data-theme="techminimalism">.
+   Industrial hardware with a tactile control panel.
+
+   Concrete cool off-white ground, graphite inverse, neutral greys, and ONE
+   hot signal. Square, precise, hairline-ruled, monochrome + accent. SMALL
+   UPPERCASE tracked MONO labels; flattened shadows; near-zero radii.
+
+   COLOUR FOLLOWS THE SELECTED SCHEME. The single hot signal (was hardcoded
+   safety orange) now rides the PRIMARY role written by the customizer - this
+   file NEVER re-defines the --primary-/--secondary-/--tertiary- ramps; it
+   DERIVES the brand roles from those ramps. Pick an orange scheme → orange
+   signal; pick a blue scheme → blue signal; etc. The GRAPHITE/CONCRETE
+   neutrals stay the style's fixed identity (they are not the scheme).
+
+   DARK MODE is handled by a parallel block scoped to :root.ds-scheme-dark
+   (the class the editor toggles for dark previews) - the concrete ground
+   inverts to graphite-dark while the hairline-technical look is preserved.
+
+   Loads AFTER styles.css (+ component/shell CSS). Every override is scoped to
+   the [data-theme="techminimalism"] attribute so the base design system is
+   untouched when the theme is off.
+   ========================================================================== */
+/* Copied from editor/default-design-system/themes/techminimalism.css minus the rules for components and page
+   samples this starter does not ship. */
+:root[data-theme="techminimalism"]{--font-mono:'Space Mono',ui-monospace,'SF Mono','JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace;--surface:#FFFFFF;--surface-default:#F2F3F4;--surface-medium:#E7E9EA;--surface-strong:#DDE0E1;--surface-inverse:#0E1014;--fg-default:#0E1014;--fg-muted:#52565C;--fg-subtle:#878C92;--fg-on-surface:#FFFFFF;--border-default:#C7CBCE;--border-subtle:#E2E4E6;--interactive-hover:#E7E9EA;--interactive-active:#DDE0E1;--neutral-50:#F2F3F4;--neutral-70:#ECEEEF;--neutral-80:#E7E9EA;--neutral-100:#DDE0E1;--neutral-150:#D2D6D8;--neutral-200:#C9CDD0;--neutral-300:#A9AEB3;--neutral-400:#878C92;--neutral-500:#6C7177;--neutral-600:#52565C;--neutral-700:#3A3E43;--neutral-800:#26292D;--neutral-900:#16181B;--neutral-950:#0E1014;--primary-surface:var(--primary-500);--primary-surface-muted:var(--primary-100);--primary-surface-subtle:var(--primary-50);--primary-fg:var(--primary-700);--primary-fg-emphasis:var(--primary-700);--primary-border:var(--neutral-950);--primary-hover:var(--primary-600);--primary-active:var(--primary-700);--on-primary:#FFFFFF;--on-secondary:#FFFFFF;--on-tertiary:#FFFFFF;--primary-grad-from:var(--primary-500);--primary-grad-to:var(--neutral-950);--chip-primary-fg:var(--primary-700);--radius-xs:0px;--radius-s:2px;--radius-base:2px;--radius-m:3px;--radius-l:4px;--radius-xl:4px;--radius-2xl:6px;--radius-pill:2px;--shadow-xs:none;--shadow-s:none;--shadow-base:none;--shadow-m:none;--shadow-l:none;--shadow-xl:none;--shadow-hard:none;--series-1:var(--primary-500);--series-2:#0E1014;--series-3:#878C92;--series-4:#C9CDD0;--series-5:#52565C;--chart-grid:#DDE0E1;--chart-axis:#878C92;background:var(--surface-default);}
+:root.ds-scheme-dark[data-theme="techminimalism"]{--surface:#16181B;--surface-default:#0E1014;--surface-medium:#1C1F23;--surface-strong:#26292D;--surface-inverse:#F2F3F4;--fg-default:#ECEEEF;--fg-muted:#A9AEB3;--fg-subtle:#787D83;--fg-on-surface:#0E1014;--border-default:#3A3E43;--border-subtle:#2A2D31;--interactive-hover:#1C1F23;--interactive-active:#26292D;--neutral-50:#1C1F23;--neutral-70:#22262A;--neutral-80:#26292D;--neutral-100:#2A2D31;--neutral-150:#30343A;--neutral-200:#3A3E43;--neutral-300:#52565C;--neutral-400:#6C7177;--neutral-500:#878C92;--neutral-600:#A9AEB3;--neutral-700:#C9CDD0;--neutral-800:#DDE0E1;--neutral-900:#E7E9EA;--neutral-950:#F2F3F4;--primary-surface:var(--primary-500);--primary-surface-muted:color-mix(in srgb, var(--primary-500) 24%, #16181B);--primary-surface-subtle:color-mix(in srgb, var(--primary-500) 15%, #16181B);--primary-fg:var(--primary-300);--primary-fg-emphasis:var(--primary-300);--primary-border:#3A3E43;--primary-hover:var(--primary-400);--primary-active:var(--primary-500);--on-primary:#FFFFFF;--on-secondary:#FFFFFF;--on-tertiary:#FFFFFF;--primary-grad-from:var(--primary-500);--primary-grad-to:#0E1014;--chip-primary-fg:var(--primary-300);--series-1:var(--primary-500);--series-2:#ECEEEF;--series-3:#A9AEB3;--series-4:#52565C;--series-5:#C9CDD0;--chart-grid:#2A2D31;--chart-axis:#787D83;}
+[data-theme="techminimalism"] .title-mini,[data-theme="techminimalism"] .sidebar__section,[data-theme="techminimalism"] .kpi__label,[data-theme="techminimalism"] .stat-hero__label,[data-theme="techminimalism"] .chart-card__title,[data-theme="techminimalism"] .table th,[data-theme="techminimalism"] .table--flat th,[data-theme="techminimalism"] .tag,[data-theme="techminimalism"] .badge,[data-theme="techminimalism"] .tabbar__label,[data-theme="techminimalism"] .input-affix__post{font-family:var(--font-mono);text-transform:uppercase;letter-spacing:.12em;font-weight:500;}
+[data-theme="techminimalism"] .title-mini,[data-theme="techminimalism"] .kpi__label,[data-theme="techminimalism"] .stat-hero__label{color:var(--fg-subtle);font-size:11px;}
+[data-theme="techminimalism"] .sidebar{background:#0E1014;color:#C9CDD0;border-right:1px solid var(--border-default);background-image:radial-gradient(rgba(255,255,255,.06) 1px, transparent 1px);background-size:12px 12px;background-position:-1px -1px;}
+[data-theme="techminimalism"] .sidebar__wave{display:none;}
+[data-theme="techminimalism"] .sidebar__logo .title{color:#FFFFFF;letter-spacing:.04em;}
+[data-theme="techminimalism"] .sidebar__logo .sep{background:rgba(255,255,255,.2);}
+[data-theme="techminimalism"] .sidebar__section{color:#6C7177;letter-spacing:.18em;}
+[data-theme="techminimalism"] .sidebar__user{border-top:1px solid rgba(255,255,255,.12);}
+[data-theme="techminimalism"] .nav-link{color:#A9AEB3;border-radius:2px;font-weight:500;backdrop-filter:none;box-shadow:none;}
+[data-theme="techminimalism"] .nav-link:hover{background:rgba(255,255,255,.05);backdrop-filter:none;box-shadow:none;color:#FFFFFF;}
+[data-theme="techminimalism"] .nav-link.is-active{color:#FFFFFF;background:rgba(255,255,255,.06);border-radius:2px;backdrop-filter:none;box-shadow:none;box-shadow:inset 3px 0 0 var(--primary-500);}
+[data-theme="techminimalism"] .topbar{background:var(--surface);border-bottom:1px solid var(--border-default);}
+[data-theme="techminimalism"] .appbar{background:var(--surface);border-bottom:1px solid var(--border-default);}
+[data-theme="techminimalism"] .appbar__icon-btn{border-radius:2px;}
+[data-theme="techminimalism"] .card{background:var(--surface);border:1px solid var(--border-subtle);border-radius:0;box-shadow:none;}
+[data-theme="techminimalism"] .card--plain{background:var(--surface);border:1px solid var(--border-subtle);border-radius:0;}
+[data-theme="techminimalism"] .card--filled{background:var(--surface-inverse);color:var(--fg-on-surface);border:1px solid var(--border-default);border-radius:0;}
+[data-theme="techminimalism"] .section-card{background:var(--surface);border:1px solid var(--border-subtle);border-radius:0;box-shadow:none;}
+[data-theme="techminimalism"] .table th{background:var(--surface-default);color:var(--fg-muted);border-bottom:1px solid var(--border-default);font-size:11px;}
+[data-theme="techminimalism"] .table td{border-top:1px solid var(--border-subtle);}
+[data-theme="techminimalism"] .table tbody tr:hover td{background:var(--surface-default);}
+[data-theme="techminimalism"] .table tr.is-selected td{background:var(--primary-surface-subtle);}
+[data-theme="techminimalism"] .table--flat th{background:transparent;color:var(--fg-subtle);border-bottom:1px solid var(--border-default);font-size:11px;}
+[data-theme="techminimalism"] .table--flat td{border-bottom:1px solid var(--border-subtle);}
+[data-theme="techminimalism"] .input,[data-theme="techminimalism"] .select,[data-theme="techminimalism"] .textarea{background:var(--surface);border:1px solid var(--border-subtle);border-radius:2px;}
+[data-theme="techminimalism"] .input:hover,[data-theme="techminimalism"] .select:hover,[data-theme="techminimalism"] .textarea:hover{border-color:var(--neutral-400);}
+[data-theme="techminimalism"] .input:focus,[data-theme="techminimalism"] .select:focus,[data-theme="techminimalism"] .textarea:focus,[data-theme="techminimalism"] .input.is-focus{border-color:var(--primary-500);outline:none;box-shadow:inset 0 0 0 1px var(--primary-500);}
+[data-theme="techminimalism"] .input-affix{border:1px solid var(--border-subtle);border-radius:2px;}
+[data-theme="techminimalism"] .input-affix:focus-within{border-color:var(--primary-500);}
+[data-theme="techminimalism"] .input--bare{background:transparent;border:0;box-shadow:none;}
+[data-theme="techminimalism"] .input--bare:focus,[data-theme="techminimalism"] .input--bare.is-focus{box-shadow:none;border:0;}
+[data-theme="techminimalism"] .btn{border-radius:2px;box-shadow:none;}
+[data-theme="techminimalism"] .btn--primary{background:var(--primary-surface);color:var(--on-primary);border:1px solid var(--border-default);font-weight:600;}
+[data-theme="techminimalism"] .btn--primary:hover,[data-theme="techminimalism"] .btn.is-hover.btn--primary{background:var(--primary-hover);color:var(--on-primary);}
+[data-theme="techminimalism"] .btn--primary:active,[data-theme="techminimalism"] .btn.is-pressed.btn--primary{background:var(--primary-active);color:var(--on-primary);}
+[data-theme="techminimalism"] .btn--outline{background:var(--surface);border:1px solid var(--border-default);color:var(--fg-default);border-radius:2px;}
+[data-theme="techminimalism"] .btn--outline:hover{background:var(--surface-default);}
+[data-theme="techminimalism"] .btn--outline svg{color:var(--fg-default);}
+[data-theme="techminimalism"] .tag{background:transparent;color:var(--fg-default);border:1px solid var(--border-subtle);border-radius:2px;letter-spacing:.12em;}
+[data-theme="techminimalism"] .tag--light{background:var(--surface-default);color:var(--fg-default);border-color:var(--border-subtle);}
+[data-theme="techminimalism"] .tag--outline{background:transparent;border-color:var(--primary-500);color:var(--primary-fg);}
+[data-theme="techminimalism"] .tag--mono{background:var(--surface-inverse);color:var(--fg-on-surface);border-color:var(--border-default);}
+[data-theme="techminimalism"] .badge{background:var(--surface-default);color:var(--fg-default);border:1px solid var(--border-subtle);border-radius:2px;letter-spacing:.08em;}
+[data-theme="techminimalism"] .badge--outline{background:transparent;border-color:var(--primary-500);color:var(--primary-fg);}
+[data-theme="techminimalism"] .badge--mono{background:var(--surface-inverse);color:var(--fg-on-surface);border-color:var(--border-default);}
+[data-theme="techminimalism"] .badge--positive,[data-theme="techminimalism"] .badge--attention,[data-theme="techminimalism"] .badge--negative{border-radius:2px;}
+[data-theme="techminimalism"] .badge--dot{border-radius:100px;border:0;}
+[data-theme="techminimalism"] .kpi-strip{border-top:1px solid var(--border-default);border-bottom:1px solid var(--border-default);}
+[data-theme="techminimalism"] .kpi{border-left:1px solid var(--border-subtle);}
+[data-theme="techminimalism"] .kpi__value{font-variant-numeric:tabular-nums;}
+[data-theme="techminimalism"] .stat-hero{background:var(--surface);border:1px solid var(--border-subtle);border-radius:0;box-shadow:none;}
+[data-theme="techminimalism"] .stat-hero__value{font-variant-numeric:tabular-nums;}
+[data-theme="techminimalism"] .stat-hero__delta{border-radius:2px;}
+[data-theme="techminimalism"] .chart-card{background:var(--surface);border:1px solid var(--border-subtle);border-radius:0;box-shadow:none;}
+[data-theme="techminimalism"] .modal{background:var(--surface);border:1px solid var(--border-default);border-radius:3px;box-shadow:none;}
+[data-theme="techminimalism"] .phone{border:1px solid var(--border-default);border-radius:6px;box-shadow:none;}
+[data-theme="techminimalism"] .tabbar__item.is-active{color:var(--primary-fg);}
+[data-theme="techminimalism"] .tabbar__item.is-active .tabbar__icon{background:var(--primary-surface-subtle);color:var(--primary-fg);border-radius:2px;}
+[data-theme="techminimalism"] .btn-split .btn{border-top-right-radius:0;border-bottom-right-radius:0;}
+[data-theme="techminimalism"] .btn-split__caret{background:var(--primary-surface);color:var(--on-primary);border:1px solid var(--border-default);border-left:0;border-radius:0 2px 2px 0;}
+[data-theme="techminimalism"] .btn-split__caret:hover{background:var(--primary-hover);}
+[data-theme="techminimalism"] .topnav{background:#0E1014;color:#C9CDD0;background-image:radial-gradient(rgba(255,255,255,.06) 1px, transparent 1px);}
+[data-theme="techminimalism"] .topnav__wave{display:none;}
+[data-theme="techminimalism"] .topnav__title{color:#FFFFFF;}
+[data-theme="techminimalism"] .topnav__sep{background:rgba(255,255,255,.2);}
+[data-theme="techminimalism"] .topnav__item{color:#A9AEB3;}
+[data-theme="techminimalism"] .topnav__item:hover{background:rgba(255,255,255,.05);color:#FFFFFF;}
+[data-theme="techminimalism"] .topnav__item.is-active{color:#FFFFFF;background:rgba(255,255,255,.06);box-shadow:none;box-shadow:inset 3px 0 0 var(--primary-500);}
+[data-theme="techminimalism"] .topbar__search{background:var(--surface);border:1px solid var(--border-subtle);}
+[data-theme="techminimalism"] .topbar__search:focus-within{border-color:var(--primary-500);outline:none;box-shadow:inset 0 0 0 1px var(--primary-500);}
+[data-theme="techminimalism"] .btn--outline-mono{background:var(--surface);border:1px solid var(--border-default);}
+[data-theme="techminimalism"] .btn--outline-mono-shadow{background:var(--surface);border:1px solid var(--border-default);}
+[data-theme="techminimalism"] .metric-tile{background:var(--surface);border:1px solid var(--border-subtle);border-radius:0;box-shadow:none;}
+[data-theme="techminimalism"] .textarea.textarea--bare{background:transparent;border:0;box-shadow:none;}
+[data-theme="techminimalism"] .textarea.textarea--bare:focus,[data-theme="techminimalism"] .textarea.textarea--bare.is-focus{box-shadow:none;border:0;}
+[data-theme="techminimalism"] .select{background-image:var(--select-chevron);background-repeat:no-repeat;background-position:right 12px center;}
+[data-theme="techminimalism"] .chart-card__title{letter-spacing:.06em;line-height:1.25;min-height:2.5em;text-wrap:balance;}

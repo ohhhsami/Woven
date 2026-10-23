@@ -1,0 +1,3 @@
+/* choice-group */
+.choice-group{display:flex;gap:var(--space-base);}
+.choice-group--vertical{flex-direction:column;gap:10px;}

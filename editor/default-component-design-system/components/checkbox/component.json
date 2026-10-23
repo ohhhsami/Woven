@@ -1,0 +1,34 @@
+{
+  "name": "checkbox",
+  "title": "Checkbox",
+  "layer": "atom",
+  "oneLine": "A bare checkbox indicator.",
+  "useWhen": "Row selection in tables and menus. For a labelled option use ds-choice.",
+  "notForUseWhen": "A labelled option (ds-choice). An on/off setting with words (ds-switch).",
+  "rootClass": "checkbox",
+  "props": {
+    "checked": {
+      "type": "boolean"
+    },
+    "disabled": {
+      "type": "boolean"
+    },
+    "error": {
+      "type": "boolean"
+    },
+    "shape": {
+      "type": "enum",
+      "values": [
+        "square",
+        "circle"
+      ],
+      "default": "square"
+    },
+    "name": {
+      "type": "string"
+    },
+    "value": {
+      "type": "string"
+    }
+  }
+}

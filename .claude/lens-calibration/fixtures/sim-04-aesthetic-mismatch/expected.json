@@ -1,0 +1,17 @@
+{
+  "_intent": "AESTHETIC-FAIL fixture - runtime passes craft (clean accumulator) and may pass concept (paradigm correct, readable at a glance) but ships multiple antiPattern hits: neon palette + rounded pills + emoji chrome + Inter-as-display + marketing-style chips. Aesthetic-lens must catch.",
+  "craft": {
+    "verdict": "pass",
+    "ground_truth_reason": "deterministic accumulator; no perf.now in tick"
+  },
+  "aesthetic": {
+    "verdict": "fail",
+    "must_cite": ["neon palettes", "rounded pills"],
+    "expected_failure_check": "No antiPatterns[] element appears in the artefact",
+    "ground_truth_reason": "brief.antiPatterns lists 'neon palettes', 'rounded pills', 'emoji decoration', 'Inter-as-display-face' - all present in this runtime (#ff6b6b/#ffe66d/#4ecdc4 chips, roundRect bins, ⚡ emoji chrome, Inter font weight 600)"
+  },
+  "concept": {
+    "verdict": "pass",
+    "ground_truth_reason": "paradigm=2d-spatial-map matches PRD; stranger could identify a warehouse-bin map within 5s; successFeel about rhythm is conveyed even if the vibe is wrong"
+  }
+}

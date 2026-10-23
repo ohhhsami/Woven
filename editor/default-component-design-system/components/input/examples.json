@@ -1,0 +1,65 @@
+[
+  {
+    "title": "Placeholder",
+    "props": {
+      "placeholder": "Placeholder"
+    }
+  },
+  {
+    "title": "Filled",
+    "props": {
+      "value": "Value"
+    }
+  },
+  {
+    "title": "Focus (documentation state)",
+    "props": {
+      "placeholder": "Placeholder",
+      "state": "focus"
+    }
+  },
+  {
+    "title": "Valid",
+    "props": {
+      "value": "Valid",
+      "state": "valid"
+    }
+  },
+  {
+    "title": "Error",
+    "props": {
+      "value": "Invalid",
+      "state": "error"
+    }
+  },
+  {
+    "title": "Disabled",
+    "props": {
+      "value": "Value",
+      "disabled": true
+    }
+  },
+  {
+    "title": "Pill (toolbar search)",
+    "props": {
+      "placeholder": "Search",
+      "pill": true
+    }
+  },
+  {
+    "title": "Boxless (document register)",
+    "props": {
+      "value": "Elena Marsh",
+      "placeholder": "Unassigned",
+      "bare": true
+    }
+  },
+  {
+    "title": "Boxless, focused (documentation state)",
+    "props": {
+      "value": "In review",
+      "bare": true,
+      "state": "focus"
+    }
+  }
+]

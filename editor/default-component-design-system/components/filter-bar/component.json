@@ -1,0 +1,44 @@
+{
+  "name": "filter-bar",
+  "title": "Filter bar",
+  "layer": "organism",
+  "oneLine": "Search box plus a row of filter chips and actions over a table.",
+  "useWhen": "Above every data table that can be searched or filtered.",
+  "notForUseWhen": "A single search box (ds-input-icon).",
+  "rootClass": "dg-filters",
+  "classRoots": [
+    "vsep"
+  ],
+  "props": {
+    "placeholder": {
+      "type": "string",
+      "default": "Search"
+    },
+    "search-label": {
+      "type": "string",
+      "default": "Search"
+    }
+  },
+  "slots": {
+    "chips": {
+      "accepts": [
+        "filter-chip"
+      ]
+    },
+    "actions": {
+      "accepts": [
+        "button"
+      ]
+    }
+  },
+  "contains": [
+    "input-icon",
+    "input",
+    "button",
+    "filter-chip"
+  ],
+  "parts": {
+    "search": "The search box: search:oninput (the input event bubbles from the field).",
+    "submit": "The search button: submit:onclick."
+  }
+}

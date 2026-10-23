@@ -1,0 +1,9 @@
+/* radio */
+.radio{appearance:none;width:20px;height:20px;margin:0;flex:none;cursor:pointer;border:1.5px solid var(--neutral-300);background:var(--surface);transition:background var(--ease),border-color var(--ease);}
+.radio{border-radius:50%;}
+.radio:checked{border:6px solid var(--primary-surface);}
+.radio:disabled{background:var(--surface-strong);border-color:var(--neutral-200);cursor:not-allowed;}
+.radio.is-error{border-color:var(--error-500);}
+.radio:hover:not(:disabled){border-color:var(--primary-border);}
+.dot-select{appearance:none;width:18px;height:18px;border-radius:50%;border:1.5px solid var(--neutral-300);background:var(--surface);cursor:pointer;margin:0;flex:none;}
+.dot-select:checked{border:5px solid var(--primary-surface);}

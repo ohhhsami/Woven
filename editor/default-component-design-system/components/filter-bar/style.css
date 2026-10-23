@@ -1,0 +1,9 @@
+/* filter-bar */
+.dg-filters{display:flex;flex-direction:column;gap:var(--space-base);padding:var(--space-base);border-radius:var(--radius-l);background:var(--surface-default);}
+.dg-filters__search{display:flex;align-items:center;gap:var(--space-s);height:50px;padding:var(--space-xs);border:1px solid var(--border-default);border-radius:var(--radius-pill);background:var(--surface);}
+.dg-filters__search .input-icon{flex:1;}
+.dg-filters__search .input-icon > .input{border:0;height:auto;padding:var(--space-2xs) var(--space-s) var(--space-2xs) 38px;}
+.dg-filters__search .vsep{width:1px;align-self:stretch;background:var(--border-default);margin:0 var(--space-2xs);}
+.dg-filters__row{display:flex;align-items:center;gap:var(--space-s);flex-wrap:wrap;}
+.dg-filters__chips{display:flex;gap:var(--space-s);flex-wrap:wrap;flex:1;}
+.dg-filters__actions{display:inline-flex;align-items:center;gap:var(--space-s);margin-left:auto;}

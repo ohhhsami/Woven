@@ -1,0 +1,14 @@
+[
+  {
+    "title": "Shell",
+    "props": {},
+    "frame": {
+      "height": 520
+    },
+    "slots": {
+      "rail": "<ds-sidebar brand=\"Brand\" title=\"Workspace\" items='[{\"label\":\"Portfolios\",\"icon\":\"list\",\"active\":true},{\"label\":\"Requests\",\"icon\":\"grid\"},{\"label\":\"Settings\",\"icon\":\"settings\"}]'></ds-sidebar>",
+      "topbar": "<ds-topbar title=\"Portfolios\"><ds-button slot=\"actions\" label=\"New\"></ds-button></ds-topbar>",
+      "default": "<ds-page-head title=\"Portfolios\" sub=\"3 active\"></ds-page-head><ds-empty-state kind=\"nodata\" title=\"No records yet.\"></ds-empty-state>"
+    }
+  }
+]

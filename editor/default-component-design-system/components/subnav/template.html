@@ -1,0 +1,1 @@
+<nav class="subnav">{{#each items as it}}<a class="subnav__item{{#if it.label == active}} is-active{{/if}}" href="{{#if it.href}}{{it.href}}{{else}}#{{/if}}">{{it.label}}{{#if it.count}}<span class="subnav__count">{{it.count}}</span>{{/if}}</a>{{/each}}</nav>

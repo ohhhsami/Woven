@@ -1,0 +1,36 @@
+[
+  {
+    "title": "Row of buttons",
+    "props": {},
+    "slots": {
+      "default": "<ds-button label=\"Save\"></ds-button><ds-button variant=\"outline\" label=\"Cancel\"></ds-button>"
+    }
+  },
+  {
+    "title": "Row, spaced between",
+    "props": {
+      "justify": "between"
+    },
+    "slots": {
+      "default": "<ds-tag label=\"Left\"></ds-tag><ds-tag look=\"light\" label=\"Right\"></ds-tag>"
+    }
+  },
+  {
+    "title": "Row, at the end",
+    "props": {
+      "justify": "end"
+    },
+    "slots": {
+      "default": "<ds-button variant=\"outline\" label=\"Cancel\"></ds-button><ds-button label=\"Save\"></ds-button>"
+    }
+  },
+  {
+    "title": "Column",
+    "props": {
+      "direction": "col"
+    },
+    "slots": {
+      "default": "<ds-input placeholder=\"First name\"></ds-input><ds-input placeholder=\"Last name\"></ds-input>"
+    }
+  }
+]

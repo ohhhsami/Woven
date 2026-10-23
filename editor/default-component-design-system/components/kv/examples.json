@@ -1,0 +1,25 @@
+[
+  {
+    "title": "Default",
+    "props": {
+      "label": "Owner",
+      "value": "Avery Lin"
+    }
+  },
+  {
+    "title": "Spans two columns",
+    "props": {
+      "label": "Address",
+      "value": "12 Harbour Road",
+      "span": "2"
+    }
+  },
+  {
+    "title": "Full row",
+    "props": {
+      "label": "Notes",
+      "value": "Renewal due in March.",
+      "span": "full"
+    }
+  }
+]

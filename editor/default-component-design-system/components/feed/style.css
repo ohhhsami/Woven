@@ -1,0 +1,11 @@
+/* feed */
+.feed{display:flex;flex-direction:column;}
+.feed__item{display:flex;align-items:center;gap:var(--space-s);padding:var(--space-base) var(--space-xs);border-bottom:1px solid var(--border-default);}
+.feed__item:last-child{border-bottom:0;}
+.feed__dot{width:8px;height:8px;border-radius:50%;background:var(--primary-surface);flex:none;}
+.feed__body{flex:1;min-width:0;}
+.feed__title{font-weight:var(--w-semibold);}
+.feed__desc{font-size:var(--text-s);color:var(--fg-muted);}
+.feed__meta{font-size:var(--text-xs);color:var(--fg-subtle);white-space:nowrap;}
+.feed__item > svg{width:18px;height:18px;flex:none;color:var(--fg-muted);}
+.feed__item .status{flex:none;white-space:nowrap;}

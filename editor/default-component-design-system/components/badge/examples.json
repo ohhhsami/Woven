@@ -1,0 +1,108 @@
+[
+  {
+    "title": "Count",
+    "props": {
+      "label": "99"
+    }
+  },
+  {
+    "title": "Light",
+    "props": {
+      "label": "99",
+      "look": "light"
+    }
+  },
+  {
+    "title": "Outline",
+    "props": {
+      "label": "99",
+      "look": "outline"
+    }
+  },
+  {
+    "title": "Positive",
+    "props": {
+      "label": "3",
+      "color": "positive"
+    }
+  },
+  {
+    "title": "Attention light",
+    "props": {
+      "label": "3",
+      "color": "attention",
+      "look": "light"
+    }
+  },
+  {
+    "title": "Negative outline",
+    "props": {
+      "label": "3",
+      "color": "negative",
+      "look": "outline"
+    }
+  },
+  {
+    "title": "Secondary light",
+    "props": {
+      "label": "12",
+      "color": "secondary",
+      "look": "light"
+    }
+  },
+  {
+    "title": "Tertiary",
+    "props": {
+      "label": "4",
+      "color": "tertiary"
+    }
+  },
+  {
+    "title": "Mono",
+    "props": {
+      "label": "4",
+      "color": "mono"
+    }
+  },
+  {
+    "title": "Dot",
+    "props": {
+      "form": "dot"
+    }
+  },
+  {
+    "title": "Text",
+    "props": {
+      "form": "text",
+      "label": "Text"
+    }
+  },
+  {
+    "title": "With icon",
+    "props": {
+      "icon": "check",
+      "label": "9"
+    }
+  },
+  {
+    "title": "Size L",
+    "props": {
+      "label": "99",
+      "size": "l"
+    }
+  },
+  {
+    "title": "Size SM",
+    "props": {
+      "label": "3",
+      "size": "sm"
+    }
+  },
+  {
+    "title": "Size XS",
+    "props": {
+      "label": "3",
+      "size": "xs"
+    }
+  }
+]

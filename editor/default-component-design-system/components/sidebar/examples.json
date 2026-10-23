@@ -1,0 +1,43 @@
+[
+  {
+    "title": "App rail",
+    "props": {
+      "brand": "Brand",
+      "title": "Workspace",
+      "user": "Marcus Vale",
+      "items": [
+        {
+          "section": "Manage"
+        },
+        {
+          "label": "Portfolios",
+          "icon": "list",
+          "active": true
+        },
+        {
+          "label": "Requests",
+          "icon": "grid"
+        },
+        {
+          "label": "Schedules",
+          "icon": "clock"
+        },
+        {
+          "label": "Components",
+          "icon": "panel"
+        },
+        {
+          "label": "Sub item",
+          "sub": true
+        },
+        {
+          "label": "Settings",
+          "icon": "settings"
+        }
+      ]
+    },
+    "frame": {
+      "height": 520
+    }
+  }
+]

@@ -1,0 +1,40 @@
+{
+  "name": "choice-group",
+  "title": "Choice group",
+  "layer": "molecule",
+  "oneLine": "A set of labelled radios or checkboxes from one list of options.",
+  "useWhen": "One-of or many-of answers with up to about six options.",
+  "notForUseWhen": "Long lists (ds-select). Two or three short options in a toolbar (ds-segmented).",
+  "rootClass": "choice-group",
+  "props": {
+    "options": {
+      "type": "list"
+    },
+    "value": {
+      "type": "string",
+      "desc": "The checked option."
+    },
+    "type": {
+      "type": "enum",
+      "values": [
+        "radio",
+        "checkbox"
+      ],
+      "default": "radio"
+    },
+    "name": {
+      "type": "string"
+    },
+    "direction": {
+      "type": "enum",
+      "values": [
+        "horizontal",
+        "vertical"
+      ],
+      "default": "horizontal"
+    }
+  },
+  "contains": [
+    "choice"
+  ]
+}

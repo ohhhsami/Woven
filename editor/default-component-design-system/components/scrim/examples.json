@@ -1,0 +1,24 @@
+[
+  {
+    "title": "With a modal",
+    "props": {},
+    "frame": {
+      "height": 320
+    },
+    "slots": {
+      "default": "<ds-modal layout=\"centered\" status=\"info\" title=\"Go to the item page to continue\"><ds-button slot=\"actions\" label=\"Continue\"></ds-button></ds-modal>"
+    }
+  },
+  {
+    "title": "With a slideout",
+    "props": {
+      "side": "right"
+    },
+    "frame": {
+      "height": 320
+    },
+    "slots": {
+      "default": "<ds-slideout size=\"sm\" title=\"Details\"><ds-kv label=\"Owner\" value=\"Avery Lin\"></ds-kv></ds-slideout>"
+    }
+  }
+]

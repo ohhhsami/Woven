@@ -1,0 +1,19 @@
+{
+  "name": "notice-banner",
+  "title": "Notice banner",
+  "layer": "atom",
+  "oneLine": "A thin strip above the masthead for a site-wide notice.",
+  "useWhen": "Official-site notices, maintenance windows, cookie notes.",
+  "notForUseWhen": "Messages about the current task (ds-alert).",
+  "rootClass": "notice-banner",
+  "props": {
+    "text": {
+      "type": "string"
+    }
+  },
+  "slots": {
+    "default": {
+      "accepts": "any"
+    }
+  }
+}

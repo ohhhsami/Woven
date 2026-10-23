@@ -1,0 +1,46 @@
+[
+  {
+    "title": "Default",
+    "props": {
+      "items": [
+        {
+          "label": "Select all"
+        },
+        {
+          "label": "Deselect all"
+        },
+        {
+          "divider": true
+        },
+        {
+          "label": "Assign",
+          "icon": "plus",
+          "tone": "assign"
+        },
+        {
+          "label": "Delete",
+          "icon": "trash",
+          "tone": "delete"
+        },
+        {
+          "label": "Approve",
+          "icon": "check",
+          "tone": "approve"
+        },
+        {
+          "label": "Reject",
+          "icon": "close",
+          "tone": "reject"
+        },
+        {
+          "label": "Send back",
+          "icon": "reply",
+          "tone": "sendback"
+        }
+      ]
+    },
+    "slots": {
+      "actions": "<ds-button label=\"Select\"></ds-button>"
+    }
+  }
+]

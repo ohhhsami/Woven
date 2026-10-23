@@ -1,0 +1,15 @@
+/* mobile-list */
+.list-mobile{display:flex;flex-direction:column;background:var(--surface);}
+.list-mobile__row{display:flex;align-items:center;gap:var(--space-base);min-height:56px;padding:var(--space-s) var(--space-base);box-sizing:border-box;color:var(--fg-default);text-decoration:none;cursor:pointer;}
+.list-mobile__row + .list-mobile__row{border-top:1px solid var(--border-default);}
+.list-mobile__row:hover{background:var(--surface-default);}
+.list-mobile__row:active{background:var(--surface-medium);}
+.list-mobile__body{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px;}
+.list-mobile__title{font-size:var(--text-base);font-weight:var(--w-medium);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.list-mobile__sub{font-size:var(--text-s);color:var(--fg-subtle);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.list-mobile__chevron{flex:0 0 auto;display:inline-flex;color:var(--fg-subtle);}
+.list-mobile__chevron svg{width:18px;height:18px;}
+
+/* added for the component markup */
+.list-mobile__meta{flex:none;font-size:var(--text-s);color:var(--fg-subtle);font-variant-numeric:tabular-nums;}
+.list-mobile__meta--positive{color:var(--success-700);}

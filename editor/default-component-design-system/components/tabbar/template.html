@@ -1,0 +1,1 @@
+<div class="tabbar">{{#each items as it}}<a class="tabbar__item{{#if it.active}} is-active{{/if}}" href="{{#if it.href}}{{it.href}}{{else}}#{{/if}}"{{#if it.active}} aria-current="page"{{/if}}><span class="tabbar__icon"><ds-icon name="{{it.icon}}"></ds-icon></span><span class="tabbar__label">{{it.label}}</span></a>{{/each}}</div>

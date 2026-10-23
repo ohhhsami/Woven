@@ -1,0 +1,17 @@
+/* exception */
+.exception-bg{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:var(--space-l);background:var(--neutral-100);}
+.exception{width:480px;max-width:100%;background:var(--surface);border-radius:var(--radius-l);box-shadow:var(--shadow-base);padding:var(--space-l);text-align:center;display:flex;flex-direction:column;align-items:center;gap:var(--space-s);}
+.exception__badge{width:80px;height:80px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb, currentColor 12%, var(--surface));}
+.exception__badge svg{width:40px;height:40px;}
+.exception__title{font-size:var(--text-h5);font-weight:var(--w-semibold);margin:0;}
+.exception__sub{font-size:var(--text-s);color:var(--fg-muted);margin:0;}
+.exception__list{text-align:left;font-size:var(--text-s);color:var(--fg-muted);margin:var(--space-2xs) 0;padding-left:20px;}
+.exception .btn{width:100%;}
+@media (max-width:640px){
+  .exception{padding:var(--space-m);}
+}
+
+/* added for the component markup */
+.exception--info .exception__badge{color:var(--info-500);}
+.exception--attention .exception__badge{color:var(--attention-500);}
+.exception--error .exception__badge{color:var(--error-500);}

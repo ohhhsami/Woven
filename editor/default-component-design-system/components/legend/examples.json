@@ -1,0 +1,49 @@
+[
+  {
+    "title": "Dots",
+    "props": {
+      "items": [
+        {
+          "label": "Revenue",
+          "tone": "primary"
+        },
+        {
+          "label": "Cost",
+          "tone": "secondary"
+        },
+        {
+          "label": "Margin",
+          "tone": "tertiary"
+        }
+      ]
+    }
+  },
+  {
+    "title": "Chart series swatches",
+    "props": {
+      "marker": "swatch",
+      "items": [
+        {
+          "label": "Icons",
+          "series": 1
+        },
+        {
+          "label": "Layouts",
+          "series": 2
+        },
+        {
+          "label": "Tokens",
+          "series": 3
+        },
+        {
+          "label": "Patterns",
+          "series": 4
+        },
+        {
+          "label": "Other",
+          "series": 5
+        }
+      ]
+    }
+  }
+]

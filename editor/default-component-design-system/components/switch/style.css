@@ -1,0 +1,5 @@
+/* switch */
+.switch{display:inline-flex;border:1px solid var(--border-default);border-radius:var(--radius-xl);overflow:hidden;}
+.switch button{border:0;background:transparent;height:34px;padding:var(--space-2xs) var(--space-base);font:var(--w-medium) var(--text-base)/1 var(--font);color:var(--fg-muted);cursor:pointer;}
+.switch button.is-active{background:var(--primary-surface);color:var(--on-primary);}
+.switch.is-readonly button{cursor:default;}

@@ -1,0 +1,2210 @@
+<!doctype html>
+<html lang="en">
+<head>
+<!-- editor dark/light theme: sets data-theme on THIS tool's own <html> from the
+     editor's shared localStorage, live. Must run first + synchronous (before paint)
+     so the chrome keys off :root[data-theme] (via --wv-*) with no flash. -->
+<script src="/editor/tools/_shared/tool-theme.js"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>MATERIAL LAB</title>
+<!-- Woven shared design system + floating-panels-on-select behaviour (additive) -->
+<link rel="stylesheet" href="/editor/tools/_shared/woven-theme.css">
+<link rel="stylesheet" href="/editor/tools/_shared/detached-panels.css">
+<script src="/editor/tools/_shared/tooltip.js" defer></script>
+<style>
+  :root{
+    /* ── Woven DS remap ──────────────────────────────────────────────────────
+       The tool's local vars now resolve to the canonical Woven tokens (from
+       _shared/woven-theme.css): warm paper-white chrome, hairline borders, the
+       single green accent, Space Grotesk / Space Mono type. Where a value drives
+       DARK CONTENT (the WebGL stage / GLSL code editor) it keeps a dark literal
+       rather than a chrome token - that's content, not chrome. */
+    --bg:var(--wv-bg); --bg2:var(--wv-surface-2); --panel:var(--wv-surface); --panel2:var(--wv-surface-2);
+    --line:var(--wv-border); --line2:var(--wv-border-strong); --txt:var(--wv-text); --dim:var(--wv-text-muted); --dim2:var(--wv-text-faint);
+    --acc:var(--wv-accent); --acc2:var(--wv-accent-strong); --good:var(--wv-success); --warn:var(--wv-warning); --bad:var(--wv-danger);
+    --acc-soft:var(--wv-accent-soft);
+    /* dark surfaces reserved for the WebGL viewport content */
+    --viewport:var(--wv-viewport); --viewport2:var(--wv-viewport-2);
+    --r:var(--wv-radius); --mono:var(--wv-font-mono);
+    --sans:var(--wv-font-sans);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);font-family:var(--sans);overflow:hidden;-webkit-font-smoothing:antialiased}
+  body{display:flex;flex-direction:column}
+  button,input,select,textarea{font-family:inherit;color:inherit}
+  ::-webkit-scrollbar{width:10px;height:10px}
+  ::-webkit-scrollbar-thumb{background:var(--line2);border-radius:6px;border:2px solid var(--panel)}
+  ::-webkit-scrollbar-track{background:transparent}
+
+  /* top bar - light Woven chrome */
+  #top{height:46px;flex:0 0 auto;display:flex;align-items:center;gap:14px;padding:0 14px;
+       background:var(--wv-surface);border-bottom:1px solid var(--line);z-index:30}
+  .brand{font-weight:700;letter-spacing:.14em;font-size:12.5px;display:flex;align-items:center;gap:9px}
+  .brand .dot{width:11px;height:11px;border-radius:50%;
+    background:conic-gradient(from 0deg,#6ea8ff,#9b7bff,#4fd6a4,#ffb454,#6ea8ff);
+    box-shadow:0 0 8px #6ea8ff66}
+  .brand small{color:var(--dim);font-weight:500;letter-spacing:.05em}
+  #top .spacer{flex:1}
+  .tbtn{height:30px;padding:0 12px;border-radius:var(--wv-radius);border:1px solid var(--line);background:var(--panel2);
+        color:var(--txt);font-size:12px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;transition:.12s}
+  .tbtn:hover{border-color:var(--wv-border-strong);background:var(--wv-surface-3)}
+  .tbtn svg{width:14px;height:14px}
+  .status{font-size:11px;color:var(--dim);font-family:var(--mono)}
+  .status b{color:var(--good)}
+  .status.err b{color:var(--bad)}
+
+  /* main layout */
+  #main{flex:1;min-height:0;display:flex}
+  /* #coreCanvas wraps the centre stage so the detached-panels mode can float the
+     side panels and pin the core rect. In the DEFAULT (in-frame) layout it simply
+     inherits #center's old flex role - grow to fill, allow its child to shrink. */
+  #coreCanvas{flex:1;min-width:0;display:flex;flex-direction:column}
+
+  /* left: scene panel */
+  #left{width:222px;flex:0 0 auto;background:var(--panel);border-right:1px solid var(--line);
+        display:flex;flex-direction:column;overflow-y:auto}
+  /* right: material inspector */
+  #right{width:320px;flex:0 0 auto;background:var(--panel);border-left:1px solid var(--line);
+         display:flex;flex-direction:column;overflow-y:auto}
+  /* standalone prototype: when opened directly (no node host), dock the side
+     panels so the tool is usable for verification. (overrides detached-panels.css) */
+  body.sa-dock:not(.detached-panels) #top[data-float-panel],
+  body.sa-dock:not(.detached-panels) #right[data-float-panel]{ display:flex !important; }
+  /* LEFT PANEL REMOVED - the backdrop sample is chosen by the Page selector in the
+     top bar (different DS pages), not a left scene/backdrop panel. Hidden, not
+     deleted, so the JS element refs (bgColor/bgPreset/palette/...) stay valid. */
+  #left[data-float-panel]{ display:none !important; }
+  /* un-pin #coreCanvas (detached-panels.css forces absolute inset:0) so it
+     flexes alongside the docked panel instead of covering it. */
+  body.sa-dock:not(.detached-panels) #coreCanvas{ position:relative !important; inset:auto !important; flex:1 1 auto !important; }
+  /* top-bar page selector */
+  #top .topsel{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--dim);margin-left:8px}
+  #top .topsel select{font:inherit;background:var(--panel);color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:3px 6px}
+  .grp{padding:11px 13px;border-bottom:1px solid var(--line)}
+  .grp h3{margin:0 0 10px;font-size:10.5px;letter-spacing:.13em;color:var(--dim);font-weight:700;text-transform:uppercase;display:flex;justify-content:space-between;align-items:center}
+  .grp h3 .pill{font-family:var(--mono);font-size:9px;color:var(--acc);letter-spacing:.04em;font-weight:600}
+  .field{margin-bottom:9px}
+  .field:last-child{margin-bottom:0}
+  .field label{display:block;font-size:10.5px;color:var(--dim);margin-bottom:4px;letter-spacing:.02em;display:flex;justify-content:space-between}
+  .field label .v{color:var(--txt);font-family:var(--mono);font-size:10px}
+  input[type=range]{-webkit-appearance:none;width:100%;height:4px;border-radius:3px;background:var(--wv-surface-3);outline:none;cursor:pointer}
+  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:13px;height:13px;border-radius:50%;
+    background:var(--acc);box-shadow:0 0 0 3px var(--acc-soft),0 1px 2px rgba(0,0,0,.18);cursor:grab}
+  input[type=text],input[type=number],select{width:100%;height:30px;border-radius:var(--wv-radius);border:1px solid var(--line);
+    background:var(--wv-surface);color:var(--txt);font-size:12px;padding:0 9px}
+  input[type=text]:focus,input[type=number]:focus,select:focus{outline:none;border-color:var(--acc);box-shadow:0 0 0 2px var(--acc-soft)}
+  input[type=color]{width:100%;height:30px;border-radius:var(--wv-radius);border:1px solid var(--line);background:var(--wv-surface);padding:2px;cursor:pointer}
+  .row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .chips{display:flex;flex-wrap:wrap;gap:6px}
+  .chip{padding:5px 9px;border-radius:14px;border:1px solid var(--line);background:var(--wv-surface);font-size:11px;cursor:pointer;transition:.12s;color:var(--dim);user-select:none}
+  .chip:hover{border-color:var(--wv-border-strong);color:var(--txt)}
+  .chip.on{background:var(--acc-soft);border-color:var(--acc);color:var(--wv-accent-text)}
+  .mtchip{display:flex;align-items:center;gap:6px;padding:6px 9px}
+  .mtchip .glsw{width:15px;height:15px;border-radius:5px;border:1px solid var(--wv-border);flex:0 0 auto}
+  .toggle{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--dim);cursor:pointer;margin-bottom:4px}
+  .toggle input{width:34px;height:19px;-webkit-appearance:none;background:var(--wv-surface-3);border-radius:11px;position:relative;cursor:pointer;outline:none;transition:.15s;flex:0 0 auto}
+  .toggle input:checked{background:var(--acc)}
+  .toggle input::after{content:'';position:absolute;width:15px;height:15px;border-radius:50%;background:var(--wv-text-on-accent);top:2px;left:2px;transition:.15s}
+  .toggle input:checked::after{left:17px}
+  .hint{font-size:10px;color:var(--dim2);line-height:1.5;margin-top:6px}
+  .palrow{display:flex;gap:6px;align-items:center;margin-bottom:6px}
+  .palrow input[type=color]{flex:1}
+  .palrow button{height:30px;width:30px;border-radius:var(--wv-radius);border:1px solid var(--line);background:var(--wv-danger-soft);color:var(--wv-danger);cursor:pointer;font-size:14px;flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center}
+  .palrow button:hover{border-color:var(--wv-danger)}
+  .palrow button svg{width:14px;height:14px}
+  .addpal{width:100%;height:28px;border-radius:var(--wv-radius);border:1px dashed var(--line2);background:transparent;color:var(--dim);font-size:11px;cursor:pointer;transition:.12s}
+  .addpal:hover{border-color:var(--acc);color:var(--wv-accent-text)}
+
+  /* GLSL editor */
+  /* GLSL code editor - LIGHT Woven chrome (it's an editable control, not the
+     dark WebGL viewport content). Reads with the canonical surface/border/text
+     tokens + the mono face, matching the rest of the light DS. */
+  #shaderGrp textarea{width:100%;height:300px;resize:vertical;border-radius:8px;border:1px solid var(--wv-border);
+    background:var(--wv-surface);color:var(--wv-text);font-family:var(--wv-font-mono);font-size:11px;line-height:1.45;padding:9px 10px;
+    white-space:pre;overflow:auto;tab-size:2;outline:none}
+  #shaderGrp textarea:focus{border-color:var(--acc);box-shadow:0 0 0 2px var(--acc-soft)}
+  .sbtns{display:flex;gap:8px;margin-top:8px}
+  .sbtns .tbtn{flex:1;justify-content:center}
+  .sbtns .tbtn.primary{background:var(--acc);border-color:var(--acc);color:var(--wv-text-on-accent)}
+  .sbtns .tbtn.primary:hover{background:var(--wv-accent-strong);border-color:var(--wv-accent-strong)}
+  #shaderErr{margin-top:8px;font-family:var(--mono);font-size:10px;line-height:1.5;color:var(--wv-danger);
+    background:var(--wv-danger-soft);border:1px solid var(--wv-danger);border-radius:7px;padding:8px 10px;white-space:pre-wrap;display:none;max-height:140px;overflow:auto}
+  #shaderErr.show{display:block}
+  #shaderOk{margin-top:8px;font-family:var(--mono);font-size:10px;color:var(--good);display:none}
+  #shaderOk.show{display:block}
+
+  /* center: stage */
+  #center{flex:1;min-width:0;position:relative;overflow:hidden;background:
+    radial-gradient(1200px 700px at 30% -10%,#13161c,transparent),
+    radial-gradient(900px 600px at 110% 120%,#0f1217,transparent),#08090b;
+    display:flex;align-items:stretch;justify-content:center}
+  /* #stage is a FIXED preview viewport (fills #center minus the 30px gap via
+     align-items:stretch). The backdrop + WebGL canvases are pinned to it (inset:0)
+     while #gallery scrolls the sample INSIDE it - so sticky DS chrome (topbar /
+     sidebar) stays pinned and the glass tracks it (remeasured on #gallery scroll),
+     instead of a too-tall page overflowing #center past the reach of scroll-to-top. */
+  #stage{position:relative;width:760px;max-width:calc(100% - 60px);margin:30px;border-radius:20px;overflow:hidden;
+    box-shadow:0 30px 90px #000a,0 0 0 1px #ffffff10;background:#0b0d12;
+    --m-radius:18px; --m-accent:#7cc7ff; --m-accent2:#3b82f6;}
+  #backdrop{position:absolute;inset:0;z-index:0}
+  /* the real glass - a WebGL canvas painting refraction over the backdrop */
+  #glcanvas{position:absolute;inset:0;z-index:1;pointer-events:none;display:block}
+  /* full-stage post-process overlay - sits ABOVE the content (text included) and
+     composites with everything below via a per-effect mix-blend-mode. */
+  #fxcanvas{position:absolute;inset:0;z-index:3;pointer-events:none;display:none}
+  #glwarn{position:absolute;inset:0;z-index:1;display:none;align-items:center;justify-content:center;color:#ffb4b4;
+    font-family:var(--mono);font-size:12px;text-align:center;padding:30px;background:#0008}
+  /* the DS component set - content sits ON TOP of the glass. Absolute inset:0 +
+     overflow:auto makes it the SCROLLER inside the stage viewport (the canvases
+     stay pinned behind/above it), so sticky DS chrome sticks while it scrolls. */
+  #gallery{position:absolute;inset:0;z-index:2;overflow:auto;padding:26px 28px;display:flex;flex-direction:column;gap:22px;scrollbar-width:none}
+  #gallery::-webkit-scrollbar{width:0;height:0}
+  #zoominfo{position:absolute;left:12px;bottom:10px;font-size:10.5px;color:var(--dim2);font-family:var(--mono);
+    background:#0008;padding:4px 9px;border-radius:6px;pointer-events:none;z-index:10}
+
+  /* ============================================================= */
+  /*  COMPONENT SHELLS - purely structural + content. The GLASS is   */
+  /*  rendered by the WebGL canvas behind each .mat at the same rect. */
+  /*  .mat carries ONLY layout + radius (used to clip content + as    */
+  /*  the panel geometry the shader measures). No fake CSS glass.     */
+  /* ============================================================= */
+  .mat{ position:relative; border-radius:var(--m-radius); }
+  .mat > *{ position:relative; z-index:2 }
+
+  .ds-card{ padding:24px 26px; }
+  .ds-card .head{ font-size:10px;letter-spacing:.18em;text-transform:uppercase;color:#fff;opacity:.6;margin-bottom:14px;font-weight:700;text-shadow:0 1px 3px #0006 }
+  .type-display{ font-size:38px;font-weight:800;line-height:1.05;letter-spacing:-.02em;color:#fff;margin:0;text-shadow:0 2px 10px #0007 }
+  .type-heading{ font-size:21px;font-weight:700;color:#fff;margin:8px 0 0;text-shadow:0 1px 6px #0007 }
+  .type-body{ font-size:13px;color:#fff;opacity:.85;margin:6px 0 0;line-height:1.5;text-shadow:0 1px 4px #0006 }
+  .type-caption{ font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:#fff;opacity:.6;margin:8px 0 0;font-weight:600;text-shadow:0 1px 3px #0006 }
+
+  .swatches{ display:flex;gap:10px;margin-top:4px }
+  .swatch{ width:46px;height:46px;border-radius:12px;box-shadow:inset 0 0 0 1px #ffffff33, 0 4px 14px #0007 }
+
+  .tabs{ display:flex;gap:6px;border-bottom:1px solid #ffffff2f;padding-bottom:0 }
+  .tab{ padding:9px 16px;font-size:13px;color:#fff;opacity:.6;cursor:default;border-bottom:2px solid transparent;font-weight:600;text-shadow:0 1px 3px #0006 }
+  .tab.active{ opacity:1;border-bottom-color:var(--m-accent) }
+
+  .ds-input{ display:flex;align-items:center;padding:0 14px;height:42px;font-size:13px;color:#fff;text-shadow:0 1px 3px #0006 }
+  .ds-input::placeholder{ color:#ffffff66 }
+
+  .btnrow{ display:flex;gap:12px;flex-wrap:wrap;align-items:center }
+  .ds-btn{ height:40px;padding:0 20px;font-size:13px;font-weight:600;color:#fff;display:inline-flex;align-items:center;gap:8px;cursor:default;border-radius:calc(var(--m-radius)*0.7);text-shadow:0 1px 3px #0007 }
+  .ds-btn.tertiary{ color:var(--m-accent);text-shadow:none }
+  .ds-btn.disabled{ opacity:.45 }
+
+  .product-card{ width:230px;padding:0;overflow:hidden }
+  .product-card .pc-img{ height:118px;display:block;background-size:cover;background-position:center }
+  .product-card .pc-body{ padding:14px 16px 16px }
+  .product-card .pc-title{ font-size:15px;font-weight:700;color:#fff;margin:0;text-shadow:0 1px 4px #0007 }
+  .product-card .pc-text{ font-size:12px;color:#fff;opacity:.8;margin:5px 0 12px;line-height:1.45;text-shadow:0 1px 3px #0006 }
+  .product-card .pc-link{ font-size:12.5px;font-weight:700;color:var(--m-accent);cursor:default }
+
+  .chip-pill{ display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 14px;font-size:12px;font-weight:600;color:#fff;border-radius:999px;text-shadow:0 1px 3px #0006 }
+  .chip-pill .dotc{ width:8px;height:8px;border-radius:50%;background:var(--m-accent) }
+
+  .galrow{ display:flex;gap:22px;flex-wrap:wrap;align-items:flex-start }
+  .galcol{ display:flex;flex-direction:column;gap:14px;flex:1;min-width:240px }
+
+  /* ── adaptive text polarity ──────────────────────────────────────────────
+     Light materials (chrome, brushed metal, ceramic, paper, holo pearl…) flip
+     the UI text to dark ink with a faint light halo, so the design-system copy
+     reads ON the surface - matching the design-library references where the
+     type is black-on-metal, never the white-on-white the lab used to ship. */
+  #stage[data-surface="light"] .head,
+  #stage[data-surface="light"] .type-display,
+  #stage[data-surface="light"] .type-heading,
+  #stage[data-surface="light"] .type-body,
+  #stage[data-surface="light"] .type-caption,
+  #stage[data-surface="light"] .tab,
+  #stage[data-surface="light"] .ds-input,
+  #stage[data-surface="light"] .pc-title,
+  #stage[data-surface="light"] .pc-text,
+  #stage[data-surface="light"] .chip-pill,
+  #stage[data-surface="light"] .ds-btn{
+    color:#14181f;
+    text-shadow:0 1px 0 rgba(255,255,255,.55);
+  }
+  #stage[data-surface="light"] .ds-input::placeholder{ color:#14181f99 }
+  #stage[data-surface="light"] .tab.active{ color:#0a0d12 }
+  #stage[data-surface="light"] .ds-btn.tertiary,
+  #stage[data-surface="light"] .pc-link{ color:var(--m-accent2,#1c5bd6) }
+
+  #toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%) translateY(20px);background:var(--wv-surface);color:var(--txt);
+    border:1px solid var(--line);padding:9px 16px;border-radius:var(--wv-radius);font-size:12px;opacity:0;transition:.25s;pointer-events:none;z-index:60;box-shadow:var(--wv-shadow-lg)}
+  #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+</style>
+</head>
+<body>
+  <!-- data-float-panel="top": detached-panels.css floats this full-width header
+       across the top of the node when selected (and hides it when deselected),
+       so it no longer overlaps / gets covered by the node title bar. -->
+  <div id="top" data-float-panel="top">
+    <div class="brand"><span class="dot"></span>MATERIAL&nbsp;LAB<small>shader&nbsp;material&nbsp;editor</small></div>
+    <label class="topsel">Page
+      <select id="pageSel">
+        <option value="landing">DS - Landing</option>
+        <option value="dashboard">DS - Dashboard</option>
+        <option value="ecommerce">DS - E-commerce</option>
+        <option value="tables">DS - Tables</option>
+        <option value="user-profile">DS - Profile</option>
+        <option value="components">Components (generic)</option>
+      </select>
+    </label>
+    <div class="spacer"></div>
+    <span class="status" id="modeStatus"></span>
+    <button class="tbtn" id="btnBake" title="Export standalone HTML (real WebGL runtime inlined)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
+      Export
+    </button>
+  </div>
+
+  <div id="main">
+    <!-- LEFT: SCENE  (floats when the node is selected) -->
+    <div id="left" data-float-panel="left">
+      <div class="grp">
+        <h3>Scene</h3>
+        <div class="field">
+          <label>Background <span class="v" id="bgVal"></span></label>
+          <input type="color" id="bgColor">
+        </div>
+        <div class="field">
+          <label>Backdrop preset</label>
+          <select id="bgPreset">
+            <option value="aurora-gradient">Aurora gradient</option>
+            <option value="mesh-warm">Mesh warm</option>
+            <option value="mono-soft">Mono soft</option>
+            <option value="studio">Studio</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Image background</label>
+          <div style="display:flex;gap:8px">
+            <button class="tbtn" id="btnSetImg" style="flex:1">Set image…</button>
+            <button class="tbtn" id="btnClearImg" title="Remove the image background">Clear</button>
+          </div>
+          <input type="file" id="imgFile" accept="image/*" hidden>
+        </div>
+        <div class="hint" id="wiredHint"></div>
+      </div>
+      <!-- OVERLAY FX panel removed (full-stage post-process not used here).
+           Hidden stubs keep the JS element refs valid; overlay stays 'none'. -->
+      <div style="display:none"><span class="pill" id="fxName"></span><div id="fxChips" class="chips"></div><div id="fxDials"></div></div>
+      <div class="grp" style="flex:1">
+        <h3>Palette <span class="pill" id="palCount"></span></h3>
+        <div id="palList"></div>
+        <button class="addpal" id="addPal">+ Add accent</button>
+        <div class="hint">Accents re-skin tabs, links and chips. Pick a material on the right - move the mouse over the stage to drive its light.</div>
+      </div>
+    </div>
+
+    <!-- CENTER: fixed DS component set, glass rendered by WebGL.
+         #coreCanvas wraps #center so detached-panels.css can absolutely
+         reposition the core rect on select WITHOUT touching #center's own
+         id-based JS/CSS refs. The dark WebGL stage stays inside, unchanged. -->
+    <div id="coreCanvas">
+    <div id="center">
+      <div id="stage">
+        <div id="backdrop"></div>
+        <canvas id="glcanvas"></canvas>
+        <canvas id="fxcanvas"></canvas>
+        <div id="glwarn">WebGL2 is unavailable in this browser - the glass shader cannot run.</div>
+        <div id="gallery">
+          <!-- typography -->
+          <div class="mat ds-card">
+            <div class="head">Typography</div>
+            <h1 class="type-display">Display Large</h1>
+            <div class="type-heading">Heading Medium</div>
+            <div class="type-body">Body Small - the quick brown fox jumps over the lazy dog while the material refracts the scene behind it.</div>
+            <div class="type-caption">Caption / Label</div>
+          </div>
+
+          <div class="galrow">
+            <div class="galcol">
+              <!-- palette -->
+              <div class="mat ds-card">
+                <div class="head">Color palette</div>
+                <div class="swatches" id="dsSwatches"></div>
+              </div>
+              <!-- tabs -->
+              <div class="mat ds-card">
+                <div class="head">Tabs</div>
+                <div class="tabs">
+                  <div class="tab active">Overview</div>
+                  <div class="tab">Activity</div>
+                  <div class="tab">Settings</div>
+                  <div class="tab">More</div>
+                </div>
+              </div>
+              <!-- input -->
+              <div class="mat ds-input">Enter text…</div>
+              <!-- buttons -->
+              <div class="mat ds-card">
+                <div class="head">Buttons</div>
+                <div class="btnrow">
+                  <div class="mat ds-btn">Primary</div>
+                  <div class="mat ds-btn">Secondary</div>
+                  <div class="ds-btn tertiary">Tertiary</div>
+                  <div class="mat ds-btn disabled">Disabled</div>
+                </div>
+              </div>
+            </div>
+            <div class="galcol" style="flex:0 0 auto">
+              <!-- card -->
+              <div class="mat product-card">
+                <div class="pc-img" id="dsCardImg"></div>
+                <div class="pc-body">
+                  <div class="pc-title">Card Title</div>
+                  <div class="pc-text">A line of body text describing the card content and what it offers.</div>
+                  <div class="pc-link">Action →</div>
+                </div>
+              </div>
+              <!-- chip -->
+              <div style="display:flex;gap:10px;flex-wrap:wrap">
+                <div class="mat chip-pill"><span class="dotc"></span>Chip</div>
+                <div class="mat chip-pill"><span class="dotc"></span>Tag</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div id="zoominfo"></div>
+    </div>
+    </div><!-- /#coreCanvas -->
+
+    <!-- RIGHT: MATERIAL  (floats when the node is selected) -->
+    <div id="right" data-float-panel="right">
+      <div id="inspector"></div>
+    </div>
+  </div>
+
+  <div id="toast"></div>
+
+<!-- ===== shader sources (single source of truth; bake reads these too) ===== -->
+<script id="vsrc" type="x-shader/x-vertex">#version 300 es
+layout(location=0) in vec2 aPos;
+void main(){ gl_Position = vec4(aPos, 0.0, 1.0); }
+</script>
+
+<script id="glslHead" type="x-shader/x-fragment">#version 300 es
+precision highp float;
+
+/* ---- scene ---- */
+uniform sampler2D uBackdrop;   // the scene rendered behind the glass
+uniform vec2  uRes;            // canvas size in device px
+uniform vec2  uLight;          // light / pointer position in device px (top-left origin)
+uniform float uTime;           // seconds
+
+/* ---- panel geometry (one rounded rect per .mat element) ---- */
+#define MAXP 24
+uniform int   uCount;
+uniform vec4  uRect[MAXP];     // x, y, w, h  (device px, top-left origin)
+uniform float uRadius[MAXP];   // corner radius (device px)
+
+/* ---- material (every dial below is a REAL optical control) ---- */
+uniform float uIOR;       // index of refraction (1.0 = none, glass ~1.5)
+uniform float uThick;     // glass thickness -> refraction displacement strength (px)
+uniform float uBezel;     // bezel width as a fraction of the panel half-extent (0..1)
+uniform int   uProfile;   // bezel shape: 0 convex  1 concave  2 lip  3 squircle
+uniform float uDisp;      // chromatic dispersion (per-channel IOR spread)
+uniform float uFrost;     // frosted blur amount
+uniform float uSpec;      // specular highlight strength
+uniform float uShine;     // specular tightness (shininess exponent)
+uniform float uFresnel;   // edge fresnel rim strength
+uniform vec3  uTint;      // glass tint colour
+uniform float uTintAmt;   // tint strength
+uniform float uAlpha;     // glass fill opacity (1 = solid, <1 = see-through)
+uniform int   uHolo;      // 1 = iridescent / holographic sheen
+
+/* ---- generic material params (used by the non-glass surfaces) ---- */
+uniform vec3  uColorA;     // primary material colour
+uniform vec3  uColorB;     // secondary material colour
+uniform float uScale;      // pattern / weave / texture frequency
+uniform float uRough;      // micro-surface roughness
+uniform float uAnis;       // anisotropy strength
+uniform float uGlow;       // emissive strength
+// OUR liquid-glass controls (pill POC parity):
+uniform float uBend;       // bevel fold strength
+uniform float uLfloor;     // lightness floor (HSV value, hue/sat preserved)
+uniform float uRimLit;     // rim outline brightness
+uniform float uCaus;       // spectral caustic strength
+uniform float uCurve;      // bezel falloff easing exponent
+uniform float uVeil;       // milky white veil amount
+uniform float uRimAngle;   // rim diagonal angle (degrees)
+uniform int   uDark;       // 1 = dark mode (value ceiling + dark veil)
+uniform int   uRimMouse;   // 1 = rim light follows the cursor (uLight); 0 = fixed diagonal
+
+/* ---- interaction / simulation feed ---- */
+uniform vec2  uMouseVel;   // pointer velocity this frame (device px/frame)
+uniform sampler2D uState;  // ping-pong simulation state (fluid materials only)
+uniform int   uHasState;   // 1 when uState holds a live sim texture
+
+out vec4 frag;
+
+/* signed distance to a rounded rectangle (p relative to rect centre) */
+float sdRound(vec2 p, vec2 b, float r){
+  vec2 q = abs(p) - b + r;
+  return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
+}
+
+/* height of the bezel surface at normalised edge distance t (0 rim -> 1 flat top),
+   returning height h and its slope dh/dt used to tilt the surface normal. */
+void profile(int kind, float t, out float h, out float slope){
+  if(kind == 1){                 // concave - dish curving down toward the rim
+    float x = 1.0 - t;
+    h = 1.0 - sqrt(max(0.0, 1.0 - x*x));
+    slope = -x / max(0.001, sqrt(max(0.0,1.0 - x*x)));
+  } else if(kind == 2){          // lip - raised rounded rim then flat
+    float rim = exp(-pow((t - 0.18) / 0.12, 2.0));
+    h = 1.0 - rim * 0.6;
+    slope = (t < 0.18 ? 1.0 : -1.0) * rim * 3.0;
+  } else if(kind == 3){          // squircle - smooth rounded shoulder
+    h = smoothstep(0.0, 1.0, t);
+    slope = (1.0 - abs(2.0*t - 1.0)) * 1.6;
+  } else {                       // convex - spherical cap (default liquid glass)
+    float x = 1.0 - t;
+    h = sqrt(max(0.0, 1.0 - x*x));
+    slope = x / max(0.001, h);
+  }
+}
+
+/* ---- general helpers shared by every material's shade() ---- */
+float hash21(vec2 p){ p = fract(p * vec2(123.34, 345.45)); p += dot(p, p + 34.345); return fract(p.x * p.y); }
+float vnoise(vec2 p){
+  vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  float a = hash21(i), b = hash21(i + vec2(1.0,0.0)), c = hash21(i + vec2(0.0,1.0)), d = hash21(i + vec2(1.0,1.0));
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+float fbm(vec2 p){ float s = 0.0, a = 0.5; for(int i = 0; i < 5; i++){ s += a * vnoise(p); p *= 2.02; a *= 0.5; } return s; }
+vec3  pal(float t){ return 0.5 + 0.5 * cos(6.28318 * (t + vec3(0.0, 0.33, 0.66))); }
+const float BAYER[16] = float[16](0.,8.,2.,10., 12.,4.,14.,6., 3.,11.,1.,9., 15.,7.,13.,5.);
+
+/* per-pixel surface context handed to every material's shade() */
+struct Ctx {
+  vec2  uv;     // 0..1 screen uv (top-left origin)
+  vec2  fc;     // device-px coordinate
+  vec2  pos;    // local position within the panel, -1..1 on each axis
+  float t;      // 0 at the rim -> 1 on the flat interior
+  float edge;   // px distance in from the rim
+  vec3  N;      // bezel surface normal
+  vec3  V;      // view direction
+  vec3  L;      // light direction (mouse-driven)
+  float fres;   // fresnel term (rim-weighted)
+  vec2  refr;   // base refraction uv offset through the bezel
+  vec2  grad;   // outward 2D gradient of the rounded rect
+  float aspect; // panel width / height
+  vec3  H;      // half-vector (light + view), normalised
+  float rim;    // 1 at the rim -> 0 across the flat interior (highlight mask)
+  float spec;   // Blinn-Phong term off the bezel normal (uShine exponent)
+  vec4  flow;   // sampled fluid state (rg = velocity, b = dye, a = pressure)
+};
+
+/* Edge-confined specular: keeps the hot highlight riding the rounded bezel
+   instead of blooming a readability-killing blob across the flat top where the
+   UI text sits. Every surface routes its sheen through this so presets stay
+   legible by construction. */
+float bezelSpec(Ctx c){ return c.spec * c.rim; }
+
+/* sample the refracted backdrop with per-channel dispersion + optional frost */
+vec3 sampleRefract(Ctx c){
+  vec2 uv = c.uv, off = c.refr;
+  vec2 oR = off * (1.0 + uDisp), oG = off, oB = off * (1.0 - uDisp);
+  if(uFrost > 0.001){
+    float rad = uFrost * 0.02; vec3 acc = vec3(0.0);
+    for(int k = -2; k <= 2; k++){
+      vec2 j = vec2(float(k)) * (rad / 4.0);
+      acc.r += texture(uBackdrop, uv + oR + j).r;
+      acc.g += texture(uBackdrop, uv + oG + j.yx).g;
+      acc.b += texture(uBackdrop, uv + oB + j).b;
+    }
+    return acc / 5.0;
+  }
+  return vec3(texture(uBackdrop, uv + oR).r, texture(uBackdrop, uv + oG).g, texture(uBackdrop, uv + oB).b);
+}
+</script>
+
+<!-- the per-material vec4 shade(Ctx) is injected HERE at runtime (from the MATERIALS catalog) -->
+
+<script id="glslMain" type="x-shader/x-fragment">
+void main(){
+  // pixel in top-left-origin device space (matches the backdrop texture + uRect)
+  vec2 fc = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
+  vec2 uv = fc / uRes;
+
+  // find the innermost panel containing this pixel (smallest area wins -> nested
+  // surfaces like buttons-on-a-card sit above the larger surface)
+  int   hit = -1;
+  float bestArea = 1e20, dHit = 0.0, rHit = 0.0;
+  vec2  cHit = vec2(0.0), bHit = vec2(0.0);
+  for(int i = 0; i < MAXP; i++){
+    if(i >= uCount) break;
+    vec4 R = uRect[i];
+    vec2 c = R.xy + R.zw * 0.5;
+    vec2 b = R.zw * 0.5;
+    float d = sdRound(fc - c, b, uRadius[i]);
+    if(d < 0.0){
+      float area = R.z * R.w;
+      if(area < bestArea){ bestArea = area; hit = i; dHit = d; cHit = c; bHit = b; rHit = uRadius[i]; }
+    }
+  }
+  if(hit < 0){ frag = vec4(0.0); return; }   // outside all panels -> show real backdrop
+
+  // normalised distance in from the rim, scaled by the bezel width (in px)
+  float edgePx  = -dHit;
+  float bezelPx = max(3.0, uBezel * min(bHit.x, bHit.y));
+  float t = clamp(edgePx / bezelPx, 0.0, 1.0);
+
+  float h, slope; profile(uProfile, t, h, slope);
+
+  // outward 2D normal of the rounded rect via SDF central difference
+  float dx = sdRound((fc + vec2(1.0,0.0)) - cHit, bHit, rHit) - sdRound((fc - vec2(1.0,0.0)) - cHit, bHit, rHit);
+  float dy = sdRound((fc + vec2(0.0,1.0)) - cHit, bHit, rHit) - sdRound((fc - vec2(0.0,1.0)) - cHit, bHit, rHit);
+  vec2  grad = normalize(vec2(dx, dy) + 1e-6);   // points outward from the surface
+  float bend = (1.0 - t);                        // tilt is strongest at the rim
+  vec3  N = normalize(vec3(grad * slope * bend, 1.0));
+  vec3  V = vec3(0.0, 0.0, 1.0);                 // viewer looks straight on
+
+  // base refraction through the bezel (Snell's law via the GLSL refract intrinsic)
+  float eta  = 1.0 / max(1.0001, uIOR);
+  vec3  Rdir = refract(-V, N, eta);
+  vec2  off  = Rdir.xy * (uThick / uRes.y);      // lateral displacement in uv
+
+  vec3  L = normalize(vec3((uLight - fc) / uRes.y, 0.55));
+  vec3  H = normalize(L + V);
+
+  Ctx c;
+  c.uv = uv; c.fc = fc; c.pos = (fc - cHit) / max(bHit, vec2(1.0));
+  c.t = t; c.edge = edgePx; c.N = N; c.V = V; c.L = L;
+  c.fres = pow(1.0 - N.z, 3.0); c.refr = off; c.grad = grad;
+  c.aspect = bHit.x / max(1.0, bHit.y);
+  c.H = H;
+  // rim: hot at the bezel, ~0 across the flat interior. Squared falloff keeps
+  // the readable centre genuinely calm rather than just dimmer.
+  c.rim = pow(1.0 - t, 2.0);
+  c.spec = pow(max(dot(N, H), 0.0), max(1.0, uShine));
+  if(uHasState == 1){ vec4 st = texture(uState, uv); c.flow = vec4(st.rg*2.0-1.0, st.b, st.a); }
+  else c.flow = vec4(0.0);
+
+  frag = shade(c);
+}
+</script>
+
+<!-- v2 prototype: rasterizer for the DS-landing backdrop sample (vendored local) -->
+<script src="./html2canvas-pro.min.js"></script>
+<script>
+"use strict";
+/* ===========================================================================
+   MATERIAL LAB - a real, shader-driven liquid-glass MATERIAL EDITOR.
+
+   The centre stage shows a FIXED design-system component set. Behind the
+   components a WebGL2 canvas renders genuine liquid glass: the scene backdrop
+   is drawn to a texture, and a fragment shader builds a rounded-rect SDF per
+   component, derives a bezel surface normal from a height profile, refracts the
+   backdrop through it via Snell's law (real IOR), splits the channels for
+   chromatic dispersion, and adds Fresnel + specular. Every dial in the right
+   panel is a real shader uniform - and the full fragment shader is editable
+   live in the Shader-code section.
+   =========================================================================== */
+
+/* ---------- driven-view bridge ---------- */
+const Q = new URLSearchParams(location.search);
+const NODE = Q.get('nodeId') || '';
+if(!NODE){ try{ document.body.classList.add('sa-dock'); }catch(e){} }   // standalone: dock panels
+const EMBEDDED = window.parent !== window;
+
+/* ---------- DOM ---------- */
+const stage     = document.getElementById('stage');
+const backdrop  = document.getElementById('backdrop');
+const glcanvas  = document.getElementById('glcanvas');
+const fxcanvas  = document.getElementById('fxcanvas');
+const fxChips   = document.getElementById('fxChips');
+const fxDials   = document.getElementById('fxDials');
+const fxName    = document.getElementById('fxName');
+const glwarn    = document.getElementById('glwarn');
+const gallery   = document.getElementById('gallery');
+const inspector = document.getElementById('inspector');
+const zoomInfo  = document.getElementById('zoominfo');
+const toastEl   = document.getElementById('toast');
+const bgColor   = document.getElementById('bgColor');
+const bgVal     = document.getElementById('bgVal');
+const bgPreset  = document.getElementById('bgPreset');
+const palList   = document.getElementById('palList');
+const palCount  = document.getElementById('palCount');
+const dsSwatches= document.getElementById('dsSwatches');
+const dsCardImg = document.getElementById('dsCardImg');
+const wiredHint = document.getElementById('wiredHint');
+const imgFile   = document.getElementById('imgFile');
+const btnSetImg = document.getElementById('btnSetImg');
+const btnClearImg = document.getElementById('btnClearImg');
+
+const VS_SRC   = document.getElementById('vsrc').textContent;
+const GLSL_HEAD= document.getElementById('glslHead').textContent;
+const GLSL_MAIN= document.getElementById('glslMain').textContent;
+
+const PROFILES  = ['convex','concave','lip','squircle'];
+const BACKDROPS = ['aurora-gradient','mesh-warm','mono-soft','studio'];
+
+/* ---------- shared parameter defaults - every material carries the full set
+   so any dial can be exposed; a material's `dials` decides which show in the UI,
+   and its `shade` GLSL decides which actually drive the look. ---------- */
+const BASE_PARAMS = {
+  profile:'convex', ior:1.50, thickness:38, bezel:0.45, dispersion:0.18, frost:0.0,
+  specular:0.70, shininess:80, fresnel:0.50, tint:'#ffffff', tintAmt:0.0, alpha:1.0, holo:false,
+  colorA:'#c9d2de', colorB:'#1a1f27', scale:22, rough:0.5, anis:0.6, glow:1.0,
+  // OUR liquid-glass controls (pill POC parity):
+  bend:40, Lfloor:0.74, rim:0.22, caus:0.30, curve:1.0, veil:0.20, rimAngle:45, dark:false, rimMouse:false,
+};
+const mp = o => Object.assign({}, BASE_PARAMS, o);
+
+/* dial metadata - sliders unless the key is a special control */
+const DIALS = {
+  ior:       {label:'IOR (refraction)', min:1.0, max:2.0,  step:0.01, fmt:v=>v.toFixed(2)},
+  thickness: {label:'Thickness',        min:0,   max:140,  step:1,    fmt:v=>v.toFixed(0)+'px'},
+  bezel:     {label:'Bezel width',      min:0.05,max:0.9,  step:0.01, fmt:v=>v.toFixed(2)},
+  dispersion:{label:'Dispersion',       min:0,   max:0.6,  step:0.01, fmt:v=>v.toFixed(2)},
+  frost:     {label:'Frost (blur)',     min:0,   max:1,    step:0.01, fmt:v=>v.toFixed(2)},
+  // OUR liquid-glass dials (pill POC parity):
+  bend:      {label:'Bend (fold)',      min:0,   max:120,  step:1,    fmt:v=>v.toFixed(0)},
+  Lfloor:    {label:'Lightness floor',  min:0,   max:1,    step:0.01, fmt:v=>v.toFixed(2)},
+  rim:       {label:'Rim light',        min:0,   max:0.8,  step:0.02, fmt:v=>v.toFixed(2)},
+  caus:      {label:'Caustic',          min:0,   max:1,    step:0.02, fmt:v=>v.toFixed(2)},
+  curve:     {label:'Bezel curve',      min:0.3, max:4,    step:0.05, fmt:v=>v.toFixed(2)},
+  veil:      {label:'Veil (milky)',     min:0,   max:0.6,  step:0.02, fmt:v=>v.toFixed(2)},
+  rimAngle:  {label:'Rim angle',        min:0,   max:180,  step:1,    fmt:v=>v.toFixed(0)+'°'},
+  specular:  {label:'Specular',         min:0,   max:1.5,  step:0.01, fmt:v=>v.toFixed(2)},
+  shininess: {label:'Shininess',        min:4,   max:256,  step:1,    fmt:v=>v.toFixed(0)},
+  fresnel:   {label:'Fresnel rim',      min:0,   max:1.5,  step:0.01, fmt:v=>v.toFixed(2)},
+  alpha:     {label:'Opacity',          min:0.3, max:1,    step:0.01, fmt:v=>v.toFixed(2)},
+  tintAmt:   {label:'Tint strength',    min:0,   max:0.5,  step:0.01, fmt:v=>v.toFixed(2)},
+  scale:     {label:'Pattern scale',    min:1,   max:90,   step:0.5,  fmt:v=>v.toFixed(1)},
+  rough:     {label:'Roughness',        min:0,   max:1,    step:0.01, fmt:v=>v.toFixed(2)},
+  anis:      {label:'Anisotropy',       min:0,   max:1,    step:0.01, fmt:v=>v.toFixed(2)},
+  glow:      {label:'Glow',             min:0,   max:3,    step:0.01, fmt:v=>v.toFixed(2)},
+};
+
+/* ====================================================================== */
+/*  MATERIAL CATALOG - each entry is a genuinely DIFFERENT surface, with    */
+/*  its own GLSL shade(Ctx) function. They share the panel-geometry +       */
+/*  bezel-normal scaffold (GLSL_HEAD/MAIN) but morph the surface entirely.  */
+/*  Studied from design-library/material-*.md.                              */
+/* ====================================================================== */
+const MATERIALS = {
+
+/* Each entry declares `lum`: the surface luminance the UI text must read against.
+   'light' surfaces get dark text (via #stage[data-surface=light]); 'dark' keep
+   white text. Every sheen routes through bezelSpec(c) so the hot highlight rides
+   the rounded edge and the flat interior - where the text lives - stays calm. */
+
+/* ---------------- GLASS / TRANSPARENT (refract the backdrop) ---------------- */
+'liquid-glass':{ name:'Liquid Glass', cat:'Glass', lum:'light', swatch:'linear-gradient(135deg,#ffffff99,#7fbcff66,#ffffff44)',
+  dials:['dark','bend','dispersion','frost','bezel','tint','tintAmt','Lfloor','rim','rimMouse','rimAngle','caus','curve','veil','alpha'],
+  params:mp({profile:'convex',ior:1.50,bezel:0.20,dispersion:0.25,frost:0.9,tint:'#ffffff',tintAmt:0.10,alpha:1.0,
+             bend:46, Lfloor:0.74, rim:0.22, caus:0.30, curve:1.0, veil:0.20, rimAngle:45, specular:0.0,fresnel:0.0}),
+  // OUR tuned iOS liquid glass (pill POC), now with the SAME live controls:
+  // bend / dispersion / frost / bezel / tint / Lfloor / rim / caus / curve / veil / rimAngle.
+  shade:`
+vec3 frostUV(vec2 p, float rad){
+  vec3 s=texture(uBackdrop,p).rgb; const float GA=2.39996323;
+  for(int i=1;i<=16;i++){ float a=GA*float(i); vec2 o=vec2(cos(a),sin(a))*rad*sqrt(float(i)/16.0); s+=texture(uBackdrop,p+o).rgb; }
+  return s/17.0;
+}
+vec4 shade(Ctx c){
+  float u=1.0-c.t;                                   // 0 interior -> 1 at the rim
+  u=pow(clamp(u,0.0,1.0), uCurve);                   // bezel falloff easing (curve dial)
+  vec2 n=c.grad;                                     // outward edge normal
+  float fold=sin(3.14159265*u), crunch=pow(u,3.0);   // bevel fold (magnify->reverse->collapse)
+  float bend=(fold+crunch*1.4)*(uBend/uRes.y);       // bend dial
+  vec2 dir=-n;
+  float disp=(fold*0.5+crunch)*uDisp*0.04;           // dispersion dial
+  float lod=mix(uFrost*0.018,uFrost*0.045,smoothstep(0.0,1.0,u));   // frost dial
+  vec3 col;
+  col.r=frostUV(c.uv+dir*(bend+disp),lod).r;
+  col.g=frostUV(c.uv+dir*(bend),     lod).g;
+  col.b=frostUV(c.uv+dir*(bend-disp),lod).b;
+  col=mix(col,col*uTint,uTintAmt);                   // tint dials
+  vec3 veilCol = (uDark==1) ? vec3(0.04,0.05,0.07) : vec3(0.99,1.0,1.0);
+  col=mix(col, veilCol, uVeil);                      // veil dial (dark veil in dark mode)
+  float V=max(max(col.r,col.g),col.b);               // Lfloor: light=FLOOR (lift), dark=CEILING (clamp)
+  float Vn=(uDark==1) ? min(V,uLfloor) : mix(uLfloor,1.0,V);
+  col*=Vn/max(V,1e-4);                               // hue/sat preserved
+  // rim light: follows the cursor (uLight) when uRimMouse, else the fixed diagonal
+  float lit;
+  if(uRimMouse==1){
+    float sig=max(uRes.x,uRes.y)*0.16;
+    float md=distance(c.fc, uLight);
+    lit=exp(-md*md/(2.0*sig*sig));
+  } else {
+    float ang=radians(uRimAngle); vec2 Ld=vec2(cos(ang),sin(ang));
+    lit=pow(max(dot(n,Ld),0.0),2.0)+pow(max(dot(n,-Ld),0.0),2.0);
+  }
+  col+=smoothstep(0.94,1.0,u)*uRimLit*lit;           // rim dial
+  float rim=smoothstep(0.72,1.0,u);
+  float hue=fract(atan(n.y,n.x)/6.2831);
+  col+=(0.55+0.5*cos(6.2831*(hue+vec3(0.0,0.33,0.67))))*rim*uCaus;  // caus dial
+  return vec4(clamp(col,0.0,1.0),uAlpha);
+}` },
+
+/* ---------------- DIGITAL EFFECTS ----------------
+   These are SCREEN / PRINT processes, not refractive glass: they sample the
+   backdrop FLAT (texture(uBackdrop,c.uv)), never through the bezel refraction
+   offset c.refr - otherwise every panel would warp at its edges like glass.
+   Studied from the shared mm-composer fx.js (dither/crt/halftone/chromatic) and
+   the DS analog.js classic halftone screen (angled dot ramp). */
+'crt-phosphor':{ name:'CRT Phosphor', cat:'Digital', lum:'dark', swatch:'repeating-linear-gradient(0deg,#0c2a12,#0c2a12 2px,#031206 4px)',
+  dials:['scale','glow','alpha'],
+  params:mp({colorA:'#36ff7a',scale:14,glow:0.45,alpha:1.0}),
+  shade:`vec4 shade(Ctx c){
+  vec3 src = texture(uBackdrop, c.uv).rgb;
+  float lum = dot(src, vec3(0.299,0.587,0.114));
+  // RGB phosphor triad across 3 device px - gentle (45%) so content stays bright
+  float sx = mod(c.fc.x, 3.0);
+  vec3 mask = vec3(smoothstep(1.3,0.0,abs(sx-0.5)),
+                   smoothstep(1.3,0.0,abs(sx-1.5)),
+                   smoothstep(1.3,0.0,abs(sx-2.5)));
+  mask = mix(vec3(1.0), mask, 0.45);
+  // scanlines (pitch from uScale)
+  float scan = 0.86 + 0.14*sin(c.fc.y * 6.28318 / max(2.0, uScale*0.3));
+  vec3 col = src * mask * scan;
+  col += uColorA * uGlow * (1.0-lum) * 0.55;     // phosphor afterglow in the shadows
+  col += src * uGlow * 0.22;                       // gentle bloom
+  float vig = 1.0 - 0.22*dot(c.pos,c.pos);         // soft tube vignette to the panel edge
+  col *= clamp(vig,0.0,1.0);
+  return vec4(col, uAlpha);
+}` },
+
+'halftone-cmyk':{ name:'Halftone CMYK', cat:'Digital', lum:'light', swatch:'radial-gradient(circle at 25% 25%,#111 25%,transparent 26%),radial-gradient(circle at 75% 75%,#111 25%,transparent 26%),#fff',
+  dials:['scale','alpha'],
+  params:mp({colorB:'#f5f1e8',scale:6,alpha:1.0}),
+  // True 4-colour process screen: separate C/M/Y/K, each screened at its classic
+  // angle (15/75/0/45 deg), subtractively printed on paper (uColorB). Dot AREA
+  // tracks ink amount (radius = sqrt(amount)), the way real halftone works.
+  shade:`float screenDot(vec2 fc, float ang, float cell, float amt){
+  float ca=cos(ang), sa=sin(ang);
+  vec2 p = mat2(ca,-sa,sa,ca) * fc;
+  vec2 g = fract(p/cell) - 0.5;
+  float d = length(g) * 2.0;                        // 0 centre -> ~1.4 corner
+  float r = sqrt(clamp(amt,0.0,1.0));              // dot area ~ ink amount
+  return smoothstep(r+0.12, r-0.12, d);
+}
+vec4 shade(Ctx c){
+  vec3 src = texture(uBackdrop, c.uv).rgb;
+  float k = 1.0 - max(max(src.r,src.g),src.b);
+  float ik = max(1e-3, 1.0-k);
+  float cC=clamp((1.0-src.r-k)/ik,0.0,1.0), cM=clamp((1.0-src.g-k)/ik,0.0,1.0), cY=clamp((1.0-src.b-k)/ik,0.0,1.0);
+  float cell = max(2.0, uScale);
+  float dC=screenDot(c.fc, radians(15.0), cell, cC);
+  float dM=screenDot(c.fc, radians(75.0), cell, cM);
+  float dY=screenDot(c.fc, radians( 0.0), cell, cY);
+  float dK=screenDot(c.fc, radians(45.0), cell, k);
+  vec3 col = uColorB;                               // paper
+  col *= 1.0 - vec3(0.0,0.7,0.9)*dC;               // cyan ink absorbs R (a touch of G/B too)
+  col *= 1.0 - vec3(0.8,0.0,0.6)*dM;               // magenta absorbs G
+  col *= 1.0 - vec3(0.85,0.75,0.0)*dY;             // yellow absorbs B
+  col *= 1.0 - 0.92*dK;                             // key (black)
+  return vec4(col, uAlpha);
+}` },
+
+'dither-1bit':{ name:'1-bit Dither', cat:'Digital', lum:'light', swatch:'repeating-conic-gradient(#111 0 25%,#fff 0 50%) 0/6px 6px',
+  dials:['scale','alpha'],
+  params:mp({colorA:'#0c0f16',colorB:'#edeee0',scale:2,alpha:1.0}),
+  // Ordered Bayer 4x4 threshold on a chunky pixel grid (scale = block px), two
+  // tone (ink/paper). No brightness bias - midtones read as a clean dot pattern.
+  shade:`vec4 shade(Ctx c){
+  float px = max(1.0, uScale);
+  vec2 blk = floor(c.fc/px);
+  vec2 suv = (blk*px + px*0.5)/uRes;                // sample at block centre
+  vec3 src = texture(uBackdrop, suv).rgb;
+  float lum = dot(src, vec3(0.299,0.587,0.114));
+  int ix=int(mod(blk.x,4.0)), iy=int(mod(blk.y,4.0));
+  float th=(BAYER[iy*4+ix]+0.5)/16.0;
+  float bw=step(th, lum);
+  return vec4(mix(uColorA, uColorB, bw), uAlpha);
+}` },
+
+'chromatic-aberration':{ name:'Chromatic Aberration', cat:'Digital', lum:'dark', swatch:'linear-gradient(135deg,#ff5a5a,#5aff8c 50%,#5a8cff)',
+  dials:['dispersion','alpha'],
+  params:mp({dispersion:0.4,alpha:1.0}),
+  // Lens-style radial fringing centred on the PANEL (c.pos), splitting R/B
+  // outward, strongest at the edges - flat sampled, no glass warp, no vignette.
+  shade:`vec4 shade(Ctx c){
+  vec2 dir = c.pos;                                 // -1..1 from panel centre
+  float r = length(dir);
+  vec2 off = normalize(dir + 1e-6) * r * r * uDisp * 0.012;
+  vec3 col = vec3(texture(uBackdrop,c.uv+off).r,
+                  texture(uBackdrop,c.uv).g,
+                  texture(uBackdrop,c.uv-off).b);
+  return vec4(col, uAlpha);
+}` },
+
+};
+const MATERIAL_TYPES = Object.keys(MATERIALS);
+const MATERIAL_CATS  = [...new Set(MATERIAL_TYPES.map(t=>MATERIALS[t].cat))];
+
+/* full fragment shader for a material = shared head + its shade() + shared main */
+function composeFrag(m){
+  const e = MATERIALS[m.type] || MATERIALS['liquid-glass'];
+  return GLSL_HEAD + '\n' + e.shade + '\n' + GLSL_MAIN;
+}
+/* the shader the runtime should run: a live-edited override, else the composed default */
+function activeFrag(){ return (STATE && STATE.material && STATE.material.shader) || composeFrag(STATE.material); }
+
+/* ====================================================================== */
+/*  OVERLAY FX - a full-stage post-process layered ABOVE the content.       */
+/*  Each effect is a fullscreen fragment shader composited over everything   */
+/*  below (backdrop + material + text) via a per-effect CSS mix-blend-mode.  */
+/*  These are the "screen / film / glitch" register the library treats as    */
+/*  whole-frame grades rather than per-panel surfaces.                       */
+/* ====================================================================== */
+const OVL_HEAD = `#version 300 es
+precision highp float;
+uniform vec2  uRes;
+uniform float uTime;
+uniform vec2  uLight;      // pointer position (device px, top-left origin)
+uniform float uAmount;     // effect intensity 0..1
+uniform float uScale;      // effect feature scale
+uniform vec3  uColorA;     // effect tint (e.g. light-leak colour)
+out vec4 frag;
+float h21(vec2 p){ p=fract(p*vec2(123.34,345.45)); p+=dot(p,p+34.345); return fract(p.x*p.y); }
+float n21(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f);
+  float a=h21(i),b=h21(i+vec2(1.,0.)),c=h21(i+vec2(0.,1.)),d=h21(i+vec2(1.,1.));
+  return mix(mix(a,b,f.x),mix(c,d,f.x),f.y); }
+vec3 pal3(float t){ return 0.5+0.5*cos(6.28318*(t+vec3(0.,0.33,0.66))); }
+`;
+const OVL_MAIN = `
+void main(){ vec2 uv = gl_FragCoord.xy/uRes; uv.y = 1.0 - uv.y; frag = ovl(uv); }
+`;
+
+/* dials available to overlay effects */
+const OVL_DIALS = {
+  amount:{label:'Intensity', min:0, max:1,  step:0.01, fmt:v=>v.toFixed(2)},
+  scale: {label:'Scale',     min:2, max:40, step:0.5,  fmt:v=>v.toFixed(1)},
+};
+
+const OVERLAYS = {
+'none':{ name:'None', blend:'normal', dials:[],
+  shade:`vec4 ovl(vec2 uv){ return vec4(0.0); }` },
+
+'film-grain':{ name:'Film Grain', blend:'overlay', dials:['amount'],
+  shade:`vec4 ovl(vec2 uv){
+  float g = h21(uv*uRes + floor(uTime*24.0));
+  return vec4(vec3(0.5 + (g-0.5)*uAmount), 1.0);     // 0.5 = overlay-neutral; grain adds tooth
+}` },
+
+'dust-scratches':{ name:'Dust & Scratches', blend:'screen', dials:['amount'],
+  shade:`vec4 ovl(vec2 uv){
+  vec2 p = uv*uRes;
+  float dust = step(0.9994, h21(floor(p/2.0) + floor(uTime*12.0)));
+  float scr  = step(0.997, h21(vec2(floor(p.x), floor(uTime*3.0)))) * smoothstep(0.0,0.15,uAmount);
+  float v = max(dust, scr*0.6) * (0.4+0.6*uAmount);
+  return vec4(vec3(v), 1.0);                          // black = screen-neutral; specks lighten
+}` },
+
+'crt-scanlines':{ name:'CRT Scanlines', blend:'multiply', dials:['amount','scale'],
+  shade:`vec4 ovl(vec2 uv){
+  float line = 0.5+0.5*cos(uv.y*uRes.y*3.14159/max(1.0,uScale*0.12));
+  float dark = mix(1.0, line, uAmount*0.85);
+  vec2 d = uv-0.5; float vig = 1.0 - dot(d,d)*uAmount*1.4;
+  float sx = mod(uv.x*uRes.x,3.0);
+  vec3 sub = vec3(step(sx,1.0), step(1.0,sx)*step(sx,2.0), step(2.0,sx));
+  vec3 col = vec3(dark)*vig*mix(vec3(1.0), 0.7+0.6*sub, uAmount*0.4);
+  return vec4(col, 1.0);                              // white = multiply-neutral; lines/vignette darken
+}` },
+
+'vhs':{ name:'VHS', blend:'overlay', dials:['amount'],
+  shade:`vec4 ovl(vec2 uv){
+  float band = n21(vec2(uv.y*60.0, uTime*5.0));
+  float jit  = n21(vec2(floor(uv.y*80.0), floor(uTime*10.0)))-0.5;
+  vec3 col = vec3(0.5 + (band-0.5)*uAmount*0.6);
+  col.r += jit*uAmount*0.35; col.b -= jit*uAmount*0.35;   // chroma fringe
+  float track = smoothstep(0.02,0.0, abs(fract(uv.y - uTime*0.2)-0.02));
+  col += track*uAmount*0.4;                                // tracking sweep
+  return vec4(col, 1.0);
+}` },
+
+'halftone':{ name:'Halftone', blend:'multiply', dials:['amount','scale'],
+  shade:`vec4 ovl(vec2 uv){
+  vec2 g = uv*uRes/max(2.0,uScale);
+  float dotd = length(fract(g)-0.5);
+  float ink = smoothstep(0.5,0.42, dotd + (1.0-uAmount)*0.32);
+  return vec4(mix(vec3(1.0), vec3(0.08), ink), 1.0);  // dark dots on white (multiply screen)
+}` },
+
+'glitch':{ name:'Glitch', blend:'screen', dials:['amount'],
+  shade:`vec4 ovl(vec2 uv){
+  float t = floor(uTime*6.0);
+  float row = floor(uv.y*40.0);
+  float on = step(0.85, h21(vec2(row, t)));
+  float shift = h21(vec2(row, t+1.0))-0.5;
+  vec3 col = on>0.5 ? pal3(h21(vec2(row,t+3.0)))*abs(shift)*uAmount*1.4 : vec3(0.0);
+  return vec4(col, 1.0);                              // additive coloured bands flicker per row
+}` },
+
+'vignette':{ name:'Vignette', blend:'multiply', dials:['amount'],
+  shade:`vec4 ovl(vec2 uv){
+  vec2 d = uv-0.5; float vig = 1.0 - dot(d,d)*2.2*uAmount;
+  return vec4(vec3(clamp(vig,0.0,1.0)), 1.0);
+}` },
+
+'bloom-haze':{ name:'Bloom / Haze', blend:'screen', dials:['amount','color'],
+  shade:`vec4 ovl(vec2 uv){
+  vec2 lp = uLight/uRes;
+  float d = length((uv-lp)*vec2(uRes.x/uRes.y, 1.0));
+  float glow = exp(-d*2.5)*uAmount;
+  float haze = n21(uv*8.0 + uTime*0.05)*0.15*uAmount;
+  return vec4(uColorA*(glow+haze), 1.0);              // light leak follows the pointer
+}` },
+};
+const OVERLAY_TYPES = Object.keys(OVERLAYS);
+function composeOverlay(o){
+  const e = OVERLAYS[o.type] || OVERLAYS['none'];
+  return OVL_HEAD + e.shade + OVL_MAIN;
+}
+
+/* ---- the real fullscreen overlay engine (self-contained, inlined into bake) ---- */
+function overlayRuntime(opts){
+  const canvas = opts.canvas, stage = opts.stage;
+  const gl = canvas.getContext('webgl2', {alpha:true, premultipliedAlpha:false, antialias:true});
+  if(!gl){ if(opts.onError) opts.onError('WebGL2 not available'); return null; }
+  let prog=null, buf=null, dpr=Math.min(2, window.devicePixelRatio||1), light=[0,0], running=true; const t0=performance.now();
+  function cs(type,src){ const s=gl.createShader(type); gl.shaderSource(s,src); gl.compileShader(s);
+    if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)){ const l=gl.getShaderInfoLog(s); gl.deleteShader(s); throw new Error(l||'compile failed'); } return s; }
+  function build(src){ const vs=cs(gl.VERTEX_SHADER,opts.vsSrc), fs=cs(gl.FRAGMENT_SHADER,src);
+    const p=gl.createProgram(); gl.attachShader(p,vs); gl.attachShader(p,fs); gl.bindAttribLocation(p,0,'aPos'); gl.linkProgram(p);
+    gl.deleteShader(vs); gl.deleteShader(fs);
+    if(!gl.getProgramParameter(p,gl.LINK_STATUS)){ const l=gl.getProgramInfoLog(p); gl.deleteProgram(p); throw new Error(l||'link failed'); } return p; }
+  function setFx(src){ try{ const p=build(src); if(prog) gl.deleteProgram(prog); prog=p; return null; }catch(e){ return String(e.message||e); } }
+  function resize(){ const w=Math.max(2,Math.round(stage.clientWidth*dpr)), h=Math.max(2,Math.round(stage.clientHeight*dpr));
+    if(canvas.width!==w||canvas.height!==h){ canvas.width=w; canvas.height=h; } canvas.style.width=stage.clientWidth+'px'; canvas.style.height=stage.clientHeight+'px'; }
+  function frame(){ if(!running) return; requestAnimationFrame(frame); if(!prog) return;
+    gl.viewport(0,0,canvas.width,canvas.height); gl.clearColor(0,0,0,0); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.useProgram(prog); gl.bindBuffer(gl.ARRAY_BUFFER,buf); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+    const u=n=>gl.getUniformLocation(prog,n); const U=opts.getUniforms();
+    gl.uniform2f(u('uRes'),canvas.width,canvas.height); gl.uniform1f(u('uTime'),(performance.now()-t0)/1000);
+    gl.uniform2f(u('uLight'),light[0]*dpr,light[1]*dpr);
+    gl.uniform1f(u('uAmount'),U.amount); gl.uniform1f(u('uScale'),U.scale);
+    gl.uniform3f(u('uColorA'),U.colorA[0],U.colorA[1],U.colorA[2]);
+    gl.drawArrays(gl.TRIANGLES,0,3); }
+  buf=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,buf); gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1, 3,-1, -1,3]),gl.STATIC_DRAW);
+  const e=setFx(opts.getFxSrc()); if(e && opts.onError) opts.onError(e); resize(); requestAnimationFrame(frame);
+  return { setFx, setLight:(x,y)=>{ light[0]=x; light[1]=y; }, resize, dispose:()=>{ running=false; } };
+}
+
+/* ---------- state ---------- */
+let STATE = null;
+let CONTENT = [];
+let suppressEmit = false;
+let emitTimer = null;
+let RT = null;             // the material runtime controller
+let FX = null;             // the full-stage overlay runtime controller
+let bgImg = null;          // preloaded wired image for the backdrop texture
+
+/* ---------- default canonical material state ---------- */
+function defaultState(){
+  return {
+    v:2, background:'#0b0d12', backdrop:'aurora-gradient', bgImage:'',
+    material:Object.assign({type:'liquid-glass'}, MATERIALS['liquid-glass'].params),
+    palette:['#7cc7ff','#3b82f6','#22d3ee','#34d399','#a78bfa'],
+    reactivity:{mouse:true},
+    overlay:{type:'none', amount:0.6, scale:8, color:'#ffd9a8'},
+  };
+}
+function normOverlay(o){
+  const d = {type:'none', amount:0.6, scale:8, color:'#ffd9a8'};
+  if(!o || typeof o!=='object') return d;
+  return {
+    type: OVERLAYS[o.type] ? o.type : 'none',
+    amount: (typeof o.amount==='number' && isFinite(o.amount)) ? o.amount : 0.6,
+    scale:  (typeof o.scale==='number'  && isFinite(o.scale))  ? o.scale  : 8,
+    color:  (typeof o.color==='string') ? o.color : '#ffd9a8',
+  };
+}
+function normMaterial(s){
+  const type = (s && MATERIALS[s.type]) ? s.type : 'liquid-glass';
+  const base = Object.assign({type}, MATERIALS[type].params);
+  if(s && typeof s==='object'){
+    ['ior','thickness','bezel','dispersion','frost','specular','shininess','fresnel','tintAmt','alpha','scale','rough','anis','glow']
+      .forEach(k=>{ if(typeof s[k]==='number' && isFinite(s[k])) base[k]=s[k]; });
+    if(typeof s.profile==='string' && PROFILES.includes(s.profile)) base.profile=s.profile;
+    ['tint','colorA','colorB'].forEach(k=>{ if(typeof s[k]==='string') base[k]=hexAlpha(s[k]).hex6; });
+    if(typeof s.holo==='boolean') base.holo=s.holo;
+    if(typeof s.shader==='string' && s.shader.trim()) base.shader=s.shader;
+  }
+  return base;
+}
+function normState(s){
+  const d = defaultState();
+  if(!s || typeof s!=='object') return d;
+  return {
+    v:2,
+    background: s.background || d.background,
+    backdrop: BACKDROPS.includes(s.backdrop)? s.backdrop : d.backdrop,
+    bgImage: (typeof s.bgImage==='string') ? s.bgImage : d.bgImage,
+    material: normMaterial(s.material),
+    palette: (Array.isArray(s.palette)&&s.palette.length)? s.palette.slice(0,8) : d.palette.slice(),
+    reactivity: Object.assign({mouse:true}, s.reactivity||{}),
+    overlay: normOverlay(s.overlay),
+  };
+}
+
+/* ====================================================================== */
+/*  COLOR HELPERS (self-contained - also inlined into the bake output)     */
+/* ====================================================================== */
+function hexRGB(hex){
+  hex=(hex||'#ffffff').replace('#','');
+  if(hex.length===3) hex=hex.split('').map(c=>c+c).join('');
+  if(hex.length>=6) return [parseInt(hex.slice(0,2),16)||0,parseInt(hex.slice(2,4),16)||0,parseInt(hex.slice(4,6),16)||0];
+  return [255,255,255];
+}
+function hexAlpha(hex){
+  hex=(hex||'#ffffff').replace('#','');
+  if(hex.length===3) hex=hex.split('').map(c=>c+c).join('');
+  let a=1; if(hex.length===8){ a=parseInt(hex.slice(6,8),16)/255; }
+  return { hex6:'#'+hex.slice(0,6), a };
+}
+function escapeHTML(s){ return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+/* map the friendly material object -> shader uniform values (shared with bake) */
+function matToUniforms(m){
+  const c = hexRGB(m.tint||'#ffffff'), a = hexRGB(m.colorA||'#cccccc'), b = hexRGB(m.colorB||'#222222');
+  const prof = {convex:0,concave:1,lip:2,squircle:3}[m.profile] || 0;
+  return {
+    ior:+m.ior, thick:+m.thickness, bezel:+m.bezel, profile:prof, disp:+m.dispersion,
+    frost:+m.frost, spec:+m.specular, shine:+m.shininess, fresnel:+m.fresnel,
+    tint:[c[0]/255,c[1]/255,c[2]/255], tintAmt:+m.tintAmt, alpha:+m.alpha, holo:m.holo?1:0,
+    colorA:[a[0]/255,a[1]/255,a[2]/255], colorB:[b[0]/255,b[1]/255,b[2]/255],
+    scale:+m.scale, rough:+m.rough, anis:+m.anis, glow:+m.glow,
+    bend:+m.bend, Lfloor:+m.Lfloor, rim:+m.rim, caus:+m.caus, curve:+m.curve, veil:+m.veil, rimAngle:+m.rimAngle,
+    dark:m.dark?1:0, rimMouse:m.rimMouse?1:0,
+  };
+}
+
+/* draw the scene backdrop into a 2D canvas (the shader's refraction source).
+   Self-contained so it can be inlined verbatim into the baked export. */
+function drawBackdropInto(ctx,w,h,state,img){
+  ctx.clearRect(0,0,w,h);
+  ctx.fillStyle = state.background || '#0b0d12';
+  ctx.fillRect(0,0,w,h);
+  let stops;
+  if(state.backdrop==='aurora-gradient') stops=[{x:.2,y:.15,r:.7,c:'#2a4cffcc'},{x:.85,y:.2,r:.6,c:'#b34cffbb'},{x:.6,y:1,r:.8,c:'#16d6b4bb'}];
+  else if(state.backdrop==='mesh-warm')  stops=[{x:.15,y:.2,r:.7,c:'#ff8a3dcc'},{x:.9,y:.3,r:.6,c:'#ff4d7dcc'},{x:.5,y:1.1,r:.8,c:'#6d3bffbb'}];
+  else if(state.backdrop==='mono-soft')  stops=[{x:.3,y:.2,r:.7,c:'#ffffff2a'},{x:.8,y:.8,r:.6,c:'#ffffff18'}];
+  else                                   stops=[{x:.5,y:-.1,r:1.1,c:'#2a2f3acc'}];
+  stops.forEach(g=>{
+    const rg=ctx.createRadialGradient(g.x*w,g.y*h,0,g.x*w,g.y*h,g.r*Math.max(w,h));
+    rg.addColorStop(0,g.c); rg.addColorStop(1,'transparent');
+    ctx.fillStyle=rg; ctx.fillRect(0,0,w,h);
+  });
+  if(img && img.complete && img.naturalWidth){
+    const ir=img.naturalWidth/img.naturalHeight, cr=w/h; let dw,dh;
+    if(ir>cr){ dh=h; dw=h*ir; } else { dw=w; dh=w/ir; }
+    ctx.globalAlpha=0.92; ctx.drawImage(img,(w-dw)/2,(h-dh)/2,dw,dh); ctx.globalAlpha=1;
+  }
+}
+
+/* Draw the DS-page CONTENT raster as the glass refraction source: width-fit to
+   the canvas, top-aligned, and SCROLLED by the live #gallery scrollTop. Because
+   the sticky chrome panels are measured at their pinned screen rects, sampling
+   this scrolled raster makes the glass refract whatever content is beneath the
+   chrome right now - real glass over the live page, not a synthetic gradient. */
+function drawDSRasterInto(ctx,w,h){
+  ctx.clearRect(0,0,w,h);
+  ctx.fillStyle=(STATE&&STATE.background)||'#e9edf4'; ctx.fillRect(0,0,w,h);
+  const img=_dsRaster;
+  if(img && img.complete && img.naturalWidth){
+    const scale=w/img.naturalWidth;
+    const off=(gallery.scrollTop||0)*scale;
+    ctx.drawImage(img, 0, -off, w, img.naturalHeight*scale);
+  }
+}
+// Mirror the same raster + scroll offset onto the #backdrop element (shown where
+// no glass covers), so the glass refraction reads continuous with the page around
+// it. Driven on load and on every #gallery scroll.
+function syncDSBackdrop(){
+  if(!_dsRaster){ return; }
+  const sc=gallery.scrollTop||0;
+  backdrop.style.backgroundColor=(STATE&&STATE.background)||'#e9edf4';
+  backdrop.style.backgroundImage='url("'+_dsRaster.src+'")';
+  backdrop.style.backgroundSize='100% auto';
+  backdrop.style.backgroundRepeat='no-repeat';
+  backdrop.style.backgroundPosition='0 '+(-sc)+'px';
+}
+
+/* ====================================================================== */
+/*  GLASS RUNTIME - the real WebGL2 engine. SELF-CONTAINED: it references   */
+/*  nothing in outer scope, so .toString() inlines cleanly into the export. */
+/*    opts = { canvas, stage, vsSrc, getFragSrc, getUniforms, drawBackdrop, */
+/*             panelSelector, onError }                                     */
+/* ====================================================================== */
+function glassRuntime(opts){
+  const canvas = opts.canvas, stage = opts.stage;
+  const sel = opts.panelSelector || '.mat';
+  const gl = canvas.getContext('webgl2', {alpha:true, premultipliedAlpha:false, antialias:true});
+  if(!gl){ if(opts.onError) opts.onError('WebGL2 not available'); return null; }
+
+  let prog=null, lastGoodFrag='';
+  let buf=null, tex=null;
+  const texCv=document.createElement('canvas'); const texCtx=texCv.getContext('2d',{willReadFrequently:false});
+  let panels=[];                          // [x,y,w,h,r] in device px
+  let dpr=Math.min(2, window.devicePixelRatio||1);
+  let light=[0,0];
+  let lightPrev=[0,0], lightVel=[0,0];    // pointer velocity (css px/frame), for fluid + reactive metals
+  let running=true; const t0=performance.now();
+  let backdropDirty=true;
+
+  /* ---- interactive fluid: a ping-pong velocity+dye field advected each frame.
+     Only allocated when a fluid material is active (opts.isFluid()). State is
+     packed into RGBA8 (vel = rg*2-1, dye = b) so it runs without float-buffer
+     extensions. The pointer injects force + dye, so the field genuinely flows
+     where the mouse drags rather than playing a canned animation. ---- */
+  const FLUID_FRAG =
+    '#version 300 es\nprecision highp float;\n'+
+    'uniform sampler2D uPrev; uniform vec2 uRes; uniform vec2 uMouse; uniform vec2 uMouseVel; out vec4 o;\n'+
+    'void main(){ vec2 uv=gl_FragCoord.xy/uRes; vec2 px=1.0/uRes; vec4 s=texture(uPrev,uv);\n'+
+    '  vec2 vel=s.rg*2.0-1.0; vec2 src=uv - vel*px*6.0; vec4 a=texture(uPrev,src); vel=a.rg*2.0-1.0; float dye=a.b;\n'+
+    '  vec4 n=texture(uPrev,uv+vec2(0.0,px.y)),so=texture(uPrev,uv-vec2(0.0,px.y)),e=texture(uPrev,uv+vec2(px.x,0.0)),w=texture(uPrev,uv-vec2(px.x,0.0));\n'+
+    '  vec2 avgV=((n.rg+so.rg+e.rg+w.rg)*0.25)*2.0-1.0; vel=mix(vel,avgV,0.14); dye=mix(dye,(n.b+so.b+e.b+w.b)*0.25,0.12);\n'+
+    '  float d=length((uv-uMouse)*vec2(uRes.x/uRes.y,1.0)); float fall=exp(-d*d*90.0);\n'+
+    '  vel+=uMouseVel*fall*40.0; dye+=fall*min(length(uMouseVel)*120.0,1.0);\n'+
+    '  vel*=0.972; dye*=0.984; vel=clamp(vel,-1.0,1.0); o=vec4(vel*0.5+0.5,clamp(dye,0.0,1.0),1.0); }\n';
+  let simProg=null, simA=null, simB=null, simFA=null, simFB=null, simW=0, simH=0, simReady=false;
+  function ensureFluid(){
+    if(simReady) return true;
+    try{
+      simProg = buildProgram(FLUID_FRAG);
+      simW = Math.max(64, Math.round(canvas.width/2)); simH = Math.max(64, Math.round(canvas.height/2));
+      const mk=()=>{ const t=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,t);
+        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,simW,simH,0,gl.RGBA,gl.UNSIGNED_BYTE, new Uint8Array(simW*simH*4).fill(128));
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE); return t; };
+      const mkfb=t=>{ const f=gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER,f); gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0); return f; };
+      // zero-velocity, zero-dye initial state: rg=128 (->0 vel), b=0 (->no dye)
+      const init=new Uint8Array(simW*simH*4); for(let i=0;i<simW*simH;i++){ init[i*4]=128; init[i*4+1]=128; init[i*4+2]=0; init[i*4+3]=255; }
+      simA=mk(); gl.bindTexture(gl.TEXTURE_2D,simA); gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,simW,simH,0,gl.RGBA,gl.UNSIGNED_BYTE,init);
+      simB=mk(); gl.bindTexture(gl.TEXTURE_2D,simB); gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,simW,simH,0,gl.RGBA,gl.UNSIGNED_BYTE,init);
+      simFA=mkfb(simA); simFB=mkfb(simB);
+      gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+      simReady=true; return true;
+    }catch(e){ if(opts.onError) opts.onError('fluid init: '+(e.message||e)); simReady=false; return false; }
+  }
+  function stepFluid(){
+    // render sim into simB sampling simA, then swap
+    gl.useProgram(simProg);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,simFB); gl.viewport(0,0,simW,simH);
+    gl.bindBuffer(gl.ARRAY_BUFFER,buf); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+    const su=n=>gl.getUniformLocation(simProg,n);
+    gl.uniform2f(su('uRes'),simW,simH);
+    const cw=Math.max(1,stage.clientWidth), ch=Math.max(1,stage.clientHeight);
+    gl.uniform2f(su('uMouse'), light[0]/cw, light[1]/ch);
+    gl.uniform2f(su('uMouseVel'), lightVel[0]/cw, lightVel[1]/ch);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D,simA); gl.uniform1i(su('uPrev'),1);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    const tA=simA,fA=simFA; simA=simB; simFA=simFB; simB=tA; simFB=fA;   // swap (display reads simA)
+  }
+
+  function compileShader(type,src){
+    const s=gl.createShader(type); gl.shaderSource(s,src); gl.compileShader(s);
+    if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)){
+      const log=gl.getShaderInfoLog(s); gl.deleteShader(s); throw new Error(log||'shader compile failed');
+    }
+    return s;
+  }
+  function buildProgram(fragSrc){
+    const vs=compileShader(gl.VERTEX_SHADER, opts.vsSrc);
+    const fs=compileShader(gl.FRAGMENT_SHADER, fragSrc);
+    const p=gl.createProgram(); gl.attachShader(p,vs); gl.attachShader(p,fs);
+    gl.bindAttribLocation(p,0,'aPos'); gl.linkProgram(p);
+    gl.deleteShader(vs); gl.deleteShader(fs);
+    if(!gl.getProgramParameter(p,gl.LINK_STATUS)){
+      const log=gl.getProgramInfoLog(p); gl.deleteProgram(p); throw new Error(log||'program link failed');
+    }
+    return p;
+  }
+  function setFrag(src){
+    try{ const p=buildProgram(src); if(prog) gl.deleteProgram(prog); prog=p; lastGoodFrag=src; return null; }
+    catch(e){ return String(e.message||e); }
+  }
+
+  function resize(){
+    const w=Math.max(2,Math.round(stage.clientWidth*dpr)), h=Math.max(2,Math.round(stage.clientHeight*dpr));
+    if(canvas.width!==w||canvas.height!==h){ canvas.width=w; canvas.height=h; }
+    canvas.style.width=stage.clientWidth+'px'; canvas.style.height=stage.clientHeight+'px';
+    backdropDirty=true; measure();
+  }
+  function measure(){
+    const sr=stage.getBoundingClientRect();
+    const out=[];
+    const add=el=>{
+      const r=el.getBoundingClientRect();
+      if(r.width<2||r.height<2) return;
+      let rad=parseFloat(getComputedStyle(el).borderTopLeftRadius)||0;
+      const x=r.left-sr.left, y=r.top-sr.top, w=r.width, h=r.height;
+      rad=Math.min(rad, Math.min(w,h)/2);
+      out.push([x*dpr, y*dpr, w*dpr, h*dpr, rad*dpr]);
+    };
+    stage.querySelectorAll(sel).forEach(add);
+    // surfaces that live OUTSIDE the light DOM (e.g. a DS-page sample injected
+    // into a shadow root) are supplied by the host so they still get glass.
+    if(opts.getExtraEls){ const ex=opts.getExtraEls()||[]; ex.forEach(add); }
+    panels = out.slice(0,24);
+  }
+  function updateBackdrop(){
+    const w=canvas.width, h=canvas.height;
+    if(texCv.width!==w||texCv.height!==h){ texCv.width=w; texCv.height=h; }
+    opts.drawBackdrop(texCtx,w,h);
+    if(!tex) tex=gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D,tex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,texCv);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+    backdropDirty=false;
+  }
+
+  const rects=new Float32Array(24*4), rads=new Float32Array(24);
+  function frame(){
+    if(!running) return;
+    requestAnimationFrame(frame);
+    if(!prog) return;
+    if(backdropDirty) updateBackdrop();
+    // pointer velocity (decays toward zero when the mouse is still)
+    lightVel[0]=light[0]-lightPrev[0]; lightVel[1]=light[1]-lightPrev[1];
+    lightPrev[0]=light[0]; lightPrev[1]=light[1];
+    // advance the fluid field (only if the active material requested it)
+    const fluid = opts.isFluid && opts.isFluid();
+    if(fluid && ensureFluid()) stepFluid();
+    gl.viewport(0,0,canvas.width,canvas.height);
+    gl.clearColor(0,0,0,0); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.useProgram(prog);
+    gl.bindBuffer(gl.ARRAY_BUFFER,buf); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+    const u=name=>gl.getUniformLocation(prog,name);
+    const U=opts.getUniforms();
+    gl.uniform2f(u('uRes'),canvas.width,canvas.height);
+    gl.uniform1f(u('uTime'),(performance.now()-t0)/1000);
+    gl.uniform2f(u('uLight'),light[0]*dpr,light[1]*dpr);
+    gl.uniform1i(u('uCount'),panels.length);
+    for(let i=0;i<panels.length;i++){ rects[i*4]=panels[i][0]; rects[i*4+1]=panels[i][1]; rects[i*4+2]=panels[i][2]; rects[i*4+3]=panels[i][3]; rads[i]=panels[i][4]; }
+    gl.uniform4fv(u('uRect'),rects); gl.uniform1fv(u('uRadius'),rads);
+    gl.uniform1f(u('uIOR'),U.ior); gl.uniform1f(u('uThick'),U.thick); gl.uniform1f(u('uBezel'),U.bezel);
+    gl.uniform1i(u('uProfile'),U.profile); gl.uniform1f(u('uDisp'),U.disp); gl.uniform1f(u('uFrost'),U.frost);
+    gl.uniform1f(u('uSpec'),U.spec); gl.uniform1f(u('uShine'),U.shine); gl.uniform1f(u('uFresnel'),U.fresnel);
+    gl.uniform3f(u('uTint'),U.tint[0],U.tint[1],U.tint[2]); gl.uniform1f(u('uTintAmt'),U.tintAmt);
+    gl.uniform1f(u('uAlpha'),U.alpha); gl.uniform1i(u('uHolo'),U.holo);
+    gl.uniform3f(u('uColorA'),U.colorA[0],U.colorA[1],U.colorA[2]); gl.uniform3f(u('uColorB'),U.colorB[0],U.colorB[1],U.colorB[2]);
+    gl.uniform1f(u('uScale'),U.scale); gl.uniform1f(u('uRough'),U.rough); gl.uniform1f(u('uAnis'),U.anis); gl.uniform1f(u('uGlow'),U.glow);
+    gl.uniform1f(u('uBend'),U.bend); gl.uniform1f(u('uLfloor'),U.Lfloor); gl.uniform1f(u('uRimLit'),U.rim); gl.uniform1f(u('uCaus'),U.caus); gl.uniform1f(u('uCurve'),U.curve); gl.uniform1f(u('uVeil'),U.veil); gl.uniform1f(u('uRimAngle'),U.rimAngle);
+    gl.uniform1i(u('uDark'),U.dark); gl.uniform1i(u('uRimMouse'),U.rimMouse);
+    gl.uniform2f(u('uMouseVel'), lightVel[0]*dpr, lightVel[1]*dpr);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,tex); gl.uniform1i(u('uBackdrop'),0);
+    if(fluid && simReady){ gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D,simA); gl.uniform1i(u('uState'),2); gl.uniform1i(u('uHasState'),1); }
+    else { gl.uniform1i(u('uHasState'),0); }
+    gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+  }
+
+  // init
+  buf=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1, 3,-1, -1,3]),gl.STATIC_DRAW);
+  const initErr=setFrag(opts.getFragSrc());
+  if(initErr && opts.onError) opts.onError(initErr);
+  resize();
+  requestAnimationFrame(frame);
+
+  return {
+    setFrag,
+    lastGoodFrag:()=>lastGoodFrag,
+    setLight:(x,y)=>{ light[0]=x; light[1]=y; },
+    refreshBackdrop:()=>{ backdropDirty=true; },
+    remeasure:measure,
+    resize,
+    dispose:()=>{ running=false; },
+  };
+}
+
+/* ====================================================================== */
+/*  WIRED IMAGE -> backdrop texture                                        */
+/* ====================================================================== */
+function firstImage(){ return CONTENT.find(c=>c && c.kind==='image' && c.url) || null; }
+/* the backdrop image source: an explicitly-set image wins over a wired one */
+function backdropImageUrl(){
+  if(STATE && STATE.bgImage) return STATE.bgImage;
+  const wired=firstImage();
+  return wired ? wired.url : null;
+}
+function syncBgImage(){
+  const url=backdropImageUrl();
+  if(url){
+    if(!bgImg || bgImg.dataset.src!==url){
+      bgImg=new Image(); bgImg.crossOrigin='anonymous'; bgImg.dataset.src=url;
+      bgImg.onload=()=>{ if(RT) RT.refreshBackdrop(); };
+      bgImg.src=url;
+    }
+  } else { bgImg=null; }
+}
+
+/* built-in sample card image (data-URI gradient) */
+const SAMPLE_IMG = (()=>{
+  const cv=document.createElement('canvas'); cv.width=400; cv.height=240; const c=cv.getContext('2d');
+  const g=c.createLinearGradient(0,0,400,240); g.addColorStop(0,'#6ea8ff'); g.addColorStop(.5,'#9b7bff'); g.addColorStop(1,'#22d3ee');
+  c.fillStyle=g; c.fillRect(0,0,400,240);
+  c.globalAlpha=.25; for(let i=0;i<6;i++){ c.beginPath(); c.arc(60+i*60, 60+(i%2)*120, 50, 0, 7); c.fillStyle='#fff'; c.fill(); }
+  return cv.toDataURL('image/png');
+})();
+
+/* ====================================================================== */
+/*  BACKDROP DOM (shows where no glass covers; matches the shader texture) */
+/* ====================================================================== */
+function backdropDOMCSS(state, imgUrl){
+  const bg=state.background;
+  let layers;
+  if(state.backdrop==='aurora-gradient') layers=['radial-gradient(60% 80% at 20% 15%, #2a4cff66, transparent 60%)','radial-gradient(55% 70% at 85% 20%, #b34cff55, transparent 60%)','radial-gradient(70% 90% at 60% 100%, #16d6b455, transparent 60%)'];
+  else if(state.backdrop==='mesh-warm')  layers=['radial-gradient(60% 70% at 15% 20%, #ff8a3d66, transparent 60%)','radial-gradient(60% 70% at 90% 30%, #ff4d7d66, transparent 60%)','radial-gradient(80% 90% at 50% 110%, #6d3bff55, transparent 60%)'];
+  else if(state.backdrop==='mono-soft')  layers=['radial-gradient(70% 80% at 30% 20%, #ffffff14, transparent 60%)','radial-gradient(60% 70% at 80% 80%, #ffffff0e, transparent 60%)'];
+  else                                   layers=['radial-gradient(120% 90% at 50% -10%, #2a2f3a, transparent 60%)','linear-gradient(180deg, #14171d, #0a0c10)'];
+  // the image sits UNDER the gradient wash (last layer), cover-fit - matches drawBackdropInto
+  if(imgUrl) layers.push(`url("${imgUrl}")`);
+  const css={ backgroundImage:layers.join(','), backgroundColor:bg };
+  if(imgUrl){ css.backgroundSize=layers.map((_,i)=>i===layers.length-1?'cover':'auto').join(','); css.backgroundPosition='center'; css.backgroundRepeat='no-repeat'; }
+  return css;
+}
+
+/* ====================================================================== */
+/*  ACCENTS (DOM-only: tabs underline, links, chip dot, content radius)    */
+/* ====================================================================== */
+function applyAccents(){
+  const acc=STATE.palette[0]||'#7cc7ff', acc2=STATE.palette[1]||acc;
+  stage.style.setProperty('--m-accent',acc);
+  stage.style.setProperty('--m-accent2',acc2);
+  stage.style.setProperty('--m-radius',(10+STATE.material.thickness*0.35).toFixed(0)+'px');
+  // surface luminance drives text polarity: light materials get dark text so the
+  // UI stays legible ON the material, not just behind it.
+  const entry=MATERIALS[STATE.material.type]||MATERIALS['liquid-glass'];
+  // dark mode forces a dark surface (white text); else the material's own lum.
+  stage.dataset.surface = (STATE.material && STATE.material.dark) ? 'dark' : (entry.lum || 'dark');
+}
+function renderContentBits(){
+  dsSwatches.innerHTML='';
+  STATE.palette.slice(0,5).forEach(c=>{ const sw=document.createElement('div'); sw.className='swatch'; sw.style.background=c; dsSwatches.appendChild(sw); });
+  const wired=firstImage();
+  dsCardImg.style.backgroundImage=`url("${wired? wired.url : SAMPLE_IMG}")`;
+}
+
+/* ====================================================================== */
+/*  RENDER - push state to DOM + runtime. No per-frame layout work.        */
+/* ====================================================================== */
+function renderAll(){
+  if(!STATE) return;
+  if(_dsRaster){
+    // DS-page mode: the backdrop IS the live page raster (scroll-synced), so the
+    // glass refracts real content - don't overwrite it with the synthetic scene.
+    syncDSBackdrop();
+  } else {
+    const bc=backdropDOMCSS(STATE, backdropImageUrl());
+    backdrop.style.backgroundColor=bc.backgroundColor;
+    backdrop.style.backgroundImage=bc.backgroundImage;
+    backdrop.style.backgroundSize=bc.backgroundSize||'';
+    backdrop.style.backgroundPosition=bc.backgroundPosition||'';
+    backdrop.style.backgroundRepeat=bc.backgroundRepeat||'';
+  }
+  applyAccents();
+  renderContentBits();
+  syncBgImage();
+  if(RT){ RT.refreshBackdrop(); RT.remeasure(); }
+  const m=STATE.material;
+  zoomInfo.textContent=`${m.type} · ${m.profile} · IOR ${(+m.ior).toFixed(2)} · ${STATE.palette.length} accents`;
+}
+
+/* ====================================================================== */
+/*  MOUSE -> light direction (cached rect; never measured per frame)       */
+/* ====================================================================== */
+let stageRect=null;
+function cacheStageRect(){ stageRect=stage.getBoundingClientRect(); }
+stage.addEventListener('pointermove', ev=>{
+  if(!STATE || !STATE.reactivity || !STATE.reactivity.mouse) return;
+  if(!stageRect) cacheStageRect();
+  const x=ev.clientX-stageRect.left, y=ev.clientY-stageRect.top;
+  if(RT) RT.setLight(x,y);
+  if(FX) FX.setLight(x,y);
+});
+
+/* ====================================================================== */
+/*  RIGHT PANEL - MATERIAL controls (real uniforms) + GLSL editor          */
+/* ====================================================================== */
+function matSwatch(type){ return (MATERIALS[type] && MATERIALS[type].swatch) || 'linear-gradient(135deg,#888,#333)'; }
+function colorField(parent,label,val,onIn){
+  const f=document.createElement('div'); f.className='field';
+  f.innerHTML=`<label>${label} <span class="v">${val}</span></label><input type="color" value="${(val||'#ffffff').slice(0,7)}">`;
+  f.querySelector('input').oninput=e=>{ f.querySelector('.v').textContent=e.target.value; onIn(e.target.value); };
+  parent.appendChild(f); return f;
+}
+/* Each right-panel section is a native <details> accordion (.wv-acc) so the long,
+   scrolling inspector can collapse sections - no JS toggle needed. The first
+   section ("Material") stays open; the rest default collapsed to cut the scroll.
+   grp() returns the .wv-acc-body so existing callers keep appending controls
+   into it unchanged; the parent <details> carries the section's id (e.g.
+   #shaderGrp) so id-based refs/CSS still resolve. */
+function grp(title, pill, open){
+  const det=document.createElement('details'); det.className='wv-acc';
+  if(open) det.setAttribute('open','');
+  det.innerHTML=`<summary>${escapeHTML(title)}${pill?`<span class="pill">${escapeHTML(pill)}</span>`:''}</summary>`;
+  const body=document.createElement('div'); body.className='wv-acc-body';
+  det.appendChild(body);
+  inspector.appendChild(det);
+  body._acc=det;          // let callers (e.g. buildShaderEditor) reach the <details>
+  return body;
+}
+function slider(parent,label,val,min,max,step,fmt,onIn){
+  const f=document.createElement('div'); f.className='field';
+  const id='s'+Math.random().toString(36).slice(2,7);
+  f.innerHTML=`<label>${label}<span class="v" id="${id}">${fmt(val)}</span></label>
+    <input type="range" min="${min}" max="${max}" step="${step}" value="${val}">`;
+  const inp=f.querySelector('input');
+  inp.oninput=()=>{ const v=parseFloat(inp.value); f.querySelector('#'+id).textContent=fmt(v); onIn(v); };
+  parent.appendChild(f); return f;
+}
+function chipRow(parent,label,opts,current,onPick){
+  const f=document.createElement('div'); f.className='field';
+  f.innerHTML=`<label>${label}</label>`;
+  const c=document.createElement('div'); c.className='chips';
+  opts.forEach(o=>{ const ch=document.createElement('div'); ch.className='chip'+(o===current?' on':''); ch.textContent=o; ch.onclick=()=>onPick(o); c.appendChild(ch); });
+  f.appendChild(c); parent.appendChild(f); return f;
+}
+
+function switchMaterial(type){
+  STATE.material = normMaterial({type});   // fresh defaults; drops any live-edited shader override
+  renderAll(); syncShader(); buildInspector(); emit();
+}
+function buildInspector(){
+  inspector.innerHTML='';
+  const m = STATE.material;
+  const entry = MATERIALS[m.type] || MATERIALS['liquid-glass'];
+
+  /* ---- material catalog, grouped by family ---- */
+  const gt=grp('Material', entry.cat, true);   // first section open by default
+  MATERIAL_CATS.forEach(cat=>{
+    const types = MATERIAL_TYPES.filter(t=>MATERIALS[t].cat===cat);
+    const f=document.createElement('div'); f.className='field';
+    f.innerHTML=`<label>${cat}</label>`;
+    const tc=document.createElement('div'); tc.className='chips';
+    types.forEach(type=>{
+      const c=document.createElement('div'); c.className='chip mtchip'+(m.type===type?' on':'');
+      c.innerHTML=`<span class="glsw" style="background:${matSwatch(type)}"></span>${MATERIALS[type].name}`;
+      c.onclick=()=>switchMaterial(type);
+      tc.appendChild(c);
+    });
+    f.appendChild(tc); gt.appendChild(f);
+  });
+
+  /* ---- parameters - only the dials this material actually uses ---- */
+  const dials = entry.dials || [];
+  if(dials.length){
+    const gs=grp('Parameters','uniform', true);   // primary tuning area - open
+    dials.forEach(key=>{
+      if(key==='profile'){ chipRow(gs,'Bezel profile',PROFILES,m.profile,p=>{ m.profile=p; emit(); }); return; }
+      if(key==='holo'){
+        const lb=document.createElement('label'); lb.className='toggle'; lb.style.marginTop='4px';
+        const ci=document.createElement('input'); ci.type='checkbox'; ci.checked=!!m.holo; ci.onchange=()=>{ m.holo=ci.checked; emit(); };
+        lb.appendChild(ci); lb.appendChild(document.createTextNode('Iridescent / holographic')); gs.appendChild(lb); return;
+      }
+      if(key==='dark'){
+        const lb=document.createElement('label'); lb.className='toggle'; lb.style.marginTop='4px';
+        const ci=document.createElement('input'); ci.type='checkbox'; ci.checked=!!m.dark;
+        ci.onchange=()=>{ m.dark=ci.checked; stage.dataset.surface = ci.checked ? 'dark' : 'light'; emit(); if(curForegroundPage) loadDSPageForeground(curForegroundPage, ci.checked); };
+        lb.appendChild(ci); lb.appendChild(document.createTextNode('Dark mode')); gs.appendChild(lb); return;
+      }
+      if(key==='rimMouse'){
+        const lb=document.createElement('label'); lb.className='toggle'; lb.style.marginTop='4px';
+        const ci=document.createElement('input'); ci.type='checkbox'; ci.checked=!!m.rimMouse; ci.onchange=()=>{ m.rimMouse=ci.checked; emit(); };
+        lb.appendChild(ci); lb.appendChild(document.createTextNode('Rim follows cursor')); gs.appendChild(lb); return;
+      }
+      if(key==='tint'){ colorField(gs,'Tint colour',m.tint,v=>{ m.tint=v; emit(); }); return; }
+      if(key==='colorA'){ colorField(gs,'Primary colour',m.colorA,v=>{ m.colorA=v; emit(); }); return; }
+      if(key==='colorB'){ colorField(gs,'Secondary colour',m.colorB,v=>{ m.colorB=v; emit(); }); return; }
+      const d=DIALS[key]; if(!d) return;
+      slider(gs,d.label,m[key],d.min,d.max,d.step,d.fmt,v=>{ m[key]=v; if(key==='thickness') applyAccents(); emit(); });
+    });
+  }
+
+  /* ---- reactivity ---- */
+  const gr=grp('Reactivity');
+  const tgl=document.createElement('label'); tgl.className='toggle';
+  const inp=document.createElement('input'); inp.type='checkbox'; inp.checked=!!STATE.reactivity.mouse;
+  inp.onchange=()=>{ STATE.reactivity.mouse=inp.checked; emit(); };
+  tgl.appendChild(inp); tgl.appendChild(document.createTextNode('Mouse drives light')); gr.appendChild(tgl);
+  gr.insertAdjacentHTML('beforeend','<div class="hint">Move the mouse over the stage to sweep the light across the material.</div>');
+
+  /* ---- GLSL editor - the granular, code-level control ---- */
+  buildShaderEditor();
+}
+
+function buildShaderEditor(){
+  const g=grp('Shader code','glsl'); g.id='shaderGrp';
+  g.insertAdjacentHTML('beforeend','<div class="hint">The full fragment shader. Edit it and Compile (⌘/Ctrl+Enter). The dials above feed the <code>u*</code> uniforms; everything else is yours to change.</div>');
+  const ta=document.createElement('textarea'); ta.spellcheck=false; ta.id='shaderTA';
+  ta.value = STATE.material.shader || composeFrag(STATE.material);
+  g.appendChild(ta);
+  const ok=document.createElement('div'); ok.id='shaderOk'; g.appendChild(ok);
+  const err=document.createElement('div'); err.id='shaderErr'; g.appendChild(err);
+  const row=document.createElement('div'); row.className='sbtns';
+  const cbtn=document.createElement('button'); cbtn.className='tbtn primary'; cbtn.textContent='Compile';
+  const rbtn=document.createElement('button'); rbtn.className='tbtn'; rbtn.textContent='Reset';
+  row.appendChild(cbtn); row.appendChild(rbtn); g.appendChild(row);
+
+  function compile(){
+    if(!RT){ return; }
+    const src=ta.value;
+    const e=RT.setFrag(src);
+    if(e){ err.textContent=e.trim(); err.classList.add('show'); ok.classList.remove('show'); setStatusErr(true); }
+    else { err.classList.remove('show'); ok.textContent='✓ compiled'; ok.classList.add('show'); setStatusErr(false); STATE.material.shader=src; emit(); setTimeout(()=>ok.classList.remove('show'),1500); }
+  }
+  cbtn.onclick=compile;
+  rbtn.onclick=()=>{ delete STATE.material.shader; const def=composeFrag(STATE.material); ta.value=def; const e=RT&&RT.setFrag(def); err.classList.remove('show'); ok.textContent='✓ reset to '+(MATERIALS[STATE.material.type]?MATERIALS[STATE.material.type].name:'default'); ok.classList.add('show'); setStatusErr(false); emit(); setTimeout(()=>ok.classList.remove('show'),1500); };
+  ta.addEventListener('keydown',e=>{
+    if((e.metaKey||e.ctrlKey)&&e.key==='Enter'){ e.preventDefault(); compile(); }
+    if(e.key==='Tab'){ e.preventDefault(); const s=ta.selectionStart,en=ta.selectionEnd; ta.value=ta.value.slice(0,s)+'  '+ta.value.slice(en); ta.selectionStart=ta.selectionEnd=s+2; }
+  });
+}
+function setStatusErr(on){ const el=document.getElementById('modeStatus'); if(el) el.classList.toggle('err',on); }
+
+/* ====================================================================== */
+/*  LEFT PANEL - SCENE + PALETTE                                          */
+/* ====================================================================== */
+function buildPalette(){
+  palList.innerHTML='';
+  palCount.textContent=STATE.palette.length+'';
+  STATE.palette.forEach((col,i)=>{
+    const row=document.createElement('div'); row.className='palrow';
+    const ci=document.createElement('input'); ci.type='color'; ci.value=col.slice(0,7);
+    ci.oninput=()=>{ STATE.palette[i]=ci.value; renderAll(); emit(); };
+    const del=document.createElement('button');
+    /* inline SVG close icon (currentColor) - no emoji/glyph UI icons */
+    del.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+    del.title='Remove';
+    del.onclick=()=>{ if(STATE.palette.length<=1) return; STATE.palette.splice(i,1); renderAll(); buildPalette(); emit(); };
+    row.appendChild(ci); row.appendChild(del); palList.appendChild(row);
+  });
+}
+document.getElementById('addPal').onclick=()=>{ if(STATE.palette.length>=8) return; STATE.palette.push('#7cc7ff'); renderAll(); buildPalette(); emit(); };
+bgColor.oninput=()=>{ STATE.background=bgColor.value; bgVal.textContent=bgColor.value; renderAll(); emit(); };
+bgPreset.onchange=()=>{ STATE.backdrop=bgPreset.value; renderAll(); emit(); };
+
+/* ---- image background: set / clear via file picker, drag-drop, or paste ---- */
+function setBgImage(dataUrl){ STATE.bgImage=dataUrl||''; renderAll(); syncScene(); emit(); }
+function loadImageFile(file){
+  if(!file || !/^image\//.test(file.type||'')){ toast('Not an image file'); return; }
+  const r=new FileReader();
+  r.onload=()=>{ setBgImage(String(r.result)); toast('Image background set'); };
+  r.onerror=()=>toast('Could not read image');
+  r.readAsDataURL(file);
+}
+btnSetImg.onclick=()=>imgFile.click();
+imgFile.onchange=()=>{ const f=imgFile.files&&imgFile.files[0]; if(f) loadImageFile(f); imgFile.value=''; };
+btnClearImg.onclick=()=>{ if(!STATE.bgImage){ toast('No image background set'); return; } setBgImage(''); toast('Image background cleared'); };
+
+/* ---- DS-landing backdrop sample (the real content our glass refracts) ----
+   Captures /templates/landing.html (light or DS dark theme) via html2canvas and
+   sets it as the backdrop image, so the glass/effects process real content. */
+const DS_DARK_ROLES = `:root[data-theme="dark"]{
+  --primary-surface:#074ECF; --on-primary:#FFFFFF; --primary-fg:#6A95E2; --primary-fg-emphasis:#6A95E2;
+  --primary-hover:#3670D8; --primary-active:#0644B4; --primary-surface-subtle:#011029; --primary-surface-muted:#031E4F;
+  --primary-grad-from:#1A1E26; --primary-grad-to:#11141A;
+  --secondary-surface:#E20E10; --on-secondary:#FFFFFF; --tertiary-surface:#BBC1CD; --on-tertiary:#222428;
+  --surface:#1E232C; --surface-default:#2C3039; --surface-medium:#3B4047; --surface-strong:#50535A; --fg-on-surface:#1E232C;
+  --border-subtle:#3B4047; --border-default:#62656B; --interactive-hover:#3B4047; --interactive-active:#62656B;
+  --neutral-50:#2C3039; --neutral-70:#353941; --neutral-80:#3B4047; --neutral-100:#62656B; --neutral-150:#787B80; --neutral-200:#93959A;
+  --fg-default:#DDDEDF; --fg-muted:#A5A7AB; --fg-subtle:#818489;
+}`;
+let curPage = 'landing';   // which DS page is the backdrop sample
+async function captureDSPage(page, dark){
+  if(typeof html2canvas==='undefined'){ toast('html2canvas not loaded'); return; }
+  curPage = page || curPage;
+  toast('Capturing '+curPage+(dark?' (dark)':'')+'…');
+  try{
+    const ifr=document.createElement('iframe');
+    ifr.style.cssText='position:fixed;left:-10000px;top:0;width:1100px;height:1200px;border:0;background:'+(dark?'#16181d':'#fff');
+    document.body.appendChild(ifr);
+    await new Promise((res,rej)=>{ ifr.onload=res; ifr.onerror=()=>rej(new Error('iframe load')); ifr.src='/editor/default-design-system/templates/'+curPage+'.html'; });
+    const doc=ifr.contentDocument;
+    if(dark){ doc.documentElement.setAttribute('data-theme','dark'); const st=doc.createElement('style'); st.textContent=DS_DARK_ROLES; doc.head.appendChild(st); }
+    try{ await doc.fonts.ready; }catch(e){}
+    await new Promise(r=>setTimeout(r,400));
+    const win=doc.defaultView;
+    doc.querySelectorAll('*').forEach(el=>{ const cs=win.getComputedStyle(el); if(cs.backgroundImage&&cs.backgroundImage!=='none'&&cs.backgroundImage.indexOf('gradient')>=0) el.style.backgroundImage=cs.backgroundImage; });
+    const H=Math.min(1500, Math.max(doc.body.scrollHeight, 800));
+    ifr.style.height=H+'px'; await new Promise(r=>setTimeout(r,150));
+    const cv=await html2canvas(doc.documentElement,{width:1100,height:H,windowWidth:1100,windowHeight:H,scale:1,backgroundColor:(dark?'#16181d':'#ffffff'),useCORS:true,allowTaint:false,logging:false});
+    ifr.remove();
+    setBgImage(cv.toDataURL('image/png'));
+    toast(curPage+' set'+(dark?' (dark)':''));
+  }catch(e){ toast('capture failed: '+e.message); console.error(e); }
+}
+/* ---- DS page as the FOREGROUND sample (the real template wears the glass) ----
+   Instead of only rasterising a DS page behind the glass, we inject the real
+   template into the stage and turn its surfaces into transparent shells, so the
+   WebGL glass renders through the actual DS components. The template lives in a
+   shadow root so its global CSS can't leak onto the lab chrome; the glass runtime
+   measures the glassified surfaces via getExtraEls (see ensureRuntime). */
+let _dsHost=null, _dsShadow=null, _dsSurfaces=[];
+let _dsRaster=null;        // content raster (chrome hidden) the glass refracts
+let curForegroundPage=null;
+function dsSurfaceEls(){ return _dsSurfaces; }
+
+// Wrap the built-in generic gallery ONCE (preserves node identity so the cached
+// dsSwatches / dsCardImg refs stay valid) so we can hide it when a DS page loads.
+const genericGallery=document.createElement('div');
+genericGallery.id='genericGallery';
+genericGallery.style.cssText='display:flex;flex-direction:column;gap:22px';
+while(gallery.firstChild) genericGallery.appendChild(gallery.firstChild);
+gallery.appendChild(genericGallery);
+
+function showGenericGallery(){
+  curForegroundPage=null; _dsSurfaces=[]; _dsRaster=null;
+  if(_dsHost){ _dsHost.remove(); _dsHost=null; _dsShadow=null; }
+  genericGallery.style.display='flex';
+  gallery.style.padding='';           // restore the generic-set inset
+  gallery.scrollTop=0;
+  renderAll();                        // restore the synthetic backdrop
+  if(RT){ RT.refreshBackdrop(); RT.remeasure(); }
+}
+
+// Pick the prominent "surface" elements of an injected page and turn them into
+// transparent glass shells. Capped at 24 (the shader's panel limit).
+function glassifyShadow(){
+  _dsSurfaces=[];
+  if(!_dsShadow) return;
+  const page=_dsShadow.querySelector('.ds-page'); if(!page) return;
+  // Liquid glass is a CHROME material: it dresses the persistent navigation
+  // surfaces (top bar, side nav, footer, app bar) ONLY - never content cards,
+  // tiles or buttons. Target the DS canonical chrome role classes (and any
+  // explicit [data-glass] opt-in), per the design system's chrome contract.
+  const CHROME_SEL='.topbar, .sidebar, .footer, .appbar, .navbar, [data-glass]';
+  const out=[];
+  page.querySelectorAll(CHROME_SEL).forEach(el=>{
+    // skip a chrome element nested inside another already-picked one (avoid double glass)
+    if(out.some(p=>p!==el && p.contains(el))) return;
+    const r=el.getBoundingClientRect();
+    if(r.width<40||r.height<24) return;
+    el.classList.add('mat-surface'); out.push(el);
+  });
+  _dsSurfaces=out.slice(0,24);
+}
+
+// Recursively fetch a stylesheet and FLATTEN its @import chain, resolving every
+// relative @import / url() to an absolute path. Needed because DS pages link
+// ../all.css which @imports styles.css (the :root token block) + partials with
+// relative URLs - inlining the raw text would 404 the imports and lose tokens.
+// fetch with a hard timeout + retries. The editor daemon can briefly stall early
+// requests while a large sibling resource (the 211KB html2canvas) is still
+// downloading; a stalled attempt aborts and retries instead of failing the load.
+async function _fetchText(url, ms){
+  let lastErr;
+  for(let attempt=0; attempt<3; attempt++){
+    const ctl=new AbortController();
+    const t=setTimeout(()=>ctl.abort(), (ms||6000)+attempt*2000);
+    try{ const r=await fetch(url,{cache:'no-store',signal:ctl.signal}); const txt=await r.text(); clearTimeout(t); return txt; }
+    catch(e){ lastErr=e; clearTimeout(t); await new Promise(r=>setTimeout(r, 400+attempt*600)); }
+  }
+  throw lastErr||new Error('fetch failed');
+}
+async function _flattenCss(absUrl, depth){
+  if(depth>6) return '';
+  let txt; try{ txt=await _fetchText(absUrl, 8000); }catch(e){ return ''; }
+  const dir=absUrl.replace(/[^/]*$/,'');
+  const importRe=/@import\s+url\(\s*['"]?([^'")]+)['"]?\s*\)\s*;?/g;
+  const matches=[...txt.matchAll(importRe)];
+  let result='', idx=0;
+  for(const mm of matches){
+    result+=txt.slice(idx, mm.index);
+    const href=mm[1];
+    if(/^(https?:)?\/\//.test(href)){ /* remote (fonts) -> covered by <link>, drop */ }
+    else { try{ const child=new URL(href, location.origin+dir).pathname; result+='\n'+await _flattenCss(child, depth+1)+'\n'; }catch(e){} }
+    idx=mm.index+mm[0].length;
+  }
+  result+=txt.slice(idx);
+  // relative url(...) -> absolute (skip data:/remote/fragment)
+  return result.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/g, (full,q,u)=>{
+    if(/^(data:|https?:|\/\/|#)/.test(u)) return full;
+    try{ return 'url("'+new URL(u, location.origin+dir).pathname+'")'; }catch(e){ return full; }
+  });
+}
+
+// Snapshot the injected page's CONTENT (chrome hidden) to a raster the WebGL glass
+// refracts. Captured at the live page width so the raster aligns 1:1 with the
+// sticky chrome the glass sits on. html2canvas-pro traverses the shadow root.
+async function captureDSRaster(dark){
+  _dsRaster=null;
+  if(typeof html2canvas==='undefined' || !_dsShadow) return;
+  const page=_dsShadow.querySelector('.ds-page'); if(!page) return;
+  try{
+    const W=Math.max(2, page.offsetWidth||gallery.clientWidth||700);
+    const H=Math.max(2, Math.min(6000, page.scrollHeight));
+    // html2canvas re-resolves CSS in a cloned sandbox where the shadow's :host()
+    // rules don't match, so the live DISPLAY state (content hidden) would capture
+    // blank. Force the CAPTURE state directly on the clone in onclone: show all
+    // content, hide the chrome - inline styles beat the stylesheet rules, and
+    // visibility (not display) keeps every layout box so the raster aligns with
+    // the live sticky chrome the glass sits on.
+    const cv=await html2canvas(page,{width:W,height:H,windowWidth:W,scale:1,
+      backgroundColor:(dark?'#1E232C':'#ffffff'),useCORS:true,allowTaint:false,logging:false,
+      onclone:(doc,el)=>{ try{
+        // The injected CSS had :root retargeted to :host so the DS token block
+        // cascades inside the shadow root. html2canvas clones the subtree into a
+        // PLAIN document where :host matches nothing, so every token evaporates
+        // and the raster renders at browser defaults - no type scale, no gaps,
+        // no button fills, body font inherited from the lab's own UI. Re-scope
+        // :host back onto the clone's root (attribute form first, then bare) and
+        // carry the theme attribute so :host([data-theme=dark]) keeps matching.
+        doc.querySelectorAll('style').forEach(st=>{
+          const t=st.textContent; if(t.indexOf(':host')<0) return;
+          st.textContent = t.replace(/:host\(\s*(\[[^\]]*\])\s*\)/g, ':root$1')
+                            .replace(/:host\b(?!\()/g, ':root');
+        });
+        doc.documentElement.setAttribute('data-theme', dark?'dark':'light');
+        const root=el&&el.querySelectorAll?el:doc;
+        root.querySelectorAll('*').forEach(e=>{ e.style.visibility='visible'; });
+        root.querySelectorAll('.mat-surface').forEach(e=>{ e.style.visibility='hidden'; e.querySelectorAll('*').forEach(c=>{ c.style.visibility='hidden'; }); });
+      }catch(_){ } }
+    });
+    await new Promise((res)=>{ const im=new Image(); im.onload=()=>{ _dsRaster=im; res(); }; im.onerror=()=>res(); im.src=cv.toDataURL('image/png'); });
+  }catch(e){ console.warn('[materiallab] raster capture',e); }
+}
+
+async function loadDSPageForeground(page, dark){
+  if(typeof fetch!=='function'){ return; }
+  toast('Loading '+page+'…');
+  try{
+    const base='/editor/default-design-system/templates/';
+    const html=await _fetchText(base+page+'.html', 8000);
+    const doc=new DOMParser().parseFromString(html,'text/html');
+    // External font links stay as <link>; relative stylesheets get FLATTENED +
+    // inlined so the shadow (and a later bake) is self-contained.
+    let fontLinks='', inlineCss='';
+    const links=[...doc.querySelectorAll('link[rel="stylesheet"]')];
+    for(const l of links){
+      const href=l.getAttribute('href')||''; if(!href) continue;
+      if(/^(https?:)?\/\//.test(href)){ fontLinks+='<link rel="stylesheet" href="'+href+'">'; continue; }
+      try{ const abs=new URL(href, location.origin+base).pathname; inlineCss+='/* '+abs+' */\n'+await _flattenCss(abs,0)+'\n'; }catch(e){}
+    }
+    doc.querySelectorAll('style').forEach(s=> inlineCss+=s.textContent+'\n');
+    // Inside a shadow root :root matches nothing, so the DS token block
+    // (:root{--...}) would never define the design tokens. Retarget :root onto
+    // the shadow host so the tokens cascade into the injected page.
+    inlineCss = inlineCss.replace(/:root(\[[^\]]*\])?/g, (m,attr)=> attr? ':host('+attr+')' : ':host');
+    const glassCtl='<style id="dsGlassCtl">'+
+        ':host{display:block;width:100%}.ds-page{padding:0}'+
+        /* glassified surfaces -> transparent so the WebGL glass shows through */
+        '.mat-surface{background:transparent!important;background-color:transparent!important;'+
+          'background-image:none!important;box-shadow:none!important;border-color:transparent!important;backdrop-filter:none!important}'+
+        /* The page CONTENT is drawn by the raster backdrop (so the WebGL glass can
+           refract it); the live DOM keeps ONLY the chrome visible (crisp text,
+           sticky) over the glass. Content stays in flow (hidden, not removed) so
+           scroll height + sticky offsets match the raster exactly. The capture
+           inverts this per-element on the html2canvas clone (see captureDSRaster). */
+        '.ds-page *{visibility:hidden}'+
+        '.mat-surface,.mat-surface *{visibility:visible}'+
+      '</style>';
+    // build (or reuse) the isolated shadow host as the foreground. A DS page is a
+    // full app shell - drop the gallery inset so the chrome bleeds to the stage
+    // edges and the sticky topbar pins flush to the top of the viewport.
+    genericGallery.style.display='none';
+    gallery.style.padding='0'; gallery.scrollTop=0;
+    if(!_dsHost){ _dsHost=document.createElement('div'); _dsHost.id='dsHost'; _dsHost.style.cssText='display:block;width:100%'; gallery.appendChild(_dsHost); _dsShadow=_dsHost.attachShadow({mode:'open'}); }
+    _dsHost.setAttribute('data-theme', dark?'dark':'light');
+    // styles.css-only pages (landing/ecommerce/profile) carry no dark overlay, so
+    // supply the semantic dark tokens (retargeted :root -> :host) when dark.
+    const darkRoles = dark ? '<style>'+DS_DARK_ROLES.replace(/:root(\[[^\]]*\])?/g,(m,a)=> a? ':host('+a+')' : ':host')+'</style>' : '';
+    _dsShadow.innerHTML =
+      fontLinks +
+      '<style>'+inlineCss+'</style>' + darkRoles + glassCtl +
+      '<div class="ds-page"'+(dark?' data-theme="dark"':'')+'>'+doc.body.innerHTML+'</div>';
+    // let the shadow stylesheets + fonts settle, then glassify + measure
+    // (race fonts.ready against a timeout so a stalled webfont can't freeze us)
+    try{ await Promise.race([document.fonts.ready, new Promise(r=>setTimeout(r,1500))]); }catch(e){}
+    await new Promise(r=>setTimeout(r,200));
+    glassifyShadow();
+    curForegroundPage=page;
+    // the raster IS the visible page, so the scene fill behind it is just the page
+    // surface colour (shows only in any transparent gaps).
+    STATE.background = dark? '#1E232C' : '#ffffff';
+    // snapshot the content (chrome hidden) -> the real thing the glass refracts
+    await captureDSRaster(dark);
+    renderAll(); syncScene();
+    if(RT){ RT.refreshBackdrop(); RT.remeasure(); setTimeout(()=>{ if(RT){ glassifyShadow(); syncDSBackdrop(); RT.refreshBackdrop(); RT.remeasure(); } }, 450); }
+    emit();
+    toast(page+' loaded');
+  }catch(e){ toast('load failed: '+e.message); console.error('[materiallab] page load',e); }
+}
+
+// page selector swaps the live DS-template foreground (or restores the generic set)
+const pageSel=document.getElementById('pageSel');
+function selectPage(v){ if(v==='components') showGenericGallery(); else loadDSPageForeground(v, !!(STATE&&STATE.material&&STATE.material.dark)); }
+if(pageSel){ pageSel.onchange=()=>selectPage(pageSel.value); }
+// auto-load the landing page as the default sample (both standalone AND in-node).
+// Wait for full page load (so the 211KB html2canvas finishes downloading and frees
+// the daemon's connection slots) before firing the template fetches.
+function _autoLoadSample(){ if(!curForegroundPage && pageSel){ selectPage(pageSel.value||'landing'); } }
+if(document.readyState==='complete') setTimeout(_autoLoadSample, 300);
+else window.addEventListener('load', ()=> setTimeout(_autoLoadSample, 300));
+
+/* drag an image onto the stage */
+const centerEl=document.getElementById('center');
+centerEl.addEventListener('dragover', e=>{ e.preventDefault(); e.dataTransfer.dropEffect='copy'; });
+centerEl.addEventListener('drop', e=>{
+  e.preventDefault();
+  const dt=e.dataTransfer; if(!dt) return;
+  const f=dt.files&&dt.files[0];
+  if(f){ loadImageFile(f); return; }
+  const uri=dt.getData('text/uri-list')||dt.getData('text/plain');
+  if(uri && /^(https?:|data:image\/)/.test(uri.trim())){ setBgImage(uri.trim()); toast('Image background set'); }
+});
+/* paste an image from the clipboard */
+window.addEventListener('paste', e=>{
+  const items=e.clipboardData && e.clipboardData.items; if(!items) return;
+  for(const it of items){ if(it.type && it.type.indexOf('image')===0){ const f=it.getAsFile(); if(f){ loadImageFile(f); e.preventDefault(); return; } } }
+});
+
+function syncScene(){
+  bgColor.value=(STATE.background||'#0b0d12').slice(0,7);
+  bgVal.textContent=STATE.background;
+  bgPreset.value=STATE.backdrop;
+  btnClearImg.disabled = !STATE.bgImage;
+  btnClearImg.style.opacity = STATE.bgImage ? '1' : '.5';
+  const wired=firstImage();
+  if(STATE.bgImage)   wiredHint.textContent='Custom image background - refracted by the glass. Drop or paste an image to replace it.';
+  else if(wired)      wiredHint.textContent=`Wired image "${wired.label||wired.id}" is the card image + the refracted backdrop.`;
+  else                wiredHint.textContent='No image set - drop or paste an image, or pick one above. Using the gradient backdrop.';
+}
+
+/* ====================================================================== */
+/*  STATE I/O + driven-view protocol                                      */
+/* ====================================================================== */
+function serializeState(){
+  return {
+    v:2,
+    background:STATE.background,
+    backdrop:STATE.backdrop,
+    bgImage:STATE.bgImage||'',
+    material:Object.assign({}, STATE.material),
+    palette:STATE.palette.slice(),
+    reactivity:Object.assign({}, STATE.reactivity),
+    overlay:Object.assign({}, STATE.overlay),
+  };
+}
+function syncShader(){
+  if(!RT) return;
+  const e=RT.setFrag(activeFrag());
+  if(e) console.warn('[materiallab] shader compile failed for', STATE.material.type, e);
+  return e;
+}
+
+/* ---- OVERLAY FX: picker + dials + runtime sync ---- */
+function buildOverlayUI(){
+  const o=STATE.overlay, entry=OVERLAYS[o.type]||OVERLAYS['none'];
+  fxName.textContent = o.type==='none' ? '' : entry.name;
+  fxChips.innerHTML='';
+  OVERLAY_TYPES.forEach(type=>{
+    const c=document.createElement('div'); c.className='chip'+(o.type===type?' on':'');
+    c.textContent=OVERLAYS[type].name; c.onclick=()=>switchOverlay(type);
+    fxChips.appendChild(c);
+  });
+  fxDials.innerHTML='';
+  (entry.dials||[]).forEach(key=>{
+    if(key==='color'){ colorField(fxDials,'Glow colour',o.color,v=>{ o.color=v; emit(); }); return; }
+    const d=OVL_DIALS[key]; if(!d) return;
+    slider(fxDials,d.label,o[key],d.min,d.max,d.step,d.fmt,v=>{ o[key]=v; emit(); });
+  });
+}
+function switchOverlay(type){ STATE.overlay.type=type; syncOverlay(); buildOverlayUI(); emit(); }
+function syncOverlay(){
+  const o=STATE.overlay, entry=OVERLAYS[o.type]||OVERLAYS['none'];
+  if(!FX || o.type==='none'){ fxcanvas.style.display='none'; return; }
+  fxcanvas.style.display='block';
+  fxcanvas.style.mixBlendMode = entry.blend || 'normal';
+  const e=FX.setFx(composeOverlay(o));
+  if(e) console.warn('[materiallab] overlay compile failed for', o.type, e);
+}
+
+function loadState(s){
+  STATE=normState(s);
+  ensureRuntime();
+  renderAll(); buildInspector(); buildPalette(); buildOverlayUI(); syncScene();
+  cacheStageRect();
+  syncShader();    // compose this material's shader (or a persisted live-edited override)
+  syncOverlay();   // compose + show the full-stage overlay effect (if any)
+}
+function emit(){
+  if(!EMBEDDED || suppressEmit) return;
+  clearTimeout(emitTimer);
+  emitTimer=setTimeout(()=>{
+    let baked=null;
+    try{ baked={text:bakeHTML()}; }catch(err){ console.warn('bake failed',err); }
+    try{ parent.postMessage({type:'material:state', nodeId:NODE, state:serializeState(), baked}, '*'); }catch(e){}
+  }, 600);
+}
+
+function _layerImagesToContent(d){
+  const ls=Array.isArray(d.layers)?d.layers:[];
+  for(const wl of ls){
+    const kids=(wl&&Array.isArray(wl.children))?wl.children:[];
+    const img=kids.find(c=>c&&c.type==='asset'&&c.url&&(/\.(png|jpe?g|gif|webp|bmp|svg)(\?|$)/i.test(c.url)||/img|image/i.test(c.assetKind||'')));
+    if(img){ const id=img.fromId||img.id||('wl-'+(wl.id||CONTENT.length)); if(!CONTENT.find(c=>c.id===id)) CONTENT.push({id,url:img.url,kind:'image',label:img.label||'layer image'}); }
+  }
+}
+
+/* ====================================================================== */
+/*  RUNTIME LIFECYCLE                                                      */
+/* ====================================================================== */
+function ensureRuntime(){
+  if(RT) return;
+  RT=glassRuntime({
+    canvas:glcanvas, stage, vsSrc:VS_SRC, panelSelector:'.mat',
+    getFragSrc:()=> activeFrag(),
+    getUniforms:()=> matToUniforms(STATE.material),
+    isFluid:()=> !!(MATERIALS[STATE.material.type] && MATERIALS[STATE.material.type].fluid),
+    getExtraEls:()=> dsSurfaceEls(),
+    drawBackdrop:(ctx,w,h)=> _dsRaster ? drawDSRasterInto(ctx,w,h) : drawBackdropInto(ctx,w,h,STATE,bgImg),
+    onError:(msg)=>{ glcanvas.style.display='none'; glwarn.style.display='flex'; glwarn.textContent='Glass shader error: '+msg; },
+  });
+  FX=overlayRuntime({
+    canvas:fxcanvas, stage, vsSrc:VS_SRC,
+    getFxSrc:()=> composeOverlay(STATE.overlay),
+    getUniforms:()=>{ const c=hexRGB(STATE.overlay.color||'#ffd9a8'); return {amount:+STATE.overlay.amount, scale:+STATE.overlay.scale, colorA:[c[0]/255,c[1]/255,c[2]/255]}; },
+    onError:(msg)=>{ console.warn('[materiallab] overlay runtime error', msg); },
+  });
+  if(RT){
+    // centre the light initially
+    RT.setLight(stage.clientWidth*0.42, stage.clientHeight*0.30);
+    if(FX) FX.setLight(stage.clientWidth*0.42, stage.clientHeight*0.30);
+  }
+}
+
+/* ====================================================================== */
+/*  FLOATING PANELS ON SELECT                                              */
+/*  When the host posts material:select{selected}, toggle body.detached-   */
+/*  panels (styled by _shared/detached-panels.css) and report this tool's  */
+/*  panel extents so the host can size/position the iframe so #coreCanvas   */
+/*  lands exactly on the node's core rect.                                  */
+/* ====================================================================== */
+function reportPanels(){
+  const L=document.getElementById('left');
+  const R=document.getElementById('right');
+  // panel extent = panel width + 8px breathing gap
+  const panelL=(L?L.offsetWidth:0)+8;
+  const panelR=(R?R.offsetWidth:0)+8;
+  // top bar now floats too (data-float-panel="top") - measure its height + 8px gap
+  // so the host can offset the node core rect below the floated header.
+  const tb=document.getElementById('top');
+  const panelT=tb?tb.offsetHeight+8+30:0, panelB=0; /* +30 = node title-bar height, so the floated header sits ABOVE it, not over it */
+  const bs=document.body.style;
+  bs.setProperty('--panel-l', panelL+'px');
+  bs.setProperty('--panel-r', panelR+'px');
+  bs.setProperty('--panel-t', panelT+'px');
+  bs.setProperty('--panel-b', panelB+'px');
+  try{ parent.postMessage({type:'material:panels', nodeId:NODE, panelL, panelR, panelT, panelB}, '*'); }catch(e){}
+}
+
+if(EMBEDDED){
+  window.addEventListener('message', ev=>{
+    const d=ev.data; if(!d||typeof d!=='object') return;
+    if(d.nodeId && d.nodeId!==NODE) return;
+    if(d.type==='material:init'){
+      if(d.content) CONTENT=d.content||[];
+      _layerImagesToContent(d);
+      suppressEmit=true; loadState(d.state||null); suppressEmit=false;
+    } else if(d.type==='material:set-state'){
+      suppressEmit=true; loadState(d.state||null); suppressEmit=false;
+    } else if(d.type==='material:content'){
+      CONTENT=d.content||[]; _layerImagesToContent(d);
+      renderAll(); syncScene();
+    } else if(d.type==='material:select'){
+      // float the side panels (or restore the in-frame layout) then report extents
+      document.body.classList.toggle('detached-panels', !!d.selected);
+      // After the class toggle reflows the layout, re-fit the renderers to the new
+      // #stage size (it follows #coreCanvas, which detached-panels.css pins to the
+      // node core rect) - on select AND deselect - then report panel extents.
+      requestAnimationFrame(()=>{ fitStage(); reportPanels(); });
+    }
+  });
+
+  // Detached mode: a click on the transparent iframe backdrop (outside the
+  // floating panels + core canvas) means "click outside the node" → ask the host
+  // to deselect/collapse this node. Capture phase so it runs before tool handlers.
+  window.addEventListener('mousedown', (e)=>{
+    if(!document.body.classList.contains('detached-panels')) return;
+    const t=e.target;
+    if(t && t.closest && (t.closest('#coreCanvas') || t.closest('[data-float-panel]'))) return;
+    // backdrop click → forward deselect (this tool posts inline with nodeId:NODE)
+    try{ parent.postMessage({type:'material:deselect', nodeId:NODE}, '*'); }catch(e){}
+  }, true);
+
+  try{ parent.postMessage({type:'material:ready', nodeId:NODE}, '*'); }catch(e){}
+  document.getElementById('modeStatus').innerHTML='driven · node <b>'+escapeHTML(NODE||'?')+'</b>';
+} else {
+  document.getElementById('modeStatus').textContent='standalone';
+}
+
+/* boot */
+loadState(null);
+
+document.getElementById('btnBake').onclick=()=>{
+  const html=bakeHTML();
+  const blob=new Blob([html],{type:'text/html'});
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='material.html'; a.click();
+  toast('Exported standalone HTML');
+};
+
+// Re-fit the WebGL canvases to #stage (the central card, whose width follows
+// #coreCanvas - the viewport detached-panels.css pins to the node core rect) and
+// re-cache the pointer→light rect. The canvases are inset:0 of #stage, so #stage
+// stays the correct sizing target even in detached mode (where it grows with
+// #coreCanvas). RT/FX .resize() already read stage.clientWidth/Height.
+function fitStage(){ if(RT) RT.resize(); if(FX) FX.resize(); cacheStageRect(); }
+window.addEventListener('resize', fitStage);
+document.getElementById('center').addEventListener('scroll', cacheStageRect, {passive:true});
+// #gallery is the inner scroller; as the sample scrolls, sticky DS chrome (topbar/
+// sidebar) moves within the stage viewport, so re-measure the glass panels each
+// scroll (rAF-throttled - never a per-event getBoundingClientRect storm) so the
+// glass tracks the chrome instead of staying frozen at its load-time position.
+{
+  let _smQ=false;
+  document.getElementById('gallery').addEventListener('scroll', ()=>{
+    if(_smQ) return; _smQ=true;
+    requestAnimationFrame(()=>{
+      _smQ=false;
+      // scroll the raster under the pinned chrome (backdrop + glass refraction
+      // source), then re-measure so the glass tracks the sticky surfaces.
+      if(_dsRaster){ syncDSBackdrop(); if(RT) RT.refreshBackdrop(); }
+      if(RT) RT.remeasure();
+    });
+  }, {passive:true});
+}
+// Event-driven re-fit on node-resize / float-reflow. Observe #stage (the canvas
+// host) and #coreCanvas (the pinned viewport it tracks). Guarded against
+// double-construction; never a per-frame polling loop.
+{
+  const coreEl = document.getElementById('coreCanvas');
+  const _ro = new ResizeObserver(fitStage);
+  _ro.observe(stage);
+  if (coreEl && coreEl !== stage) _ro.observe(coreEl);
+}
+
+function toast(msg){ toastEl.textContent=msg; toastEl.classList.add('show'); clearTimeout(toast._t); toast._t=setTimeout(()=>toastEl.classList.remove('show'),1800); }
+
+/* ====================================================================== */
+/*  BAKE - a self-contained .html running the SAME real WebGL glass        */
+/*  runtime. We inline the runtime + helpers verbatim via .toString().     */
+/* ====================================================================== */
+function bakeHTML(){
+  const st=serializeState();
+  const cardImg = firstImage()? firstImage().url : SAMPLE_IMG;
+  const bgUrl = st.bgImage || (firstImage()? firstImage().url : null);
+  const swatches = st.palette.slice(0,5).map(c=>`<div class="swatch" style="background:${c}"></div>`).join('');
+  const acc=st.palette[0]||'#7cc7ff', acc2=st.palette[1]||acc;
+  const radius=(10+st.material.thickness*0.35).toFixed(0)+'px';
+  const bc=backdropDOMCSS(st, bgUrl);
+  const bcExtra = bc.backgroundSize ? `background-size:${bc.backgroundSize};background-position:${bc.backgroundPosition};background-repeat:${bc.backgroundRepeat};` : '';
+  const fragSrc = st.material.shader || composeFrag(st.material);
+  const matEntry = MATERIALS[st.material.type] || MATERIALS['liquid-glass'];
+  const surface = matEntry.lum || 'dark';
+  const fluidFlag = !!matEntry.fluid;
+  const ovl = (st.overlay && st.overlay.type && st.overlay.type!=='none') ? st.overlay : null;
+  const ovlSrc = ovl ? composeOverlay(ovl) : '';
+  const ovlBlend = ovl ? (OVERLAYS[ovl.type].blend||'normal') : 'normal';
+  const ovlCol = ovl ? hexRGB(ovl.color||'#ffd9a8') : [255,255,255];
+  // DS-page foreground: serialize the live, already-glassified shadow root so the
+  // export reproduces the exact sample (its CSS is inlined, surfaces pre-marked).
+  const dsActive = !!(curForegroundPage && _dsShadow);
+  const dsShadowHTML = dsActive ? _dsShadow.innerHTML : '';
+  // the captured page-content raster the glass refracts (scroll-synced in the export)
+  const dsRasterUrl = (dsActive && _dsRaster && _dsRaster.src) ? _dsRaster.src : '';
+  const galleryHTML = dsActive ? '<div id="dsHost" style="display:block;width:100%"></div>' : `
+    <div class="mat ds-card"><div class="head">Typography</div><h1 class="type-display">Display Large</h1><div class="type-heading">Heading Medium</div><div class="type-body">Body Small - the quick brown fox jumps over the lazy dog.</div><div class="type-caption">Caption / Label</div></div>
+    <div class="galrow"><div class="galcol">
+      <div class="mat ds-card"><div class="head">Color palette</div><div class="swatches">${swatches}</div></div>
+      <div class="mat ds-card"><div class="head">Tabs</div><div class="tabs"><div class="tab active">Overview</div><div class="tab">Activity</div><div class="tab">Settings</div><div class="tab">More</div></div></div>
+      <div class="mat ds-input">Enter text…</div>
+      <div class="mat ds-card"><div class="head">Buttons</div><div class="btnrow"><div class="mat ds-btn">Primary</div><div class="mat ds-btn">Secondary</div><div class="ds-btn tertiary">Tertiary</div><div class="mat ds-btn disabled">Disabled</div></div></div>
+    </div><div class="galcol" style="flex:0 0 auto">
+      <div class="mat product-card"><div class="pc-img" style="background-image:url('${cardImg}')"></div><div class="pc-body"><div class="pc-title">Card Title</div><div class="pc-text">A line of body text describing the card content.</div><div class="pc-link">Action →</div></div></div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap"><div class="mat chip-pill"><span class="dotc"></span>Chip</div><div class="mat chip-pill"><span class="dotc"></span>Tag</div></div>
+    </div></div>`;
+
+  const runtimeJS = [
+    'const VS_SRC='+JSON.stringify(VS_SRC)+';',
+    'const FRAG_SRC='+JSON.stringify(fragSrc)+';',
+    'const STATE='+JSON.stringify(st)+';',
+    hexRGB.toString(),
+    matToUniforms.toString(),
+    drawBackdropInto.toString(),
+    glassRuntime.toString(),
+    'let bgImg=null;',
+    dsActive ? ('var __dsShadow=null;(function(){var h=document.getElementById("dsHost");if(h){__dsShadow=h.attachShadow({mode:"open"});__dsShadow.innerHTML='+JSON.stringify(dsShadowHTML)+';}})();') : 'var __dsShadow=null;',
+    // DS page-content raster: the live thing the glass refracts, scroll-synced
+    'var __dsRaster=null;'+(dsRasterUrl?('(function(){var im=new Image();im.onload=function(){__dsRaster=im;__syncDSbg();if(RT)RT.refreshBackdrop();};im.src='+JSON.stringify(dsRasterUrl)+';})();'):''),
+    'var __gal=document.getElementById("gallery"),__bd=document.getElementById("backdrop");',
+    'function __drawDSRaster(ctx,w,h){ctx.clearRect(0,0,w,h);ctx.fillStyle=(STATE.background||"#fff");ctx.fillRect(0,0,w,h);var im=__dsRaster;if(im&&im.complete&&im.naturalWidth){var s=w/im.naturalWidth,o=(__gal?__gal.scrollTop:0)*s;ctx.drawImage(im,0,-o,w,im.naturalHeight*s);}}',
+    'function __syncDSbg(){if(!__dsRaster||!__bd)return;var sc=__gal?__gal.scrollTop:0;__bd.style.backgroundColor=(STATE.background||"#fff");__bd.style.backgroundImage=\'url("\'+__dsRaster.src+\'")\';__bd.style.backgroundSize="100% auto";__bd.style.backgroundRepeat="no-repeat";__bd.style.backgroundPosition="0 "+(-sc)+"px";}',
+    'const RT=glassRuntime({canvas:document.getElementById("glcanvas"),stage:document.getElementById("stage"),vsSrc:VS_SRC,panelSelector:".mat",'+
+      'getFragSrc:()=>FRAG_SRC,getUniforms:()=>matToUniforms(STATE.material),isFluid:()=>'+(fluidFlag?'true':'false')+',drawBackdrop:(ctx,w,h)=>__dsRaster?__drawDSRaster(ctx,w,h):drawBackdropInto(ctx,w,h,STATE,bgImg),'+
+      'getExtraEls:()=>__dsShadow?[].slice.call(__dsShadow.querySelectorAll(".mat-surface")):[],'+
+      'onError:(m)=>{var w=document.getElementById("glwarn");if(w){w.style.display="flex";w.textContent="Glass shader error: "+m;}}});',
+    dsActive ? 'if(RT){setTimeout(()=>RT.remeasure(),300);setTimeout(()=>RT.remeasure(),900);}' : '',
+    // scroll the raster under the pinned chrome + re-measure so the glass tracks it (rAF-throttled)
+    '(function(){var g=document.getElementById("gallery");if(!g)return;var q=false;g.addEventListener("scroll",function(){if(q)return;q=true;requestAnimationFrame(function(){q=false;if(__dsRaster){__syncDSbg();if(RT)RT.refreshBackdrop();}if(RT)RT.remeasure();});},{passive:true});})();',
+    bgUrl ? 'if(RT){bgImg=new Image();bgImg.crossOrigin="anonymous";bgImg.onload=function(){RT.refreshBackdrop();};bgImg.src='+JSON.stringify(bgUrl)+';}' : '',
+    // full-stage overlay FX (only emitted when an effect is active)
+    ovl ? overlayRuntime.toString() : '',
+    ovl ? ('const OVL_SRC='+JSON.stringify(ovlSrc)+';const OVL_COL=['+(ovlCol[0]/255)+','+(ovlCol[1]/255)+','+(ovlCol[2]/255)+'];'+
+      'var fxc=document.getElementById("fxcanvas");if(fxc){fxc.style.display="block";fxc.style.mixBlendMode='+JSON.stringify(ovlBlend)+';}'+
+      'const FX=overlayRuntime({canvas:fxc,stage:document.getElementById("stage"),vsSrc:VS_SRC,getFxSrc:()=>OVL_SRC,'+
+        'getUniforms:()=>({amount:'+(+ovl.amount)+',scale:'+(+ovl.scale)+',colorA:OVL_COL}),onError:()=>{}});') : 'const FX=null;',
+    'if(RT){var sr=null;function cr(){sr=document.getElementById("stage").getBoundingClientRect();}cr();window.addEventListener("resize",()=>{cr();RT.resize();if(FX)FX.resize();});',
+    'document.getElementById("stage").addEventListener("pointermove",e=>{RT.setLight(e.clientX-sr.left,e.clientY-sr.top);if(FX)FX.setLight(e.clientX-sr.left,e.clientY-sr.top);});',
+    'RT.setLight(document.getElementById("stage").clientWidth*0.42,document.getElementById("stage").clientHeight*0.30);if(FX)FX.setLight(document.getElementById("stage").clientWidth*0.42,document.getElementById("stage").clientHeight*0.30);}',
+  ].join('\n');
+
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Material</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;min-height:100%;background:${st.background};font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+  html,body{height:100%}
+  /* #stage is a fixed-height preview viewport; #gallery scrolls the sample inside
+     it so sticky chrome stays pinned and the glass (pinned canvases) tracks it. */
+  #wrap{height:100vh;display:flex;align-items:stretch;justify-content:center;padding:40px;box-sizing:border-box}
+  #stage{position:relative;width:760px;max-width:100%;border-radius:20px;overflow:hidden;box-shadow:0 30px 90px #000a;background:${st.background};--m-radius:${radius};--m-accent:${acc};--m-accent2:${acc2}}
+  #backdrop{position:absolute;inset:0;z-index:0;background-image:${bc.backgroundImage.replace(/"/g,'&quot;')};background-color:${st.background};${bcExtra}}
+  #glcanvas{position:absolute;inset:0;z-index:1;pointer-events:none;display:block}
+  #fxcanvas{position:absolute;inset:0;z-index:3;pointer-events:none;display:none}
+  #glwarn{position:absolute;inset:0;z-index:1;display:none;align-items:center;justify-content:center;color:#ffb4b4;font-family:ui-monospace,Menlo,monospace;font-size:12px;text-align:center;padding:30px;background:#0008}
+  #gallery{position:absolute;inset:0;z-index:2;overflow:auto;padding:${dsActive?'0':'26px 28px'};display:flex;flex-direction:column;gap:22px;scrollbar-width:none}
+  #gallery::-webkit-scrollbar{width:0;height:0}
+  .mat{position:relative;border-radius:var(--m-radius)}.mat>*{position:relative;z-index:2}
+  .ds-card{padding:24px 26px}.head{font-size:10px;letter-spacing:.18em;text-transform:uppercase;color:#fff;opacity:.6;margin-bottom:14px;font-weight:700;text-shadow:0 1px 3px #0006}
+  .type-display{font-size:38px;font-weight:800;line-height:1.05;letter-spacing:-.02em;color:#fff;margin:0;text-shadow:0 2px 10px #0007}.type-heading{font-size:21px;font-weight:700;color:#fff;margin:8px 0 0;text-shadow:0 1px 6px #0007}
+  .type-body{font-size:13px;color:#fff;opacity:.85;margin:6px 0 0;line-height:1.5;text-shadow:0 1px 4px #0006}.type-caption{font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:#fff;opacity:.6;margin:8px 0 0;font-weight:600;text-shadow:0 1px 3px #0006}
+  .swatches{display:flex;gap:10px}.swatch{width:46px;height:46px;border-radius:12px;box-shadow:inset 0 0 0 1px #ffffff33,0 4px 14px #0007}
+  .tabs{display:flex;gap:6px;border-bottom:1px solid #ffffff2f}.tab{padding:9px 16px;font-size:13px;color:#fff;opacity:.6;border-bottom:2px solid transparent;font-weight:600;text-shadow:0 1px 3px #0006}.tab.active{opacity:1;border-bottom-color:var(--m-accent)}
+  .ds-input{display:flex;align-items:center;padding:0 14px;height:42px;font-size:13px;color:#fff;opacity:.85;text-shadow:0 1px 3px #0006}
+  .btnrow{display:flex;gap:12px;flex-wrap:wrap;align-items:center}.ds-btn{height:40px;padding:0 20px;font-size:13px;font-weight:600;color:#fff;display:inline-flex;align-items:center;border-radius:calc(var(--m-radius)*0.7);text-shadow:0 1px 3px #0007}
+  .ds-btn.tertiary{color:var(--m-accent);text-shadow:none}.ds-btn.disabled{opacity:.45}
+  .product-card{width:230px;padding:0;overflow:hidden}.pc-img{height:118px;background-size:cover;background-position:center}.pc-body{padding:14px 16px 16px}.pc-title{font-size:15px;font-weight:700;color:#fff;margin:0;text-shadow:0 1px 4px #0007}.pc-text{font-size:12px;color:#fff;opacity:.8;margin:5px 0 12px;line-height:1.45;text-shadow:0 1px 3px #0006}.pc-link{font-size:12.5px;font-weight:700;color:var(--m-accent)}
+  .chip-pill{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 14px;font-size:12px;font-weight:600;color:#fff;border-radius:999px;text-shadow:0 1px 3px #0006}.dotc{width:8px;height:8px;border-radius:50%;background:var(--m-accent)}
+  .galrow{display:flex;gap:22px;flex-wrap:wrap;align-items:flex-start}.galcol{display:flex;flex-direction:column;gap:14px;flex:1;min-width:240px}
+  #stage[data-surface="light"] .head,#stage[data-surface="light"] .type-display,#stage[data-surface="light"] .type-heading,#stage[data-surface="light"] .type-body,#stage[data-surface="light"] .type-caption,#stage[data-surface="light"] .tab,#stage[data-surface="light"] .ds-input,#stage[data-surface="light"] .pc-title,#stage[data-surface="light"] .pc-text,#stage[data-surface="light"] .chip-pill,#stage[data-surface="light"] .ds-btn{color:#14181f;text-shadow:0 1px 0 rgba(255,255,255,.55)}
+  #stage[data-surface="light"] .ds-input::placeholder{color:#14181f99}
+  #stage[data-surface="light"] .tab.active{color:#0a0d12}
+  #stage[data-surface="light"] .ds-btn.tertiary,#stage[data-surface="light"] .pc-link{color:${acc2}}
+</style></head><body>
+<div id="wrap"><div id="stage" data-surface="${surface}">
+  <div id="backdrop"></div><canvas id="glcanvas"></canvas><canvas id="fxcanvas"></canvas><div id="glwarn"></div>
+  <div id="gallery">${galleryHTML}</div>
+</div></div>
+<script>${runtimeJS}<\/script>
+</body></html>`;
+}
+</script>
+</body>
+</html>

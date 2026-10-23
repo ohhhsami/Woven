@@ -1,0 +1,24 @@
+{
+  "name": "steps",
+  "title": "Steps",
+  "layer": "organism",
+  "oneLine": "Progress through a multi-step flow, numbered automatically.",
+  "useWhen": "Wizards and multi-page forms.",
+  "notForUseWhen": "History of past events (ds-timeline).",
+  "rootClass": "steps",
+  "classRoots": [
+    "step"
+  ],
+  "props": {
+    "items": {
+      "type": "json",
+      "desc": "[{label, state?}] with state done | current (later steps leave it out)."
+    },
+    "vertical": {
+      "type": "boolean"
+    }
+  },
+  "contains": [
+    "icon"
+  ]
+}

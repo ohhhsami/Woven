@@ -1,0 +1,11 @@
+/* phone */
+.phone{display:flex;flex-direction:column;width:390px;height:844px;margin:var(--space-l) auto;background:var(--surface);color:var(--fg-default);border-radius:var(--radius-2xl);box-shadow:var(--shadow-xl);overflow:hidden;box-sizing:border-box;}
+.phone__status{flex:0 0 auto;height:44px;display:flex;align-items:center;justify-content:space-between;padding:0 var(--space-m);background:var(--surface);color:var(--fg-default);font-size:var(--text-s);font-weight:var(--w-semibold);}
+.phone__status .phone__time{letter-spacing:.01em;}
+.phone__status .phone__glyphs{display:inline-flex;align-items:center;gap:var(--space-2xs);}
+.phone__status .phone__glyphs svg{display:block;height:13px;width:auto;color:var(--fg-default);}
+.phone__screen{flex:1 1 auto;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;background:var(--surface-default);}
+.phone__tabbar{flex:0 0 auto;background:var(--surface);border-top:1px solid var(--border-default);padding-bottom:env(safe-area-inset-bottom,0px);}
+
+/* added for the component markup */
+.phone__glyphs svg{flex:none;}

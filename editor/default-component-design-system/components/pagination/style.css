@@ -1,0 +1,15 @@
+/* pagination */
+.pagination{display:inline-flex;align-items:center;gap:var(--space-2xs);}
+.pagination__item{min-width:32px;height:32px;padding:0 var(--space-xs);display:inline-flex;align-items:center;justify-content:center;border-radius:var(--radius-base);font-size:var(--text-s);color:var(--fg-default);background:transparent;border:0;cursor:pointer;}
+.pagination__item:hover{background:var(--surface-default);}
+.pagination__item.is-active{border:1px solid var(--primary-border);color:var(--primary-fg);}
+.pagination__item:disabled{color:var(--neutral-300);cursor:not-allowed;}
+.pagination__info{font-size:var(--text-s);color:var(--fg-muted);}
+.pagination__item.is-active{background:var(--surface);border:1px solid var(--primary-border);color:var(--primary-fg-emphasis);}
+.pagination__item--more{border:0;background:transparent;}
+.pagination__item--icon:disabled{background:transparent;border:1px solid var(--border-default);color:var(--fg-subtle);}
+
+/* added for the component markup */
+.pagination-bar{display:flex;align-items:center;justify-content:space-between;gap:var(--space-s);flex-wrap:wrap;}
+.pagination-bar .pagination{margin-left:auto;}
+.pagination__item .icon{width:16px;height:16px;}

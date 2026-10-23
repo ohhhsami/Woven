@@ -1,0 +1,13 @@
+{
+  "styleCue":              "soft watercolour washes; painterly accumulation; ambient warmth",
+  "interactionPhilosophy": "the user paints over time; gestures accumulate and the field remembers",
+  "sensoryTargets": {
+    "visual": "painterly, slow-easing, accumulated colour fields",
+    "motion": "soft easing; no snap; persistence over seconds",
+    "audio":  "none in this fixture",
+    "haptic": "no haptic"
+  },
+  "antiPatterns": ["1:1 direct echo mapping", "instant-snap to zero on silence", "snappy linear easing"],
+  "references":   ["https://example.com/interactive-portrait"],
+  "successFeel":  "the user paints with their voice and the painting holds - strokes accumulate, the room remembers"
+}

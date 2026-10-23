@@ -1,0 +1,13 @@
+[
+  {
+    "title": "Screen",
+    "props": {},
+    "frame": {
+      "height": 900
+    },
+    "slots": {
+      "default": "<ds-appbar title=\"Aster\" actions='[{\"icon\":\"bell\",\"label\":\"Notifications\"}]'></ds-appbar><ds-mobile-list items='[{\"title\":\"Jules Rivera\",\"sub\":\"Transfer received\",\"initials\":\"JR\",\"meta\":\"+$120.00\",\"positive\":true},{\"title\":\"Aster Pro\",\"sub\":\"Subscription\",\"icon\":\"card\",\"meta\":\"-$9.99\"}]'></ds-mobile-list>",
+      "tabbar": "<ds-tabbar items='[{\"label\":\"Home\",\"icon\":\"home\",\"active\":true},{\"label\":\"Activity\",\"icon\":\"list\"},{\"label\":\"Profile\",\"icon\":\"user\"}]'></ds-tabbar>"
+    }
+  }
+]

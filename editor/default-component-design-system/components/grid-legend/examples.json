@@ -1,0 +1,17 @@
+[
+  {
+    "title": "Data confidence",
+    "props": {
+      "items": [
+        {
+          "label": "90% or more data confidence",
+          "level": "hi"
+        },
+        {
+          "label": "Under 90% data confidence",
+          "level": "lo"
+        }
+      ]
+    }
+  }
+]

@@ -1,0 +1,59 @@
+{
+  "name": "input",
+  "title": "Input",
+  "layer": "atom",
+  "oneLine": "Single-line text input.",
+  "useWhen": "Any free-text value. Wrap it in ds-field for a label, hint and error.",
+  "notForUseWhen": "A choice from a list (ds-select). Search with an icon (ds-input-icon). A prefix or unit (ds-input-affix).",
+  "replaces": [
+    "input"
+  ],
+  "rootClass": "input",
+  "props": {
+    "type": {
+      "type": "string",
+      "default": "text",
+      "desc": "Input type: text, email, password, number, search, tel, url, date, time."
+    },
+    "name": {
+      "type": "string"
+    },
+    "value": {
+      "type": "string"
+    },
+    "placeholder": {
+      "type": "string"
+    },
+    "autocomplete": {
+      "type": "string"
+    },
+    "required": {
+      "type": "boolean"
+    },
+    "readonly": {
+      "type": "boolean"
+    },
+    "disabled": {
+      "type": "boolean"
+    },
+    "state": {
+      "type": "enum",
+      "values": [
+        "none",
+        "error",
+        "valid",
+        "focus"
+      ],
+      "default": "none",
+      "desc": "Validation look. focus paints the focus ring statically, for documentation only."
+    },
+    "pill": {
+      "type": "boolean",
+      "desc": "Pill shape, for toolbar search and filters only (not form fields)."
+    },
+    "bare": {
+      "type": "boolean",
+      "desc": "Boxless: reads as plain text, a faint pad on hover, one underline on focus. For document pages (ds-doc)."
+    }
+  }
+}

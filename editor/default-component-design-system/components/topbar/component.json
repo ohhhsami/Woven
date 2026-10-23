@@ -1,0 +1,73 @@
+{
+  "name": "topbar",
+  "title": "Top bar",
+  "layer": "organism",
+  "oneLine": "The header row: an app screen's title bar, a marketing site's frosted masthead, or a shop's bar with categories, search and cart.",
+  "useWhen": "App shell header (look=app), every marketing page (look=marketing), shops and product catalogs (look=store).",
+  "notForUseWhen": "Brand-gradient app navigation (ds-topnav).",
+  "rootClass": "topbar",
+  "classRoots": [
+    "cart-btn"
+  ],
+  "props": {
+    "look": {
+      "type": "enum",
+      "values": [
+        "app",
+        "marketing",
+        "store"
+      ],
+      "default": "app"
+    },
+    "title": {
+      "type": "string",
+      "desc": "App look: the screen title."
+    },
+    "brand": {
+      "type": "string",
+      "default": "Brand"
+    },
+    "brand-href": {
+      "type": "string",
+      "default": "#"
+    },
+    "links": {
+      "type": "json",
+      "desc": "Marketing look: the site links; store look: the category pills. Labels, or [{label, href?, active?}]."
+    },
+    "search": {
+      "type": "string",
+      "desc": "Store look: the search box placeholder; leave out to hide the box."
+    },
+    "cart-label": {
+      "type": "string",
+      "default": "Cart",
+      "desc": "Store look: the cart button label."
+    },
+    "cart-count": {
+      "type": "string",
+      "desc": "Store look: items in the cart, shown as a badge on the cart button."
+    }
+  },
+  "slots": {
+    "actions": {
+      "accepts": [
+        "button",
+        "link",
+        "avatar",
+        "input-icon"
+      ]
+    }
+  },
+  "contains": [
+    "container",
+    "logo",
+    "button",
+    "icon",
+    "badge"
+  ],
+  "parts": {
+    "search": "Store look, the search input: search:oninput, search:id.",
+    "cart": "Store look, the cart button: cart:onclick, cart:id."
+  }
+}

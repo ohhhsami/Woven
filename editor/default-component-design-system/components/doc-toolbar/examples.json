@@ -1,0 +1,36 @@
+[
+  {
+    "title": "Formatting",
+    "props": {
+      "items": [
+        {
+          "icon": "bold",
+          "label": "Bold"
+        },
+        {
+          "icon": "italic",
+          "label": "Italic"
+        },
+        {
+          "icon": "underline",
+          "label": "Underline"
+        },
+        {
+          "divider": true
+        },
+        {
+          "icon": "bullets",
+          "label": "Bulleted list"
+        },
+        {
+          "icon": "quote",
+          "label": "Quote"
+        },
+        {
+          "icon": "link",
+          "label": "Link"
+        }
+      ]
+    }
+  }
+]

@@ -1,0 +1,41 @@
+{
+  "name": "link",
+  "title": "Link",
+  "layer": "atom",
+  "oneLine": "Inline navigation in running text.",
+  "useWhen": "Moving to another page or section from text, tables and lists.",
+  "notForUseWhen": "Actions that change data (ds-button variant text or tertiary).",
+  "replaces": [
+    "a"
+  ],
+  "rootClass": "link",
+  "props": {
+    "label": {
+      "type": "string"
+    },
+    "href": {
+      "type": "string",
+      "default": "#"
+    },
+    "variant": {
+      "type": "enum",
+      "values": [
+        "default",
+        "mono"
+      ],
+      "default": "default"
+    },
+    "disabled": {
+      "type": "boolean"
+    },
+    "new-tab": {
+      "type": "boolean",
+      "desc": "Opens in a new tab."
+    }
+  },
+  "slots": {
+    "default": {
+      "accepts": "text"
+    }
+  }
+}

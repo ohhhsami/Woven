@@ -1,0 +1,25 @@
+{
+  "name": "subnav",
+  "title": "Sub navigation",
+  "layer": "organism",
+  "oneLine": "Vertical in-page navigation beside content, with counts.",
+  "useWhen": "Settings sections, inbox folders, categories within one page.",
+  "notForUseWhen": "Primary navigation (ds-sidebar, ds-topnav). Sibling views (ds-tabs).",
+  "rootClass": "subnav",
+  "props": {
+    "items": {
+      "type": "json",
+      "desc": "[{label, count?, href?}]."
+    },
+    "active": {
+      "type": "string",
+      "desc": "The label of the current item."
+    }
+  },
+  "events": [
+    "ds:change"
+  ],
+  "states": [
+    "is-active"
+  ]
+}

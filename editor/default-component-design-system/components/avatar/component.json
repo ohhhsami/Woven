@@ -1,0 +1,117 @@
+{
+  "name": "avatar",
+  "title": "Avatar",
+  "layer": "atom",
+  "oneLine": "A person as initials or a photo.",
+  "useWhen": "Owners, assignees, comment authors, the signed-in user.",
+  "notForUseWhen": "Brand marks (ds-logo).",
+  "rootClass": "avatar",
+  "props": {
+    "initials": {
+      "type": "string"
+    },
+    "src": {
+      "type": "string",
+      "desc": "Photo URL."
+    },
+    "alt": {
+      "type": "string",
+      "default": ""
+    },
+    "icon": {
+      "type": "enum",
+      "values": [
+        "arrow-down",
+        "arrow-left",
+        "arrow-right",
+        "arrow-up",
+        "attention",
+        "bell",
+        "bold",
+        "building",
+        "bullets",
+        "calendar",
+        "card",
+        "cart",
+        "chart",
+        "check",
+        "chevron-down",
+        "chevron-left",
+        "chevron-right",
+        "chevron-up",
+        "clock",
+        "close",
+        "disabled",
+        "discard",
+        "download",
+        "edit",
+        "error",
+        "eye",
+        "file",
+        "globe",
+        "grid",
+        "home",
+        "info",
+        "info-mark",
+        "italic",
+        "layers",
+        "link",
+        "list",
+        "lock",
+        "logout",
+        "mail",
+        "menu",
+        "minus",
+        "more",
+        "noaccess",
+        "nodata",
+        "noresults",
+        "panel",
+        "paperclip",
+        "plus",
+        "question",
+        "quote",
+        "reply",
+        "search",
+        "send",
+        "settings",
+        "signal",
+        "sort",
+        "star",
+        "success",
+        "tag",
+        "trash",
+        "trend",
+        "unavailable",
+        "underline",
+        "upload",
+        "user",
+        "users",
+        "warn"
+      ],
+      "desc": "A glyph instead of initials, for things that are not people."
+    },
+    "size": {
+      "type": "enum",
+      "values": [
+        "lg",
+        "m",
+        "sm"
+      ],
+      "default": "m"
+    },
+    "tone": {
+      "type": "enum",
+      "values": [
+        "primary",
+        "secondary",
+        "tertiary",
+        "neutral"
+      ],
+      "default": "primary"
+    }
+  },
+  "contains": [
+    "icon"
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "name": "switch",
+  "title": "Switch",
+  "layer": "atom",
+  "oneLine": "A binary choice shown as two joined buttons (Yes / No).",
+  "useWhen": "Yes / no and on / off questions in forms.",
+  "notForUseWhen": "Three or more options (ds-segmented).",
+  "rootClass": "switch",
+  "props": {
+    "options": {
+      "type": "list",
+      "default": [
+        "Yes",
+        "No"
+      ]
+    },
+    "value": {
+      "type": "string"
+    },
+    "readonly": {
+      "type": "boolean"
+    }
+  },
+  "events": [
+    "ds:change"
+  ],
+  "states": [
+    "is-active"
+  ]
+}

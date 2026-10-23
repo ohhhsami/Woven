@@ -1,0 +1,28 @@
+[
+  {
+    "title": "Up",
+    "props": {
+      "label": "Fill rate",
+      "value": "98.4%",
+      "delta": "+0.6 pts",
+      "trend": "up"
+    }
+  },
+  {
+    "title": "Down",
+    "props": {
+      "label": "Avg. spread",
+      "value": "0.02",
+      "delta": "-12%",
+      "trend": "down"
+    }
+  },
+  {
+    "title": "Flat",
+    "props": {
+      "label": "Venues",
+      "value": "14",
+      "delta": "no change"
+    }
+  }
+]

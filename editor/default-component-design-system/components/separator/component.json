@@ -1,0 +1,43 @@
+{
+  "name": "separator",
+  "title": "Separator",
+  "layer": "atom",
+  "oneLine": "Divides content: a line, a labelled line, or a vertical rule.",
+  "useWhen": "Between groups in a form, panel or toolbar.",
+  "notForUseWhen": "Spacing alone (ds-stack gaps).",
+  "replaces": [
+    "hr"
+  ],
+  "rootClass": "separator",
+  "classRoots": [
+    "separator-v"
+  ],
+  "props": {
+    "label": {
+      "type": "string"
+    },
+    "weight": {
+      "type": "enum",
+      "values": [
+        "thin",
+        "thick",
+        "thick-l"
+      ],
+      "default": "thin"
+    },
+    "vertical": {
+      "type": "boolean"
+    },
+    "space": {
+      "type": "enum",
+      "values": [
+        "none",
+        "xs",
+        "base",
+        "m"
+      ],
+      "default": "none",
+      "desc": "Vertical rule: side margin."
+    }
+  }
+}

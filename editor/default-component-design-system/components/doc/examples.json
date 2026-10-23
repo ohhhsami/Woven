@@ -1,0 +1,21 @@
+[
+  {
+    "title": "Title, blocks and a rail",
+    "props": {
+      "title": "Boxless editor, product spec"
+    },
+    "slots": {
+      "default": "<ds-doc-block text=\"Every value is plain text, editable on click.\"></ds-doc-block><ds-doc-block kind=\"h2\" text=\"Goals\"></ds-doc-block><ds-doc-block kind=\"list\" items=\"Reads as a document at rest,Focus shows one underline\"></ds-doc-block>",
+      "rail": "<p class=\"text-xs text-subtle\">On this page</p><ds-link label=\"Goals\" href=\"#\"></ds-link>"
+    }
+  },
+  {
+    "title": "Empty title, no rail",
+    "props": {
+      "title": ""
+    },
+    "slots": {
+      "default": "<ds-doc-block kind=\"placeholder\"></ds-doc-block>"
+    }
+  }
+]

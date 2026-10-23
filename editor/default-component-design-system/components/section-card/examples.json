@@ -1,0 +1,14 @@
+[
+  {
+    "title": "With icon and action",
+    "props": {
+      "title": "Organisation",
+      "desc": "The legal entity this account belongs to.",
+      "icon": "building"
+    },
+    "slots": {
+      "actions": "<ds-button variant=\"outline\" size=\"s\" label=\"Edit\"></ds-button>",
+      "default": "<ds-kv-grid cols=\"3\"><ds-kv label=\"Name\" value=\"Sample organisation\"></ds-kv><ds-kv label=\"Country\" value=\"Singapore\"></ds-kv><ds-kv label=\"Size\" value=\"51 to 200\"></ds-kv></ds-kv-grid>"
+    }
+  }
+]

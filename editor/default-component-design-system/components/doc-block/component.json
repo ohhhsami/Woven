@@ -1,0 +1,59 @@
+{
+  "name": "doc-block",
+  "title": "Document block",
+  "layer": "molecule",
+  "oneLine": "One block of a document: paragraph, heading, list, quote or an empty line, with drag and add handles on hover.",
+  "useWhen": "Each paragraph, heading or list inside ds-doc.",
+  "notForUseWhen": "Labelled form fields (ds-field bare for boxless fields).",
+  "rootClass": "doc-block",
+  "classRoots": [
+    "doc-h1",
+    "doc-h2",
+    "doc-h3",
+    "doc-placeholder",
+    "slash-hint"
+  ],
+  "props": {
+    "kind": {
+      "type": "enum",
+      "values": [
+        "paragraph",
+        "h1",
+        "h2",
+        "h3",
+        "list",
+        "quote",
+        "placeholder"
+      ],
+      "default": "paragraph"
+    },
+    "text": {
+      "type": "string",
+      "desc": "The text, when no child content is given."
+    },
+    "items": {
+      "type": "list",
+      "desc": "List kind: the bullet lines."
+    },
+    "placeholder": {
+      "type": "string",
+      "default": "Type '/' for commands",
+      "desc": "Placeholder kind: the hint on the empty line."
+    },
+    "editable": {
+      "type": "boolean",
+      "default": true,
+      "desc": "Edits in place (contenteditable)."
+    },
+    "handles": {
+      "type": "boolean",
+      "default": true,
+      "desc": "Drag and add handles in the gutter on hover."
+    }
+  },
+  "slots": {
+    "default": {
+      "accepts": "text"
+    }
+  }
+}

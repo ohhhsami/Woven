@@ -1,0 +1,15 @@
+[
+  {
+    "title": "Primary",
+    "props": {
+      "label": "Action"
+    }
+  },
+  {
+    "title": "Outline",
+    "props": {
+      "label": "Action",
+      "variant": "outline"
+    }
+  }
+]

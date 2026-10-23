@@ -1,0 +1,1 @@
+<select class="select{{#if state == "error"}} is-error{{/if}}{{#if state == "valid"}} is-valid{{/if}}{{#if state == "focus"}} is-focus{{/if}}"{{#if name}} name="{{name}}"{{/if}}{{#if disabled}} disabled{{/if}}>{{#if placeholder}}<option value="">{{placeholder}}</option>{{/if}}{{#each options as o}}<option{{#if o == value}} selected{{/if}}>{{o}}</option>{{/each}}</select>

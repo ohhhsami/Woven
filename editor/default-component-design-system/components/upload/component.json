@@ -1,0 +1,44 @@
+{
+  "name": "upload",
+  "title": "Upload",
+  "layer": "molecule",
+  "oneLine": "A drop zone that opens the file picker on click.",
+  "useWhen": "Attaching documents or images to a form.",
+  "rootClass": "upload",
+  "classRoots": [
+    "dropzone"
+  ],
+  "props": {
+    "title": {
+      "type": "string",
+      "default": "Drag & drop or click to upload"
+    },
+    "hint": {
+      "type": "string"
+    },
+    "accept": {
+      "type": "string",
+      "desc": "File types, e.g. .pdf,.docx"
+    },
+    "multiple": {
+      "type": "boolean"
+    },
+    "look": {
+      "type": "enum",
+      "values": [
+        "dashed",
+        "soft"
+      ],
+      "default": "dashed"
+    }
+  },
+  "contains": [
+    "icon"
+  ],
+  "parts": {
+    "input": "The file input: input:id, input:name, input:onchange."
+  },
+  "events": [
+    "ds:files"
+  ]
+}

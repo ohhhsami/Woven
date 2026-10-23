@@ -1,0 +1,14 @@
+[
+  {
+    "title": "Shell",
+    "props": {},
+    "frame": {
+      "height": 460
+    },
+    "slots": {
+      "header": "<ds-topbar look=\"marketing\" brand=\"Brand\" links='[\"Product\",\"Pricing\",\"Docs\"]'><ds-button slot=\"actions\" label=\"Start free\"></ds-button></ds-topbar>",
+      "default": "<ds-container><ds-page-head title=\"Hello\"></ds-page-head></ds-container>",
+      "footer": "<ds-footer brand=\"Brand\" legal=\"© 2026 Your organisation\"></ds-footer>"
+    }
+  }
+]

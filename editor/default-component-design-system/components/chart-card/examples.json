@@ -1,0 +1,52 @@
+[
+  {
+    "title": "Bar chart with legend",
+    "props": {
+      "title": "Submissions by category",
+      "legend": [
+        {
+          "label": "Icons",
+          "series": 1
+        },
+        {
+          "label": "Layouts",
+          "series": 2
+        },
+        {
+          "label": "Tokens",
+          "series": 3
+        },
+        {
+          "label": "Patterns",
+          "series": 4
+        }
+      ]
+    },
+    "slots": {
+      "default": "<ds-chart type=\"bar\" colors=\"category\" values=\"62,86,44,96\" label=\"Submissions by category\"></ds-chart>"
+    }
+  },
+  {
+    "title": "Donut",
+    "props": {
+      "title": "Review outcomes",
+      "legend": [
+        {
+          "label": "Approved",
+          "series": 1
+        },
+        {
+          "label": "In review",
+          "series": 2
+        },
+        {
+          "label": "Rejected",
+          "series": 3
+        }
+      ]
+    },
+    "slots": {
+      "default": "<ds-chart type=\"donut\" values=\"44,28,28\" center=\"72%\" label=\"Review outcomes\"></ds-chart>"
+    }
+  }
+]

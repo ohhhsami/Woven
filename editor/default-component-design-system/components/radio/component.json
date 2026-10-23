@@ -1,0 +1,37 @@
+{
+  "name": "radio",
+  "title": "Radio",
+  "layer": "atom",
+  "oneLine": "A bare radio indicator, ring or simple dot.",
+  "useWhen": "Inside custom option rows. For a labelled option use ds-choice.",
+  "notForUseWhen": "A labelled option (ds-choice, ds-choice-group).",
+  "rootClass": "radio",
+  "classRoots": [
+    "dot-select"
+  ],
+  "props": {
+    "checked": {
+      "type": "boolean"
+    },
+    "disabled": {
+      "type": "boolean"
+    },
+    "error": {
+      "type": "boolean"
+    },
+    "shape": {
+      "type": "enum",
+      "values": [
+        "ring",
+        "dot"
+      ],
+      "default": "ring"
+    },
+    "name": {
+      "type": "string"
+    },
+    "value": {
+      "type": "string"
+    }
+  }
+}

@@ -1,0 +1,13 @@
+[
+  {
+    "title": "Shell",
+    "props": {},
+    "frame": {
+      "height": 560
+    },
+    "slots": {
+      "default": "<ds-login-card title=\"Sign in\"><ds-field label=\"Email\"><ds-input type=\"email\"></ds-input></ds-field><ds-button label=\"Continue\"></ds-button></ds-login-card>",
+      "footer": "<ds-site-footer brand=\"Brand\" links=\"Privacy,Terms\" legal=\"© 2026 Your organisation\"></ds-site-footer>"
+    }
+  }
+]

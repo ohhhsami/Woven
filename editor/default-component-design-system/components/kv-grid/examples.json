@@ -1,0 +1,38 @@
+[
+  {
+    "title": "Four columns",
+    "props": {
+      "cols": "4"
+    },
+    "slots": {
+      "default": "<ds-kv label=\"Reference\" value=\"REQ-2041\"></ds-kv><ds-kv label=\"Owner\" value=\"Avery Lin\"></ds-kv><ds-kv label=\"Created\" value=\"02 Jul 2026\"></ds-kv><ds-kv label=\"Status\"><ds-status tone=\"success\" label=\"Approved\"></ds-status></ds-kv>"
+    }
+  },
+  {
+    "title": "Three columns",
+    "props": {
+      "cols": "3"
+    },
+    "slots": {
+      "default": "<ds-kv label=\"Name\" value=\"Sample organisation\"></ds-kv><ds-kv label=\"Country\" value=\"Singapore\"></ds-kv><ds-kv label=\"Size\" value=\"51 to 200\"></ds-kv>"
+    }
+  },
+  {
+    "title": "Two columns",
+    "props": {
+      "cols": "2"
+    },
+    "slots": {
+      "default": "<ds-kv label=\"From\" value=\"02 Jul 2026\"></ds-kv><ds-kv label=\"To\" value=\"12 Aug 2026\"></ds-kv>"
+    }
+  },
+  {
+    "title": "One column",
+    "props": {
+      "cols": "1"
+    },
+    "slots": {
+      "default": "<ds-kv label=\"Summary\" value=\"One record per row.\"></ds-kv>"
+    }
+  }
+]

@@ -1,0 +1,97 @@
+[
+  {
+    "title": "Selectable, sortable",
+    "props": {
+      "selectable": true,
+      "columns": [
+        {
+          "label": "Name",
+          "sortable": true,
+          "sort": "asc"
+        },
+        {
+          "label": "Owner",
+          "sortable": true
+        },
+        "Status",
+        "Progress",
+        "Actions"
+      ]
+    },
+    "slots": {
+      "rows": "<tr><td class=\"col-select\"><ds-checkbox aria-label=\"Select row\"></ds-checkbox></td><td class=\"cell-title\">System<div class=\"cell-sub\">Manage users and assets</div></td><td><ds-avatar initials=\"AL\" size=\"sm\"></ds-avatar></td><td><ds-status tone=\"success\" size=\"sm\" label=\"Active\"></ds-status></td><td><ds-progress value=\"70\"></ds-progress></td><td><span class=\"cell-actions\"><ds-button variant=\"tertiary-mono\" icon=\"edit\" icon-only label=\"Edit\"></ds-button><ds-button variant=\"tertiary-mono\" icon=\"trash\" icon-only label=\"Delete\"></ds-button></span></td></tr><tr class=\"table__row--selected\"><td class=\"col-select\"><ds-checkbox checked aria-label=\"Select row\"></ds-checkbox></td><td class=\"cell-title\">Marlow Portfolio</td><td><ds-avatar-stack><ds-avatar initials=\"BK\" size=\"sm\"></ds-avatar><ds-avatar initials=\"CM\" size=\"sm\" tone=\"tertiary\"></ds-avatar></ds-avatar-stack></td><td><ds-status tone=\"attention\" size=\"sm\" label=\"Pending\"></ds-status></td><td><ds-progress value=\"40\" tone=\"pending\"></ds-progress></td><td><span class=\"cell-navto\"><ds-icon name=\"chevron-right\"></ds-icon></span></td></tr><tr class=\"table__row--disabled\"><td class=\"col-select\"><ds-checkbox disabled aria-label=\"Select row\"></ds-checkbox></td><td class=\"cell-title\">Field Service</td><td>-</td><td><ds-status tone=\"disabled\" size=\"sm\" label=\"Terminated\"></ds-status></td><td><ds-progress value=\"20\" tone=\"error\"></ds-progress></td><td></td></tr>"
+    }
+  },
+  {
+    "title": "Simple",
+    "props": {
+      "columns": [
+        "Name",
+        "Description",
+        "Status"
+      ]
+    },
+    "slots": {
+      "rows": "<tr><td class=\"cell-title\">System</td><td>Manage users and assets</td><td><ds-tag size=\"sm\" label=\"Active\"></ds-tag></td></tr><tr><td class=\"cell-title\">Field Service</td><td>Lorem ipsum dolor sit amet</td><td><ds-tag size=\"sm\" color=\"mono\" look=\"light\" label=\"Off\"></ds-tag></td></tr>"
+    }
+  },
+  {
+    "title": "Flat: hairline rows, no card",
+    "props": {
+      "look": "flat",
+      "columns": [
+        "Symbol",
+        "Industry",
+        {
+          "label": "Last",
+          "num": true,
+          "sortable": true,
+          "sort": "desc"
+        },
+        {
+          "label": "Chg %",
+          "num": true
+        },
+        {
+          "label": "Volume",
+          "num": true
+        },
+        "1D trend",
+        "Status"
+      ]
+    },
+    "slots": {
+      "rows": "<tr class=\"table__row--selected\"><td><strong>EQ01</strong></td><td>Semiconductors</td><td class=\"cell--num\">131.88</td><td class=\"cell--delta is-up\">+3.63%</td><td class=\"cell--num\">412.7M</td><td><ds-sparkline look=\"cell\" trend=\"up\" values=\"4,6,5,11,10,15,13,18,20\"></ds-sparkline></td><td><ds-badge color=\"positive\" look=\"light\" label=\"Active\"></ds-badge></td></tr><tr><td><strong>EQ04</strong></td><td>Online retail</td><td class=\"cell--num\">186.10</td><td class=\"cell--delta is-down\">-0.70%</td><td class=\"cell--num\">31.7M</td><td><ds-sparkline look=\"cell\" trend=\"down\" values=\"16,14,15,11,12,9,10,6,5\"></ds-sparkline></td><td><ds-badge color=\"positive\" look=\"light\" label=\"Active\"></ds-badge></td></tr><tr class=\"table__row--active\"><td><strong>EQ07</strong></td><td>Electric vehicles</td><td class=\"cell--num\">183.01</td><td class=\"cell--delta is-down\">-3.04%</td><td class=\"cell--num\">96.2M</td><td><ds-sparkline look=\"cell\" trend=\"down\" values=\"18,16,17,13,11,12,8,6,3\"></ds-sparkline></td><td><ds-badge color=\"attention\" look=\"light\" label=\"Volatile\"></ds-badge></td></tr><tr><td><strong>EQ08</strong></td><td>Banking</td><td class=\"cell--num\">201.44</td><td class=\"cell--delta is-up\">+0.18%</td><td class=\"cell--num\">8.7M</td><td><ds-sparkline look=\"cell\" values=\"10,11,9,11,10,12,11,12,11\"></ds-sparkline></td><td><ds-grid-badge color=\"secondary\" label=\"Watch\"></ds-grid-badge></td></tr>"
+    }
+  },
+  {
+    "title": "Dense: 28px rows, small type",
+    "props": {
+      "look": "dense",
+      "scroll": true,
+      "columns": [
+        "Symbol",
+        "Industry",
+        {
+          "label": "Last",
+          "num": true,
+          "sortable": true,
+          "sort": "desc"
+        },
+        {
+          "label": "Chg %",
+          "num": true
+        },
+        {
+          "label": "Volume",
+          "num": true
+        },
+        "1D trend",
+        "Status"
+      ]
+    },
+    "slots": {
+      "rows": "<tr class=\"table__row--selected\"><td><strong>EQ01</strong></td><td>Semiconductors</td><td class=\"cell--num\">131.88</td><td class=\"cell--delta is-up\">+3.63%</td><td class=\"cell--num\">412.7M</td><td><ds-sparkline look=\"cell\" trend=\"up\" values=\"4,6,5,11,10,15,13,18,20\"></ds-sparkline></td><td><ds-badge color=\"positive\" look=\"light\" label=\"Active\"></ds-badge></td></tr><tr><td><strong>EQ04</strong></td><td>Online retail</td><td class=\"cell--num\">186.10</td><td class=\"cell--delta is-down\">-0.70%</td><td class=\"cell--num\">31.7M</td><td><ds-sparkline look=\"cell\" trend=\"down\" values=\"16,14,15,11,12,9,10,6,5\"></ds-sparkline></td><td><ds-badge color=\"positive\" look=\"light\" label=\"Active\"></ds-badge></td></tr><tr class=\"table__row--active\"><td><strong>EQ07</strong></td><td>Electric vehicles</td><td class=\"cell--num\">183.01</td><td class=\"cell--delta is-down\">-3.04%</td><td class=\"cell--num\">96.2M</td><td><ds-sparkline look=\"cell\" trend=\"down\" values=\"18,16,17,13,11,12,8,6,3\"></ds-sparkline></td><td><ds-badge color=\"attention\" look=\"light\" label=\"Volatile\"></ds-badge></td></tr><tr><td><strong>EQ08</strong></td><td>Banking</td><td class=\"cell--num\">201.44</td><td class=\"cell--delta is-up\">+0.18%</td><td class=\"cell--num\">8.7M</td><td><ds-sparkline look=\"cell\" values=\"10,11,9,11,10,12,11,12,11\"></ds-sparkline></td><td><ds-grid-badge color=\"secondary\" label=\"Watch\"></ds-grid-badge></td></tr>"
+    }
+  }
+]

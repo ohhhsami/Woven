@@ -1,0 +1,9 @@
+/* kv */
+.kv{display:flex;flex-direction:column;gap:var(--space-2xs);min-width:0;}
+.kv__label{font-size:11px;font-weight:var(--w-semibold);letter-spacing:.06em;text-transform:uppercase;color:var(--fg-muted);}
+.kv__value{font-size:var(--text-base);color:var(--fg-default);overflow-wrap:break-word;}
+.kv--span2{grid-column:span 2;}
+.kv--span4{grid-column:1 / -1;}
+@media (max-width:640px){
+  .kv--span2,.kv--span4{grid-column:auto;}
+}

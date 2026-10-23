@@ -1,0 +1,151 @@
+[
+  {
+    "title": "Primary",
+    "props": {
+      "label": "Button"
+    }
+  },
+  {
+    "title": "Outline",
+    "props": {
+      "variant": "outline",
+      "label": "Button"
+    }
+  },
+  {
+    "title": "Light",
+    "props": {
+      "variant": "light",
+      "label": "Button"
+    }
+  },
+  {
+    "title": "Outline mono",
+    "props": {
+      "variant": "outline-mono",
+      "label": "Button"
+    }
+  },
+  {
+    "title": "Mono shadow",
+    "props": {
+      "variant": "outline-mono-shadow",
+      "label": "Button"
+    }
+  },
+  {
+    "title": "Well",
+    "props": {
+      "variant": "well",
+      "label": "Button"
+    }
+  },
+  {
+    "title": "Text",
+    "props": {
+      "variant": "text",
+      "label": "Button"
+    }
+  },
+  {
+    "title": "Tertiary",
+    "props": {
+      "variant": "tertiary",
+      "label": "Tertiary"
+    }
+  },
+  {
+    "title": "Tertiary mono",
+    "props": {
+      "variant": "tertiary-mono",
+      "label": "Tertiary"
+    }
+  },
+  {
+    "title": "Hover (documentation state)",
+    "props": {
+      "label": "Button",
+      "demo-state": "hover"
+    }
+  },
+  {
+    "title": "Pressed (documentation state)",
+    "props": {
+      "label": "Button",
+      "demo-state": "pressed"
+    }
+  },
+  {
+    "title": "Disabled",
+    "props": {
+      "label": "Button",
+      "disabled": true
+    }
+  },
+  {
+    "title": "Size L",
+    "props": {
+      "size": "l",
+      "label": "Button"
+    }
+  },
+  {
+    "title": "Size S",
+    "props": {
+      "size": "s",
+      "label": "Button"
+    }
+  },
+  {
+    "title": "Size XS",
+    "props": {
+      "size": "xs",
+      "label": "Button"
+    }
+  },
+  {
+    "title": "Icon and label",
+    "props": {
+      "icon": "plus",
+      "label": "Add"
+    }
+  },
+  {
+    "title": "Icon only",
+    "props": {
+      "icon": "plus",
+      "icon-only": true,
+      "label": "Add"
+    }
+  },
+  {
+    "title": "Full width",
+    "props": {
+      "label": "Continue",
+      "block": true
+    }
+  },
+  {
+    "title": "As a link",
+    "props": {
+      "variant": "outline",
+      "label": "Open",
+      "href": "#"
+    }
+  },
+  {
+    "title": "Submits its form",
+    "props": {
+      "label": "Submit",
+      "type": "submit"
+    }
+  },
+  {
+    "title": "Resets its form",
+    "props": {
+      "variant": "text",
+      "label": "Reset",
+      "type": "reset"
+    }
+  }
+]

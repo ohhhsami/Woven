@@ -1,0 +1,41 @@
+{
+  "name": "alert",
+  "title": "Alert",
+  "layer": "molecule",
+  "oneLine": "Inline contextual message with a semantic icon.",
+  "useWhen": "A message about the content around it: a warning above a form, a success after saving.",
+  "notForUseWhen": "Transient feedback (ds-toast). Site-wide notices (ds-notice-banner).",
+  "rootClass": "alert",
+  "props": {
+    "tone": {
+      "type": "enum",
+      "values": [
+        "success",
+        "attention",
+        "error",
+        "info"
+      ],
+      "default": "info"
+    },
+    "title": {
+      "type": "string"
+    },
+    "text": {
+      "type": "string"
+    }
+  },
+  "slots": {
+    "default": {
+      "accepts": "text"
+    },
+    "actions": {
+      "accepts": [
+        "button",
+        "link"
+      ]
+    }
+  },
+  "contains": [
+    "icon"
+  ]
+}

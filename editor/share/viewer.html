@@ -1,0 +1,33 @@
+<!doctype html>
+<!-- Woven share viewer - the page visitors see at /s/<token>/.
+     Served by the share GATE (editor/shares.py), never by the main daemon.
+     Hosts the shared prototype in a same-origin iframe and layers the
+     review-comment UI (pins, sidebar, composer) over it. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="robots" content="noindex, nofollow"/>
+  <title>Shared prototype · Woven</title>
+  <!-- Woven logo as the tab icon - served by the gate from editor/favicon.svg
+       (relative href so it resolves under /s/<token>/). -->
+  <link rel="icon" type="image/svg+xml" href="favicon.svg"/>
+  <!-- Woven brand type - Space Grotesk (UI) + Space Mono (code/paths). -->
+  <link rel="preconnect" href="https://fonts.googleapis.com"/>
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet"/>
+  <link rel="stylesheet" href="viewer.css"/>
+  <script crossorigin src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/htm@3.1.1/dist/htm.umd.js"></script>
+  <!-- html2canvas-pro - on comment-post we screenshot the prototype page the
+       reviewer is looking at (same-origin iframe → we can render its doc).
+       Tolerant: if it fails to load, commenting still works, just without the
+       attached screenshot. -->
+  <script src="https://unpkg.com/html2canvas-pro@1.5.8/dist/html2canvas-pro.min.js"></script>
+</head>
+<body>
+  <div id="root"></div>
+  <script src="viewer.js"></script>
+</body>
+</html>

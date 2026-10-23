@@ -1,0 +1,318 @@
+# Model routing and CLI portability
+
+The Codex app-server and
+OpenCode HTTP transports are opt-in previews; existing CLI command transports
+remain the defaults.
+
+## Add models without editing code
+
+Open **Settings > Context and cost > Models and economy presets**. Choose the
+runtime and **Add model**, then enter the exact ID accepted by that CLI. For
+example, register `gpt-6-astra` under Codex. For Fable, use the exact ID supplied
+by the runtime that serves it. Registration does not establish account access
+or invent an ID from a display name.
+
+Registered models appear in the agent, assistant, worker override, summary,
+and writer pickers. They are marked as CLI models and are not offered as API
+models for unrelated media calls. OpenCode IDs retain their `provider/model`
+form. Full Claude IDs pass through unchanged instead of being rewritten into
+the aliases opus, sonnet, or haiku.
+
+Model pickers load registered and cached runtime models independently of chat.
+On opening a picker or returning to the window, installed Codex and OpenCode
+runtimes refresh automatically when discovery data is missing or over six hours
+old. Concurrent picker mounts share one request. Cached models remain selectable
+while discovery runs or if it fails. Discovery does not start a model turn.
+Saving context settings preserves discovered models without copying them into
+the manual registry or changing the selected model.
+
+**Refresh models** checks immediately using Codex's authenticated `model/list`,
+including pagination, or OpenCode's runtime catalog. The OpenCode catalog is not
+evidence that this account can access every listed model. Claude has no verified standalone model
+listing command in this implementation; manual registration remains available.
+Discovery records retain the runtime version, source, and check time.
+
+Every runtime has an editable **Economy model**. `fast` in older settings now
+means this preset. Migration defaults retain Haiku for Claude, Luna for Codex,
+and the configured OpenCode default. These defaults are ordinary data, not
+conditions scattered through execution code. Register a replacement and point
+the preset at it, or enter its exact native ID directly.
+
+Summary and writer settings also support **Custom model**. A runtime-qualified
+selection explicitly chooses a different CLI, such as `codex:gpt-6-astra` or
+`opencode:provider/model`. Unqualified legacy IDs remain accepted. For a custom
+name whose runtime cannot be inferred, register it or use the explicit prefix.
+
+The persisted configuration is `~/.test-harness/compact-config.json`. Its public
+GET/POST endpoint is `/__compact_config`. Example patch:
+
+```json
+{
+  "modelCatalog": [
+    {"id": "codex:gpt-6-astra", "runtime": "codex", "model": "gpt-6-astra", "label": "Astra"}
+  ],
+  "economyModels": {"codex": "gpt-5.6-luna"},
+  "summaryModel": "fast",
+  "contractWriterModel": "inherit",
+  "runtimeDrivers": {"codex": "exec", "opencode": "run"},
+  "helperConcurrency": {"claude": 2, "codex": 2, "opencode": 2}
+}
+```
+
+`modelCatalog` replaces the whole registered list. Other maps merge the supplied
+keys. Registration is capped at 500 entries. Optional `modalities` and `efforts`
+are metadata, not proof that a runtime can execute a capability. Removing a
+registration does not cancel existing work or rewrite its saved profile.
+
+## Execution profiles and helpers
+
+New runs record the requested selection, native model ID, runtime, transport,
+role, and isolation policy. A resolved model is recorded only when the runtime
+reports it. A CLI default remains unknown until then. The connection currently
+identifies one local CLI per runtime, not a multi-account connection pool.
+
+Delegation precedence is the explicit node/worker/orchestrator override, then
+the parent's model and runtime, then installation defaults for an unparented
+run. Children do not silently switch to another installed CLI. Normal resume
+uses the saved runtime transport. Changing the settings affects new work.
+
+Summary and contract-writing jobs use a separate text-only role regardless of
+whether their model is cheap, expensive, custom, or inherited. Claude disables
+tools, MCP, and user setting sources; Codex uses an ephemeral scratch session
+with tool features and user configuration disabled; OpenCode uses its pure
+text agent with tools denied. Available model capability metadata controls
+Claude's optional effort flag. Inheritance selects the model, not a tool grant.
+
+These helpers have queued/running/completed/failed events, an execution profile,
+duration, and output size. Concurrency is limited per runtime, from 1 to 16.
+Stopping their parent cancels queued helpers and terminates active helper
+process groups. Unknown token usage or cost remains null. This is not yet a
+complete cost ledger for every internal LLM call.
+
+Contract prepare requests include the execution profile and writer prompt
+version in their cache identity. Concurrent identical prepares coalesce into
+one call. Existing exact-value protection, required review, revision checks,
+and atomic publication remain in place.
+
+## Native workers and completion
+
+Run records distinguish parent turn completion, subprocess liveness, and
+required worker jobs. A tool result acknowledging a background launch is not
+worker completion. Supported signals include Claude task lifecycle events,
+Codex collaboration and child-turn notifications, and OpenCode session/task
+events. Claude child text retains its parent tool ID and is excluded from the
+planner's final synthesized answer.
+
+Woven bridge children and helper jobs are also represented in the parent's job
+ledger. Their lifecycle survives JSONL replay. A disconnected runtime leaves
+unresolved jobs marked unknown, which blocks success rather than assuming the
+children completed. Child sessions receiving a new native turn reopen their
+job; delayed completion from an older Codex turn cannot close the new work.
+
+Completion hooks and compaction wait for required jobs. A parent response can
+finish first, with its final worker event settling the run later. Stop and
+delete traverse same-project logical children as well as native process groups.
+A live process is stoppable even when its CLI does not expose writable stdin.
+
+The legacy Codex stderr parser cannot provide the same native-worker evidence
+as app-server. OpenCode run mode also lacks a durable background event channel.
+Use a persistent transport for native background worker testing. Unknown jobs
+require investigation or an explicit stop; they are not silently cleared after
+a daemon restart.
+
+## Persistent transport previews
+
+Choose the connection in the same settings section, then start a new run.
+
+| Runtime mode | Mid-turn input | Stop | Resume |
+| --- | --- | --- | --- |
+| Claude stream-json | Native user frame | Process group and child runs | Existing session path |
+| Codex exec, default | Queued until the next turn | Process group and child runs | Existing exec resume path |
+| Codex app-server, preview | `turn/steer` with the expected turn ID | Interrupt root and native child turns | `thread/resume` |
+| OpenCode run, default | Queued until the next turn | Process group and child runs | Existing run resume path |
+| OpenCode HTTP, preview | Queued; busy prompts are not treated as steering | Abort root and child sessions | Saved session ID |
+| Gemini headless, default | Queued until the next turn | Process group | `--resume <session-id>` |
+| Gemini ACP, preview | Held until the running prompt ends, then sent in the same turn (see below) | `session/cancel`, session kept | `session/load` |
+
+The transport is recorded at spawn and retained on resume. The queue's steering
+control follows that run's transport, even after the installation setting
+changes. An uncertain send is not automatically retried inside a driver.
+
+Codex normalizes structured text, tools, MCP calls, collaboration, usage, and
+turn events. OpenCode starts one authenticated loopback server per run and
+subscribes before sending a prompt. Its HTTP mode needs an explicit
+`provider/model` or a configured default. Root and child sessions share the
+same event subscription but keep separate lifecycle state.
+
+Current previews retain the existing unattended permission policy. They do not
+provide an interactive approval inbox. Unsupported Codex client requests are
+answered with an error, and MCP content elicitation is declined with a visible
+status. OpenCode handles permission requests with a one-time response. SSE
+loss is reported and the owned server is stopped; reconnect/resynchronization
+and durable delivery receipts for arbitrary user messages remain future work.
+
+Rollback for new runs: choose **CLI command**, or set
+`WOVEN_CODEX_DRIVER=exec` / `WOVEN_OPENCODE_DRIVER=run` /
+`WOVEN_GEMINI_DRIVER=headless` before starting the daemon.
+Environment overrides take precedence for new runs; saved runs retain their
+transport. This implementation did not restart the user's running daemon.
+
+## MCP and preview evidence
+
+Shared MCP definitions translate local commands and remote URLs separately.
+Codex receives startup/tool timeouts in seconds; OpenCode receives tool-discovery
+timeouts in milliseconds. JSONC parsing preserves URL strings, comments, and
+trailing commas. Environment references for remote headers do not embed their
+secret values in OpenCode configuration. This follows OpenCode's documented
+[config substitution](https://opencode.ai/docs/config/#env-vars) and
+[remote MCP options](https://opencode.ai/docs/mcp-servers/#remote).
+
+Unsupported transport or policy fields fail explicitly: for example, legacy
+SSE for Codex, or per-server tool timeouts and tool filters for OpenCode. OAuth
+authentication still belongs to the runtime; this change does not add Woven
+OAuth account-management UI. Managed local MCP processes receive project/run
+scope and visual-guard settings. Turning off the visual guard no longer leaves
+the Codex preview denial enabled by accident.
+
+QA reports keep `renderVerdict` separate from `visualReview`. If requested vision
+review is unavailable or inconclusive, successful rendering alone cannot
+produce an overall pass. Evidence includes the expectation, reported judge,
+frame references, and a before/after hash of the reviewed source directory.
+Changes during review make the receipt stale. Hashing currently covers that
+directory's regular files, not dependencies outside it or symlink targets.
+There is no universal image-capability probe or later receipt-reuse service.
+
+## Validation and CLI upgrades
+
+Run the compatibility probe after updating a CLI:
+
+```sh
+python3 editor/runtime_probe.py --opencode-server --gemini-acp
+```
+
+It checks the installed Claude, OpenCode and Gemini flags, exports and checks
+Codex's installed app-server schema, optionally starts a private OpenCode server
+to read its HTTP schema, and optionally starts `gemini --acp` in a temp folder to
+send `initialize` (protocol version 1, `session/load` support). It sends no
+model prompts and creates no sessions.
+Missing runtimes are reported separately. This detects missing interfaces;
+it does not prove behavioral compatibility or automatically gate production
+runs by version.
+
+Automated regression coverage includes opaque IDs, inheritance, helper routing,
+background launch acknowledgements, late completion, restarted children,
+process-tree stopping, MCP translation, structured event replay, ambiguous
+steering delivery, review provenance, and concurrent writer preparation.
+Browser tests exercise economy, transport, registration, and writer controls,
+plus automatic discovery across seven pickers with empty, fresh, stale, and
+failed discovery states. They also cover preference saves and picker remounts.
+
+```sh
+python3 -m unittest discover -s editor/tests -p 'test_*.py'
+node editor/tests/test-context-policy.cjs
+node editor/tests/test-runtime-settings.cjs
+node editor/tests/test-runtime-model-catalog.cjs
+editor/check-compat.sh
+node --check editor/app.js
+git diff --check
+```
+
+For the wider pytest suite, `test_image_providers.py` and `test_hosted_delta.py`
+are standalone scripts whose main functions install their fixtures. Run those
+with Python directly, and exclude them from pytest collection.
+
+## Gemini CLI runtime
+
+Pick **Gemini CLI default** (or a Gemini model) as the agent model and chat, node
+runs, planners, summaries and persona critiques run on `gemini`.
+
+- **Spawn:** `gemini --output-format stream-json --approval-mode yolo
+  [--model m] --include-directories <temp dir> --prompt=<preamble + task>`.
+  `_spawn_runtime_process` turns the trailing positional every call site
+  appends into `--prompt=` (a bare positional starts the interactive UI) and
+  forces stdin to `/dev/null` (piped stdin is read as prompt text).
+- **Environment:** `GEMINI_CLI_TRUST_WORKSPACE=true` (headless refuses an
+  untrusted folder), `GEMINI_CLI_NO_RELAUNCH=true` (no child re-exec that a
+  Stop would orphan), and `GEMINI_CLI_SYSTEM_DEFAULTS_PATH` pointing at the
+  managed `.gemini-system-defaults.json`.
+- **MCP:** that file carries the shared servers. System defaults are the lowest
+  settings scope and `mcpServers` shallow-merge, so a user's server of the same
+  name wins and nothing is written to `~/.gemini`. Stdio servers inherit the
+  CLI's environment (secret-looking names redacted), so `TH_VISUAL_DENY`
+  reaches them per spawn. Header env references are allow-listed in
+  `security.environmentVariableRedaction.allowed`. The shell inactivity timeout
+  is raised to 30 minutes for the planner bridge's SSE stream.
+- **Workspace:** the install root is NOT an include directory, because Gemini's
+  include directories are writable. A short runtime note tells the model to read
+  protocol files with the shell tool.
+- **Output:** `_GeminiStreamParser` maps `init / message / tool_use /
+  tool_result / error / result` to the normalised events and renames built-in
+  tools to the Claude names (`write_file` to Write, `replace` to Edit, ...). A
+  `result` with status `error` exits 0 in the CLI; Woven records it as a failed
+  run. Session token totals are kept out of the context gauge.
+- **Resume:** real `--resume <session-id>` when
+  `~/.gemini/tmp/*/chats/session-*-<id8>.jsonl` exists, transcript rebuild
+  otherwise. `WOVEN_GEMINI_RESUME=off` forces the rebuild.
+- **Auth:** Google sign-in (`~/.gemini/oauth_creds.json`), the CLI's own env
+  keys, or, when the CLI has no auth at all, the Gemini key saved in Woven.
+- **Models:** no list command exists. `/__models/refresh` serves the CLI's
+  aliases (`gemini:pro`, `gemini:flash`, `gemini:flash-lite`, `gemini:auto`);
+  exact IDs can be registered under the gemini runtime.
+- **Text helper:** `_gemini_text_complete` isolates with a temporary SYSTEM
+  settings file (`tools.core` matching nothing, no context files),
+  `--allowed-mcp-server-names` naming no server, and `GEMINI_SYSTEM_MD` as the
+  whole system prompt. Images attach as `@file`.
+- **Persistent connection (preview):** choose **gemini connection >
+  Persistent session** (`runtimeDrivers.gemini = "acp"`) or set
+  `WOVEN_GEMINI_DRIVER=acp`; `WOVEN_GEMINI_DRIVER=headless` is the kill switch.
+  `runtime_drivers.GeminiAcpDriver` runs `gemini --acp --approval-mode yolo
+  [--model m] --include-directories <temp dir>` (same env and managed settings)
+  and speaks Agent Client Protocol, JSON-RPC 2.0 over stdio, verified against
+  the 0.64.0 source: `initialize`, `session/new` or `session/load`,
+  `session/prompt`, the `session/cancel` notification, `session/update`
+  notifications and `session/request_permission`. It never calls
+  `authenticate`, which writes the chosen method into `~/.gemini/settings.json`.
+- **Steering waits for the running prompt.** ACP has no steer method, and
+  nothing can enter a prompt in flight: a second `session/prompt` aborts it,
+  and an abort that lands while a model call streams rolls Gemini's history
+  back to before that prompt, its words and every tool round with it
+  (`GeminiChat.sendMessageStream`, seen on the real 0.64.0 CLI on 2026-10-19:
+  an earlier redirect build erased the task it steered). An abort while a tool
+  runs kills the tool. So the driver holds a steer until the running prompt
+  ends and sends it, joined with any other held steers, as the next prompt of
+  the same turn: the run sees one turn end, but the model reads the steer
+  after its current answer, not at the next tool boundary as with Claude or
+  Codex. Gemini's own interactive steering (`experimental.modelSteering`,
+  hints added to the next tool responses) is not reachable over ACP. Stop
+  drops a held steer and reports it.
+- **Stop and resume:** Stop sends `session/cancel` and keeps the process and
+  session, so the next message continues the conversation. A cancel that
+  lands with no tool running hits a model call, and Gemini drops that prompt
+  from its history, so the driver restates the
+  stopped request at the top of the next prompt; work done on it is not
+  restated, though files it changed stay changed. A cancel during a tool
+  keeps the prompt and answers the killed call as interrupted. Resume loads the
+  recorded session with `session/load` when its chat file exists (same check
+  as headless, `WOVEN_GEMINI_RESUME=off` forces a rebuild) and drops the
+  history the CLI replays after loading. `session/load` needs an auth method
+  in settings; when the Gemini key saved in Woven stands in for a CLI with no
+  sign-in, the spawn uses `.gemini-system-defaults-gemini-api-key.json`, which
+  adds `security.auth.selectedType` at the lowest settings scope.
+- **Events:** text and thought chunks, tool calls (renamed like headless from
+  the `<tool>__<id>` call id, with `file_path` from the call's locations, since
+  ACP sends no arguments), per-call `usage_update` as the context gauge's
+  `input_tokens`, and per-turn totals under `usage.gemini`. Permission requests
+  are answered with the allow-once option, never an `*_and_save` option that
+  would persist into the user's Gemini policy.
+- **Model id:** `models.currentModelId` is the alias the run was started
+  with (`flash-lite`); the resolved model only appears per turn in the
+  prompt result's `_meta.quota.model_usage`. Every `gemini --acp` start
+  records an extra stub chat file (also on `session/load`).
+- **Not supported:** ACP model listing, subscription usage rows and hooks.
+
+Ramble's live voice partner can also run on the **Gemini Live API**
+(`editor/ramble-live-gemini.js`): pick **Gemini voice** in the Ramble toolbar.
+`POST /__voice/gemini/session` mints a single-use ephemeral token from the
+Gemini key; the page opens the Live WebSocket with it, streams 16 kHz PCM from
+an AudioWorklet, plays the 24 kHz reply, runs the same tools, shows canvas
+snapshots as video frames, and resumes the session across `goAway`.

@@ -1,0 +1,29 @@
+{
+  "name": "grid-badge",
+  "title": "Grid badge",
+  "layer": "atom",
+  "oneLine": "Square-cornered label for data-grid cells: plan, tier, segment.",
+  "useWhen": "Categorical values inside table rows.",
+  "notForUseWhen": "Counts (ds-badge). Process state (ds-status).",
+  "rootClass": "dg-badge",
+  "props": {
+    "label": {
+      "type": "string",
+      "required": true
+    },
+    "color": {
+      "type": "enum",
+      "values": [
+        "primary",
+        "secondary",
+        "tertiary"
+      ],
+      "default": "primary"
+    }
+  },
+  "copy": {
+    "label": {
+      "maxWords": 2
+    }
+  }
+}

@@ -1,0 +1,6 @@
+/* list */
+.list{display:flex;flex-direction:column;}
+.list__item{display:flex;align-items:center;justify-content:space-between;gap:var(--space-s);padding:var(--space-s) var(--space-base);}
+.list--card{border:1px solid var(--border-default);border-radius:var(--radius-m);overflow:hidden;}
+.list--card .list__item + .list__item{border-top:1px solid var(--border-default);}
+.list--simple .list__item{padding:var(--space-xs) 0;}

@@ -1,0 +1,14 @@
+/* separator */
+.separator{border:0;border-top:1px solid var(--border-default);margin:0;}
+.separator--label{display:flex;align-items:center;gap:var(--space-s);color:var(--fg-subtle);font-size:var(--text-xs);}
+.separator--label::before,.separator--label::after{content:"";flex:1;border-top:1px solid var(--border-default);}
+.separator-v{border:0;border-left:1px solid var(--border-default);align-self:stretch;}
+.separator--flush{margin:0;}
+.separator--thick{border-top-width:2px;}
+.separator--thick-l{border-top-width:3px;}
+.separator-v--xs{margin:0 var(--space-xs);}
+.separator-v--base{margin:0 var(--space-base);}
+.separator-v--m{margin:0 var(--space-m);}
+
+/* added for the component markup */
+.separator-v{margin:0;min-height:20px;}

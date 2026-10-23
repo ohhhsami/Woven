@@ -1,0 +1,6 @@
+/* input-icon */
+.input-icon{position:relative;display:inline-flex;align-items:center;width:100%;}
+.input-icon > svg{position:absolute;left:14px;width:20px;height:20px;color:var(--fg-subtle);pointer-events:none;}
+.input-icon > .input{padding-left:42px;}
+.input-icon--right > svg{left:auto;right:14px;}
+.input-icon--right > .input{padding-left:var(--space-base);padding-right:42px;}

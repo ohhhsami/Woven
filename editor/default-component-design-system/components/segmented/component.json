@@ -1,0 +1,41 @@
+{
+  "name": "segmented",
+  "title": "Segmented control",
+  "layer": "molecule",
+  "oneLine": "Single-select pill group for two to five short options.",
+  "useWhen": "Picking a period (Day / Week / Month), a yes/no answer, a compact mode.",
+  "notForUseWhen": "Long option lists (ds-select). Switching sibling views of a page (ds-tabs).",
+  "rootClass": "segmented",
+  "props": {
+    "options": {
+      "type": "list"
+    },
+    "value": {
+      "type": "string"
+    },
+    "look": {
+      "type": "enum",
+      "values": [
+        "filled",
+        "outline"
+      ],
+      "default": "filled"
+    },
+    "readonly": {
+      "type": "boolean"
+    },
+    "disabled": {
+      "type": "boolean"
+    },
+    "block": {
+      "type": "boolean",
+      "desc": "Full width with equal segments, for phone screens."
+    }
+  },
+  "events": [
+    "ds:change"
+  ],
+  "states": [
+    "is-active"
+  ]
+}

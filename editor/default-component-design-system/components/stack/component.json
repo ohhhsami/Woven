@@ -1,0 +1,37 @@
+{
+  "name": "stack",
+  "title": "Stack",
+  "layer": "layout",
+  "oneLine": "Lays children out in a row or a column with the DS gap.",
+  "useWhen": "Grouping buttons, chips or fields side by side, or stacking blocks with even spacing.",
+  "notForUseWhen": "Page sections with their own grid (a page class on a raw element).",
+  "rootClass": "row",
+  "classRoots": [
+    "col"
+  ],
+  "props": {
+    "direction": {
+      "type": "enum",
+      "values": [
+        "row",
+        "col"
+      ],
+      "default": "row"
+    },
+    "justify": {
+      "type": "enum",
+      "values": [
+        "start",
+        "end",
+        "between"
+      ],
+      "default": "start",
+      "desc": "Row only: where the children sit along the line."
+    }
+  },
+  "slots": {
+    "default": {
+      "accepts": "any"
+    }
+  }
+}

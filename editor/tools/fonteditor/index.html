@@ -1,0 +1,1896 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<!-- Sync editor light/dark theme onto this iframe's <html data-theme> from shared
+     localStorage (live). MUST load first + synchronous so the right tokens apply
+     before first paint. -->
+<script src="/editor/tools/_shared/tool-theme.js"></script>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Font Creator</title>
+<script src="https://unpkg.com/opentype.js@1.3.4/dist/opentype.min.js"></script>
+<!-- Woven shared design system (light chrome tokens) + floating-panels-on-select. -->
+<link rel="stylesheet" href="/editor/tools/_shared/woven-theme.css">
+<link rel="stylesheet" href="/editor/tools/_shared/detached-panels.css">
+<script src="/editor/tools/_shared/tooltip.js" defer></script>
+<style>
+  :root{
+    /* Map the tool's local vars onto the canonical Woven tokens so the CHROME
+       (toolbar, panels, buttons, inputs, text) reads as the light Woven design
+       system. The central glyph-editing canvas is now ALSO light Woven so the
+       whole tool matches the design system (see --canvas-bg below). */
+    --bg:var(--wv-bg); --panel:var(--wv-surface); --panel2:var(--wv-surface-2);
+    --line:var(--wv-border);
+    --ink:var(--wv-text); --ink2:var(--wv-text-muted); --ink3:var(--wv-text-faint);
+    --accent:var(--wv-accent); --accent2:var(--wv-accent-soft);
+    --good:var(--wv-success); --warn:var(--wv-warning); --bad:var(--wv-danger);
+    /* Metric guide lines on the LIGHT editing canvas: hairline Woven borders.
+       --guide-key marks the key metrics (baseline / cap / x-height), --guide the
+       secondary ones (ascender / descender). Both read dark-ish on light. */
+    --guide:var(--wv-border); --guide-key:var(--wv-border-strong);
+    /* LIGHT content surface for the glyph editor canvas (matches Woven). */
+    --canvas-bg:var(--wv-surface);
+    /* Glyph cells use a LIGHT chrome surface, so their fill stays dark --ink. */
+    --cell-bg:var(--wv-surface-2);
+    /* Content ink for drawing ON the light editing canvas (must read DARK):
+       the glyph fill uses --canvas-ink, metric labels use --canvas-ink-faint. */
+    --canvas-ink:var(--wv-text); --canvas-ink-faint:var(--wv-text-faint);
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{
+    background:var(--bg); color:var(--ink);
+    font:13px/1.45 var(--wv-font-sans);
+    display:flex; flex-direction:column; overflow:hidden;
+  }
+  button{
+    font:inherit; color:var(--ink); background:var(--panel2);
+    border:1px solid var(--line); border-radius:var(--wv-radius); padding:5px 10px;
+    cursor:pointer; transition:background .12s,border-color .12s,color .12s;
+  }
+  button:hover{background:var(--wv-surface-3); border-color:var(--wv-border-strong)}
+  button:active{transform:translateY(1px)}
+  button.primary{background:var(--accent); border-color:var(--accent); color:var(--wv-text-on-accent)}
+  button.primary:hover{background:var(--wv-accent-strong); border-color:var(--wv-accent-strong)}
+  button.tiny{padding:3px 7px; font-size:11px}
+  input,select{
+    font:inherit; color:var(--ink); background:var(--wv-surface);
+    border:1px solid var(--line); border-radius:var(--wv-radius); padding:5px 8px; outline:none;
+  }
+  input:focus,select:focus{border-color:var(--accent); box-shadow:0 0 0 2px var(--wv-accent-soft)}
+  input[type=number]{width:78px}
+  label.fld{display:flex; flex-direction:column; gap:3px; font-size:11px; color:var(--ink2)}
+  label.fld span{padding-left:2px; letter-spacing:.06em; text-transform:uppercase; font-size:10px; font-family:var(--wv-font-mono); color:var(--wv-text-faint)}
+
+  /* ---- toolbar ---- */
+  #toolbar{
+    display:flex; align-items:flex-end; gap:14px; flex-wrap:wrap;
+    padding:10px 14px; background:var(--panel); border-bottom:1px solid var(--line);
+  }
+  #toolbar .brand{font-weight:700; letter-spacing:.04em; color:var(--ink); align-self:center; margin-right:4px}
+  #toolbar .brand{font-family:var(--wv-font-mono)}
+  #toolbar .brand small{display:block; font-weight:400; font-size:10px; color:var(--ink3); letter-spacing:.06em}
+  #toolbar .spacer{flex:1}
+  #status{font-size:11px; color:var(--ink3); align-self:center; white-space:nowrap}
+  #status.ok{color:var(--good)} #status.err{color:var(--bad)} #status.busy{color:var(--warn)}
+
+  /* ---- main ---- */
+  #main{flex:1; display:flex; min-height:0}
+  #grid-pane{
+    width:320px; flex:none; border-right:1px solid var(--line);
+    background:var(--panel); display:flex; flex-direction:column; min-height:0;
+  }
+  #grid-head{padding:8px 12px; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:8px}
+  #grid-head .t{font-size:11px; text-transform:uppercase; letter-spacing:.05em; color:var(--ink2)}
+  #grid{
+    flex:1; overflow:auto; padding:8px;
+    display:grid; grid-template-columns:repeat(6,1fr); gap:6px; align-content:start;
+  }
+  .cell{
+    position:relative; aspect-ratio:1; border:1px solid var(--line); border-radius:var(--wv-radius);
+    background:var(--cell-bg); cursor:pointer; display:flex; align-items:center; justify-content:center;
+    overflow:hidden; transition:border-color .1s,background .1s;
+  }
+  .cell:hover{border-color:var(--wv-border-strong)}
+  .cell.sel{border-color:var(--accent); box-shadow:0 0 0 1px var(--accent) inset}
+  .cell svg{width:100%; height:100%; display:block}
+  .cell .ch{position:absolute; bottom:2px; left:4px; font-size:9px; color:var(--ink3)}
+  .cell .src{position:absolute; top:3px; right:4px; width:6px; height:6px; border-radius:50%}
+  .src.base{background:var(--ink3)} .src.font{background:var(--accent)} .src.custom{background:var(--good)}
+  .cell.empty .glyphfill{opacity:.25}
+
+  #coreCanvas{flex:1; display:flex; flex-direction:column; min-height:0; background:var(--panel)}
+  #edit-head{
+    padding:8px 14px; border-bottom:1px solid var(--line); display:flex; align-items:center;
+    gap:14px; flex-wrap:wrap; background:var(--panel);
+  }
+  #edit-head .glyph-title{font-size:18px; font-weight:700}
+  #edit-head .glyph-title small{font-size:11px; color:var(--ink3); font-weight:400; margin-left:6px}
+  /* Central glyph-editing canvas now uses a LIGHT Woven surface so it matches
+     the design system; the glyph + metrics render in dark --canvas-ink. */
+  #canvas-wrap{flex:1; position:relative; overflow:hidden; min-height:0; background:var(--canvas-bg)}
+  #canvas{position:absolute; inset:0; width:100%; height:100%; touch-action:none}
+  #edit-foot{
+    padding:8px 14px; border-top:1px solid var(--line); background:var(--panel);
+    display:flex; gap:14px; align-items:center; flex-wrap:wrap; font-size:11px; color:var(--ink2)
+  }
+  .legend{display:flex; gap:12px; flex-wrap:wrap}
+  .legend i{display:inline-block; width:14px; height:2px; vertical-align:middle; margin-right:4px}
+
+  #preview-pane{
+    width:240px; flex:none; border-left:1px solid var(--line); background:var(--panel);
+    display:flex; flex-direction:column; min-height:0;
+  }
+  #preview-pane .ph{padding:8px 12px; border-bottom:1px solid var(--line); font-size:11px;
+    text-transform:uppercase; letter-spacing:.05em; color:var(--ink2)}
+  #preview-body{padding:12px; overflow:auto; flex:1}
+
+  /* ---- anchor inspector (node-edit) ---- */
+  #anchor-pane{border-bottom:1px solid var(--line); flex:none; max-height:60%; overflow:auto}
+  #anchor-pane[hidden]{display:none !important}
+  #anchor-body{padding:10px 12px; display:none}
+  #anchor-pane.has-sel #anchor-body{display:block}
+  #anchor-pane.has-sel #anchor-empty{display:none}
+  #anchor-pane .sub{
+    font-size:10px; text-transform:uppercase; letter-spacing:.06em; color:var(--wv-text-faint);
+    font-family:var(--wv-font-mono); margin:10px 0 4px; display:flex; align-items:center; gap:6px;
+  }
+  #anchor-pane .sub:first-child{margin-top:0}
+  #anchor-pane .row2{display:flex; gap:8px}
+  #anchor-pane .row2 label.fld{flex:1; min-width:0}
+  #anchor-pane .row2 input[type=number]{width:100%}
+  #anchor-pane input[type=range]{width:100%; accent-color:var(--accent)}
+  #anchor-pane .hint{line-height:1.5}
+  .seg{display:flex; gap:0}
+  .seg button{
+    flex:1; border-radius:0; padding:4px 6px; font-size:11px;
+    border-left-width:0; background:var(--panel2);
+  }
+  .seg button:first-child{border-left-width:1px; border-radius:var(--wv-radius) 0 0 var(--wv-radius)}
+  .seg button:last-child{border-radius:0 var(--wv-radius) var(--wv-radius) 0}
+  .seg button.on{background:var(--accent); border-color:var(--accent); color:var(--wv-text-on-accent)}
+  #preview-canvas{width:100%; background:var(--cell-bg); border:1px solid var(--line); border-radius:var(--wv-radius); display:block}
+  #preview-text{width:100%; margin-top:8px}
+  .hint{font-size:11px; color:var(--ink3); margin-top:8px; line-height:1.5}
+  .pill{display:inline-block; padding:1px 7px; border-radius:99px; font-size:10px; border:1px solid var(--line); color:var(--ink2)}
+
+  .modal-bg{position:fixed; inset:0; background:rgba(0,0,0,.55); display:none; align-items:center; justify-content:center; z-index:50}
+  .modal-bg.show{display:flex}
+  .modal{background:var(--panel); border:1px solid var(--line); border-radius:10px; width:min(440px,92vw); padding:16px; box-shadow:var(--wv-shadow-lg)}
+  .modal h3{margin:0 0 10px; font-size:14px}
+  .modal .row{display:flex; gap:8px; align-items:flex-end; margin-bottom:10px}
+  .modal .row label.fld{flex:1}
+  .modal .actions{display:flex; gap:8px; justify-content:flex-end; margin-top:6px}
+  .modal .note{font-size:11px; color:var(--ink3); margin:2px 0 10px}
+</style>
+</head>
+<body>
+  <div id="toolbar" data-float-panel="top">
+    <div class="brand">Font Creator<small>Woven driven view</small></div>
+    <label class="fld"><span>Family name</span><input id="familyName" type="text" value="My Font" style="width:160px"></label>
+    <label class="fld"><span>Units / em</span><input id="unitsPerEm" type="number" value="1000" min="64" max="16384" step="1"></label>
+    <label class="fld"><span>Ascender</span><input id="ascender" type="number" value="800"></label>
+    <label class="fld"><span>Descender</span><input id="descender" type="number" value="-200"></label>
+    <label class="fld"><span>Base font (Google)</span>
+      <span style="display:flex; gap:6px">
+        <input id="baseGoogle" type="text" list="googleFontList" autocomplete="off" placeholder="type to search…" value="Inter" style="width:130px">
+        <button id="loadGoogleBtn" class="tiny">Load</button>
+      </span>
+    </label>
+    <datalist id="googleFontList"></datalist>
+    <label class="fld"><span>Or upload .ttf/.otf</span>
+      <input id="uploadFont" type="file" accept=".ttf,.otf,font/ttf,font/otf,application/font-sfnt" style="width:170px">
+    </label>
+    <div class="spacer"></div>
+    <button id="downloadBtn" class="tiny">Download .otf</button>
+    <div id="status">starting…</div>
+  </div>
+
+  <div id="main">
+    <div id="grid-pane" data-float-panel="left">
+      <div id="grid-head">
+        <div class="t">Glyphs</div>
+        <div class="spacer" style="flex:1"></div>
+        <span class="pill" id="glyphCount">0</span>
+      </div>
+      <div id="grid"></div>
+    </div>
+
+    <!-- #coreCanvas is the central editing region the shared detached-panels.css
+         pins to the node's core rect when body has class "detached-panels". -->
+    <div id="coreCanvas">
+      <div id="edit-head">
+        <div class="glyph-title" id="glyphTitle">-<small id="glyphCode"></small></div>
+        <label class="fld"><span>Advance width</span><input id="advanceWidth" type="number" value="600"></label>
+        <label class="fld"><span>Source</span>
+          <select id="glyphFrom">
+            <option value="base">base font</option>
+            <option value="font">borrow Google font…</option>
+            <option value="custom">custom path</option>
+          </select>
+        </label>
+        <button id="reloadBaseBtn" class="tiny">Reset to base</button>
+        <button id="editNodesBtn" class="tiny">Edit nodes</button>
+        <div class="spacer" style="flex:1"></div>
+        <span class="pill" id="fromBadge">base</span>
+      </div>
+      <div id="canvas-wrap"><canvas id="canvas"></canvas></div>
+      <div id="edit-foot">
+        <div class="legend">
+          <span><i style="background:var(--guide-key)"></i>baseline / cap / x</span>
+          <span><i style="background:var(--guide)"></i>asc / desc</span>
+          <span><i style="background:var(--accent)"></i>advance</span>
+        </div>
+        <div class="spacer" style="flex:1"></div>
+        <div id="editHint" class="">Drag square anchors and round Bézier handles (Alt-drag inverts the anchor's mirror mode). Double-click the outline to insert a node; select one and press Delete to remove it. Type, roundness and handle coordinates sit in the Anchor panel. Y-up, baseline = 0.</div>
+      </div>
+    </div>
+
+    <div id="preview-pane" data-float-panel="right">
+      <!-- Per-anchor inspector - mirrors the workflow vector editor's anchor
+           panel. Only present while node-edit is on. -->
+      <div id="anchor-pane" hidden>
+        <div class="ph">Anchor <span class="pill" id="anchorLabel">-</span></div>
+        <div id="anchor-empty" class="hint" style="padding:10px 12px">Click an anchor on the canvas to edit its type, roundness and Bézier handles.</div>
+        <div id="anchor-body">
+          <div class="seg" id="anchorType">
+            <button type="button" data-t="corner" title="No handles - a hard corner.">corner</button>
+            <button type="button" data-t="smooth" title="Dragging one handle mirrors the other through the anchor.">smooth</button>
+            <button type="button" data-t="asymmetric" title="Each handle moves on its own - the geometry stays put, only the drag behaviour changes.">asymm.</button>
+          </div>
+          <div id="anchorRadiusRow">
+            <div class="sub">Roundness <span class="pill" id="anchorRadiusVal">0</span></div>
+            <input id="anchorRadius" type="range" min="0" max="100" step="1" value="0"
+                   title="Fillets this corner. Capped at half the shorter adjacent segment.">
+          </div>
+          <div class="sub">Position</div>
+          <div class="row2">
+            <label class="fld"><span>x</span><input id="anchorX" type="number"></label>
+            <label class="fld"><span>y</span><input id="anchorY" type="number"></label>
+          </div>
+          <div class="sub">Incoming handle</div>
+          <div class="row2">
+            <label class="fld"><span>x</span><input id="anchorInX" type="number" placeholder="none"></label>
+            <label class="fld"><span>y</span><input id="anchorInY" type="number" placeholder="none"></label>
+          </div>
+          <div class="sub">Outgoing handle</div>
+          <div class="row2">
+            <label class="fld"><span>x</span><input id="anchorOutX" type="number" placeholder="none"></label>
+            <label class="fld"><span>y</span><input id="anchorOutY" type="number" placeholder="none"></label>
+          </div>
+          <div class="row2" style="margin-top:10px">
+            <button id="anchorDelete" class="tiny">Delete anchor</button>
+          </div>
+          <div class="hint">Drag a round handle to curve the segment. A <b>smooth</b> anchor mirrors the opposite handle, an <b>asymm.</b> one doesn't; <b>Alt</b> inverts that for one drag. Double-click the outline to insert an anchor.</div>
+        </div>
+      </div>
+      <div class="ph">Preview</div>
+      <div id="preview-body">
+        <canvas id="preview-canvas" width="216" height="120"></canvas>
+        <input id="preview-text" type="text" value="Handgloves 0123" />
+        <div class="hint" id="bakeInfo">No compiled font yet.</div>
+        <div class="hint">
+          Path data is stored in <b>font units</b>, y-up, baseline at 0.
+          opentype.js is y-down, so outlines are flipped on import
+          (y&nbsp;→&nbsp;ascenderBaseline&minus;y conceptually; here y&nbsp;→&nbsp;&minus;y after origin shift).
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- borrow-font modal -->
+  <div class="modal-bg" id="borrowModal">
+    <div class="modal">
+      <h3>Borrow this glyph from another Google font</h3>
+      <div class="note">Loads the family via Google Fonts and copies just the outline for the current glyph.</div>
+      <div class="row">
+        <label class="fld"><span>Google family</span><input id="borrowFamily" type="text" list="googleFontList" autocomplete="off" placeholder="type to search…"></label>
+        <button id="borrowLoadBtn" class="primary">Use outline</button>
+      </div>
+      <div class="actions"><button id="borrowCancel">Cancel</button></div>
+    </div>
+  </div>
+
+<script>
+"use strict";
+(function(){
+
+/* =========================================================================
+ * Woven driven-view protocol
+ * =======================================================================*/
+const EMBEDDED = window.parent !== window;
+const params = new URLSearchParams(location.search);
+const nodeId = params.get("nodeId");
+let suppressEmit = false;          // guard: programmatic renders must NOT emit font:state
+let emitTimer = null;
+
+function post(msg){
+  if(!EMBEDDED) return;
+  try{ window.parent.postMessage(Object.assign({nodeId}, msg), "*"); }catch(e){}
+}
+
+// Detached mode: a click on the transparent iframe backdrop (outside the
+// floating panels + core canvas) means "click outside the node" → ask the host
+// to deselect/collapse this node. Capture phase so it runs before tool handlers.
+window.addEventListener('mousedown', (e) => {
+  if (!document.body.classList.contains('detached-panels')) return;
+  const t = e.target;
+  if (t && t.closest && (t.closest('#coreCanvas') || t.closest('[data-float-panel]'))) return;
+  // backdrop click → forward deselect (post() injects nodeId)
+  post({ type: 'font:deselect' });
+}, true);
+
+/* =========================================================================
+ * State
+ * =======================================================================*/
+const DEFAULT_CHARS =
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZ" +
+  "abcdefghijklmnopqrstuvwxyz" +
+  "0123456789" +
+  ".,:;!?'\"()-+/&@#%";
+
+function blankDoc(){
+  return {
+    v:1, familyName:"My Font", unitsPerEm:1000, ascender:800, descender:-200,
+    baseFont:{source:"google", ref:"Inter"},
+    glyphs:{}
+  };
+}
+let doc = blankDoc();
+let current = "A";              // selected glyph char
+
+/* base font cache: family name -> opentype.Font */
+const fontCache = {};           // ref -> {font, unitsPerEm}
+let baseFontObj = null;         // the currently-loaded base font object
+let wiredFontUrl = null;        // a font asset wired into the `in` port → base font
+
+// Pick a wired font asset from a host message's `content` array.
+function _pickWiredFontUrl(d){
+  const cs = Array.isArray(d && d.content) ? d.content : [];
+  const f = cs.find(c => c && c.url
+    && (/^font$/i.test(c.kind || c.assetKind || "") || /\.(otf|ttf|woff2?)(\?|$)/i.test(c.url)));
+  return f ? f.url : null;
+}
+
+/* =========================================================================
+ * Google Fonts loading -> opentype.Font
+ * =======================================================================*/
+
+/* Populate the <datalist> backing the base-font + borrow-glyph inputs with the
+ * full Google Fonts family list so people pick a real name instead of guessing
+ * spelling/capitalisation. Fontsource serves the directory CORS-open + key-free.
+ * Degrades silently to plain free-text entry if the list can't be fetched. */
+async function populateGoogleFontList(){
+  const dl = document.getElementById("googleFontList");
+  if(!dl) return;
+  try{
+    const fonts = await fetch("https://api.fontsource.org/v1/fonts?type=google")
+      .then(r=>{ if(!r.ok) throw new Error("list "+r.status); return r.json(); });
+    const frag = document.createDocumentFragment();
+    for(const f of fonts){
+      if(!f || !f.family) continue;
+      const o = document.createElement("option");
+      o.value = f.family;
+      frag.appendChild(o);
+    }
+    dl.replaceChildren(frag);
+  }catch(err){
+    // Non-fatal: the inputs still accept a typed family name.
+    console.warn("Google font list unavailable:", err.message);
+  }
+}
+
+/* Resolve a Google-font family to a raw TTF/OTF url via Fontsource (the
+ * same API that feeds the datalist). Fontsource mirrors every Google font
+ * on jsDelivr with real per-weight TTF builds - the primary path, because
+ * Google's own CSS APIs only emit woff2 to modern browsers (fetch can't
+ * spoof User-Agent; it's a forbidden header) and opentype.js can't parse
+ * woff2. Picks the closest-to-400 weight, normal style, default subset. */
+async function fetchFontsourceTtfUrl(family){
+  const list = await fetch(
+    "https://api.fontsource.org/v1/fonts?family=" + encodeURIComponent(family.trim())
+  ).then(r=>{ if(!r.ok) throw new Error("lookup "+r.status); return r.json(); });
+  const rows = Array.isArray(list) ? list : [];
+  const hit = rows.find(f=>f && f.family && f.family.toLowerCase() === family.trim().toLowerCase()) || rows[0];
+  if(!hit || !hit.id) return null;
+  const meta = await fetch("https://api.fontsource.org/v1/fonts/" + hit.id)
+    .then(r=>{ if(!r.ok) throw new Error("meta "+r.status); return r.json(); });
+  const variants = meta.variants || {};
+  const weights = Object.keys(variants).map(Number).filter(n=>!isNaN(n));
+  if(!weights.length) return null;
+  const w = weights.sort((a,b)=>Math.abs(a-400)-Math.abs(b-400) || a-b)[0];
+  const byStyle = variants[String(w)] || {};
+  const st = byStyle.normal || byStyle[Object.keys(byStyle)[0]];
+  if(!st) return null;
+  const subset = st[meta.defSubset] || st.latin || st[Object.keys(st)[0]];
+  const url = subset && subset.url && (subset.url.ttf || subset.url.otf);
+  return url || null;
+}
+
+async function fetchGoogleFontUrl(family){
+  try{
+    const url = await fetchFontsourceTtfUrl(family);
+    if(url) return url;
+  }catch(err){
+    console.warn("Fontsource lookup failed, falling back to Google CSS:", err.message);
+  }
+  // Fallback: parse a ttf/otf url out of the Google CSS APIs - works only
+  // for the few families whose css still references ttf without UA sniffing
+  // (fetch can't set User-Agent, so most families come back woff2-only).
+  const css = await fetch(
+    "https://fonts.googleapis.com/css2?family=" + encodeURIComponent(family) + ":wght@400&display=swap"
+  ).then(r=>{ if(!r.ok) throw new Error("CSS "+r.status); return r.text(); });
+  let m = css.match(/url\((https:\/\/[^)]+\.(?:ttf|otf))\)/i);
+  if(!m){
+    const css2 = await fetch(
+      "https://fonts.googleapis.com/css?family=" + encodeURIComponent(family)
+    ).then(r=>r.text()).catch(()=> "");
+    m = css2.match(/url\((https:\/\/[^)]+\.(?:ttf|otf))\)/i);
+  }
+  if(!m) throw new Error("No TTF/OTF found for \""+family+"\" on Fontsource or Google.");
+  return m[1];
+}
+
+async function loadFontByRef(ref, source){
+  if(fontCache[ref]) return fontCache[ref];
+  let buf;
+  if(source === "upload"){
+    throw new Error("Uploaded fonts must be provided as a buffer."); // handled separately
+  } else {
+    const url = await fetchGoogleFontUrl(ref);
+    buf = await fetch(url).then(r=>{ if(!r.ok) throw new Error("font "+r.status); return r.arrayBuffer(); });
+  }
+  const font = opentype.parse(buf);
+  const entry = { font, unitsPerEm: font.unitsPerEm || 1000 };
+  fontCache[ref] = entry;
+  return entry;
+}
+
+function loadFontFromBuffer(ref, buf){
+  const font = opentype.parse(buf);
+  const entry = { font, unitsPerEm: font.unitsPerEm || 1000 };
+  fontCache[ref] = entry;
+  return entry;
+}
+
+/* =========================================================================
+ * Outline extraction & coordinate flip
+ *
+ * opentype.js getPath(char, x, y, fontSize): with fontSize == sourceUnitsPerEm
+ * and (x=0,y=0), commands are in source font units, y-DOWN, baseline at y=0
+ * (i.e. ascenders have NEGATIVE y). Our schema is y-UP, baseline 0. So we flip
+ * y (y -> -y) and scale source units -> our unitsPerEm.
+ * =======================================================================*/
+function pathCmdsToData(cmds, scale){
+  // cmds: opentype path commands in source units, y-down. Flip y, scale.
+  const f = (n)=> +(n*scale).toFixed(2);
+  const fy = (n)=> +(-n*scale).toFixed(2);   // y-down -> y-up
+  let out = [];
+  for(const c of cmds){
+    switch(c.type){
+      case "M": out.push("M "+f(c.x)+" "+fy(c.y)); break;
+      case "L": out.push("L "+f(c.x)+" "+fy(c.y)); break;
+      case "C": out.push("C "+f(c.x1)+" "+fy(c.y1)+" "+f(c.x2)+" "+fy(c.y2)+" "+f(c.x)+" "+fy(c.y)); break;
+      case "Q": out.push("Q "+f(c.x1)+" "+fy(c.y1)+" "+f(c.x)+" "+fy(c.y)); break;
+      case "Z": out.push("Z"); break;
+    }
+  }
+  return out.join(" ");
+}
+
+/* Parse our font-unit path-data (y-up) into an opentype.Path (y-down) for compile. */
+function dataToOpentypePath(data){
+  const p = new opentype.Path();
+  if(!data) return p;
+  const toks = data.match(/[a-zA-Z]|-?\d*\.?\d+(?:e-?\d+)?/g) || [];
+  let i = 0;
+  const num = ()=> parseFloat(toks[i++]);
+  const Y = (y)=> -y;   // y-up -> y-down for opentype
+  while(i < toks.length){
+    const cmd = toks[i++];
+    switch(cmd){
+      case "M": p.moveTo(num(), Y(num())); break;
+      case "L": p.lineTo(num(), Y(num())); break;
+      case "C": { const x1=num(),y1=Y(num()),x2=num(),y2=Y(num()),x=num(),y=Y(num()); p.curveTo(x1,y1,x2,y2,x,y); } break;
+      case "Q": { const x1=num(),y1=Y(num()),x=num(),y=Y(num()); p.quadTo(x1,y1,x,y); } break;
+      case "Z": case "z": p.close(); break;
+      default: /* skip unknown */ break;
+    }
+  }
+  return p;
+}
+
+/* Parse our path-data into a screen-space DOM path string (y-up -> y-down for SVG/canvas, with scale & origin). */
+function dataToScreenPath(data, sx, sy, ox, oy){
+  if(!data) return "";
+  const toks = data.match(/[a-zA-Z]|-?\d*\.?\d+(?:e-?\d+)?/g) || [];
+  let i=0; const num=()=>parseFloat(toks[i++]);
+  const X=(x)=> ox + x*sx;
+  const Y=(y)=> oy - y*sy;     // y-up data -> y-down screen
+  let out=[];
+  while(i<toks.length){
+    const c=toks[i++];
+    switch(c){
+      case "M": out.push("M"+X(num())+" "+Y(num())); break;
+      case "L": out.push("L"+X(num())+" "+Y(num())); break;
+      case "C": out.push("C"+X(num())+" "+Y(num())+" "+X(num())+" "+Y(num())+" "+X(num())+" "+Y(num())); break;
+      case "Q": out.push("Q"+X(num())+" "+Y(num())+" "+X(num())+" "+Y(num())); break;
+      case "Z": case "z": out.push("Z"); break;
+    }
+  }
+  return out.join(" ");
+}
+
+/* =========================================================================
+ * Resolve a glyph's effective outline + advance for editing / rendering.
+ * Returns {data, advanceWidth}.
+ * =======================================================================*/
+function baseGlyphOutline(font, srcUpm, char, targetUpm){
+  const g = font.charToGlyph(char);
+  if(!g) return null;
+  const path = font.getPath(char, 0, 0, srcUpm); // source units, y-down, baseline 0
+  const scale = targetUpm / srcUpm;
+  const data = pathCmdsToData(path.commands, scale);
+  const adv = g.advanceWidth!=null ? Math.round(g.advanceWidth*scale) : Math.round(targetUpm*0.5);
+  return { data, advanceWidth: adv };
+}
+
+async function resolveGlyph(char){
+  // Returns {data, advanceWidth, from}. Uses stored glyph if present; else base.
+  const stored = doc.glyphs[char];
+  const upm = doc.unitsPerEm;
+  if(stored){
+    if(stored.from === "custom"){
+      return { data: stored.path||"", advanceWidth: stored.advanceWidth||Math.round(upm*0.5), from:"custom" };
+    }
+    if(typeof stored.from === "string" && stored.from.indexOf("font:")===0){
+      const ref = stored.from.slice(5);
+      // if path already baked in, use it; else try to load
+      if(stored.path) return { data:stored.path, advanceWidth: stored.advanceWidth||Math.round(upm*0.5), from:stored.from };
+      try{
+        const e = await loadFontByRef(ref, "google");
+        const o = baseGlyphOutline(e.font, e.unitsPerEm, char, upm);
+        return { data:o?o.data:"", advanceWidth: stored.advanceWidth||(o?o.advanceWidth:Math.round(upm*0.5)), from:stored.from };
+      }catch(e){ return { data:stored.path||"", advanceWidth: stored.advanceWidth||Math.round(upm*0.5), from:stored.from }; }
+    }
+    // from:"base" with possible stored path / advance overrides
+    if(stored.path) return { data:stored.path, advanceWidth: stored.advanceWidth||Math.round(upm*0.5), from:"base" };
+  }
+  // fall back to live base font
+  if(baseFontObj){
+    const o = baseGlyphOutline(baseFontObj.font, baseFontObj.unitsPerEm, char, upm);
+    if(o) return { data:o.data, advanceWidth:(stored&&stored.advanceWidth)||o.advanceWidth, from:"base" };
+  }
+  return { data:"", advanceWidth:(stored&&stored.advanceWidth)||Math.round(upm*0.5), from:"base" };
+}
+
+/* =========================================================================
+ * Compile -> opentype.Font -> base64 OTF
+ * =======================================================================*/
+async function buildOpentypeFont(){
+  const upm = doc.unitsPerEm;
+  const glyphs = [];
+  // .notdef
+  const notdef = new opentype.Glyph({ name:".notdef", unicode:0, advanceWidth:Math.round(upm*0.5), path:new opentype.Path() });
+  glyphs.push(notdef);
+  // space
+  const space = new opentype.Glyph({ name:"space", unicode:32, advanceWidth:Math.round(upm*0.3), path:new opentype.Path() });
+  glyphs.push(space);
+
+  const chars = Object.keys(doc.glyphs).length ? Object.keys(doc.glyphs) : DEFAULT_CHARS.split("");
+  const seen = new Set([0,32]);
+  for(const ch of chars){
+    if(ch.length!==1) continue;
+    const cp = ch.codePointAt(0);
+    if(seen.has(cp)) continue;
+    seen.add(cp);
+    const r = await resolveGlyph(ch);
+    const path = dataToOpentypePath(r.data);
+    glyphs.push(new opentype.Glyph({
+      name: glyphName(ch),
+      unicode: cp,
+      advanceWidth: Math.max(0, Math.round(r.advanceWidth||Math.round(upm*0.5))),
+      path
+    }));
+  }
+
+  return new opentype.Font({
+    familyName: doc.familyName || "My Font",
+    styleName: "Regular",
+    unitsPerEm: upm,
+    ascender: doc.ascender,
+    descender: doc.descender,
+    glyphs
+  });
+}
+
+function glyphName(ch){
+  const map = {" ":"space",".":"period",",":"comma",":":"colon",";":"semicolon","!":"exclam","?":"question",
+    "'":"quotesingle",'"':"quotedbl","(":"parenleft",")":"parenright","-":"hyphen","+":"plus","/":"slash",
+    "&":"ampersand","@":"at","#":"numbersign","%":"percent"};
+  if(map[ch]) return map[ch];
+  if(/[A-Za-z]/.test(ch)) return ch;
+  if(/[0-9]/.test(ch)) return ({"0":"zero","1":"one","2":"two","3":"three","4":"four","5":"five","6":"six","7":"seven","8":"eight","9":"nine"})[ch];
+  return "uni"+ch.codePointAt(0).toString(16).toUpperCase().padStart(4,"0");
+}
+
+function arrayBufferToBase64(buf){
+  const bytes = new Uint8Array(buf);
+  let bin=""; const chunk=0x8000;
+  for(let i=0;i<bytes.length;i+=chunk){
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i+chunk));
+  }
+  return btoa(bin);
+}
+
+let lastBakedUrl = null;
+async function compileAndBake(){
+  try{
+    const font = await buildOpentypeFont();
+    const ab = font.toArrayBuffer();
+    const b64 = arrayBufferToBase64(ab);
+    lastBakedUrl = "data:font/otf;base64,"+b64;
+    return { dataUrl:lastBakedUrl, font };
+  }catch(err){
+    console.warn("compile failed:", err);
+    lastBakedUrl = null;
+    return null;
+  }
+}
+
+/* =========================================================================
+ * Emit (user edits only, debounced)
+ * =======================================================================*/
+function scheduleEmit(){
+  if(suppressEmit) return;
+  clearTimeout(emitTimer);
+  setStatus("editing…","busy");
+  emitTimer = setTimeout(doEmit, 600);
+}
+
+async function doEmit(){
+  const state = JSON.parse(JSON.stringify(doc));
+  const baked = await compileAndBake();
+  const msg = { type:"font:state", state };
+  if(baked){ msg.baked = { dataUrl: baked.dataUrl }; setStatus("synced + baked","ok"); }
+  else { setStatus("synced (compile failed - JSON only)","err"); }
+  post(msg);
+  updateBakeInfo(baked);
+  renderPreview(baked);
+}
+
+function setStatus(t, cls){
+  const el = document.getElementById("status");
+  el.textContent = (EMBEDDED?"":"[standalone] ")+t;
+  el.className = cls||"";
+}
+
+/* =========================================================================
+ * UI rendering
+ * =======================================================================*/
+function glyphList(){
+  const stored = Object.keys(doc.glyphs);
+  // union of default chars + any stored chars, preserving default ordering then extras
+  const set = new Set(DEFAULT_CHARS.split(""));
+  stored.forEach(c=>set.add(c));
+  return Array.from(set);
+}
+
+async function renderGrid(){
+  const grid = document.getElementById("grid");
+  const chars = glyphList();
+  document.getElementById("glyphCount").textContent = chars.length;
+  grid.innerHTML = "";
+  for(const ch of chars){
+    const cell = document.createElement("div");
+    cell.className = "cell" + (ch===current?" sel":"");
+    cell.title = ch;
+    cell.addEventListener("click", ()=> selectGlyph(ch));
+    // mini preview svg (resolve synchronously where possible)
+    const upm = doc.unitsPerEm;
+    const ns="http://www.w3.org/2000/svg";
+    const svg=document.createElementNS(ns,"svg");
+    svg.setAttribute("viewBox","0 0 100 100");
+    const r = await resolveGlyph(ch);
+    if(r.data){
+      const p=document.createElementNS(ns,"path");
+      // fit em-box into 0..100 with padding; baseline at 80
+      const s = 80/upm;
+      const ox = 50 - (r.advanceWidth*s)/2;
+      const oy = 82;
+      p.setAttribute("d", dataToScreenPath(r.data, s, s, ox, oy));
+      p.setAttribute("fill","var(--ink)");
+      p.setAttribute("class","glyphfill");
+      svg.appendChild(p);
+    } else { cell.classList.add("empty"); }
+    cell.appendChild(svg);
+    const lab=document.createElement("div"); lab.className="ch"; lab.textContent=ch; cell.appendChild(lab);
+    const dot=document.createElement("div");
+    let sk = "base";
+    const stored = doc.glyphs[ch];
+    if(stored){ if(stored.from==="custom") sk="custom"; else if(String(stored.from).indexOf("font:")===0) sk="font"; }
+    dot.className="src "+sk; cell.appendChild(dot);
+    grid.appendChild(cell);
+  }
+}
+
+/* ----- center editor canvas ----- */
+let editState = { data:"", advanceWidth:600, from:"base",
+                  anchors:{subpaths:[]}, selAnchor:null, nodeEdit:false };
+
+async function selectGlyph(ch){
+  current = ch;
+  const r = await resolveGlyph(ch);
+  editState.data = r.data;
+  editState.advanceWidth = r.advanceWidth;
+  editState.from = doc.glyphs[ch] ? doc.glyphs[ch].from : "base";
+  editState.nodeEdit = false;
+  syncEditHeader();
+  rebuildNodes();
+  drawCanvas();
+  renderGrid();
+}
+
+function fromToSelectValue(from){
+  if(from==="custom") return "custom";
+  if(String(from).indexOf("font:")===0) return "font";
+  return "base";
+}
+
+function syncEditHeader(){
+  document.getElementById("glyphTitle").firstChild.nodeValue = current;
+  document.getElementById("glyphCode").textContent =
+    "U+"+current.codePointAt(0).toString(16).toUpperCase().padStart(4,"0")+"  ·  "+glyphName(current);
+  document.getElementById("advanceWidth").value = Math.round(editState.advanceWidth);
+  document.getElementById("glyphFrom").value = fromToSelectValue(editState.from);
+  const badge = document.getElementById("fromBadge");
+  badge.textContent = String(editState.from);
+  document.getElementById("editNodesBtn").textContent = editState.nodeEdit ? "Done editing" : "Edit nodes";
+}
+
+/* =========================================================================
+ * Anchor graph - the node-edit model
+ *
+ * Same shape as the workflow vector editor's (app.js _vecParsePathD /
+ * _vecBuildPathD), so anchors behave identically in both tools:
+ *
+ *   { subpaths: [{ closed, anchors: [{ x, y, inX, inY, outX, outY, radius }] }] }
+ *
+ * inX/inY = the incoming cubic control point (absolute font units),
+ * outX/outY = the outgoing one; either is null on a corner anchor whose
+ * adjacent segment is straight. `radius` fillets a corner whose BOTH
+ * adjacent segments are straight (the roundness control).
+ *
+ * The graph - not the token stream - is the source of truth while
+ * node-edit is on; editState.data is rebuilt from it after every edit.
+ * =======================================================================*/
+function feParsePathD(d){
+  if(!d || typeof d!=="string") return { subpaths:[] };
+  const re = /([MLHVCSQTAZmlhvcsqtaz])|(-?\d+\.?\d*(?:[eE][-+]?\d+)?)/g;
+  const steps=[]; let cur=null, m;
+  while((m=re.exec(d))){
+    if(m[1]){ if(cur) steps.push(cur); cur={cmd:m[1], args:[]}; }
+    else if(cur) cur.args.push(+m[2]);
+  }
+  if(cur) steps.push(cur);
+
+  const subpaths=[];
+  let active=null;              // current subpath { closed, anchors }
+  let cx=0, cy=0;               // pen position (absolute)
+  let startX=0, startY=0;       // current subpath start
+  let prevCtrlX=null, prevCtrlY=null;   // last cubic c2, for S reflection
+  let prevQuadX=null, prevQuadY=null;   // last quad control, for T reflection
+
+  const A=(x,y)=>({x, y, inX:null, inY:null, outX:null, outY:null, radius:0});
+  const startSubpath=(x,y)=>{
+    if(active) subpaths.push(active);
+    active={closed:false, anchors:[A(x,y)]};
+    startX=x; startY=y;
+  };
+  const closeSubpath=()=>{
+    if(!active) return;
+    active.closed=true;
+    // A glyph contour closes back onto its start point, so the final
+    // anchor usually coincides with the first - merge its incoming
+    // handle into anchor 0 and drop the duplicate, else every contour
+    // shows two stacked anchor squares at the start point.
+    const a=active.anchors;
+    if(a.length>=2){
+      const first=a[0], last=a[a.length-1];
+      if(Math.hypot(last.x-first.x, last.y-first.y) < 0.5){
+        first.inX=last.inX; first.inY=last.inY;
+        a.pop();
+      }
+    }
+    subpaths.push(active); active=null;
+    cx=startX; cy=startY;
+  };
+  const lineTo=(x,y)=>{
+    if(!active) startSubpath(cx,cy);
+    active.anchors.push(A(x,y));
+    cx=x; cy=y;
+    prevCtrlX=prevCtrlY=prevQuadX=prevQuadY=null;
+  };
+  const cubicTo=(c1x,c1y,c2x,c2y,x,y)=>{
+    if(!active) startSubpath(cx,cy);
+    const prev=active.anchors[active.anchors.length-1];
+    prev.outX=c1x; prev.outY=c1y;
+    const a=A(x,y); a.inX=c2x; a.inY=c2y;
+    active.anchors.push(a);
+    cx=x; cy=y;
+    prevCtrlX=c2x; prevCtrlY=c2y; prevQuadX=prevQuadY=null;
+  };
+  // Quadratic -> cubic: c1 = p0 + 2/3 (q - p0), c2 = p2 + 2/3 (q - p2).
+  const quadTo=(qx,qy,x,y)=>{
+    const c1x=cx+(2/3)*(qx-cx), c1y=cy+(2/3)*(qy-cy);
+    const c2x=x +(2/3)*(qx-x),  c2y=y +(2/3)*(qy-y);
+    cubicTo(c1x,c1y,c2x,c2y,x,y);
+    prevQuadX=qx; prevQuadY=qy; prevCtrlX=c2x; prevCtrlY=c2y;
+  };
+
+  for(const step of steps){
+    const {cmd,args}=step;
+    const C=cmd.toUpperCase();
+    const rel=cmd!==C;
+    if(C==="Z"){ closeSubpath(); continue; }
+    let i=0;
+    while(i<args.length){
+      if(C==="M"){
+        const x=rel?cx+args[i]:args[i], y=rel?cy+args[i+1]:args[i+1];
+        i+=2;
+        if(i===2){ if(active){ subpaths.push(active); active=null; } startSubpath(x,y); }
+        else lineTo(x,y);      // extra pairs after M are implicit L
+        continue;
+      }
+      if(C==="L"){ const x=rel?cx+args[i]:args[i], y=rel?cy+args[i+1]:args[i+1]; i+=2; lineTo(x,y); continue; }
+      if(C==="H"){ const x=rel?cx+args[i]:args[i]; i+=1; lineTo(x,cy); continue; }
+      if(C==="V"){ const y=rel?cy+args[i]:args[i]; i+=1; lineTo(cx,y); continue; }
+      if(C==="C"){
+        const c1x=rel?cx+args[i]:args[i],     c1y=rel?cy+args[i+1]:args[i+1];
+        const c2x=rel?cx+args[i+2]:args[i+2], c2y=rel?cy+args[i+3]:args[i+3];
+        const x  =rel?cx+args[i+4]:args[i+4], y  =rel?cy+args[i+5]:args[i+5];
+        i+=6; cubicTo(c1x,c1y,c2x,c2y,x,y); continue;
+      }
+      if(C==="S"){
+        const c1x=prevCtrlX!=null?2*cx-prevCtrlX:cx, c1y=prevCtrlY!=null?2*cy-prevCtrlY:cy;
+        const c2x=rel?cx+args[i]:args[i],     c2y=rel?cy+args[i+1]:args[i+1];
+        const x  =rel?cx+args[i+2]:args[i+2], y  =rel?cy+args[i+3]:args[i+3];
+        i+=4; cubicTo(c1x,c1y,c2x,c2y,x,y); continue;
+      }
+      if(C==="Q"){
+        const qx=rel?cx+args[i]:args[i],     qy=rel?cy+args[i+1]:args[i+1];
+        const x =rel?cx+args[i+2]:args[i+2], y =rel?cy+args[i+3]:args[i+3];
+        i+=4; quadTo(qx,qy,x,y); continue;
+      }
+      if(C==="T"){
+        const qx=prevQuadX!=null?2*cx-prevQuadX:cx, qy=prevQuadY!=null?2*cy-prevQuadY:cy;
+        const x =rel?cx+args[i]:args[i], y=rel?cy+args[i+1]:args[i+1];
+        i+=2; quadTo(qx,qy,x,y); continue;
+      }
+      i=args.length;   // unknown command (A) - skip its args
+    }
+  }
+  if(active) subpaths.push(active);
+  return { subpaths };
+}
+
+/* Serialize the anchor graph back to path data. Straight segments emit
+ * L, curved ones C. A corner anchor with radius > 0 whose two adjacent
+ * segments are BOTH straight is filleted: the segments stop short at
+ * entry / exit and a quadratic with the original corner as its control
+ * point rounds the turn. */
+function feBuildPathD(parsed){
+  if(!parsed || !parsed.subpaths) return "";
+  const fmt=(n)=>(Math.round(n*100)/100).toString();
+  const out=[];
+  for(const sub of parsed.subpaths){
+    const a=sub.anchors||[]; const N=a.length;
+    if(N<1) continue;
+    const closed=!!sub.closed;
+
+    const entry=new Array(N), exit=new Array(N), rounded=new Array(N).fill(false);
+    for(let i=0;i<N;i++){ entry[i]={x:a[i].x,y:a[i].y}; exit[i]={x:a[i].x,y:a[i].y}; }
+    for(let i=0;i<N;i++){
+      const r=+a[i].radius||0;
+      if(r<=0) continue;
+      const pi = i-1>=0 ? i-1 : (closed? N-1 : -1);
+      const ni = i+1<N  ? i+1 : (closed? 0   : -1);
+      if(pi<0||ni<0) continue;
+      const prev=a[pi], cur=a[i], next=a[ni];
+      if((prev.outX!=null)||(cur.inX!=null)) continue;   // incoming segment already curved
+      if((cur.outX!=null)||(next.inX!=null)) continue;   // outgoing segment already curved
+      const d1=Math.hypot(prev.x-cur.x, prev.y-cur.y);
+      const d2=Math.hypot(next.x-cur.x, next.y-cur.y);
+      const rr=Math.min(r, d1*0.5, d2*0.5);
+      if(rr<=0||d1===0||d2===0) continue;
+      entry[i]={x:cur.x+(prev.x-cur.x)/d1*rr, y:cur.y+(prev.y-cur.y)/d1*rr};
+      exit[i] ={x:cur.x+(next.x-cur.x)/d2*rr, y:cur.y+(next.y-cur.y)/d2*rr};
+      rounded[i]=true;
+    }
+
+    out.push("M "+fmt(exit[0].x)+" "+fmt(exit[0].y));
+    const segCount = closed ? N : N-1;
+    for(let si=0; si<segCount; si++){
+      const toIdx=(si+1)%N;
+      const cur=a[si], nxt=a[toIdx];
+      const curved=(cur.outX!=null&&cur.outY!=null)||(nxt.inX!=null&&nxt.inY!=null);
+      if(curved){
+        const c1x=cur.outX!=null?cur.outX:cur.x, c1y=cur.outY!=null?cur.outY:cur.y;
+        const c2x=nxt.inX !=null?nxt.inX :nxt.x, c2y=nxt.inY !=null?nxt.inY :nxt.y;
+        out.push("C "+fmt(c1x)+" "+fmt(c1y)+" "+fmt(c2x)+" "+fmt(c2y)+" "+fmt(entry[toIdx].x)+" "+fmt(entry[toIdx].y));
+      } else {
+        out.push("L "+fmt(entry[toIdx].x)+" "+fmt(entry[toIdx].y));
+      }
+      const continues = closed || si+1 < segCount;
+      if(rounded[toIdx] && continues){
+        out.push("Q "+fmt(nxt.x)+" "+fmt(nxt.y)+" "+fmt(exit[toIdx].x)+" "+fmt(exit[toIdx].y));
+      }
+    }
+    if(closed) out.push("Z");
+  }
+  return out.join(" ");
+}
+
+/* Insert an anchor on the segment leaving anchors[segIdx] at t in (0,1).
+ * Cubic segments split by de Casteljau so the outline doesn't move;
+ * straight segments get a plain corner anchor at the lerp point. */
+function feInsertAnchorAt(parsed, subIdx, segIdx, t){
+  const sub = parsed && parsed.subpaths && parsed.subpaths[subIdx];
+  if(!sub) return parsed;
+  const anchors=sub.anchors||[]; const N=anchors.length;
+  if(N<2) return parsed;
+  const closed=!!sub.closed;
+  const toIdx=(segIdx+1)%N;
+  if(!closed && toIdx===0) return parsed;
+  const cur=anchors[segIdx], nxt=anchors[toIdx];
+  const tt=Math.max(0.001, Math.min(0.999, t));
+  const curved=(cur.outX!=null&&cur.outY!=null)||(nxt.inX!=null&&nxt.inY!=null);
+
+  let newAnchor, curPatch=null, nxtPatch=null;
+  if(curved){
+    const p0={x:cur.x,y:cur.y};
+    const p1={x:cur.outX!=null?cur.outX:cur.x, y:cur.outY!=null?cur.outY:cur.y};
+    const p2={x:nxt.inX !=null?nxt.inX :nxt.x, y:nxt.inY !=null?nxt.inY :nxt.y};
+    const p3={x:nxt.x,y:nxt.y};
+    const lerp=(a,b)=>({x:a.x+(b.x-a.x)*tt, y:a.y+(b.y-a.y)*tt});
+    const a01=lerp(p0,p1), a12=lerp(p1,p2), a23=lerp(p2,p3);
+    const b0=lerp(a01,a12), b1=lerp(a12,a23);
+    const mid=lerp(b0,b1);
+    newAnchor={x:mid.x, y:mid.y, inX:b0.x, inY:b0.y, outX:b1.x, outY:b1.y, radius:0};
+    curPatch={outX:a01.x, outY:a01.y};
+    nxtPatch={inX:a23.x, inY:a23.y};
+  } else {
+    newAnchor={x:cur.x+(nxt.x-cur.x)*tt, y:cur.y+(nxt.y-cur.y)*tt,
+               inX:null, inY:null, outX:null, outY:null, radius:0};
+  }
+  const nextAnchors=anchors.map((a,i)=>{
+    if(i===segIdx && curPatch) return Object.assign({}, a, curPatch);
+    if(i===toIdx  && nxtPatch) return Object.assign({}, a, nxtPatch);
+    return a;
+  });
+  nextAnchors.splice(segIdx+1, 0, newAnchor);
+  return { subpaths: parsed.subpaths.map((s,si)=> si!==subIdx ? s : Object.assign({}, s, {anchors:nextAnchors})) };
+}
+
+/* Remove one anchor. A subpath that drops below 2 anchors is dropped. */
+function feDeleteAnchorAt(parsed, subIdx, anchorIdx){
+  if(!parsed || !parsed.subpaths || !parsed.subpaths[subIdx]) return parsed;
+  const next=[];
+  parsed.subpaths.forEach((s,si)=>{
+    if(si!==subIdx){ next.push(s); return; }
+    const anchors=(s.anchors||[]).filter((_a,ai)=>ai!==anchorIdx);
+    if(anchors.length>=2) next.push(Object.assign({}, s, {anchors}));
+  });
+  return { subpaths: next };
+}
+
+/* Reparse editState.data into the anchor graph. Any stale selection is
+ * dropped - indices shift when the outline is replaced wholesale. */
+function rebuildNodes(){
+  editState.anchors = feParsePathD(editState.data);
+  editState.selAnchor = null;
+  renderAnchorPanel();
+}
+
+/* The selected anchor, resolved against the live graph (or null). */
+function feSelected(){
+  if(!editState.selAnchor) return null;
+  const parts=String(editState.selAnchor).split(":");
+  const subIdx=+parts[0], anchorIdx=+parts[1];
+  const sub=(editState.anchors&&editState.anchors.subpaths||[])[subIdx];
+  const anchor=sub && (sub.anchors||[])[anchorIdx];
+  if(!anchor) return null;
+  return {subIdx, anchorIdx, sub, anchor};
+}
+
+/* The two neighbours of an anchor (null at an open subpath's ends). */
+function feNeighbours(sub, anchorIdx){
+  const A=sub.anchors||[]; const N=A.length;
+  return {
+    prev: A[anchorIdx-1] || (sub.closed ? A[N-1] : null),
+    next: A[anchorIdx+1] || (sub.closed ? A[0]   : null),
+  };
+}
+
+/* Cap for the roundness slider: half of the shorter adjacent segment. */
+function feMaxRadius(sub, anchorIdx){
+  const a=(sub.anchors||[])[anchorIdx]; if(!a) return 0;
+  const nb=feNeighbours(sub, anchorIdx);
+  if(!nb.prev || !nb.next) return 0;
+  const d1=Math.hypot(nb.prev.x-a.x, nb.prev.y-a.y);
+  const d2=Math.hypot(nb.next.x-a.x, nb.next.y-a.y);
+  return Math.max(0, Math.floor(Math.min(d1,d2)*0.5));
+}
+
+/* Push an edited graph back into editState.data (+ redraw + panel).
+ * `commit` defaults to true; drags pass false per move and commit once
+ * on release so every pointermove doesn't re-render the glyph grid. */
+function feApplyAnchors(parsed, commit){
+  editState.anchors = parsed;
+  editState.data = feBuildPathD(parsed);
+  if(commit!==false) commitGlyph("custom");
+  drawCanvas();
+  renderAnchorPanel();
+}
+
+/* Patch one anchor's fields. */
+function fePatchAnchor(subIdx, anchorIdx, patch, commit){
+  const parsed=editState.anchors;
+  if(!parsed || !parsed.subpaths[subIdx]) return;
+  const next={ subpaths: parsed.subpaths.map((s,si)=> si!==subIdx ? s : Object.assign({}, s, {
+    anchors: s.anchors.map((a,ai)=> ai!==anchorIdx ? a : Object.assign({}, a, patch)),
+  }))};
+  feApplyAnchors(next, commit);
+}
+
+/* Trailing commit for panel edits - keeps typing responsive without
+ * re-rendering the grid + re-emitting state on every keystroke. */
+let feCommitTimer=null;
+function feCommitSoon(){
+  clearTimeout(feCommitTimer);
+  feCommitTimer=setTimeout(()=>{ feCommitTimer=null; commitGlyph("custom"); }, 200);
+}
+
+/* Offset (font units) for the ghost handles a corner anchor exposes so
+ * it can be pulled into a curve. Scales with the outline's own size. */
+function fePhantomOffset(parsed){
+  const upm=doc.unitsPerEm||1000;
+  let minX=Infinity, minY=Infinity, maxX=-Infinity, maxY=-Infinity;
+  for(const sub of (parsed&&parsed.subpaths||[])){
+    for(const a of (sub.anchors||[])){
+      if(a.x<minX) minX=a.x; if(a.x>maxX) maxX=a.x;
+      if(a.y<minY) minY=a.y; if(a.y>maxY) maxY=a.y;
+    }
+  }
+  const diag = isFinite(minX) ? Math.hypot(maxX-minX, maxY-minY) : upm;
+  return Math.max(upm*0.03, Math.min(upm*0.12, diag*0.06));
+}
+
+/* Every grabbable Bézier handle: the REAL handles of every anchor, plus
+ * PHANTOM (ghosted) ones on the selected anchor so a corner has a
+ * visible affordance to drag a curve out of. Shared by draw + hit-test
+ * so what you see is exactly what you can grab. */
+function feHandles(){
+  const parsed=editState.anchors||{subpaths:[]};
+  const off=fePhantomOffset(parsed);
+  const out=[];
+  parsed.subpaths.forEach((sub,si)=>{
+    const A=sub.anchors||[];
+    A.forEach((a,ai)=>{
+      const isSel = editState.selAnchor === (si+":"+ai);
+      const nb=feNeighbours(sub, ai);
+      const toward=(t,fx,fy)=>{
+        if(!t) return {x:fx,y:fy};
+        const dx=t.x-a.x, dy=t.y-a.y, l=Math.hypot(dx,dy);
+        return l ? {x:dx/l, y:dy/l} : {x:fx,y:fy};
+      };
+      if(a.inX!=null && a.inY!=null) out.push({si,ai,side:"in",x:a.inX,y:a.inY,phantom:false});
+      else if(isSel){ const n=toward(nb.prev,-0.7071,0.7071); out.push({si,ai,side:"in",x:a.x+n.x*off,y:a.y+n.y*off,phantom:true}); }
+      if(a.outX!=null && a.outY!=null) out.push({si,ai,side:"out",x:a.outX,y:a.outY,phantom:false});
+      else if(isSel){ const n=toward(nb.next,0.7071,-0.7071); out.push({si,ai,side:"out",x:a.x+n.x*off,y:a.y+n.y*off,phantom:true}); }
+    });
+  });
+  return out;
+}
+
+/* =========================================================================
+ * Anchor inspector - type / roundness / position / handles
+ *
+ * Same controls as the workflow vector editor's anchor panel, so the two
+ * editors read the same way.
+ * =======================================================================*/
+
+/* corner     - no handles either side
+ * smooth     - both handles present, dragging one mirrors the other
+ * asymmetric - both handles, each dragged independently (or only one)
+ *
+ * The mode is an INTENT the anchor carries in `hType`, not something
+ * re-derived from geometry every render: two collinear handles can be
+ * either mode, and asking the geometry would silently relabel an
+ * asymmetric anchor "smooth" the moment its handles happened to line
+ * up - which is exactly what made the asymm. button look dead. Anchors
+ * parsed from a font have no intent yet, so those fall back to the
+ * geometric reading. */
+function feAnchorType(a){
+  const hasIn=a.inX!=null&&a.inY!=null, hasOut=a.outX!=null&&a.outY!=null;
+  if(!hasIn && !hasOut) return "corner";
+  if(!hasIn || !hasOut) return "asymmetric";
+  if(a.hType==="smooth" || a.hType==="asymmetric") return a.hType;
+  const ix=a.inX-a.x, iy=a.inY-a.y, ox=a.outX-a.x, oy=a.outY-a.y;
+  const il=Math.hypot(ix,iy)||1, ol=Math.hypot(ox,oy)||1;
+  const dot=(ix/il)*(ox/ol)+(iy/il)*(oy/ol);
+  return dot < -0.98 ? "smooth" : "asymmetric";     // ≈ opposite directions
+}
+
+/* A corner is filletable only when BOTH adjacent segments are straight -
+ * the same condition feBuildPathD applies when emitting the arc. */
+function feRoundable(sub, anchorIdx){
+  const a=(sub.anchors||[])[anchorIdx]; if(!a) return false;
+  const nb=feNeighbours(sub, anchorIdx);
+  if(!nb.prev || !nb.next) return false;
+  if(nb.prev.outX!=null || a.inX!=null) return false;
+  if(a.outX!=null || nb.next.inX!=null) return false;
+  return feMaxRadius(sub, anchorIdx) > 0;
+}
+
+/* Switch the selected anchor between corner / smooth / asymmetric,
+ * synthesizing missing handles along the tangent toward the neighbours
+ * so they land somewhere grabbable rather than under the anchor.
+ * Going smooth → asymmetric keeps the geometry put and only changes
+ * what a handle drag does, as when splitting a tangent. */
+function feSetAnchorType(next){
+  const sel=feSelected(); if(!sel) return;
+  const a=sel.anchor;
+  if(next==="corner"){ fePatchAnchor(sel.subIdx, sel.anchorIdx, {inX:null,inY:null,outX:null,outY:null,hType:null}); return; }
+  const off=fePhantomOffset(editState.anchors);
+  const nb=feNeighbours(sel.sub, sel.anchorIdx);
+  const toward=(t,fx,fy)=>{
+    if(!t) return {x:fx,y:fy};
+    const dx=t.x-a.x, dy=t.y-a.y, l=Math.hypot(dx,dy);
+    return l ? {x:dx/l,y:dy/l} : {x:fx,y:fy};
+  };
+  const vi=toward(nb.prev,-0.7071,0.7071), vo=toward(nb.next,0.7071,-0.7071);
+  const fbInX=Math.round(a.x+vi.x*off), fbInY=Math.round(a.y+vi.y*off);
+  const fbOutX=Math.round(a.x+vo.x*off), fbOutY=Math.round(a.y+vo.y*off);
+  let inX=a.inX, inY=a.inY, outX=a.outX, outY=a.outY;
+  if(next==="smooth"){
+    if(inX==null && outX==null){
+      // Both handles are missing: lay them along the tangent that runs
+      // prev → next, so the pair comes out genuinely mirrored (pointing
+      // each handle straight at its own neighbour would not be smooth).
+      let tx, ty;
+      if(nb.prev && nb.next){ tx=nb.next.x-nb.prev.x; ty=nb.next.y-nb.prev.y; }
+      else if(nb.next){ tx=nb.next.x-a.x; ty=nb.next.y-a.y; }
+      else if(nb.prev){ tx=a.x-nb.prev.x; ty=a.y-nb.prev.y; }
+      else { tx=1; ty=0; }
+      const tl=Math.hypot(tx,ty)||1; tx/=tl; ty/=tl;
+      inX=Math.round(a.x-tx*off); inY=Math.round(a.y-ty*off);
+      outX=Math.round(a.x+tx*off); outY=Math.round(a.y+ty*off);
+    }
+    else if(inX==null){ inX=Math.round(2*a.x-outX); inY=Math.round(2*a.y-outY); }
+    else { outX=Math.round(2*a.x-inX); outY=Math.round(2*a.y-inY); }
+    // A filleted corner and explicit handles are mutually exclusive.
+    fePatchAnchor(sel.subIdx, sel.anchorIdx, {inX,inY,outX,outY,radius:0,hType:"smooth"});
+    return;
+  }
+  if(inX==null){ inX=fbInX; inY=fbInY; }
+  if(outX==null){ outX=fbOutX; outY=fbOutY; }
+  fePatchAnchor(sel.subIdx, sel.anchorIdx, {inX,inY,outX,outY,radius:0,hType:"asymmetric"});
+}
+
+/* Refresh the inspector from the live graph. Never writes the field the
+ * user is typing in (that would fight the caret). */
+function renderAnchorPanel(){
+  const pane=document.getElementById("anchor-pane");
+  if(!pane) return;
+  pane.hidden = !editState.nodeEdit;
+  const sel = editState.nodeEdit ? feSelected() : null;
+  pane.classList.toggle("has-sel", !!sel);
+  const label=document.getElementById("anchorLabel");
+  if(!sel){ if(label) label.textContent="-"; return; }
+  const a=sel.anchor;
+  label.textContent = (sel.subIdx+1)+"."+(sel.anchorIdx+1);
+
+  const type=feAnchorType(a);
+  for(const b of document.querySelectorAll("#anchorType button")){
+    b.classList.toggle("on", b.dataset.t===type);
+  }
+
+  const roundRow=document.getElementById("anchorRadiusRow");
+  const roundable = type==="corner" && feRoundable(sel.sub, sel.anchorIdx);
+  roundRow.style.display = roundable ? "" : "none";
+  if(roundable){
+    const rng=document.getElementById("anchorRadius");
+    const max=feMaxRadius(sel.sub, sel.anchorIdx);
+    rng.max=String(max);
+    const r=Math.min(max, Math.round(+a.radius||0));
+    if(rng!==document.activeElement) rng.value=String(r);
+    document.getElementById("anchorRadiusVal").textContent=String(r);
+  }
+
+  const set=(id,v)=>{
+    const el=document.getElementById(id);
+    if(!el || el===document.activeElement) return;
+    el.value = (v==null) ? "" : String(Math.round(v*100)/100);
+  };
+  set("anchorX", a.x);       set("anchorY", a.y);
+  set("anchorInX", a.inX);   set("anchorInY", a.inY);
+  set("anchorOutX", a.outX); set("anchorOutY", a.outY);
+}
+
+function wireAnchorPanel(){
+  for(const b of document.querySelectorAll("#anchorType button")){
+    b.addEventListener("click", ()=>{ feSetAnchorType(b.dataset.t); });
+  }
+  const rng=document.getElementById("anchorRadius");
+  rng.addEventListener("input", ()=>{
+    const sel=feSelected(); if(!sel) return;
+    document.getElementById("anchorRadiusVal").textContent=rng.value;
+    fePatchAnchor(sel.subIdx, sel.anchorIdx, {radius:parseInt(rng.value)||0}, false);
+    feCommitSoon();
+  });
+  // Position: the anchor's own handles ride along, so typing a
+  // coordinate moves the node exactly like dragging it does.
+  const movePos=()=>{
+    const sel=feSelected(); if(!sel) return;
+    const a=sel.anchor;
+    const nx=parseFloat(document.getElementById("anchorX").value);
+    const ny=parseFloat(document.getElementById("anchorY").value);
+    if(isNaN(nx)||isNaN(ny)) return;
+    const dx=nx-a.x, dy=ny-a.y;
+    if(!dx && !dy) return;
+    fePatchAnchor(sel.subIdx, sel.anchorIdx, {
+      x:nx, y:ny,
+      inX:  a.inX !=null ? a.inX +dx : null, inY:  a.inY !=null ? a.inY +dy : null,
+      outX: a.outX!=null ? a.outX+dx : null, outY: a.outY!=null ? a.outY+dy : null,
+    }, false);
+    feCommitSoon();
+  };
+  document.getElementById("anchorX").addEventListener("input", movePos);
+  document.getElementById("anchorY").addEventListener("input", movePos);
+
+  // Handle fields: blank clears the handle (that side goes straight).
+  const handleField=(id, key)=>{
+    document.getElementById(id).addEventListener("input", (e)=>{
+      const sel=feSelected(); if(!sel) return;
+      const raw=e.target.value.trim();
+      const v = raw==="" ? null : parseFloat(raw);
+      if(v!==null && isNaN(v)) return;
+      const patch={};
+      patch[key]=v;
+      // x and y of one handle live or die together.
+      if(v===null) patch[key.slice(0,-1)+(key.endsWith("X")?"Y":"X")]=null;
+      fePatchAnchor(sel.subIdx, sel.anchorIdx, patch, false);
+      feCommitSoon();
+    });
+  };
+  handleField("anchorInX","inX");   handleField("anchorInY","inY");
+  handleField("anchorOutX","outX"); handleField("anchorOutY","outY");
+
+  document.getElementById("anchorDelete").addEventListener("click", deleteSelectedAnchor);
+}
+
+/* canvas view transform: maps font units (y-up) -> screen px */
+let view = { scale:1, ox:0, oy:0 };
+function computeView(){
+  const cv = document.getElementById("canvas");
+  const W = cv.clientWidth, H = cv.clientHeight;
+  const upm = doc.unitsPerEm;
+  const span = (doc.ascender - doc.descender) || upm; // total vertical extent
+  const margin = 0.12;
+  const s = Math.min(W/(upm*1.6), H/(span*(1+margin*2)));
+  view.scale = s;
+  // origin (baseline at y=0). Place baseline so that ascender..descender is centered.
+  const contentH = span*s;
+  view.oy = H/2 + (doc.ascender)*s - contentH/2 + (doc.descender)*s/2 ; // tuned below
+  // Simpler: baseline y so ascender fits near top.
+  view.oy = (H - contentH)/2 + doc.ascender*s;
+  view.ox = (W - editState.advanceWidth*s)/2;
+}
+
+function u2sx(x){ return view.ox + x*view.scale; }
+function u2sy(y){ return view.oy - y*view.scale; }
+function s2ux(px){ return (px - view.ox)/view.scale; }
+function s2uy(py){ return (view.oy - py)/view.scale; }
+
+function drawCanvas(){
+  const cv = document.getElementById("canvas");
+  const dpr = window.devicePixelRatio||1;
+  const W = cv.clientWidth, H = cv.clientHeight;
+  cv.width = W*dpr; cv.height = H*dpr;
+  const ctx = cv.getContext("2d");
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.clearRect(0,0,W,H);
+  computeView();
+
+  const upm = doc.unitsPerEm;
+  // guides
+  const guides = [
+    {y:0, c:"--guide-key", label:"baseline"},
+    {y:doc.ascender, c:"--guide", label:"ascender"},
+    {y:doc.descender, c:"--guide", label:"descender"},
+    {y:Math.round(upm*0.7), c:"--guide-key", label:"cap height"},
+    {y:Math.round(upm*0.5), c:"--guide-key", label:"x-height"},
+  ];
+  ctx.lineWidth=1; ctx.font="10px ui-sans-serif,system-ui";
+  for(const g of guides){
+    const y=u2sy(g.y);
+    ctx.strokeStyle=getCSS(g.c);
+    ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke();
+    ctx.fillStyle=getCSS("--canvas-ink-faint");   // dark metric label on light content canvas
+    ctx.fillText(g.label+" ("+g.y+")", 6, y-3);
+  }
+  // advance-width verticals
+  ctx.strokeStyle=getCSS("--accent");
+  ctx.setLineDash([4,4]);
+  for(const x of [0, editState.advanceWidth]){
+    const sx=u2sx(x);
+    ctx.beginPath(); ctx.moveTo(sx,0); ctx.lineTo(sx,H); ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  // glyph fill
+  if(editState.data){
+    const p = new Path2D(dataToScreenPath(editState.data, view.scale, view.scale, view.ox, view.oy));
+    ctx.fillStyle = editState.nodeEdit ? getCSS("--wv-accent-soft") : getCSS("--canvas-ink");
+    ctx.fill(p, "nonzero");
+    if(editState.nodeEdit){
+      ctx.strokeStyle=getCSS("--accent"); ctx.lineWidth=1; ctx.stroke(p);
+    }
+  }
+
+  // node-edit overlay: Bézier handles (tether + dot, ghosted when the
+  // anchor doesn't own that handle yet) under the anchor squares.
+  if(editState.nodeEdit){
+    const parsed = editState.anchors || {subpaths:[]};
+    const accent=getCSS("--accent"), surface=getCSS("--canvas-bg"), good=getCSS("--good");
+    for(const h of feHandles()){
+      const A=(parsed.subpaths[h.si].anchors||[])[h.ai];
+      const ax=u2sx(A.x), ay=u2sy(A.y);
+      const hx=u2sx(h.x),  hy=u2sy(h.y);
+      const live = dragHandle && dragHandle.si===h.si && dragHandle.ai===h.ai && dragHandle.side===h.side;
+      ctx.save();
+      ctx.strokeStyle=accent; ctx.lineWidth=1;
+      ctx.globalAlpha = h.phantom ? 0.45 : 1;
+      if(h.phantom) ctx.setLineDash([3,3]);
+      ctx.beginPath(); ctx.moveTo(ax,ay); ctx.lineTo(hx,hy); ctx.stroke();
+      ctx.setLineDash(h.phantom?[2,2]:[]);
+      ctx.fillStyle = live ? good : surface;
+      ctx.lineWidth=1.5;
+      ctx.beginPath(); ctx.arc(hx,hy, h.phantom?4:4.5, 0, Math.PI*2);
+      ctx.fill(); ctx.stroke();
+      ctx.restore();
+    }
+    parsed.subpaths.forEach((sub,si)=>{
+      (sub.anchors||[]).forEach((a,ai)=>{
+        const sx=u2sx(a.x), sy=u2sy(a.y);
+        const isSel = editState.selAnchor === (si+":"+ai);
+        const r = isSel ? 5 : 4;
+        ctx.fillStyle = isSel ? accent : surface;
+        ctx.strokeStyle = accent; ctx.lineWidth=1.5;
+        ctx.fillRect(sx-r,sy-r,r*2,r*2); ctx.strokeRect(sx-r,sy-r,r*2,r*2);
+      });
+    });
+  }
+}
+
+function getCSS(v){ return getComputedStyle(document.documentElement).getPropertyValue(v).trim() || "#888"; }
+
+/* ----- node editing: drag anchors + Bézier handles, insert on
+ * double-click, delete the selected anchor with Backspace/Delete ----- */
+let dragAnchor=null;   // {si, ai, base, start}
+let dragHandle=null;   // {si, ai, side, base, start, sx, sy, mirror}
+
+/* Delete the selected anchor. A contour that falls below 2 anchors goes
+ * with it; an outline with nothing left becomes an empty glyph. */
+function deleteSelectedAnchor(){
+  const sel=feSelected(); if(!sel) return;
+  const next=feDeleteAnchorAt(editState.anchors, sel.subIdx, sel.anchorIdx);
+  editState.selAnchor=null;
+  feApplyAnchors(next);
+}
+
+/* Insert an anchor on the outline nearest to screen point (px,py) by
+ * sampling every segment of the anchor graph for the closest t. */
+function addNodeAt(px,py){
+  const parsed=editState.anchors||{subpaths:[]};
+  let best=null, bd=12*12;    // 12px pick radius
+  parsed.subpaths.forEach((sub,si)=>{
+    const A=sub.anchors||[]; const N=A.length;
+    if(N<2) return;
+    const segCount = sub.closed ? N : N-1;
+    for(let seg=0; seg<segCount; seg++){
+      const cur=A[seg], nxt=A[(seg+1)%N];
+      const curved=(cur.outX!=null&&cur.outY!=null)||(nxt.inX!=null&&nxt.inY!=null);
+      const p1={x:cur.outX!=null?cur.outX:cur.x, y:cur.outY!=null?cur.outY:cur.y};
+      const p2={x:nxt.inX !=null?nxt.inX :nxt.x, y:nxt.inY !=null?nxt.inY :nxt.y};
+      for(let s=1;s<48;s++){
+        const t=s/48;
+        let p;
+        if(curved){
+          const u=1-t;
+          p={ x: u*u*u*cur.x + 3*u*u*t*p1.x + 3*u*t*t*p2.x + t*t*t*nxt.x,
+              y: u*u*u*cur.y + 3*u*u*t*p1.y + 3*u*t*t*p2.y + t*t*t*nxt.y };
+        } else {
+          p={ x: cur.x+(nxt.x-cur.x)*t, y: cur.y+(nxt.y-cur.y)*t };
+        }
+        const dx=u2sx(p.x)-px, dy=u2sy(p.y)-py, d2=dx*dx+dy*dy;
+        if(d2<bd){ bd=d2; best={si, seg, t}; }
+      }
+    }
+  });
+  if(!best) return false;
+  feApplyAnchors(feInsertAnchorAt(parsed, best.si, best.seg, best.t));
+  editState.selAnchor = best.si+":"+(best.seg+1);
+  drawCanvas(); renderAnchorPanel();
+  return true;
+}
+
+function setupCanvasInteraction(){
+  const cv=document.getElementById("canvas");
+  cv.addEventListener("pointerdown", e=>{
+    if(!editState.nodeEdit) return;
+    const r=cv.getBoundingClientRect();
+    const px=e.clientX-r.left, py=e.clientY-r.top;
+    const parsed=editState.anchors||{subpaths:[]};
+    const start={x:s2ux(px), y:s2uy(py)};
+    const PICK=11*11;
+    // Handles win ties with anchors - a zero-length handle sits right on
+    // top of its anchor and would otherwise be unreachable.
+    let bh=null, bhd=PICK;
+    for(const h of feHandles()){
+      const dx=u2sx(h.x)-px, dy=u2sy(h.y)-py, d=dx*dx+dy*dy;
+      if(d<=bhd){ bhd=d; bh=h; }
+    }
+    let ba=null, bad=PICK;
+    parsed.subpaths.forEach((sub,si)=>{
+      (sub.anchors||[]).forEach((a,ai)=>{
+        const dx=u2sx(a.x)-px, dy=u2sy(a.y)-py, d=dx*dx+dy*dy;
+        if(d<bad){ bad=d; ba={si,ai,a}; }
+      });
+    });
+    if(bh && (!ba || bhd<=bad)){
+      const A=(parsed.subpaths[bh.si].anchors||[])[bh.ai];
+      // The anchor's own mode decides whether the opposite handle
+      // follows; Alt inverts it for this drag (break a smooth tangent,
+      // or re-mirror an asymmetric one). A corner being pulled open
+      // starts out smooth - that's the curve people expect.
+      const mirrorByType = feAnchorType(A) !== "asymmetric";
+      dragHandle={ si:bh.si, ai:bh.ai, side:bh.side, base:Object.assign({},A), start,
+                   // a phantom drag picks up from where the ghost dot is
+                   // drawn, not from the anchor hidden under the square
+                   sx:bh.x, sy:bh.y, mirror: e.altKey ? !mirrorByType : mirrorByType };
+      editState.selAnchor=bh.si+":"+bh.ai;
+      cv.setPointerCapture(e.pointerId); drawCanvas(); renderAnchorPanel(); return;
+    }
+    if(ba){
+      dragAnchor={ si:ba.si, ai:ba.ai, base:Object.assign({},ba.a), start };
+      editState.selAnchor=ba.si+":"+ba.ai;
+      cv.setPointerCapture(e.pointerId); drawCanvas(); renderAnchorPanel(); return;
+    }
+    if(editState.selAnchor){ editState.selAnchor=null; drawCanvas(); renderAnchorPanel(); }
+  });
+  cv.addEventListener("pointermove", e=>{
+    if(!dragAnchor && !dragHandle) return;
+    const r=cv.getBoundingClientRect();
+    const p={x:s2ux(e.clientX-r.left), y:s2uy(e.clientY-r.top)};
+    const R=(v)=>Math.round(v);
+    if(dragHandle){
+      const d=dragHandle;
+      const dx=p.x-d.start.x, dy=p.y-d.start.y;
+      const nx=R(d.sx+dx), ny=R(d.sy+dy);
+      const patch = d.side==="in" ? {inX:nx, inY:ny} : {outX:nx, outY:ny};
+      // The drag settles the anchor's mode: mirroring makes it smooth,
+      // moving one handle alone makes it asymmetric.
+      patch.hType = d.mirror ? "smooth" : "asymmetric";
+      if(d.mirror){
+        // Mirror the opposite handle through the anchor.
+        if(d.side==="in"){ patch.outX=R(2*d.base.x-nx); patch.outY=R(2*d.base.y-ny); }
+        else             { patch.inX =R(2*d.base.x-nx); patch.inY =R(2*d.base.y-ny); }
+      }
+      fePatchAnchor(d.si, d.ai, patch, false);
+      return;
+    }
+    const d=dragAnchor;
+    const dx=R(p.x)-d.base.x, dy=R(p.y)-d.base.y;
+    // The anchor's own handles ride along so the curve keeps its shape.
+    fePatchAnchor(d.si, d.ai, {
+      x: d.base.x+dx, y: d.base.y+dy,
+      inX:  d.base.inX  !=null ? d.base.inX +dx : null,
+      inY:  d.base.inY  !=null ? d.base.inY +dy : null,
+      outX: d.base.outX !=null ? d.base.outX+dx : null,
+      outY: d.base.outY !=null ? d.base.outY+dy : null,
+    }, false);
+  });
+  cv.addEventListener("pointerup", ()=>{
+    if(dragAnchor||dragHandle){
+      dragAnchor=null; dragHandle=null;
+      commitGlyph("custom");   // node edits make the glyph custom
+      drawCanvas(); renderAnchorPanel();
+    }
+  });
+  cv.addEventListener("dblclick", e=>{
+    if(!editState.nodeEdit) return;
+    const r=cv.getBoundingClientRect();
+    addNodeAt(e.clientX-r.left, e.clientY-r.top);
+  });
+  document.addEventListener("keydown", e=>{
+    if(!editState.nodeEdit || !editState.selAnchor) return;
+    if(e.key!=="Backspace" && e.key!=="Delete") return;
+    const t=e.target, tag=(t&&t.tagName||"").toLowerCase();
+    if(tag==="input"||tag==="textarea"||tag==="select"||(t&&t.isContentEditable)) return;
+    e.preventDefault();
+    deleteSelectedAnchor();
+  });
+  window.addEventListener("resize", ()=>{ drawCanvas(); });
+}
+
+/* =========================================================================
+ * Commit helpers (these are USER edits -> emit)
+ * =======================================================================*/
+function commitGlyph(forceFrom){
+  const upm = doc.unitsPerEm;
+  let from = forceFrom || editState.from;
+  let g;
+  if(from==="custom"){
+    g = { from:"custom", advanceWidth:Math.round(editState.advanceWidth), path:editState.data||"" };
+  } else if(from==="font"){
+    // keep family ref in editState.borrowRef
+    const ref = editState.borrowRef || "";
+    g = { from:"font:"+ref, advanceWidth:Math.round(editState.advanceWidth), path:editState.data||"" };
+  } else {
+    // base: store advance override (and path snapshot so AI/doc is concrete)
+    g = { from:"base", advanceWidth:Math.round(editState.advanceWidth) };
+    if(editState.data) g.path = editState.data;
+  }
+  doc.glyphs[current] = g;
+  editState.from = g.from;
+  syncEditHeader();
+  renderGrid();
+  scheduleEmit();
+}
+
+/* =========================================================================
+ * Toolbar / field wiring
+ * =======================================================================*/
+function wireToolbar(){
+  const fam=document.getElementById("familyName");
+  const upe=document.getElementById("unitsPerEm");
+  const asc=document.getElementById("ascender");
+  const dsc=document.getElementById("descender");
+  fam.addEventListener("input", ()=>{ doc.familyName=fam.value; scheduleEmit(); });
+  upe.addEventListener("change", ()=>{ doc.unitsPerEm=clampInt(upe.value,64,16384,1000); upe.value=doc.unitsPerEm; selectGlyph(current); scheduleEmit(); });
+  asc.addEventListener("change", ()=>{ doc.ascender=parseInt(asc.value)||800; drawCanvas(); scheduleEmit(); });
+  dsc.addEventListener("change", ()=>{ doc.descender=parseInt(dsc.value)||-200; drawCanvas(); scheduleEmit(); });
+
+  document.getElementById("loadGoogleBtn").addEventListener("click", async ()=>{
+    const fam=document.getElementById("baseGoogle").value.trim();
+    if(!fam) return;
+    setStatus("loading "+fam+"…","busy");
+    try{
+      const e=await loadFontByRef(fam,"google");
+      baseFontObj=e;
+      doc.baseFont={source:"google", ref:fam};
+      setStatus("base font: "+fam,"ok");
+      await selectGlyph(current);
+      renderGrid();
+      scheduleEmit();
+    }catch(err){ setStatus("load failed: "+err.message,"err"); }
+  });
+
+  document.getElementById("uploadFont").addEventListener("change", async (ev)=>{
+    const file=ev.target.files[0]; if(!file) return;
+    setStatus("reading "+file.name+"…","busy");
+    try{
+      const buf=await file.arrayBuffer();
+      const ref=file.name;
+      const e=loadFontFromBuffer(ref, buf);
+      baseFontObj=e;
+      doc.baseFont={source:"upload", ref};
+      setStatus("base font: "+ref,"ok");
+      await selectGlyph(current); renderGrid(); scheduleEmit();
+    }catch(err){ setStatus("upload failed: "+err.message,"err"); }
+  });
+
+  document.getElementById("advanceWidth").addEventListener("change", (e)=>{
+    editState.advanceWidth=Math.max(0,parseInt(e.target.value)||0);
+    commitGlyph();   // advance change is a user edit
+    drawCanvas();
+  });
+
+  document.getElementById("glyphFrom").addEventListener("change", async (e)=>{
+    const v=e.target.value;
+    if(v==="base"){
+      // reset to base outline
+      delete doc.glyphs[current];
+      await selectGlyph(current);
+      doc.glyphs[current]={from:"base", advanceWidth:Math.round(editState.advanceWidth), path:editState.data};
+      scheduleEmit();
+    } else if(v==="custom"){
+      commitGlyph("custom");
+    } else if(v==="font"){
+      openBorrow();
+    }
+  });
+
+  document.getElementById("reloadBaseBtn").addEventListener("click", async ()=>{
+    delete doc.glyphs[current];
+    await selectGlyph(current);
+    scheduleEmit();
+  });
+
+  document.getElementById("editNodesBtn").addEventListener("click", ()=>{
+    editState.nodeEdit=!editState.nodeEdit;
+    if(editState.nodeEdit) rebuildNodes(); else editState.selAnchor=null;
+    syncEditHeader(); drawCanvas(); renderAnchorPanel();
+  });
+
+  document.getElementById("downloadBtn").addEventListener("click", async ()=>{
+    const baked=await compileAndBake();
+    if(!baked){ setStatus("compile failed - cannot download","err"); return; }
+    const a=document.createElement("a");
+    a.href=baked.dataUrl; a.download=(doc.familyName||"font").replace(/\s+/g,"")+".otf";
+    a.click();
+  });
+
+  document.getElementById("preview-text").addEventListener("input", ()=> renderPreview(null));
+
+  // borrow modal
+  document.getElementById("borrowCancel").addEventListener("click", closeBorrow);
+  document.getElementById("borrowLoadBtn").addEventListener("click", doBorrow);
+  document.getElementById("borrowModal").addEventListener("click",(e)=>{ if(e.target.id==="borrowModal") closeBorrow(); });
+}
+
+function clampInt(v,lo,hi,dft){ let n=parseInt(v); if(isNaN(n)) n=dft; return Math.max(lo,Math.min(hi,n)); }
+
+/* ----- borrow modal ----- */
+function openBorrow(){
+  document.getElementById("borrowFamily").value = editState.borrowRef || document.getElementById("baseGoogle").value || "";
+  document.getElementById("borrowModal").classList.add("show");
+  document.getElementById("borrowFamily").focus();
+}
+function closeBorrow(){
+  document.getElementById("borrowModal").classList.remove("show");
+  // revert select to actual state
+  document.getElementById("glyphFrom").value = fromToSelectValue(editState.from);
+}
+async function doBorrow(){
+  const fam=document.getElementById("borrowFamily").value.trim();
+  if(!fam){ return; }
+  setStatus("borrowing "+current+" from "+fam+"…","busy");
+  try{
+    const e=await loadFontByRef(fam,"google");
+    const o=baseGlyphOutline(e.font, e.unitsPerEm, current, doc.unitsPerEm);
+    if(!o){ setStatus("glyph not in "+fam,"err"); return; }
+    editState.data=o.data;
+    editState.advanceWidth=o.advanceWidth;
+    editState.borrowRef=fam;
+    editState.from="font:"+fam;
+    closeBorrow();
+    commitGlyph("font");
+    rebuildNodes(); drawCanvas();
+    setStatus("borrowed from "+fam,"ok");
+  }catch(err){ setStatus("borrow failed: "+err.message,"err"); }
+}
+
+/* =========================================================================
+ * Preview rendering
+ * =======================================================================*/
+async function renderPreview(baked){
+  const cv=document.getElementById("preview-canvas");
+  const ctx=cv.getContext("2d");
+  const dpr=window.devicePixelRatio||1;
+  const W=cv.clientWidth||216, H=120;
+  cv.width=W*dpr; cv.height=H*dpr; cv.style.height=H+"px";
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.clearRect(0,0,W,H);
+  let font = baked && baked.font;
+  if(!font){
+    const b=await compileAndBake();
+    font=b&&b.font;
+    updateBakeInfo(b);
+  }
+  if(!font){
+    ctx.fillStyle=getCSS("--ink3"); ctx.font="12px ui-sans-serif"; ctx.fillText("(no compiled font)",10,60); return;
+  }
+  const text=document.getElementById("preview-text").value||"Aa";
+  const fs=42;
+  try{
+    const path=font.getPath(text, 8, 70, fs);
+    ctx.fillStyle=getCSS("--ink");
+    const p2=new Path2D(path.toPathData(2));
+    ctx.fill(p2);
+  }catch(e){ ctx.fillStyle=getCSS("--bad"); ctx.fillText("render error",10,60); }
+}
+
+function updateBakeInfo(baked){
+  const el=document.getElementById("bakeInfo");
+  if(baked && baked.dataUrl){
+    const kb=Math.round(baked.dataUrl.length*0.75/102.4)/10;
+    el.innerHTML="Compiled OTF: ~"+kb+" KB · "+Object.keys(doc.glyphs).length+" stored glyph(s).";
+  } else {
+    el.textContent="Compile failed or no glyphs yet (JSON-only state).";
+  }
+}
+
+/* =========================================================================
+ * Init from state / set-state
+ * =======================================================================*/
+function applyDocToToolbar(){
+  document.getElementById("familyName").value=doc.familyName||"My Font";
+  document.getElementById("unitsPerEm").value=doc.unitsPerEm||1000;
+  document.getElementById("ascender").value=doc.ascender;
+  document.getElementById("descender").value=doc.descender;
+  if(doc.baseFont && doc.baseFont.source==="google") document.getElementById("baseGoogle").value=doc.baseFont.ref||"";
+}
+
+async function ensureBaseFontLoaded(){
+  // A font asset wired into the `in` port takes precedence as the base font.
+  if(wiredFontUrl){
+    try{
+      setStatus("loading wired base font…","busy");
+      const buf=await fetch(wiredFontUrl).then(r=>{ if(!r.ok) throw new Error("font "+r.status); return r.arrayBuffer(); });
+      baseFontObj=loadFontFromBuffer("__wired__:"+wiredFontUrl, buf);
+      setStatus("base font: wired","ok");
+      return;
+    }catch(err){ setStatus("wired base load failed: "+err.message,"err"); /* fall through */ }
+  }
+  const bf=doc.baseFont;
+  if(!bf || bf.source==="none") { baseFontObj=null; return; }
+  try{
+    if(bf.source==="google" && bf.ref){
+      setStatus("loading base "+bf.ref+"…","busy");
+      const e=await loadFontByRef(bf.ref,"google");
+      baseFontObj=e;
+      setStatus("base font: "+bf.ref,"ok");
+    }
+    // uploaded base fonts can't be re-fetched from a ref string; user re-uploads if needed.
+  }catch(err){ baseFontObj=null; setStatus("base load failed: "+err.message,"err"); }
+}
+
+async function initFromState(state, opts){
+  suppressEmit=true;
+  doc = (state && typeof state==="object") ? normalizeDoc(state) : blankDoc();
+  applyDocToToolbar();
+  await ensureBaseFontLoaded();
+  // pick a starting glyph that exists
+  const list=glyphList();
+  current = list.includes(current)? current : (list[0]||"A");
+  await selectGlyph(current);
+  renderGrid();
+  const baked=await compileAndBake();
+  updateBakeInfo(baked);
+  renderPreview(baked);
+  suppressEmit=false;
+}
+
+function normalizeDoc(s){
+  const d=blankDoc();
+  d.v=1;
+  d.familyName=s.familyName||d.familyName;
+  d.unitsPerEm=clampInt(s.unitsPerEm,64,16384,1000);
+  d.ascender=(typeof s.ascender==="number")?s.ascender:d.ascender;
+  d.descender=(typeof s.descender==="number")?s.descender:d.descender;
+  if(s.baseFont && typeof s.baseFont==="object"){
+    d.baseFont={ source:s.baseFont.source||"google", ref:s.baseFont.ref||"" };
+  }
+  d.glyphs={};
+  if(s.glyphs && typeof s.glyphs==="object"){
+    for(const k of Object.keys(s.glyphs)){
+      const g=s.glyphs[k]||{};
+      d.glyphs[k]={
+        from: g.from||"base",
+        advanceWidth: (typeof g.advanceWidth==="number")?g.advanceWidth:Math.round(d.unitsPerEm*0.5),
+        ...(g.path?{path:g.path}:{})
+      };
+    }
+  }
+  return d;
+}
+
+/* =========================================================================
+ * Floating panels on select (shared detached-panels.css contract)
+ *
+ * When the host selects this node it posts {type:"font:select", selected}.
+ * We toggle body.detached-panels (the shared CSS floats the side panels OUT of
+ * the central #coreCanvas only while that class is present), then report the
+ * panel extents so the host can grow the iframe to land #coreCanvas exactly on
+ * the node's core rect.
+ * =======================================================================*/
+function reportPanels(){
+  const floating = document.body.classList.contains("detached-panels");
+  const gridPane = document.getElementById("grid-pane");
+  const previewPane = document.getElementById("preview-pane");
+  // Measure natural panel widths. The shared CSS keeps each floated panel the
+  // SAME width it had in normal layout (width:calc(var(--panel-*) - 8px)), so
+  // offsetWidth is stable across the toggle and safe to read either way.
+  // +8 builds in the breathing gap the shared CSS leaves as click-through.
+  const toolbar = document.getElementById("toolbar");
+  const panelL = floating ? (gridPane    ? gridPane.offsetWidth    + 8 : 0) : 0;
+  const panelR = floating ? (previewPane ? previewPane.offsetWidth + 8 : 0) : 0;
+  // Float the global toolbar (brand + font metadata + status) on TOP, above the
+  // node title bar (+30) - else #coreCanvas covers it and only the red status
+  // tail peeks out clipped. +8 = breathing gap.
+  const panelT = floating ? (toolbar ? toolbar.offsetHeight + 8 + 30 : 0) : 0;
+  const panelB = 0;   // …no bottom panel
+  if(floating){
+    document.body.style.setProperty("--panel-l", panelL+"px");
+    document.body.style.setProperty("--panel-r", panelR+"px");
+    document.body.style.setProperty("--panel-t", panelT+"px");
+    document.body.style.setProperty("--panel-b", panelB+"px");
+  } else {
+    // clear so the default in-frame layout is fully restored
+    document.body.style.removeProperty("--panel-l");
+    document.body.style.removeProperty("--panel-r");
+    document.body.style.removeProperty("--panel-t");
+    document.body.style.removeProperty("--panel-b");
+  }
+  post({ type:"font:panels", panelL, panelR, panelT, panelB });
+  // canvas size changed when panels float in/out → redraw
+  try{ drawCanvas(); }catch(e){}
+}
+
+/* =========================================================================
+ * Message handling
+ * =======================================================================*/
+window.addEventListener("message", async (ev)=>{
+  const data=ev.data;
+  if(!data || typeof data!=="object") return;
+  if(data.nodeId !== nodeId) return;   // ignore foreign nodes
+  switch(data.type){
+    case "font:select":
+      // float the side panels out of the core canvas while selected
+      document.body.classList.toggle("detached-panels", !!data.selected);
+      requestAnimationFrame(reportPanels);
+      break;
+    case "font:init":
+      wiredFontUrl = _pickWiredFontUrl(data);   // a wired font asset → base font
+      await initFromState(data.state||null);
+      break;
+    case "font:set-state":
+      await initFromState(data.state||null);   // MUST NOT echo font:state (suppress guard handles it)
+      break;
+    case "font:content": {
+      // A font asset wired/unwired on the `in` port → reload the base font.
+      const nextUrl = _pickWiredFontUrl(data);
+      if(nextUrl !== wiredFontUrl){
+        wiredFontUrl = nextUrl;
+        suppressEmit = true;
+        await ensureBaseFontLoaded();
+        try{ renderGrid(); }catch(e){}
+        try{ drawCanvas(); }catch(e){}
+        suppressEmit = false;
+      }
+      break;
+    }
+  }
+});
+
+/* =========================================================================
+ * Boot
+ * =======================================================================*/
+function boot(){
+  if(typeof opentype==="undefined"){
+    setStatus("opentype.js failed to load","err");
+  }
+  wireToolbar();
+  wireAnchorPanel();
+  populateGoogleFontList();
+  setupCanvasInteraction();
+  if(EMBEDDED){
+    setStatus("ready - waiting for init…","");
+    post({type:"font:ready"});
+  } else {
+    // standalone: spin up a default doc so the tool is usable on its own
+    setStatus("standalone","");
+    initFromState(blankDoc());
+  }
+}
+
+if(document.readyState==="loading") document.addEventListener("DOMContentLoaded", boot);
+else boot();
+
+})();
+</script>
+</body>
+</html>

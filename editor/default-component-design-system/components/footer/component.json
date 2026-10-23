@@ -1,0 +1,49 @@
+{
+  "name": "footer",
+  "title": "Footer",
+  "layer": "organism",
+  "oneLine": "Site footer: a marketing footer with brand blurb, link columns and a legal bar, or a shop's single row.",
+  "useWhen": "The bottom of every marketing page (look=marketing) or shop page (look=store), in the site shell's footer slot.",
+  "notForUseWhen": "App screens (no footer) and login pages (ds-site-footer).",
+  "rootClass": "footer",
+  "props": {
+    "look": {
+      "type": "enum",
+      "values": [
+        "marketing",
+        "store"
+      ],
+      "default": "marketing"
+    },
+    "brand": {
+      "type": "string",
+      "default": "Brand"
+    },
+    "tagline": {
+      "type": "string",
+      "desc": "Marketing look: the line under the brand."
+    },
+    "columns": {
+      "type": "json",
+      "desc": "Marketing look: [{title, links: [labels]}]."
+    },
+    "links": {
+      "type": "list",
+      "desc": "Store look: the row of links."
+    },
+    "legal": {
+      "type": "string"
+    }
+  },
+  "slots": {
+    "bar": {
+      "accepts": [
+        "link"
+      ]
+    }
+  },
+  "contains": [
+    "container",
+    "logo"
+  ]
+}

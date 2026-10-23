@@ -1,0 +1,45 @@
+{
+  "name": "choice",
+  "title": "Choice",
+  "layer": "molecule",
+  "oneLine": "A checkbox or radio with its label.",
+  "useWhen": "Any labelled yes/no or one-of option in a form.",
+  "notForUseWhen": "Several options from one list (ds-choice-group renders them).",
+  "rootClass": "choice",
+  "props": {
+    "type": {
+      "type": "enum",
+      "values": [
+        "checkbox",
+        "radio"
+      ],
+      "default": "checkbox"
+    },
+    "label": {
+      "type": "string",
+      "required": true
+    },
+    "name": {
+      "type": "string"
+    },
+    "value": {
+      "type": "string"
+    },
+    "checked": {
+      "type": "boolean"
+    },
+    "disabled": {
+      "type": "boolean"
+    },
+    "readonly": {
+      "type": "boolean"
+    }
+  },
+  "contains": [
+    "checkbox",
+    "radio"
+  ],
+  "parts": {
+    "control": "The checkbox or radio: control:id, control:onchange."
+  }
+}

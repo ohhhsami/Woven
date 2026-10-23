@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Default - Login Entry</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap">
+<link rel="stylesheet" href="../styles.css">
+<style>body{display:flex;flex-direction:column;min-height:100vh;}</style>
+</head>
+<body>
+
+<div class="notice-banner">🔒 Secure sign-in to the the workspace &nbsp;<a href="#">Learn more ›</a></div>
+
+<div class="login-bg">
+  <div class="login-card">
+    <div style="display:flex;align-items:center;justify-content:center;margin:0">
+      <svg width="48" height="48" viewBox="0 0 44 44" role="img" aria-label="Default" style="display:block;flex:none">
+        <defs>
+          <linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="var(--primary-surface)"/><stop offset="1" stop-color="var(--primary-700)"/>
+          </linearGradient>
+        </defs>
+        <rect width="44" height="44" rx="12" fill="url(#lg)"/>
+        <path fill="#FFFFFF" fill-rule="evenodd" d="M13 12h7.5a10 10 0 0 1 0 20H13V12Zm5.2 5v10h2.3a5 5 0 0 0 0-10h-2.3Z"/>
+        <circle cx="33.5" cy="12.5" r="3" fill="var(--secondary-500)"/>
+      </svg>
+    </div>
+    <div>
+      <div class="h5" style="margin:0">Welcome to Default</div>
+      <p class="text-s text-subtle" style="margin:var(--space-2xs) 0 0">Sign in to continue to your workspace.</p>
+    </div>
+    <div class="field"><label class="field__label">Email</label><input class="input" placeholder="Enter Email"></div>
+    <div class="field"><label class="field__label">Password</label><input class="input" type="password" placeholder="Enter Password"></div>
+    <button class="btn btn--primary btn--l">Log In</button>
+    <div class="login-divider">or</div>
+    <button class="btn btn--outline btn--l">Log in with <strong style="color:var(--secondary-500);margin-left:var(--space-2xs)">NovaID</strong></button>
+    <div style="display:flex;align-items:center;gap:var(--space-xs);justify-content:center;border:1px solid var(--border-default);border-radius:var(--radius-base);padding:10px;font-size:11px;color:var(--fg-subtle)">
+      <input type="checkbox" class="checkbox"> I'm not a robot <span style="margin-left:auto;font-size:9px;text-align:right">reCAPTCHA<br>Privacy · Terms</span>
+    </div>
+  </div>
+</div>
+
+<footer class="site-footer">
+  <div class="site-footer__top">
+    <div>
+      <div class="text-base text-stronger" style="color:#fff">Default</div>
+      <p class="text-s" style="margin:6px 0 0;max-width:480px">Use an up-to-date browser for the best experience.</p>
+    </div>
+    <nav style="display:flex;gap:20px;font-size:var(--text-s)"><a href="#">Contact</a><a href="#">Feedback</a><a href="#">default.app ↗</a></nav>
+  </div>
+  <div class="site-footer__bottom">
+    <div style="display:flex;gap:var(--space-base)"><a href="#">Report Vulnerability ↗</a><a href="#">Privacy Statement</a><a href="#">Terms of Use</a></div>
+    <div>© 2026 Default · Last updated 01 Jan 2026</div>
+  </div>
+</footer>
+
+</body>
+</html>

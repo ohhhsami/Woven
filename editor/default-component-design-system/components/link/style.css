@@ -1,0 +1,5 @@
+/* link */
+.link{color:var(--primary-fg);font-weight:var(--w-medium);}
+.link:hover{text-decoration:underline;}
+.link--mono{color:var(--fg-default);}
+.link.is-disabled{color:var(--fg-subtle);pointer-events:none;}

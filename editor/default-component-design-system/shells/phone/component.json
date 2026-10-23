@@ -1,0 +1,30 @@
+{
+  "name": "phone",
+  "title": "Phone shell",
+  "layer": "shell",
+  "oneLine": "Frames a mobile screen as a phone: status bar, scrolling screen, bottom tab bar.",
+  "useWhen": "Every mobile app screen: an app bar first, then the screen content; the tab bar in its slot.",
+  "notForUseWhen": "Desktop and responsive web pages (ds-app, ds-site).",
+  "rootClass": "phone",
+  "props": {
+    "time": {
+      "type": "string",
+      "default": "9:41",
+      "desc": "The status bar clock."
+    }
+  },
+  "slots": {
+    "default": {
+      "accepts": "any"
+    },
+    "tabbar": {
+      "accepts": [
+        "tabbar"
+      ]
+    }
+  },
+  "contains": [
+    "appbar",
+    "tabbar"
+  ]
+}

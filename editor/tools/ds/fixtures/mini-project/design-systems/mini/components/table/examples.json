@@ -1,0 +1,14 @@
+[
+  {
+    "title": "Two columns",
+    "props": {
+      "columns": [
+        "Name",
+        "Status"
+      ]
+    },
+    "slots": {
+      "rows": "<tr><td class=\"tbl__cell\">A</td><td class=\"tbl__cell\">Open</td></tr>"
+    }
+  }
+]

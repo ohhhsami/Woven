@@ -1,0 +1,45 @@
+[
+  {
+    "title": "Default",
+    "props": {}
+  },
+  {
+    "title": "With label",
+    "props": {
+      "label": "Label"
+    }
+  },
+  {
+    "title": "Thick",
+    "props": {
+      "weight": "thick"
+    }
+  },
+  {
+    "title": "Thick L",
+    "props": {
+      "weight": "thick-l"
+    }
+  },
+  {
+    "title": "Vertical, small margin",
+    "props": {
+      "vertical": true,
+      "space": "xs"
+    }
+  },
+  {
+    "title": "Vertical, wide margin",
+    "props": {
+      "vertical": true,
+      "space": "m"
+    }
+  },
+  {
+    "title": "Vertical",
+    "props": {
+      "vertical": true,
+      "space": "base"
+    }
+  }
+]

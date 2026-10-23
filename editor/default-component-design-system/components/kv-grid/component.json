@@ -1,0 +1,31 @@
+{
+  "name": "kv-grid",
+  "title": "Label / value grid",
+  "layer": "layout",
+  "oneLine": "Read-only details laid out as label over value in 1 to 4 columns.",
+  "useWhen": "Showing a record's details (profile, application summary, settings readout).",
+  "notForUseWhen": "Editable forms (use ds-field with inputs).",
+  "rootClass": "kv-grid",
+  "props": {
+    "cols": {
+      "type": "enum",
+      "values": [
+        "1",
+        "2",
+        "3",
+        "4"
+      ],
+      "default": "4"
+    }
+  },
+  "slots": {
+    "default": {
+      "accepts": [
+        "kv"
+      ]
+    }
+  },
+  "contains": [
+    "kv"
+  ]
+}

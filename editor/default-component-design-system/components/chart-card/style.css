@@ -1,0 +1,5 @@
+/* chart-card */
+.chart-card{display:flex;flex-direction:column;gap:var(--space-base);background:var(--surface);border:1px solid var(--border-default);border-radius:var(--radius-m);box-shadow:var(--shadow-s);padding:var(--space-m);}
+.chart-card__title{font-size:var(--text-h5);font-weight:var(--w-semibold);color:var(--fg-default);margin:0;}
+.chart-card__body{display:block;width:100%;min-height:0;}
+.chart-card__legend{display:flex;flex-wrap:wrap;gap:var(--space-s) var(--space-base);margin-top:var(--space-2xs);}

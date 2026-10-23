@@ -1,0 +1,25 @@
+[
+  {
+    "title": "Checkbox",
+    "props": {
+      "label": "Send me updates",
+      "checked": true
+    }
+  },
+  {
+    "title": "Radio",
+    "props": {
+      "type": "radio",
+      "label": "Yes",
+      "name": "yn",
+      "checked": true
+    }
+  },
+  {
+    "title": "Read-only",
+    "props": {
+      "label": "Locked option",
+      "readonly": true
+    }
+  }
+]

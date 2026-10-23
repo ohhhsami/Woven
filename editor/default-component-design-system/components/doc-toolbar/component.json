@@ -1,0 +1,23 @@
+{
+  "name": "doc-toolbar",
+  "title": "Document toolbar",
+  "layer": "molecule",
+  "oneLine": "A small floating bar of formatting buttons for a document.",
+  "useWhen": "Above a ds-doc (its toolbar slot) or floating over a text selection.",
+  "notForUseWhen": "Page or table actions (ds-toolbar, ds-page-head actions).",
+  "rootClass": "doc-toolbar",
+  "props": {
+    "items": {
+      "type": "json",
+      "desc": "[{icon, label}] buttons (label is the accessible name), or {divider: true}."
+    }
+  },
+  "contains": [
+    "button",
+    "separator",
+    "icon"
+  ],
+  "events": [
+    "ds:action"
+  ]
+}

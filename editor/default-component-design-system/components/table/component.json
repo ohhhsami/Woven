@@ -1,0 +1,79 @@
+{
+  "name": "table",
+  "title": "Table",
+  "layer": "organism",
+  "oneLine": "Data table: header from columns, rows from the rows slot, optional select column and sortable headers. Flat and dense looks for data-heavy screens.",
+  "useWhen": "Any list of records with several attributes. look=flat or dense for trading, analytics and ops screens with many rows. Rows are raw <tr>/<td> and may use the table's cell classes: cell-title, cell-sub, cell-actions, cell-navto, cell--num (right-aligned figures), cell--delta with is-up or is-down, and table__row--selected / table__row--active on the <tr>.",
+  "notForUseWhen": "Two-attribute lists (ds-list). Read-only details of one record (ds-kv-grid).",
+  "rootClass": "table",
+  "classRoots": [
+    "table-scroll",
+    "cell-title",
+    "cell-sub",
+    "cell-actions",
+    "cell-reorder",
+    "cell-navto",
+    "cell-chips",
+    "cell-range",
+    "col-select",
+    "sort",
+    "cell"
+  ],
+  "props": {
+    "columns": {
+      "type": "json",
+      "desc": "Header labels: strings, or {label, sortable?, sort: asc | desc, num?} objects (num right-aligns a figures column)."
+    },
+    "look": {
+      "type": "enum",
+      "values": [
+        "default",
+        "flat",
+        "dense"
+      ],
+      "default": "default",
+      "desc": "default: the card table. flat: hairline rows, no card, sticky header. dense: flat with 28px rows and small type."
+    },
+    "selectable": {
+      "type": "boolean",
+      "desc": "Adds a select-all checkbox column; give each row a first <td class=\"col-select\"> with a ds-checkbox."
+    },
+    "scroll": {
+      "type": "boolean",
+      "desc": "Scrolls sideways when the table is wider than its container."
+    }
+  },
+  "slots": {
+    "rows": {
+      "accepts": "any",
+      "ownClasses": true
+    }
+  },
+  "contains": [
+    "checkbox",
+    "icon",
+    "avatar",
+    "avatar-stack",
+    "status",
+    "progress",
+    "tag",
+    "badge",
+    "button",
+    "link",
+    "sparkline",
+    "grid-badge"
+  ],
+  "parts": {
+    "select-all": "The header checkbox: select-all:id.",
+    "tbody": "The <tbody>: tbody:id for a page script that fills rows itself."
+  },
+  "events": [
+    "ds:sort",
+    "ds:select"
+  ],
+  "states": [
+    "is-selected",
+    "is-asc",
+    "is-desc"
+  ]
+}

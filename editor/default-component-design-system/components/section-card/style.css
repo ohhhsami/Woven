@@ -1,0 +1,10 @@
+/* section-card */
+.section-card{background:var(--surface);border:1px solid var(--border-default);border-radius:var(--radius-base);box-shadow:var(--shadow-s);padding:var(--space-m);}
+.section-card__head{display:flex;align-items:flex-start;gap:var(--space-s);margin-bottom:var(--space-base);}
+.section-card__icon{width:44px;height:44px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;background:var(--error-50);color:var(--error-500);}
+.section-card__title{font-size:var(--text-h4);font-weight:var(--w-semibold);margin:0;}
+.section-card__desc{font-size:var(--text-s);color:var(--fg-muted);margin:var(--space-3xs) 0 0;}
+.section-card__actions{margin-left:auto;display:flex;align-items:center;gap:var(--space-xs);}
+
+/* added for the component markup */
+.section-card__icon .icon{width:22px;height:22px;}

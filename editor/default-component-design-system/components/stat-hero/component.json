@@ -1,0 +1,50 @@
+{
+  "name": "stat-hero",
+  "title": "Stat hero",
+  "layer": "organism",
+  "oneLine": "The flagship figure of a dashboard: label, big value, change pill and a trend line under it.",
+  "useWhen": "One headline metric per screen (revenue, balance, published items).",
+  "notForUseWhen": "Several equal metrics (ds-metric-tile, ds-kpi-strip).",
+  "rootClass": "stat-hero",
+  "props": {
+    "label": {
+      "type": "string",
+      "required": true
+    },
+    "value": {
+      "type": "string",
+      "required": true
+    },
+    "delta": {
+      "type": "string",
+      "desc": "The change, e.g. +4.2% this week."
+    },
+    "trend": {
+      "type": "enum",
+      "values": [
+        "none",
+        "up",
+        "down"
+      ],
+      "default": "none",
+      "desc": "Colours the change: up green, down red."
+    },
+    "spark": {
+      "type": "list",
+      "desc": "Numbers for the trend line under the figure (oldest first)."
+    },
+    "spark-fill": {
+      "type": "boolean",
+      "desc": "Draw the trend as a brand-coloured area instead of a trend-coloured line."
+    }
+  },
+  "contains": [
+    "icon",
+    "sparkline"
+  ],
+  "copy": {
+    "label": {
+      "maxWords": 8
+    }
+  }
+}

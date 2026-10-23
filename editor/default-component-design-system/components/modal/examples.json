@@ -1,0 +1,150 @@
+[
+  {
+    "title": "Confirmation",
+    "props": {
+      "layout": "centered",
+      "status": "question",
+      "title": "Confirm the transfer?",
+      "sub": "The owner will be notified."
+    },
+    "slots": {
+      "actions": "<ds-button label=\"Confirm\"></ds-button>"
+    }
+  },
+  {
+    "title": "Delete",
+    "props": {
+      "layout": "centered",
+      "status": "delete",
+      "title": "Are you sure you want to delete?",
+      "sub": "These items will be impacted by this deletion."
+    },
+    "slots": {
+      "actions": "<ds-button label=\"Yes, delete\"></ds-button><ds-button variant=\"outline\" label=\"Cancel\"></ds-button>"
+    }
+  },
+  {
+    "title": "Success",
+    "props": {
+      "layout": "centered",
+      "status": "success",
+      "title": "Submission successful",
+      "sub": "We'll email you when it is reviewed."
+    },
+    "slots": {
+      "actions": "<ds-button label=\"Continue\"></ds-button>"
+    }
+  },
+  {
+    "title": "Loading",
+    "props": {
+      "layout": "centered",
+      "status": "loading",
+      "title": "Action in progress",
+      "sub": "Please wait.",
+      "dismissible": false
+    }
+  },
+  {
+    "title": "Form",
+    "props": {
+      "title": "Overlay title",
+      "size": "lg"
+    },
+    "slots": {
+      "default": "<ds-field label=\"Reason\" required><ds-select placeholder=\"Select...\" options=\"Duplicate,Out of scope,Other\"></ds-select></ds-field><ds-field label=\"Remarks\" counter=\"0 / 2000\"><ds-textarea placeholder=\"Max. 2000 characters\"></ds-textarea></ds-field>",
+      "actions": "<ds-button label=\"Confirm\"></ds-button>"
+    }
+  },
+  {
+    "title": "List",
+    "props": {
+      "title": "Select item",
+      "rows": [
+        {
+          "title": "Value A",
+          "sub": "Subvalue"
+        },
+        {
+          "title": "Value B",
+          "sub": "Subvalue"
+        }
+      ]
+    },
+    "slots": {
+      "actions": "<ds-button label=\"Confirm\"></ds-button>"
+    }
+  },
+  {
+    "title": "Warning",
+    "props": {
+      "layout": "centered",
+      "status": "warn",
+      "title": "Are you sure you want to leave?",
+      "sub": "Unsaved changes will be lost."
+    },
+    "slots": {
+      "actions": "<ds-button label=\"Yes\"></ds-button><ds-button variant=\"outline\" label=\"No\"></ds-button>"
+    }
+  },
+  {
+    "title": "Discard changes",
+    "props": {
+      "layout": "centered",
+      "status": "discard",
+      "title": "There are unsaved changes",
+      "sub": "Your changes will be lost if you do not save them."
+    },
+    "slots": {
+      "actions": "<ds-button label=\"Save and exit\"></ds-button><ds-button variant=\"outline\" label=\"Discard\"></ds-button>"
+    }
+  },
+  {
+    "title": "Stop",
+    "props": {
+      "layout": "centered",
+      "size": "sm",
+      "status": "stop",
+      "title": "Unable to proceed",
+      "sub": "Lorem ipsum dolor sit amet."
+    },
+    "slots": {
+      "actions": "<ds-button label=\"Dismiss\"></ds-button>"
+    }
+  },
+  {
+    "title": "No access",
+    "props": {
+      "layout": "centered",
+      "size": "sm",
+      "status": "noaccess",
+      "title": "Sorry, content is unavailable"
+    },
+    "slots": {
+      "actions": "<ds-button label=\"Dismiss\"></ds-button>"
+    }
+  },
+  {
+    "title": "Info",
+    "props": {
+      "layout": "centered",
+      "status": "info",
+      "title": "Go to the item page to continue"
+    },
+    "slots": {
+      "actions": "<ds-button label=\"Continue\"></ds-button>"
+    }
+  },
+  {
+    "title": "Plain footer",
+    "props": {
+      "title": "Share link",
+      "foot": "plain",
+      "size": "sm"
+    },
+    "slots": {
+      "default": "<ds-input value=\"https://example.test/s/4f2a\"></ds-input>",
+      "actions": "<ds-button label=\"Copy link\"></ds-button>"
+    }
+  }
+]

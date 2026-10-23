@@ -1,0 +1,37 @@
+[
+  {
+    "title": "Success",
+    "props": {
+      "tone": "success",
+      "title": "Saved",
+      "text": "Your changes are live."
+    }
+  },
+  {
+    "title": "Attention",
+    "props": {
+      "tone": "attention",
+      "title": "Attention",
+      "text": "Two fields need review."
+    }
+  },
+  {
+    "title": "Error",
+    "props": {
+      "tone": "error",
+      "title": "Error",
+      "text": "We could not save your changes."
+    }
+  },
+  {
+    "title": "Info with action",
+    "props": {
+      "tone": "info",
+      "title": "Info",
+      "text": "A new version is available."
+    },
+    "slots": {
+      "actions": "<ds-button variant=\"text\" label=\"Update now\"></ds-button>"
+    }
+  }
+]

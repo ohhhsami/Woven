@@ -1,0 +1,4 @@
+/* otp */
+.otp{display:flex;gap:var(--space-xs);}
+.otp input{width:44px;height:48px;text-align:center;border:1px solid var(--border-default);border-radius:var(--radius-base);background:var(--surface);color:var(--fg-default);font:var(--w-medium) 20px var(--font);}
+.otp input:focus{outline:none;border-color:var(--primary-border);}

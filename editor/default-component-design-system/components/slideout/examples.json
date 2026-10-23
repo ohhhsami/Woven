@@ -1,0 +1,55 @@
+[
+  {
+    "title": "Simple form",
+    "props": {
+      "title": "Overlay title",
+      "size": "md"
+    },
+    "frame": {
+      "height": 420
+    },
+    "slots": {
+      "default": "<ds-field label=\"Reason\" required><ds-select placeholder=\"Select...\" options=\"Duplicate,Other\"></ds-select></ds-field><ds-field label=\"Remarks\"><ds-textarea placeholder=\"Max. 2000 characters\"></ds-textarea></ds-field>",
+      "actions": "<ds-button variant=\"outline\" label=\"Cancel\"></ds-button><ds-button label=\"Confirm\"></ds-button>"
+    }
+  },
+  {
+    "title": "Complex",
+    "props": {
+      "title": "Review application",
+      "size": "lg",
+      "complex": true,
+      "summary-title": "Summary",
+      "summary": [
+        {
+          "label": "Applicant",
+          "value": "Avery Lin"
+        },
+        {
+          "label": "Amount",
+          "value": "$4,200"
+        }
+      ]
+    },
+    "frame": {
+      "height": 420
+    },
+    "slots": {
+      "default": "<ds-kv-grid cols=\"2\"><ds-kv label=\"Reference\" value=\"APP-2041\"></ds-kv><ds-kv label=\"Submitted\" value=\"02 Jul 2026\"></ds-kv></ds-kv-grid>",
+      "actions": "<ds-button variant=\"outline\" label=\"Send back\"></ds-button><ds-button label=\"Approve\"></ds-button>"
+    }
+  },
+  {
+    "title": "Small",
+    "props": {
+      "title": "Quick note",
+      "size": "sm"
+    },
+    "frame": {
+      "height": 320
+    },
+    "slots": {
+      "default": "<ds-textarea placeholder=\"Note\"></ds-textarea>"
+    }
+  }
+]

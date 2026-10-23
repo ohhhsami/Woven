@@ -1,0 +1,33 @@
+{
+  "name": "scrim",
+  "title": "Scrim",
+  "layer": "layout",
+  "oneLine": "Dimmed full-screen backdrop that holds a modal (centered) or slideout (right).",
+  "useWhen": "Wrapping every modal and slideout. Toggle its hidden attribute to open and close.",
+  "rootClass": "scrim",
+  "props": {
+    "side": {
+      "type": "enum",
+      "values": [
+        "center",
+        "right"
+      ],
+      "default": "center"
+    }
+  },
+  "slots": {
+    "default": {
+      "accepts": [
+        "modal",
+        "slideout"
+      ]
+    }
+  },
+  "contains": [
+    "modal",
+    "slideout"
+  ],
+  "events": [
+    "ds:close"
+  ]
+}

@@ -1,0 +1,77 @@
+[
+  {
+    "title": "Success",
+    "props": {
+      "tone": "success",
+      "label": "Approved"
+    }
+  },
+  {
+    "title": "Attention",
+    "props": {
+      "tone": "attention",
+      "label": "Pending"
+    }
+  },
+  {
+    "title": "Error",
+    "props": {
+      "tone": "error",
+      "label": "Rejected"
+    }
+  },
+  {
+    "title": "Info",
+    "props": {
+      "tone": "info",
+      "label": "Draft"
+    }
+  },
+  {
+    "title": "Disabled",
+    "props": {
+      "tone": "disabled",
+      "label": "Terminated"
+    }
+  },
+  {
+    "title": "Colour box",
+    "props": {
+      "tone": "success",
+      "label": "Approved",
+      "form": "box"
+    }
+  },
+  {
+    "title": "Icon and text",
+    "props": {
+      "tone": "attention",
+      "label": "Pending",
+      "form": "icon-text"
+    }
+  },
+  {
+    "title": "Icon only",
+    "props": {
+      "tone": "error",
+      "label": "Rejected",
+      "form": "icon-only"
+    }
+  },
+  {
+    "title": "Small",
+    "props": {
+      "tone": "success",
+      "label": "Active",
+      "size": "sm"
+    }
+  },
+  {
+    "title": "XS",
+    "props": {
+      "tone": "success",
+      "label": "Active",
+      "size": "xs"
+    }
+  }
+]

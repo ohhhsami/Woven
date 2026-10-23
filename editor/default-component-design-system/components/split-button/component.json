@@ -1,0 +1,38 @@
+{
+  "name": "split-button",
+  "title": "Split button",
+  "layer": "molecule",
+  "oneLine": "A main action plus a caret that opens more actions.",
+  "useWhen": "A primary action with close alternatives (Save / Save as draft).",
+  "notForUseWhen": "Unrelated actions (separate buttons).",
+  "rootClass": "btn-split",
+  "props": {
+    "label": {
+      "type": "string",
+      "required": true
+    },
+    "variant": {
+      "type": "enum",
+      "values": [
+        "primary",
+        "outline"
+      ],
+      "default": "primary"
+    },
+    "caret-label": {
+      "type": "string",
+      "default": "More actions"
+    }
+  },
+  "contains": [
+    "button",
+    "icon"
+  ],
+  "parts": {
+    "action": "The main button: action:onclick.",
+    "caret": "The caret button: caret:onclick."
+  },
+  "events": [
+    "ds:menu"
+  ]
+}

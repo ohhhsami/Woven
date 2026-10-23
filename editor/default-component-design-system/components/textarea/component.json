@@ -1,0 +1,50 @@
+{
+  "name": "textarea",
+  "title": "Textarea",
+  "layer": "atom",
+  "oneLine": "Multi-line text input.",
+  "useWhen": "Comments, notes, descriptions. Give ds-field a counter for a character limit.",
+  "notForUseWhen": "Single-line values (ds-input).",
+  "replaces": [
+    "textarea"
+  ],
+  "rootClass": "textarea",
+  "props": {
+    "name": {
+      "type": "string"
+    },
+    "value": {
+      "type": "string"
+    },
+    "placeholder": {
+      "type": "string"
+    },
+    "rows": {
+      "type": "number"
+    },
+    "maxlength": {
+      "type": "number"
+    },
+    "readonly": {
+      "type": "boolean"
+    },
+    "disabled": {
+      "type": "boolean"
+    },
+    "state": {
+      "type": "enum",
+      "values": [
+        "none",
+        "error",
+        "valid",
+        "focus"
+      ],
+      "default": "none",
+      "desc": "Validation look. focus paints the focus ring statically, for documentation only."
+    },
+    "bare": {
+      "type": "boolean",
+      "desc": "Boxless: plain text until hovered or focused. For document pages (ds-doc)."
+    }
+  }
+}

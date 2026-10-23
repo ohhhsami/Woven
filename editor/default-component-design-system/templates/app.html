@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>App screen</title>
+<link rel="stylesheet" href="../build/ds.css">
+<script src="../build/ds-runtime.js"></script>
+<style>
+  .app-stack{display:flex;flex-direction:column;gap:var(--space-base);}
+  .app-search{width:260px;}
+</style>
+</head>
+<body>
+<ds-app>
+  <ds-sidebar slot="rail" brand="Brand" title="Workspace" user="Marcus Vale" items='[{"section":"Manage"},{"label":"Portfolios","icon":"list","active":true},{"label":"Applications","icon":"file"},{"label":"Schedules","icon":"clock"},{"label":"Reports","icon":"chart"},{"section":"Admin"},{"label":"Settings","icon":"settings"}]'></ds-sidebar>
+  <ds-topbar slot="topbar" title="Portfolios">
+    <ds-input-icon slot="actions" class="app-search" placeholder="Search everything"></ds-input-icon>
+    <ds-avatar slot="actions" initials="MV"></ds-avatar>
+  </ds-topbar>
+
+  <ds-page-head title="Portfolios" sub="12 active portfolios">
+    <ds-button slot="actions" variant="outline" icon="download" label="Export"></ds-button>
+    <ds-button slot="actions" icon="plus" label="New portfolio"></ds-button>
+  </ds-page-head>
+
+  <div class="app-stack">
+    <ds-filter-bar placeholder="Search portfolios">
+      <ds-filter-chip slot="chips" label="Status"></ds-filter-chip>
+      <ds-filter-chip slot="chips" label="Owner"></ds-filter-chip>
+      <ds-filter-chip slot="chips" label="Updated"></ds-filter-chip>
+      <ds-filter-chip slot="chips" more></ds-filter-chip>
+      <ds-button slot="actions" variant="text" label="Clear all"></ds-button>
+      <ds-button slot="actions" variant="text" label="Apply filter"></ds-button>
+    </ds-filter-bar>
+
+    <ds-table selectable scroll columns='[{"label":"Name","sortable":true,"sort":"asc"},{"label":"Owner","sortable":true},"Status","Progress","Updated",""]'>
+      <template slot="rows">
+        <tr><td class="col-select"><ds-checkbox aria-label="Select row"></ds-checkbox></td><td class="cell-title">Field Service<div class="cell-sub">Asset maintenance</div></td><td><ds-avatar initials="AL" size="sm"></ds-avatar></td><td><ds-status tone="success" size="sm" label="Active"></ds-status></td><td><ds-progress value="70"></ds-progress></td><td>12 Jul 2026</td><td><span class="cell-navto"><ds-icon name="chevron-right"></ds-icon></span></td></tr>
+        <tr><td class="col-select"><ds-checkbox aria-label="Select row"></ds-checkbox></td><td class="cell-title">Marlow Portfolio<div class="cell-sub">Customer programmes</div></td><td><ds-avatar-stack><ds-avatar initials="BK" size="sm" tone="secondary"></ds-avatar><ds-avatar initials="CM" size="sm" tone="tertiary"></ds-avatar></ds-avatar-stack></td><td><ds-status tone="attention" size="sm" label="Pending"></ds-status></td><td><ds-progress value="40" tone="pending"></ds-progress></td><td>09 Jul 2026</td><td><span class="cell-navto"><ds-icon name="chevron-right"></ds-icon></span></td></tr>
+        <tr><td class="col-select"><ds-checkbox aria-label="Select row"></ds-checkbox></td><td class="cell-title">System<div class="cell-sub">Users and access</div></td><td><ds-avatar initials="JT" size="sm"></ds-avatar></td><td><ds-status tone="info" size="sm" label="Draft"></ds-status></td><td><ds-progress value="15"></ds-progress></td><td>02 Jul 2026</td><td><span class="cell-navto"><ds-icon name="chevron-right"></ds-icon></span></td></tr>
+        <tr class="table__row--disabled"><td class="col-select"><ds-checkbox disabled aria-label="Select row"></ds-checkbox></td><td class="cell-title">Legacy Archive<div class="cell-sub">Read only</div></td><td>-</td><td><ds-status tone="disabled" size="sm" label="Terminated"></ds-status></td><td><ds-progress value="100" tone="error"></ds-progress></td><td>14 Jan 2026</td><td></td></tr>
+      </template>
+    </ds-table>
+
+    <ds-pagination info="1 to 4 of 48 records" page="1" pages="12"></ds-pagination>
+  </div>
+</ds-app>
+</body>
+</html>

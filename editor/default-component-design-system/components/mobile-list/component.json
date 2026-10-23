@@ -1,0 +1,25 @@
+{
+  "name": "mobile-list",
+  "title": "Mobile list",
+  "layer": "organism",
+  "oneLine": "Large-touch rows for phone screens: avatar or icon, title, subline and a figure or chevron.",
+  "useWhen": "Transactions, contacts, settings rows on ds-phone screens.",
+  "notForUseWhen": "Desktop lists (ds-list, ds-feed).",
+  "rootClass": "list-mobile",
+  "props": {
+    "items": {
+      "type": "json",
+      "desc": "[{title, sub?, icon? | initials?, tone? (avatar tone), meta?, positive? (green meta), chevron?, href?}]."
+    }
+  },
+  "slots": {
+    "default": {
+      "accepts": "any",
+      "ownClasses": true
+    }
+  },
+  "contains": [
+    "avatar",
+    "icon"
+  ]
+}

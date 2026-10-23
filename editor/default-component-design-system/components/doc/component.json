@@ -1,0 +1,40 @@
+{
+  "name": "doc",
+  "title": "Document",
+  "layer": "organism",
+  "oneLine": "A boxless writing canvas: a centred reading column with an editable title, and an optional outline or comments rail.",
+  "useWhen": "Specs, notes and briefs edited in place. Fill it with ds-doc-block.",
+  "notForUseWhen": "Forms with labelled boxes (ds-section-card with ds-field).",
+  "rootClass": "doc",
+  "classRoots": [
+    "doc-rail"
+  ],
+  "props": {
+    "title": {
+      "type": "string",
+      "desc": "The document title; empty shows Untitled."
+    },
+    "editable": {
+      "type": "boolean",
+      "default": true,
+      "desc": "Title (and blocks) edit in place."
+    }
+  },
+  "slots": {
+    "default": {
+      "accepts": "any"
+    },
+    "toolbar": {
+      "accepts": [
+        "doc-toolbar"
+      ]
+    },
+    "rail": {
+      "accepts": "any"
+    }
+  },
+  "contains": [
+    "doc-block",
+    "doc-toolbar"
+  ]
+}

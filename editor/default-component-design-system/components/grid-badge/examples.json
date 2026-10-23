@@ -1,0 +1,22 @@
+[
+  {
+    "title": "Primary",
+    "props": {
+      "label": "Enterprise"
+    }
+  },
+  {
+    "title": "Secondary",
+    "props": {
+      "label": "Team",
+      "color": "secondary"
+    }
+  },
+  {
+    "title": "Tertiary",
+    "props": {
+      "label": "Trial",
+      "color": "tertiary"
+    }
+  }
+]

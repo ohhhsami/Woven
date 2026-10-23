@@ -1,0 +1,170 @@
+{
+  "id": "default",
+  "label": "Template Component System",
+  "kind": "component",
+  "componentFormat": 1,
+  "schemes": [
+    "light",
+    "dark"
+  ],
+  "defaultScheme": "light",
+  "genre": "restrained institutional product UI (neutral product, Plus Jakarta Sans, pill controls)",
+  "font": "Plus Jakarta Sans (Google Fonts CDN)",
+  "defaultIconStyle": "outline",
+  "builtFrom": {
+    "method": "generated from editor/default-design-system by editor/tools/ds/starter/make_starter.py (same tokens and class names, CSS split per block)"
+  },
+  "files": {
+    "bundle": "build/ds.css",
+    "runtime": "build/ds-runtime.js",
+    "catalog": "build/CATALOG.md",
+    "gallery": "build/gallery.html",
+    "designMd": "DESIGN.md"
+  },
+  "styles": [
+    {
+      "id": "default",
+      "label": "Default",
+      "attr": "",
+      "desc": "The base light style - restrained institutional product UI."
+    },
+    {
+      "id": "dark",
+      "label": "Dark",
+      "attr": "data-theme=\"dark\"",
+      "desc": "Dark scheme - remapped surfaces/text/brand roles."
+    },
+    {
+      "id": "minimal",
+      "label": "Minimal",
+      "attr": "data-theme=\"minimal\"",
+      "file": "themes/minimal.css",
+      "desc": "Light/white nav, primary-only palette, flat hairline elevation."
+    },
+    {
+      "id": "pastel",
+      "label": "Pastel",
+      "attr": "data-theme=\"pastel\"",
+      "file": "themes/pastel.css",
+      "desc": "Soft pastel palette, pastel nav, no bold fills, no gradients."
+    },
+    {
+      "id": "glassmorphism",
+      "label": "Glassmorphism",
+      "attr": "data-theme=\"glassmorphism\"",
+      "file": "themes/glassmorphism.css",
+      "desc": "Refractive glass: translucent backdrop-blur surfaces + dispersion-prism edge accent."
+    },
+    {
+      "id": "claymorphism",
+      "label": "Claymorphism",
+      "attr": "data-theme=\"claymorphism\"",
+      "file": "themes/claymorphism.css",
+      "desc": "Soft-UI foam: chunky radii, puffy dual drop+inset clay shadows."
+    },
+    {
+      "id": "neumorphism",
+      "label": "Neumorphism",
+      "attr": "data-theme=\"neumorphism\"",
+      "file": "themes/neumorphism.css",
+      "desc": "Soft UI: single base colour, extruded dual shadow raised/pressed, monochrome."
+    },
+    {
+      "id": "techminimalism",
+      "label": "Tech-minimalism",
+      "attr": "data-theme=\"techminimalism\"",
+      "file": "themes/techminimalism.css",
+      "desc": "Industrial hardware: concrete grey, single safety-orange, mono micro-labels, hairlines."
+    },
+    {
+      "id": "neobrutalism",
+      "label": "Neobrutalism",
+      "attr": "data-theme=\"neobrutalism\"",
+      "file": "themes/neobrutalism.css",
+      "desc": "Monochrome editorial: cream paper, ink borders, zero radius, zero-blur offset shadow."
+    },
+    {
+      "id": "analog",
+      "label": "Analog",
+      "attr": "data-theme=\"analog\"",
+      "file": "themes/analog.css",
+      "desc": "Ink-on-paper halftone: light surfaces with a live per-element halftone gradient (analog.js) on nav, filled cards and buttons."
+    },
+    {
+      "id": "rams",
+      "label": "Rams",
+      "attr": "data-theme=\"rams\"",
+      "file": "themes/rams.css",
+      "desc": "Elegant Dieter Rams skeuomorphism: warm-grey device face, subtle top-down gradients + hairline bevels, recessed-well + raised-key controls that depress on press."
+    }
+  ],
+  "assets": [
+    "assets/logo-mark.svg",
+    "assets/sidebar-grid.svg"
+  ],
+  "templates": [
+    {
+      "id": "landing",
+      "label": "Landing Page",
+      "desc": "Site shell: marketing masthead, hero, feature cards, CTA, footer",
+      "file": "templates/landing.html",
+      "usesShell": "site"
+    },
+    {
+      "id": "store",
+      "label": "Storefront",
+      "desc": "Site shell: store top bar with categories, search and cart, hero, product cards, one-row footer",
+      "file": "templates/store.html",
+      "usesShell": "site"
+    },
+    {
+      "id": "app",
+      "label": "App screen",
+      "desc": "App shell: sidebar, top bar, page head, filter bar, selectable table, pagination",
+      "file": "templates/app.html",
+      "usesShell": "app"
+    },
+    {
+      "id": "dashboard",
+      "label": "Dashboard",
+      "desc": "App shell: stat hero, bar, area and donut chart cards, KPI strip, sub navigation, task feed",
+      "file": "templates/dashboard.html",
+      "usesShell": "app"
+    },
+    {
+      "id": "dense",
+      "label": "Dense data",
+      "desc": "App shell: KPI strip, dense toolbar, dense flat table with sparklines, grid legend, line and bar charts, metric tiles",
+      "file": "templates/dense.html",
+      "usesShell": "app"
+    },
+    {
+      "id": "document",
+      "label": "Document",
+      "desc": "App shell: boxless document canvas, formatting toolbar, document blocks, bare fields, outline and comments rail",
+      "file": "templates/document.html",
+      "usesShell": "app"
+    },
+    {
+      "id": "form",
+      "label": "Form screen",
+      "desc": "App shell: back link, lifecycle bar, section cards, label/value grid, form fields, alert",
+      "file": "templates/form.html",
+      "usesShell": "app"
+    },
+    {
+      "id": "mobile",
+      "label": "Mobile home",
+      "desc": "Phone shell: app bar, stat hero with area trend, quick actions, mobile list, full-width segmented, tab bar",
+      "file": "templates/mobile.html",
+      "usesShell": "phone"
+    },
+    {
+      "id": "login",
+      "label": "Sign in",
+      "desc": "Auth shell: notice banner, login card, site footer",
+      "file": "templates/login.html",
+      "usesShell": "auth"
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "name": "otp",
+  "title": "One-time code",
+  "layer": "molecule",
+  "oneLine": "Separate boxes for a 4 or 6 digit verification code.",
+  "useWhen": "Verification codes sent by SMS or email.",
+  "notForUseWhen": "Ordinary numbers (ds-input type number).",
+  "rootClass": "otp",
+  "props": {
+    "length": {
+      "type": "enum",
+      "values": [
+        "4",
+        "6"
+      ],
+      "default": "4"
+    },
+    "label": {
+      "type": "string",
+      "default": "One-time code"
+    }
+  },
+  "events": [
+    "ds:complete"
+  ]
+}

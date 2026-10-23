@@ -1,0 +1,52 @@
+{
+  "name": "tag",
+  "title": "Tag",
+  "layer": "atom",
+  "oneLine": "Brand-coloured category label.",
+  "useWhen": "Categories, types and keywords (Draft, Internal, Q3).",
+  "notForUseWhen": "Process state with meaning (ds-status). Counts (ds-badge).",
+  "rootClass": "tag",
+  "props": {
+    "label": {
+      "type": "string"
+    },
+    "color": {
+      "type": "enum",
+      "values": [
+        "primary",
+        "secondary",
+        "tertiary",
+        "mono"
+      ],
+      "default": "primary"
+    },
+    "look": {
+      "type": "enum",
+      "values": [
+        "filled",
+        "light",
+        "outline"
+      ],
+      "default": "filled"
+    },
+    "size": {
+      "type": "enum",
+      "values": [
+        "m",
+        "sm",
+        "xs"
+      ],
+      "default": "m"
+    }
+  },
+  "slots": {
+    "default": {
+      "accepts": "text"
+    }
+  },
+  "copy": {
+    "label": {
+      "maxWords": 3
+    }
+  }
+}

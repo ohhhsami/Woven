@@ -1,0 +1,46 @@
+[
+  {
+    "title": "App",
+    "props": {
+      "title": "Portfolios"
+    },
+    "slots": {
+      "actions": "<ds-button variant=\"outline\" label=\"Filter\"></ds-button><ds-button label=\"New\"></ds-button>"
+    }
+  },
+  {
+    "title": "Marketing",
+    "props": {
+      "look": "marketing",
+      "brand": "Brand",
+      "links": [
+        "Product",
+        "Solutions",
+        "Customers",
+        "Pricing"
+      ]
+    },
+    "slots": {
+      "actions": "<ds-button variant=\"text\" label=\"Sign in\"></ds-button><ds-button label=\"Start free\"></ds-button>"
+    }
+  },
+  {
+    "title": "Store: categories, search, cart",
+    "props": {
+      "look": "store",
+      "brand": "Brand Store",
+      "search": "Search the shop",
+      "cart-count": "2",
+      "links": [
+        {
+          "label": "All",
+          "active": true
+        },
+        "Apparel",
+        "Gear",
+        "Home",
+        "Sale"
+      ]
+    }
+  }
+]

@@ -1,0 +1,308 @@
+/* ==========================================================================
+   Glassmorphism - STYLE OVERLAY for the Template Design System.
+   Activate with <html data-theme="glassmorphism">.
+
+   Refractive glass + dispersion-prism accent. Every rule is scoped with the
+   [data-theme="glassmorphism"] attribute so it layers cleanly over styles.css
+   (load this file AFTER styles.css + components/*.css). Raw hex/rgba is
+   intentional here - glass surfaces are computed from light, not painted from
+   the brand ramp.
+
+   IMPORTANT - backdrop-filter needs something to refract: it only reads if
+   there is a NON-OPAQUE (translucent) background on the element AND a busy,
+   colourful layer BEHIND it. That's why <body> below gets a soft gradient-mesh
+   - on a flat white page glass collapses to "fogged plastic". The surfaces use
+   rgba() fills (never a solid colour) so the blurred page shows through.
+   ========================================================================== */
+
+:root[data-theme="glassmorphism"]{
+  /* ---- Glass helper tokens (used by every surface below) ---- */
+  --glass-bg:rgba(255,255,255,.16);        /* translucent pane fill        */
+  --glass-bg-strong:rgba(255,255,255,.24); /* denser pane (modals/sidebar) */
+  --glass-bg-faint:rgba(255,255,255,.10);  /* inputs / faint chips         */
+  --glass-border:rgba(255,255,255,.45);    /* the lens edge hairline       */
+  --glass-border-soft:rgba(255,255,255,.30);
+  --glass-blur:blur(18px) saturate(140%);  /* the refraction recipe        */
+  --glass-blur-strong:blur(24px) saturate(150%);
+  --glass-specular:inset 0 1px 0 rgba(255,255,255,.65), inset 0 -1px 0 rgba(255,255,255,.10);
+  --glass-shadow:0 8px 32px -8px rgba(31,38,135,.28), 0 2px 8px -4px rgba(31,38,135,.18);
+  /* dispersion-prism spectral edge - conic rainbow, edges only, never fill */
+  --prism-edge:conic-gradient(from 210deg,
+    #ff5e5e, #ffd75e, #6eff8a, #5ec8ff, #b95eff, #ff5e5e);
+
+  /* ---- Semantic remap - keep text legible over light glass ---- */
+  --surface:rgba(255,255,255,.16); --surface-default:rgba(255,255,255,.10);
+  --surface-medium:rgba(255,255,255,.20); --surface-strong:rgba(255,255,255,.28);
+  --surface-inverse:#1A2238;
+  /* legible darks on light glass */
+  --fg-default:#16203A; --fg-muted:#3C4763; --fg-subtle:#5B6B8C; --fg-on-surface:#16203A;
+  --border-default:rgba(255,255,255,.45); --border-subtle:rgba(255,255,255,.30);
+  --interactive-hover:rgba(255,255,255,.28); --interactive-active:rgba(255,255,255,.36);
+
+  /* primary roles FOLLOW THE SELECTED SCHEME - reference the --primary-* ramp the
+     customizer writes (var() resolves through this higher-specificity rule to the
+     scheme's value), instead of hardcoding a specific blue which would ignore the scheme. */
+  --primary-surface:var(--primary-500); --primary-fg:var(--primary-700); --primary-fg-emphasis:var(--primary-800);
+  --primary-border:color-mix(in srgb, var(--primary-500) 55%, transparent); --primary-hover:var(--primary-400); --primary-active:var(--primary-600);
+  --primary-surface-subtle:color-mix(in srgb, var(--primary-500) 12%, transparent); --primary-surface-muted:color-mix(in srgb, var(--primary-500) 22%, transparent);
+
+  /* ---- Soften radii up (glass = generous concentric corners) ---- */
+  --radius-l:20px; --radius-xl:28px; --radius-2xl:36px;
+
+  /* contact-only shadows (no 2021-era blur clouds) */
+  --shadow-base:var(--glass-shadow); --shadow-m:var(--glass-shadow);
+  --shadow-l:0 12px 40px -10px rgba(31,38,135,.30);
+
+  /* charts: brighter, slightly translucent series so they sit on glass */
+  --series-1:var(--primary-500); --series-2:#30D158; --series-3:#FF9F0A;
+  --series-4:#5EC8FF; --series-5:#FF375F;
+  --chart-grid:rgba(22,32,58,.14); --chart-axis:rgba(22,32,58,.45);
+}
+
+/* DARK glassmorphism - glassmorphism.js adds html.lg-dark when the selected scheme
+   is dark (read from --neutral-50 luminance). The base glassmorphism :root above is
+   a LIGHT glass palette; this remaps the surfaces/fg/borders to dark so the page
+   the glass refracts is dark too (the WebGL glass itself switches to the dark preset
+   in parallel). Brand accents still follow the scheme via --primary-500. */
+html.lg-dark[data-theme="glassmorphism"]{
+  --glass-bg:rgba(38,44,54,.30); --glass-bg-strong:rgba(38,44,54,.44); --glass-bg-faint:rgba(38,44,54,.18);
+  --glass-border:rgba(255,255,255,.16); --glass-border-soft:rgba(255,255,255,.10);
+  --glass-specular:inset 0 1px 0 rgba(255,255,255,.14), inset 0 -1px 0 rgba(0,0,0,.20);
+  --surface:rgba(40,46,56,.44); --surface-default:#1B1F25; --surface-medium:rgba(56,62,72,.44); --surface-strong:rgba(66,72,82,.52);
+  --surface-inverse:#EAF0FB;
+  --fg-default:#E9ECF1; --fg-muted:#A6ADB8; --fg-subtle:#79808B; --fg-on-surface:#0E1116;
+  --border-default:rgba(255,255,255,.16); --border-subtle:rgba(255,255,255,.10);
+  --interactive-hover:rgba(255,255,255,.12); --interactive-active:rgba(255,255,255,.18);
+  --chart-grid:rgba(233,236,241,.12); --chart-axis:rgba(233,236,241,.40);
+}
+
+/* --------------------------------------------------------------------------
+   Page substrate. The OLD CSS-blur look needed a painted rainbow gradient-mesh
+   here so backdrop-filter had something colourful to blur. Our WebGL glass
+   refracts the REAL page (the rasterise rule) exactly like the POC, so that fake
+   mesh is wrong - it does not exist in _shader_pill_nav_poc.html and made the
+   background never match. Plain light substrate now; the real content is the
+   colour the glass bends.
+   -------------------------------------------------------------------------- */
+[data-theme="glassmorphism"] body{
+  color:var(--fg-default, #16203A);
+  background:#EEF1F6;   /* solid light substrate the glass refracts */
+}
+html.lg-dark[data-theme="glassmorphism"] body{ background:#171A1F; }   /* solid dark substrate */
+
+/* --------------------------------------------------------------------------
+   Translucent surface set - the core of the look.
+   Each gets: rgba fill + backdrop blur (+ -webkit- prefix) + lens hairline +
+   specular inset + soft contact shadow.
+   -------------------------------------------------------------------------- */
+[data-theme="glassmorphism"] .card,
+[data-theme="glassmorphism"] .section-card,
+[data-theme="glassmorphism"] .topbar,
+[data-theme="glassmorphism"] [data-glass],
+[data-theme="glassmorphism"] .stat-hero,
+[data-theme="glassmorphism"] .chart-card,
+[data-theme="glassmorphism"] .phone__tabbar{
+  background:var(--glass-bg);
+  -webkit-backdrop-filter:var(--glass-blur);
+  backdrop-filter:var(--glass-blur);
+  border:1px solid var(--glass-border);
+  box-shadow:var(--glass-shadow), var(--glass-specular);
+}
+
+/* The mobile STATUS BAR is device chrome, NOT a glass surface - keep it a plain,
+   transparent bar (the time + glyphs sit over the phone's own background). It is
+   excluded from the WebGL SURF list in glassmorphism.js for the same reason. */
+[data-theme="glassmorphism"] .phone__status{
+  background:transparent;
+  -webkit-backdrop-filter:none; backdrop-filter:none;
+  border:0; box-shadow:none;
+}
+
+/* denser glass for chrome rails + overlays (more opacity = more readable) */
+[data-theme="glassmorphism"] .sidebar,
+[data-theme="glassmorphism"] .modal,
+[data-theme="glassmorphism"] .slideout{
+  background:var(--glass-bg-strong);
+  -webkit-backdrop-filter:var(--glass-blur-strong);
+  backdrop-filter:var(--glass-blur-strong);
+  border:1px solid var(--glass-border);
+  box-shadow:var(--shadow-l), var(--glass-specular);
+}
+
+/* --------------------------------------------------------------------------
+   Inputs - faint translucent fields with a light hairline.
+   -------------------------------------------------------------------------- */
+[data-theme="glassmorphism"] .input,
+[data-theme="glassmorphism"] .select,
+[data-theme="glassmorphism"] .textarea{
+  /* Stronger frost than the old faint fill: a field over busy/scrolling content
+     (e.g. the sticky search bar above the transaction list) was so see-through
+     that the rows behind bled through as blobs and swallowed the icon. A denser
+     blur + fill diffuses the backdrop into a clean wash so the field reads. */
+  background:var(--glass-bg);
+  -webkit-backdrop-filter:blur(18px) saturate(140%);
+  backdrop-filter:blur(18px) saturate(140%);
+  border:1px solid var(--glass-border-soft);
+  color:#16203A;
+}
+/* The frosted input is a stacking context (backdrop-filter), which paints it ON
+   TOP of the leading icon (the icon is earlier in the DOM) and blurs it into a
+   blob. Lift the icon above the frost so it stays crisp. */
+[data-theme="glassmorphism"] .input-icon > svg{z-index:1;}
+[data-theme="glassmorphism"] .input::placeholder,
+[data-theme="glassmorphism"] .textarea::placeholder{color:rgba(22,32,58,.50);}
+[data-theme="glassmorphism"] .input:hover,
+[data-theme="glassmorphism"] .select:hover,
+[data-theme="glassmorphism"] .textarea:hover{border-color:rgba(255,255,255,.60);}
+[data-theme="glassmorphism"] .input:focus,
+[data-theme="glassmorphism"] .select:focus,
+[data-theme="glassmorphism"] .textarea:focus{
+  border-color:color-mix(in srgb, var(--primary-500) 70%, transparent);
+  box-shadow:0 0 0 3px color-mix(in srgb, var(--primary-500) 20%, transparent);
+}
+
+/* --------------------------------------------------------------------------
+   Buttons - frosted glass tints. The dispersion (spectral fringe) is produced
+   by the WebGL material at the bezel; it is NOT a painted conic-gradient border
+   (that reads as a fake rainbow frame, not refraction).
+   -------------------------------------------------------------------------- */
+[data-theme="glassmorphism"] .btn--primary{
+  background:linear-gradient(135deg, color-mix(in srgb, var(--primary-500) 92%, transparent), color-mix(in srgb, var(--primary-700) 92%, transparent));
+  color:var(--on-primary, #fff);
+  border:1px solid var(--glass-border);
+  box-shadow:0 6px 20px -6px color-mix(in srgb, var(--primary-600) 55%, transparent), var(--glass-specular);
+  -webkit-backdrop-filter:blur(6px) saturate(160%);
+  backdrop-filter:blur(6px) saturate(160%);
+}
+[data-theme="glassmorphism"] .btn--primary:hover{
+  background:linear-gradient(135deg, color-mix(in srgb, var(--primary-400) 95%, transparent), color-mix(in srgb, var(--primary-600) 95%, transparent));
+}
+
+[data-theme="glassmorphism"] .btn--outline{
+  background:var(--glass-bg-faint);
+  -webkit-backdrop-filter:blur(10px) saturate(130%);
+  backdrop-filter:blur(10px) saturate(130%);
+  border:1px solid var(--glass-border);
+  color:var(--primary-700);
+}
+[data-theme="glassmorphism"] .btn--outline:hover{background:rgba(255,255,255,.26);}
+
+/* Floating action button - frosted glass (CSS fallback; the WebGL shader takes
+   over in glass-gl mode since the FAB is fixed and never scrolls). */
+[data-theme="glassmorphism"] .fab{
+  background:linear-gradient(135deg, color-mix(in srgb, var(--primary-500) 88%, transparent), color-mix(in srgb, var(--primary-700) 88%, transparent));
+  color:var(--on-primary, #fff); border:1px solid var(--glass-border);
+  -webkit-backdrop-filter:var(--glass-blur); backdrop-filter:var(--glass-blur);
+  box-shadow:var(--glass-shadow), var(--glass-specular);
+}
+
+/* --------------------------------------------------------------------------
+   Badges + tags - frosted pills.
+   -------------------------------------------------------------------------- */
+[data-theme="glassmorphism"] .badge,
+[data-theme="glassmorphism"] .tag{
+  background:rgba(255,255,255,.22);
+  -webkit-backdrop-filter:blur(8px) saturate(140%);
+  backdrop-filter:blur(8px) saturate(140%);
+  border:1px solid var(--glass-border-soft);
+  color:#16203A;
+  box-shadow:var(--glass-specular);
+}
+
+/* --------------------------------------------------------------------------
+   KPI cells (data-dense strip) - softer translucent dividers.
+   -------------------------------------------------------------------------- */
+[data-theme="glassmorphism"] .kpi{border-left-color:rgba(255,255,255,.35);}
+
+/* --------------------------------------------------------------------------
+   Chart legend swatches - a light glass rim so they read on translucent cards.
+   -------------------------------------------------------------------------- */
+[data-theme="glassmorphism"] .legend__swatch{
+  box-shadow:0 0 0 1px rgba(255,255,255,.55), 0 1px 2px rgba(31,38,135,.25);
+}
+
+/* ==========================================================================
+   WebGL glass mode - active once themes/glassmorphism.js mounts the REAL
+   Material Lab dispersion-prism canvas (it adds `html.glass-gl`).
+
+   To keep scrolling FULLY NATIVE and lag-free, the shader runs ONLY on the
+   non-scrolling chrome: topbar, sidebar, nav / tab bars, modals, floating
+   panels. Those don't move while content scrolls past, so a viewport-fixed
+   shader canvas stays glued to them with zero lag. The bars are glass and
+   the content scrolls behind them.
+   Scrolling content (cards, inputs, badges) keeps the lightweight CSS glass
+   from the fallback rules above - native, no lag, no WebGL needed. When
+   JS / WebGL2 is unavailable, everything is the CSS fallback.
+   ========================================================================== */
+/* PER-ELEMENT glass - the POC's own architecture. glassmorphism.js gives every
+   non-scrolling chrome element a WebGL canvas AS A CHILD (canvas.lg-canvas,
+   absolute inset:0) and marks the host .lg-host, exactly like the POC's #gl inside
+   #nav. The host goes transparent so the canvas IS its surface; the host's own
+   content is lifted above the canvas (z-index:1); text darkens so it reads on the
+   light glass (the POC uses #10131b dark text on a white text-shadow). */
+/* A glass host is a BARE transparent container - the WebGL canvas is the ONLY
+   glass (its shader draws the rim/bevel). Kill every CSS glass layer (fill, blur,
+   border, specular/contact shadow) so we don't stack a fake panel under the real
+   glass. NOTE: do NOT set position here - that would clobber the element's own
+   position:sticky and it would scroll away. glassmorphism.js sets position:relative
+   in JS only when the element is static. */
+[data-theme="glassmorphism"] .lg-host{
+  background:transparent !important;
+  -webkit-backdrop-filter:none !important; backdrop-filter:none !important;
+  border:0 !important; border-image:none !important;
+  box-shadow:none !important;
+}
+[data-theme="glassmorphism"] .lg-host > canvas.lg-canvas{
+  position:absolute; inset:0; width:100%; height:100%;
+  z-index:0; pointer-events:none; display:block; border-radius:inherit;
+}
+/* lift the host's own content above the glass canvas. z-index alone (no position
+   change) - it takes effect on positioned children (e.g. an absolute decorative
+   wave) immediately, and glassmorphism.js sets position:relative on STATIC children
+   only. NEVER force position here: forcing an absolute child to relative drops it
+   into flow and shoves the rest of the layout away. */
+[data-theme="glassmorphism"] .lg-host > *:not(canvas.lg-canvas){ z-index:1; }
+[data-theme="glassmorphism"] .lg-host :is(a,span,div,p,li,h1,h2,h3,h4,h5,h6,button,.nav-link,.nav-label,.breadcrumbs,.current,.tabbar__label,.title-mini){
+  color:#12161f !important; text-shadow:0 1px 2px rgba(255,255,255,.5);
+}
+/* dark mode: the glass goes dark, so chrome text must go light (glassmorphism.js
+   toggles html.lg-dark from the live --surface luminance). */
+html.lg-dark[data-theme="glassmorphism"] .lg-host :is(a,span,div,p,li,h1,h2,h3,h4,h5,h6,button,.nav-link,.nav-label,.breadcrumbs,.current,.tabbar__label,.title-mini){
+  color:#E9ECF1 !important; text-shadow:0 1px 2px rgba(0,0,0,.5);
+}
+/* controls living INSIDE a glass host (e.g. the gallery Style pill's <select>) go
+   transparent so the host's glass shows through them instead of stacking a second
+   frosted fill on top. */
+[data-theme="glassmorphism"] .lg-host :is(.select,.input,.textarea){
+  background:transparent !important;
+  -webkit-backdrop-filter:none !important; backdrop-filter:none !important;
+  border-color:rgba(255,255,255,.35) !important; color:#12161f !important;
+}
+/* a FILLED primary button / FAB inside a glass host keeps its OWN light text - the
+   generic dark-on-glass text rule above would otherwise muddy it dark (the nav
+   "Start free" looked dark while the identical hero button was white). */
+[data-theme="glassmorphism"] .lg-host :is(.btn--primary,.fab),
+[data-theme="glassmorphism"] .lg-host :is(.btn--primary,.fab) :is(span,b,i,svg,small){
+  color:var(--on-primary, #fff) !important; text-shadow:none !important;
+}
+/* selected side-nav item - a LIGHT frosted highlight, not the dark grey shade the
+   base uses (too dark on the bright glass). Text colour is handled by the .lg-host
+   rules above (dark in light mode, light in dark mode). */
+[data-theme="glassmorphism"] .lg-host .nav-link.is-active{
+  background:rgba(255,255,255,.62) !important;
+  box-shadow:0 2px 12px rgba(31,38,135,.14) !important;
+  -webkit-backdrop-filter:none !important; backdrop-filter:none !important;
+}
+html.lg-dark[data-theme="glassmorphism"] .lg-host .nav-link.is-active{
+  background:rgba(255,255,255,.13) !important;
+  box-shadow:0 2px 12px rgba(0,0,0,.30) !important;
+}
+/* landing top nav: internal padding like the storefront so content doesn't touch
+   the glass pill's edge. */
+[data-theme="glassmorphism"] .lp-nav{ padding-left:var(--space-l); padding-right:var(--space-l); }
+/* the landing top nav ships static. Sticky on the <nav> itself does nothing -
+   its parent <header class="lp-wrap"> is only nav-height, so there is no room to
+   stick within. Make the HEADER (a direct child of body) sticky; the glass nav
+   inside pins with it and refracts the page scrolling underneath. The
+   storefront .sh-top is already sticky in its own template. */
+[data-theme="glassmorphism"] header.lp-wrap{ position:sticky !important; top:0 !important; z-index:50; }

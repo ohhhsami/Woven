@@ -1,0 +1,40 @@
+{
+  "name": "metric-tile",
+  "title": "Metric tile",
+  "layer": "molecule",
+  "oneLine": "Compact KPI for dashboard grids: small caps label, figure and trend.",
+  "useWhen": "Grids of three to six equal metrics.",
+  "notForUseWhen": "The headline metric (ds-stat-hero). A flat strip of figures (ds-kpi-strip).",
+  "rootClass": "metric-tile",
+  "props": {
+    "label": {
+      "type": "string",
+      "required": true
+    },
+    "value": {
+      "type": "string",
+      "required": true
+    },
+    "delta": {
+      "type": "string"
+    },
+    "trend": {
+      "type": "enum",
+      "values": [
+        "none",
+        "up",
+        "down"
+      ],
+      "default": "none",
+      "desc": "Colours the change: up green, down red."
+    }
+  },
+  "contains": [
+    "icon"
+  ],
+  "copy": {
+    "label": {
+      "maxWords": 4
+    }
+  }
+}

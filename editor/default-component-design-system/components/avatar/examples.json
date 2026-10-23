@@ -1,0 +1,49 @@
+[
+  {
+    "title": "Large",
+    "props": {
+      "initials": "AL",
+      "size": "lg"
+    }
+  },
+  {
+    "title": "Default",
+    "props": {
+      "initials": "AL"
+    }
+  },
+  {
+    "title": "Small",
+    "props": {
+      "initials": "AL",
+      "size": "sm"
+    }
+  },
+  {
+    "title": "Secondary",
+    "props": {
+      "initials": "BK",
+      "tone": "secondary"
+    }
+  },
+  {
+    "title": "Tertiary",
+    "props": {
+      "initials": "CM",
+      "tone": "tertiary"
+    }
+  },
+  {
+    "title": "Neutral",
+    "props": {
+      "initials": "+5",
+      "tone": "neutral"
+    }
+  },
+  {
+    "title": "Icon (a merchant, a system actor)",
+    "props": {
+      "icon": "cart"
+    }
+  }
+]

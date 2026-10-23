@@ -1,0 +1,34 @@
+{
+  "name": "empty-state",
+  "title": "Empty state",
+  "layer": "organism",
+  "oneLine": "Placeholder for no data, no results or no access.",
+  "useWhen": "An empty table, list or page, with an optional action.",
+  "rootClass": "blank-slate",
+  "props": {
+    "kind": {
+      "type": "enum",
+      "values": [
+        "nodata",
+        "noresults",
+        "noaccess"
+      ],
+      "default": "nodata"
+    },
+    "title": {
+      "type": "string",
+      "required": true
+    }
+  },
+  "slots": {
+    "actions": {
+      "accepts": [
+        "button",
+        "link"
+      ]
+    }
+  },
+  "contains": [
+    "icon"
+  ]
+}

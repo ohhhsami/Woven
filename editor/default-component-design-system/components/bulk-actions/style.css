@@ -1,0 +1,10 @@
+/* bulk-actions */
+.dg-bulk{display:flex;align-items:center;gap:var(--space-s);padding:var(--space-base);border-radius:var(--radius-l);background:var(--surface-default);flex-wrap:wrap;}
+.dg-bulk__act{display:inline-flex;align-items:center;gap:var(--space-xs);height:34px;padding:var(--space-2xs) var(--space-s);border:0;background:transparent;border-radius:var(--radius-pill);font:var(--w-medium) var(--text-base)/1 var(--font);cursor:pointer;color:var(--fg-default);}
+.dg-bulk__act svg{width:16px;height:16px;}
+.dg-bulk__act--assign,.dg-bulk__act--update{color:var(--primary-fg);}
+.dg-bulk__act--delete,.dg-bulk__act--reject{color:var(--error-700);}
+.dg-bulk__act--approve{color:var(--success-700);}
+.dg-bulk__act--sendback{color:var(--attention-700);}
+.dg-bulk__sep{width:1px;align-self:stretch;background:var(--border-default);margin:0 var(--space-2xs);}
+.dg-bulk__spacer{flex:1;}

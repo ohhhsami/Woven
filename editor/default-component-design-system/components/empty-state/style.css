@@ -1,0 +1,12 @@
+/* empty-state */
+.blank-slate{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:var(--space-xl) var(--space-m);min-height:208px;height:100%;box-sizing:border-box;color:var(--fg-muted);border-radius:var(--radius-l);}
+.blank-slate__title{font-weight:var(--w-medium);font-size:var(--text-base);line-height:1.45;color:var(--fg-default);margin:0;}
+.blank-slate__icon{width:52px;height:52px;color:var(--neutral-400);}
+.blank-slate--nodata{background:var(--surface-default);}
+.blank-slate--nodata .blank-slate__icon{color:var(--neutral-400);}
+.blank-slate--noresults{background:var(--error-50);color:var(--error-700);}
+.blank-slate--noresults .blank-slate__icon{color:var(--error-500);}
+.blank-slate--noresults .blank-slate__title{color:var(--error-700);}
+.blank-slate--noaccess{background:var(--attention-50);color:var(--attention-700);}
+.blank-slate--noaccess .blank-slate__icon{color:var(--attention-500);}
+.blank-slate--noaccess .blank-slate__title{color:var(--attention-700);}

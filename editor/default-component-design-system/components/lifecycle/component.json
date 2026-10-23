@@ -1,0 +1,44 @@
+{
+  "name": "lifecycle",
+  "title": "Lifecycle bar",
+  "layer": "organism",
+  "oneLine": "Record status row with an optional callout explaining what happens next.",
+  "useWhen": "The top of a record that moves through states (an application, a request).",
+  "rootClass": "lifecycle",
+  "props": {
+    "status": {
+      "type": "string",
+      "required": true
+    },
+    "tone": {
+      "type": "enum",
+      "values": [
+        "success",
+        "attention",
+        "error",
+        "info",
+        "disabled"
+      ],
+      "default": "info"
+    },
+    "callout": {
+      "type": "string"
+    },
+    "callout-tone": {
+      "type": "enum",
+      "values": [
+        "attention",
+        "error"
+      ],
+      "default": "attention"
+    }
+  },
+  "slots": {
+    "meta": {
+      "accepts": "any"
+    }
+  },
+  "contains": [
+    "status"
+  ]
+}

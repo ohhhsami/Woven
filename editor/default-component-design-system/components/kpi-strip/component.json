@@ -1,0 +1,18 @@
+{
+  "name": "kpi-strip",
+  "title": "KPI strip",
+  "layer": "organism",
+  "oneLine": "A flat row of compact figures (label, value, change) split by hairlines, no card.",
+  "useWhen": "The top of data-dense screens: market indices, ops counters, a dashboard's secondary metrics.",
+  "notForUseWhen": "One flagship number (ds-stat-hero). Tiles in a grid (ds-metric-tile).",
+  "rootClass": "kpi-strip",
+  "classRoots": [
+    "kpi"
+  ],
+  "props": {
+    "items": {
+      "type": "json",
+      "desc": "[{label, value, delta?, trend?: up | down}]."
+    }
+  }
+}

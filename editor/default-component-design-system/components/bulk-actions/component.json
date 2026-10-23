@@ -1,0 +1,28 @@
+{
+  "name": "bulk-actions",
+  "title": "Bulk actions",
+  "layer": "organism",
+  "oneLine": "Action bar shown when table rows are selected.",
+  "useWhen": "Acting on several selected rows at once (assign, approve, delete).",
+  "rootClass": "dg-bulk",
+  "props": {
+    "items": {
+      "type": "json",
+      "desc": "[{label, icon?, tone?}] with tone assign | update | delete | reject | approve | sendback, or {divider: true}."
+    }
+  },
+  "slots": {
+    "actions": {
+      "accepts": [
+        "button"
+      ]
+    }
+  },
+  "contains": [
+    "icon",
+    "button"
+  ],
+  "events": [
+    "ds:action"
+  ]
+}

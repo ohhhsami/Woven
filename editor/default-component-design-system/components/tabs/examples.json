@@ -1,0 +1,69 @@
+[
+  {
+    "title": "Underline",
+    "props": {
+      "labels": [
+        "Overview",
+        "Activity",
+        "Settings"
+      ],
+      "active": "Overview"
+    }
+  },
+  {
+    "title": "Cards",
+    "props": {
+      "labels": [
+        "Overview",
+        "Activity",
+        "Settings"
+      ],
+      "active": "Activity",
+      "look": "cards"
+    }
+  },
+  {
+    "title": "Buttons",
+    "props": {
+      "labels": [
+        "Overview",
+        "Activity",
+        "Settings"
+      ],
+      "active": "Overview",
+      "look": "buttons"
+    }
+  },
+  {
+    "title": "With counts",
+    "props": {
+      "items": [
+        {
+          "label": "Open",
+          "count": 12
+        },
+        {
+          "label": "Closed",
+          "count": 99
+        }
+      ],
+      "active": "Open"
+    }
+  },
+  {
+    "title": "Stacked sub-label",
+    "props": {
+      "items": [
+        {
+          "label": "Pending",
+          "sub": "4 items"
+        },
+        {
+          "label": "Done",
+          "sub": "12 items"
+        }
+      ],
+      "active": "Pending"
+    }
+  }
+]

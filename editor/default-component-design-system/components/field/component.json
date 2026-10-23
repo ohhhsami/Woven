@@ -1,0 +1,79 @@
+{
+  "name": "field",
+  "title": "Field",
+  "layer": "molecule",
+  "oneLine": "Label, control and helper text: hint, error or success.",
+  "useWhen": "Every form control that needs a visible label.",
+  "notForUseWhen": "Read-only record details (ds-kv-grid).",
+  "rootClass": "field",
+  "classRoots": [
+    "textarea-counter"
+  ],
+  "props": {
+    "label": {
+      "type": "string",
+      "required": true
+    },
+    "for": {
+      "type": "string",
+      "desc": "The id of the control, so a click on the label focuses it."
+    },
+    "required": {
+      "type": "boolean"
+    },
+    "hint": {
+      "type": "string"
+    },
+    "error": {
+      "type": "string",
+      "desc": "Replaces the hint while shown."
+    },
+    "ok": {
+      "type": "string",
+      "desc": "Success message, when valid."
+    },
+    "counter": {
+      "type": "string",
+      "desc": "Character count line, e.g. 0 / 2000."
+    },
+    "readonly": {
+      "type": "boolean"
+    },
+    "bare": {
+      "type": "boolean",
+      "desc": "Boxless field: a small muted label over a bare control (give the input or textarea bare too). For document pages."
+    }
+  },
+  "slots": {
+    "default": {
+      "accepts": [
+        "input",
+        "select",
+        "textarea",
+        "input-icon",
+        "input-affix",
+        "otp",
+        "upload",
+        "choice-group",
+        "choice",
+        "segmented",
+        "switch"
+      ]
+    }
+  },
+  "contains": [
+    "icon",
+    "switch",
+    "segmented",
+    "input",
+    "textarea"
+  ],
+  "parts": {
+    "label": "The label element: label:id."
+  },
+  "copy": {
+    "label": {
+      "maxWords": 5
+    }
+  }
+}

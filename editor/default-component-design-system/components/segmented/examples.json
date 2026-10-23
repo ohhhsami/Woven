@@ -1,0 +1,47 @@
+[
+  {
+    "title": "Filled",
+    "props": {
+      "options": [
+        "Day",
+        "Week",
+        "Month"
+      ],
+      "value": "Day"
+    }
+  },
+  {
+    "title": "Outline",
+    "props": {
+      "options": [
+        "Day",
+        "Week",
+        "Month"
+      ],
+      "value": "Week",
+      "look": "outline"
+    }
+  },
+  {
+    "title": "Yes / No",
+    "props": {
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "value": "Yes"
+    }
+  },
+  {
+    "title": "Full width (phone screens)",
+    "props": {
+      "options": [
+        "Light",
+        "Dark",
+        "Auto"
+      ],
+      "value": "Auto",
+      "block": true
+    }
+  }
+]

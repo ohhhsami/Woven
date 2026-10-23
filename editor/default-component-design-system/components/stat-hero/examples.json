@@ -1,0 +1,68 @@
+[
+  {
+    "title": "Rising, trend line",
+    "props": {
+      "label": "Components published, last 30 days",
+      "value": "12,847",
+      "delta": "18.2% vs. prior period",
+      "trend": "up",
+      "spark": [
+        3,
+        6,
+        5,
+        11,
+        9,
+        14,
+        12,
+        18,
+        15,
+        20,
+        22
+      ]
+    }
+  },
+  {
+    "title": "Brand area under the line",
+    "props": {
+      "label": "Total balance",
+      "value": "$12,840.55",
+      "delta": "+4.2% this week",
+      "trend": "up",
+      "spark": [
+        16,
+        24,
+        20,
+        38,
+        32,
+        50,
+        56
+      ],
+      "spark-fill": true
+    }
+  },
+  {
+    "title": "Falling",
+    "props": {
+      "label": "Open incidents",
+      "value": "14",
+      "delta": "-6 since Monday",
+      "trend": "down",
+      "spark": [
+        20,
+        19,
+        17,
+        18,
+        16,
+        15,
+        14
+      ]
+    }
+  },
+  {
+    "title": "Figure only",
+    "props": {
+      "label": "Active reviewers",
+      "value": "318"
+    }
+  }
+]

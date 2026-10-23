@@ -1,0 +1,131 @@
+/* ───────────────────────────────────────────────────────────────────────────
+   Woven "floating panels" mode for app-node tool iframes.
+
+   When a tool's node is SELECTED on the workflow canvas, the React host grows
+   the tool's iframe BEYOND the node frame (transparent backdrop) and posts
+   `<prefix>:select {selected:true}`. The tool then adds `class="detached-panels"`
+   to <body>, and its side/top/bottom panels float OUTSIDE the central canvas
+   while the empty backdrop stays click-through to the canvas underneath.
+
+   CONTRACT each tool must satisfy (additive - no effect unless body.detached-panels):
+     1. Wrap the central viewport/canvas in an element with id="coreCanvas".
+     2. Tag each surrounding panel with data-float-panel="left|right|top|bottom".
+     3. On `<prefix>:select`, set the panel extents (its own panel sizes, in CSS
+        px, INCLUDING an 8px gap) as CSS vars on <body>:
+           --panel-l / --panel-r / --panel-t / --panel-b
+        and post the SAME four numbers back to the host as
+           { type:"<prefix>:panels", nodeId, panelL, panelR, panelT, panelB }.
+        The host positions the iframe at node-local (-panelL, 30-panelT) sized
+        (w+panelL+panelR) x (h-30+panelT+panelB); the inset below then lands
+        #coreCanvas exactly on the node's core rect.
+
+   When deselected the tool removes the class; the default in-frame layout (the
+   tool's own CSS) is untouched.
+   ─────────────────────────────────────────────────────────────────────────── */
+
+body.detached-panels {
+  /* transparent so the backdrop reveals the canvas underneath */
+  background: transparent !important;
+  /* auto so a click on the transparent backdrop (the gaps/corners outside the
+     panels + core canvas) is caught here - the tool forwards it to the host as a
+     "<prefix>:deselect" so clicking just outside the node collapses it, the same
+     as clicking empty canvas. Panels + #coreCanvas keep their own pointer-events. */
+  pointer-events: auto;
+  position: relative;
+}
+/* The page <html> also paints a chrome background in most tools - clear it too,
+   else the grown iframe shows a solid fill instead of being see-through. */
+html:has(body.detached-panels) { background: transparent !important; }
+
+/* Panels exist ONLY while the node is selected. When NOT selected (no
+   detached-panels class) hide every floating panel and let the central canvas
+   fill the node rect - so a deselected editor reads as just its canvas, the way
+   Canvas editors hide their chrome until focused. */
+body:not(.detached-panels) [data-float-panel] { display: none !important; }
+body:not(.detached-panels) #coreCanvas {
+  position: absolute !important;
+  inset: 0 !important;
+  width: auto !important;
+  height: auto !important;
+  margin: 0 !important;
+}
+
+/* Central canvas stays live and pinned to the node's core rect (inset by the
+   reported panel extents). Tools whose #coreCanvas is the flex child just get
+   absolutely repositioned here in detached mode. */
+body.detached-panels #coreCanvas {
+  position: absolute !important;
+  left:   var(--panel-l, 0px);
+  top:    var(--panel-t, 0px);
+  right:  var(--panel-r, 0px);
+  bottom: var(--panel-b, 0px);
+  width: auto !important;
+  height: auto !important;
+  margin: 0 !important;
+  /* Clip so a renderer still sized to the (now larger) iframe never spills past
+     the core rect onto the floating panels. Tools that re-fit their renderer to
+     #coreCanvas on select fill it exactly; this is the safety net for the rest. */
+  overflow: hidden;
+  pointer-events: auto;
+  z-index: 2;
+}
+
+/* Floating panels - pinned just outside the core rect. CRITICAL: the panel keeps
+   its OWN width/height (from the tool's CSS); we only control position + the outer
+   inset. (Forcing width here created a circular dependency - the panel measured 0
+   before reportPanels could read it, so panels vanished. The host grows the iframe
+   by panelW+8, leaving the panel's own width + an 8px gap to the node edge.)
+   NB: !important on the positioning props beats tools' ID selectors (#left/…). */
+body.detached-panels [data-float-panel] {
+  position: absolute !important;
+  pointer-events: auto;
+  z-index: 5;
+  overflow: auto;
+  box-shadow: var(--wv-shadow-lg, 0 12px 32px rgba(0,0,0,0.18));
+  border-radius: var(--wv-radius, 6px);
+}
+body.detached-panels [data-float-panel="left"] {
+  left: 0 !important; right: auto !important;
+  top: var(--panel-t, 0px) !important; bottom: var(--panel-b, 0px) !important;
+}
+body.detached-panels [data-float-panel="right"] {
+  right: 0 !important; left: auto !important;
+  top: var(--panel-t, 0px) !important; bottom: var(--panel-b, 0px) !important;
+}
+body.detached-panels [data-float-panel="top"] {
+  top: 0 !important; bottom: auto !important;
+  left: var(--panel-l, 0px) !important; right: var(--panel-r, 0px) !important;
+}
+body.detached-panels [data-float-panel="bottom"] {
+  bottom: 0 !important; top: auto !important;
+  left: var(--panel-l, 0px) !important; right: var(--panel-r, 0px) !important;
+}
+
+/* Enter micro-animation - matches the editor's node-panel slide-fades
+   (styles.css workflowPanelIn*). Panels are display:none until the node is
+   selected, so gaining boxes restarts the animation on every select. A panel
+   drifts in from slightly beyond its resting spot toward the node. Uses the
+   individual `translate` property so tool transforms are never clobbered.
+   Exit is instant by design: deselect drops body.detached-panels and the
+   host shrinks the iframe in the same frame - a lingering panel would paint
+   outside the collapsed node rect. */
+@keyframes wvPanelInL { from { opacity: 0; translate: -6px 0; } to { opacity: 1; translate: 0 0; } }
+@keyframes wvPanelInR { from { opacity: 0; translate:  6px 0; } to { opacity: 1; translate: 0 0; } }
+@keyframes wvPanelInT { from { opacity: 0; translate: 0 -6px; } to { opacity: 1; translate: 0 0; } }
+@keyframes wvPanelInB { from { opacity: 0; translate: 0  6px; } to { opacity: 1; translate: 0 0; } }
+body.detached-panels [data-float-panel="left"]   { animation: wvPanelInL 0.18s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+body.detached-panels [data-float-panel="right"]  { animation: wvPanelInR 0.18s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+body.detached-panels [data-float-panel="top"]    { animation: wvPanelInT 0.18s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+body.detached-panels [data-float-panel="bottom"] { animation: wvPanelInB 0.18s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@media (prefers-reduced-motion: reduce) {
+  body.detached-panels [data-float-panel] { animation: none; }
+}
+
+/* Layer rows expose connector hit-targets to the host (which peeks into the
+   same-origin contentDocument during an edge drag). Give a wired/hovered row a
+   subtle accent edge so the drop is discoverable. */
+body.detached-panels [data-port-layer].is-drop-target,
+[data-port-layer].is-drop-target {
+  outline: 2px solid var(--wv-accent, #2e9e6b);
+  outline-offset: -2px;
+}

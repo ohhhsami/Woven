@@ -1,0 +1,2782 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<!-- Theme bridge: sets data-theme on <html> from shared editor localStorage so
+     the tool chrome follows the editor's dark/light mode. MUST load first +
+     synchronously (before any stylesheet) so the right tokens paint immediately. -->
+<script src="/editor/tools/_shared/tool-theme.js"></script>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>3D Editor</title>
+<!-- Woven design system (shared tokens) + floating-panels-on-select behaviour. -->
+<link rel="stylesheet" href="/editor/tools/_shared/woven-theme.css">
+<link rel="stylesheet" href="/editor/tools/_shared/detached-panels.css">
+<script src="/editor/tools/_shared/tooltip.js" defer></script>
+<style>
+  :root {
+    /* Woven DS remap - local var names kept so the rest of the tool CSS is
+       untouched, but each now points at a canonical Woven token. Chrome reads
+       LIGHT (paper-white surfaces, hairline borders, green accent) to match the
+       editor; the WebGL stage keeps its own dark *content* background below. */
+    --bg: var(--wv-bg);                 /* page chrome backdrop (not the 3D stage) */
+    --panel: var(--wv-surface);         /* toolbar + inspector surface */
+    --panel-2: var(--wv-surface-2);     /* inset buttons / inputs */
+    --line: var(--wv-border);           /* hairline borders */
+    --text: var(--wv-text);             /* near-black ink */
+    --muted: var(--wv-text-muted);      /* secondary text */
+    --accent: var(--wv-accent);         /* signature green */
+    --accent-2: var(--wv-accent);       /* was teal - unify on the green accent */
+    --shadow: var(--wv-shadow-lg, 0 12px 32px rgba(0,0,0,.12));
+    font-family: var(--wv-font-sans, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Inter, sans-serif);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); overflow: hidden; }
+  /* #coreCanvas wraps the stage so floating-panels mode can pin the live canvas
+     to the node's core rect; in the default (non-selected) layout it's a
+     full-bleed fixed wrapper. The stage + fx overlay fill it ABSOLUTELY (not
+     fixed) so they follow #coreCanvas when detached-panels.css repositions it. */
+  #coreCanvas { position: fixed; inset: 0; }
+  /* The WebGL stage is 3D CONTENT - it keeps a dark backdrop even though the
+     surrounding chrome is light Woven. */
+  #stage { position: absolute; inset: 0; background: var(--wv-viewport, #1a1c22); }
+  canvas { display: block; outline: none; }
+  /* Wired-FX overlay - a 2D canvas blitted above the WebGL render. Pointer-
+     transparent so orbit/select still hit the live canvas underneath. Hidden
+     (display:none) whenever no wired effects are active, so it's a true no-op. */
+  #fx-overlay { position: absolute; inset: 0; pointer-events: none; z-index: 5; display: none; }
+  /* VIEW-ONLY (?view=1&readUrl=…): this same tool rendering a baked
+     .scene.json for an asset card. No authoring chrome, no gizmo, no
+     persistence - just the scene, framed and slowly orbiting. The file format
+     is untouched; this is only a read path for what the editor already writes. */
+  body.view-only .toolbar,
+  body.view-only .panel,
+  body.view-only .badge,
+  body.view-only .hint { display: none !important; }
+
+  .toolbar {
+    position: fixed; left: 14px; top: 50%; transform: translateY(-50%);
+    display: flex; flex-direction: column; gap: 5px;
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 14px; padding: 7px; box-shadow: var(--shadow); z-index: 10;
+  }
+  .tool {
+    width: 38px; height: 38px; border-radius: 9px; border: 1px solid transparent;
+    background: transparent; color: var(--muted); cursor: pointer;
+    display: grid; place-items: center; transition: .15s;
+  }
+  .tool:hover { background: var(--panel-2); color: var(--text); }
+  .tool.active { background: var(--accent); color: var(--wv-text-on-accent, #fff); }
+  .tool svg { width: 19px; height: 19px; }
+  .sep { height: 1px; background: var(--line); margin: 3px 2px; }
+  /* Detached (node selected): the shared detached-panels.css floats the LEFT
+     panel full-height as a solid card. This is a COMPACT icon strip - keep it
+     vertically centred, content-sized, and TRANSPARENT so it floats cleanly
+     over the scene instead of a tall white slab. Higher specificity +
+     !important beats the shared [data-float-panel="left"] rule. */
+  body.detached-panels .toolbar {
+    top: 50% !important;
+    bottom: auto !important;
+    height: auto !important;
+    width: auto !important;
+    max-height: calc(100% - 24px) !important;  /* cap to the node height… */
+    overflow-y: auto !important;                /* …and scroll when taller */
+    transform: translateY(-50%);
+    /* keep the toolbar's own Woven card (surface bg + hairline border + shadow);
+       only the full-height stretch is overridden above. */
+  }
+
+  .panel {
+    position: fixed; right: 14px; top: 14px; bottom: 14px; width: 280px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+    box-shadow: var(--shadow); z-index: 10; display: flex; flex-direction: column; overflow: hidden;
+  }
+  .panel header {
+    padding: 13px 16px 10px; border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; gap: 8px;
+  }
+  .panel header .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--accent-2); box-shadow: 0 0 10px var(--accent-2); }
+  .panel header h1 { font-size: 13px; margin: 0; letter-spacing: .3px; font-weight: 600; }
+  .panel header small { color: var(--muted); font-size: 11px; margin-left: auto; }
+  .scroll { overflow-y: auto; padding: 4px 14px 18px; flex: 1; }
+  .scroll::-webkit-scrollbar { width: 8px; }
+  .scroll::-webkit-scrollbar-thumb { background: var(--line); border-radius: 8px; }
+
+  .group { margin-top: 14px; }
+  .group > .label { font-size: 10.5px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); margin: 0 0 8px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
+  .group > .label .tag { color: var(--accent-2); font-weight: 600; text-transform: none; letter-spacing: 0; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; }
+  .btn {
+    flex: 1 1 auto; min-width: 0; padding: 7px 6px; font-size: 11.5px; border-radius: 8px;
+    border: 1px solid var(--line); background: var(--panel-2); color: var(--text);
+    cursor: pointer; transition: .15s; white-space: nowrap;
+  }
+  /* On the light Woven chrome a hovered ghost/inset button must keep dark ink
+     (white-on-light was invisible); only filled .on buttons get on-accent text. */
+  .btn:hover { border-color: var(--accent); color: var(--wv-accent-text, var(--accent)); }
+  .btn.on { background: var(--accent); color: var(--wv-text-on-accent, #fff); border-color: var(--accent); }
+  .btn.full { flex-basis: 100%; }
+  .btn.ghost { background: transparent; }
+  .btn.warn:hover { border-color: var(--wv-danger); color: var(--wv-danger); }
+
+  .field { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 9px 0; }
+  .field label { font-size: 11.5px; color: var(--muted); }
+  .field .val { font-size: 11px; min-width: 32px; text-align: right; font-variant-numeric: tabular-nums; }
+  input[type=range] { -webkit-appearance: none; appearance: none; height: 4px; background: var(--line); border-radius: 4px; flex: 1; }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%; background: var(--accent); cursor: pointer; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
+  select, input[type=color] { background: var(--panel-2); border: 1px solid var(--line); color: var(--text); border-radius: 7px; padding: 5px 7px; font-size: 11.5px; }
+  input[type=color] { width: 38px; height: 26px; padding: 2px; cursor: pointer; }
+  select { flex: 1; }
+
+  .swatches { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+  .swatch { aspect-ratio: 1; border-radius: 7px; border: 1px solid var(--wv-border); cursor: pointer; transition: transform .12s; }
+  .swatch:hover { transform: scale(1.12); }
+  .palette-name { font-size: 10.5px; color: var(--muted); margin: 10px 0 6px; display: flex; align-items: center; gap: 6px; }
+  .palette-name::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+
+  .empty { color: var(--muted); font-size: 12px; text-align: center; padding: 24px 8px; line-height: 1.6; }
+  .hint {
+    position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%);
+    /* light Woven pill (was a dark glass pill) - reads on the paper chrome */
+    background: var(--panel); backdrop-filter: blur(8px); border: 1px solid var(--line);
+    box-shadow: var(--shadow);
+    color: var(--muted); font-size: 11px; padding: 7px 14px; border-radius: 999px; z-index: 9; display: flex; gap: 13px;
+  }
+  .hint b { color: var(--text); font-weight: 600; }
+  .badge { position: absolute; left: 14px; top: 14px; z-index: 9; font-size: 11px; color: var(--muted); background: var(--panel); border: 1px solid var(--line); padding: 6px 11px; border-radius: 8px; }
+  .badge b { color: var(--accent-2); }
+  #flash { transition: opacity .3s; }
+</style>
+</head>
+<body>
+<!-- View-only flag set at PARSE time (before the chrome below is parsed) so an
+     asset-card preview never flashes the toolbar/inspector it will never use. -->
+<script>if (new URLSearchParams(location.search).get('view') === '1') document.body.classList.add('view-only');</script>
+<!-- #coreCanvas wraps the WebGL stage (+ fx overlay) so floating-panels mode can
+     pin the live canvas onto the node's core rect. In the default layout it's a
+     transparent full-bleed passthrough - JS still references #stage/#fx-overlay. -->
+<div id="coreCanvas">
+  <div id="stage"></div>
+  <canvas id="fx-overlay"></canvas>
+  <!-- HUD overlays live INSIDE #coreCanvas so they pin to the node viewport, not
+       the grown iframe, when the panels are detached. -->
+  <div class="badge">3D editor · <b id="fps">-</b></div>
+  <div class="hint">
+    <span><b>Click</b> select</span><span><b>Shift</b> multi</span><span><b>W/E/R</b> move·rot·scale</span><span><b>Drag</b> orbit</span><span><b>Del</b> remove</span>
+  </div>
+</div>
+
+<!-- data-float-panel tags: these surfaces float OUTSIDE the core canvas when the
+     node is selected (body.detached-panels); ignored otherwise. -->
+<div class="toolbar" id="toolbar" data-float-panel="left">
+  <button class="tool active" data-tool="select" title="Move (W)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 3l7 17 2.5-6.5L20 11z"/></svg></button>
+  <button class="tool" data-tool="rotate" title="Rotate (E)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg></button>
+  <button class="tool" data-tool="scale" title="Scale (R)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 14v6h6"/><path d="M20 10V4h-6"/><path d="M14 10l6-6M10 14l-6 6"/></svg></button>
+  <div class="sep"></div>
+  <button class="tool" data-add="box" title="Box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 2l8 4.5v9L12 20l-8-4.5v-9z"/><path d="M12 11l8-4.5M12 11v9M12 11L4 6.5"/></svg></button>
+  <button class="tool" data-add="sphere" title="Sphere"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg></button>
+  <button class="tool" data-add="cylinder" title="Cylinder"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><ellipse cx="12" cy="5" rx="7" ry="3"/><path d="M5 5v14a7 3 0 0 0 14 0V5"/></svg></button>
+  <button class="tool" data-add="cone" title="Cone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 3l8 15H4z"/><ellipse cx="12" cy="18" rx="8" ry="3"/></svg></button>
+  <button class="tool" data-add="torus" title="Torus"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><ellipse cx="12" cy="12" rx="9" ry="5"/><ellipse cx="12" cy="12" rx="3.5" ry="1.8"/></svg></button>
+  <button class="tool" data-add="torusknot" title="Torus knot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M7 9c4-6 6 6 10 0M7 15c4 6 6-6 10 0"/></svg></button>
+  <button class="tool" data-add="icosahedron" title="Icosahedron"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M12 2l9 6.5-3.5 10.5h-11L3 8.5z"/><path d="M12 2v17M3 8.5l9 4 9-4M6.5 19L12 12l5.5 7"/></svg></button>
+  <button class="tool" data-add="pyramid" title="Pyramid"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 3L3 19h18z"/><path d="M12 3v16M3 19l9-5 9 5"/></svg></button>
+  <button class="tool" data-add="helix" title="Helix"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 3c8 1 8 4 0 5s-8 4 0 5 8 4 0 5"/></svg></button>
+  <button class="tool" data-add="text3d" title="3D Text"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 7V5h16v2M9 19h6M12 5v14"/></svg></button>
+  <div class="sep"></div>
+  <button class="tool" data-add="cloth" title="Cloth (fabric sim)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M4 4h16v3c-2 2-2 4-4 4s-2-2-4-2-2 2-4 2-2-2-4-4z"/><path d="M4 7v13M20 7v13M4 20c2-3 4 0 4-2s2 1 4 0 2-2 4 0 2-1 4 2"/></svg></button>
+  <button class="tool" data-add="liquid" title="Liquid (metaball sim)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 3c3 5 6 7 6 11a6 6 0 0 1-12 0c0-4 3-6 6-11z"/></svg></button>
+</div>
+
+<div class="panel" data-float-panel="right">
+  <header><span class="dot"></span><h1>Inspector</h1><small id="save-state" style="margin-left:auto;color:var(--accent-2);opacity:.35;transition:opacity .3s">autosave on</small><small id="count" style="margin-left:8px">0 objects</small></header>
+  <div class="scroll" id="scroll">
+    <div class="group" style="margin-top:8px">
+      <!-- inline SVG icons (currentColor) replace the former emoji/decorative glyphs -->
+      <div class="row"><button class="btn on full" id="bake"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="width:13px;height:13px;vertical-align:-2px;margin-right:5px"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3" fill="currentColor" stroke="none"/></svg>Bake into project (permanent · shareable)</button></div>
+      <div class="row" id="save-row" style="margin-top:6px">
+        <button class="btn ghost" id="save-now">Save now</button>
+        <button class="btn ghost" id="save-clear">Clear saved</button>
+      </div>
+      <div class="empty" id="save-hint" style="padding:6px 4px;font-size:11px">Autosaves in this browser per node. <b>Bake</b> writes the scene into the project (a .scene.json sidecar) so it travels with the repo and loads on any machine. Imported .glb / baked meshes aren't serialised.</div>
+    </div>
+    <div class="group" id="rig-anim-group" style="display:none">
+      <div class="label">Animation <span class="tag">rig + keyframes</span></div>
+      <div id="rig-status" class="empty" style="padding:2px;font-size:11px">No rig.</div>
+      <div class="row"><button class="btn on full" id="rig-play" style="display:none">Pause</button></div>
+      <div class="row" id="rig-ik-row" style="display:none"><button class="btn ghost full" id="rig-rest">Reset to rest pose</button></div>
+      <div class="empty" style="padding:4px 2px;font-size:11px">The rig + motion are defined by the model (its parts &amp; joints), authored in the .scene.json. Drag a green IK handle to pose a chain. Bakes into the .glb on export.</div>
+    </div>
+    <div id="empty" class="empty">Add a shape from the toolbar.<br/>Shift-click two objects for a <b>Boolean</b> op.<br/>Try the <b>Cloth</b> &amp; <b>Liquid</b> tools at the bottom.</div>
+
+    <div id="inspector" style="display:none">
+      <details class="wv-acc" open>
+        <summary>Material <span class="tag" id="mat-kind"></span></summary>
+        <div class="wv-acc-body">
+        <div class="field"><label>Mode</label>
+          <select id="m-mode">
+            <option value="liquid">Liquid (glossy)</option>
+            <option value="solid">Solid</option>
+            <option value="glass">Glass</option>
+            <option value="metal">Metal</option>
+            <option value="plastic">Plastic</option>
+            <option value="matte">Matte</option>
+            <option value="toon">Toon</option>
+            <option value="matcap">Matcap</option>
+            <option value="normal">Normal</option>
+            <option value="fresnel">Fresnel</option>
+          </select>
+        </div>
+        <div class="field"><label>Color</label><input type="color" id="m-color" value="#6c7bff"/></div>
+        <div class="field"><label>Roughness</label><input type="range" id="m-rough" min="0" max="1" step="0.01"/><span class="val" id="m-rough-v"></span></div>
+        <div class="field"><label>Metalness</label><input type="range" id="m-metal" min="0" max="1" step="0.01"/><span class="val" id="m-metal-v"></span></div>
+        <div class="field"><label>Transmission</label><input type="range" id="m-trans" min="0" max="1" step="0.01"/><span class="val" id="m-trans-v"></span></div>
+        <div class="field"><label>IOR</label><input type="range" id="m-ior" min="1" max="2.33" step="0.01"/><span class="val" id="m-ior-v"></span></div>
+        </div>
+      </details>
+
+      <details class="wv-acc" open>
+        <summary>Texture</summary>
+        <div class="wv-acc-body">
+        <div class="field"><label>Pattern</label>
+          <select id="t-pattern">
+            <option value="none">None</option>
+            <option value="noise">Noise</option>
+            <option value="checker">Checker</option>
+            <option value="grid">Grid</option>
+            <option value="dots">Dots</option>
+            <option value="stripes">Stripes</option>
+            <option value="fabric">Fabric weave</option>
+            <option value="image" disabled>Image (uploaded)</option>
+          </select>
+        </div>
+        <div class="field"><label>Repeat</label><input type="range" id="t-repeat" min="1" max="12" step="1" value="3"/><span class="val" id="t-repeat-v">3</span></div>
+        <div class="row"><button class="btn ghost full" id="t-image">Upload image texture…</button></div>
+        <input type="file" id="t-file" accept="image/*" style="display:none"/>
+        <div class="swatches" id="t-linked" style="margin-top:8px"></div>
+        </div>
+      </details>
+
+      <details class="wv-acc" open>
+        <summary>PBR maps <span class="tag">normal · rough · metal · AO · height</span></summary>
+        <div class="wv-acc-body">
+        <div id="pbr-maps"></div>
+        <input type="file" id="pbr-file" accept="image/*" style="display:none"/>
+        <div class="empty" style="padding:6px 4px;font-size:11px">Drop a real PBR stack onto the selected surface (or a Meshy-imported model) - layered over the colour texture above. Roughness &amp; metalness maps set their slider to full so the map drives the channel. Maps share the Repeat above.</div>
+        </div>
+      </details>
+
+      <details class="wv-acc" open>
+        <summary>Live blob <span class="tag">GPU · smooth · editable</span></summary>
+        <div class="wv-acc-body">
+        <div class="row"><button class="btn on full" id="b-liveblob"><svg viewBox="0 0 24 24" fill="currentColor" stroke="none" style="width:12px;height:12px;vertical-align:-1px;margin-right:5px"><circle cx="12" cy="12" r="8"/></svg>Live blob from selected</button></div>
+        <div class="row"><button class="btn ghost full" id="b-addball"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:12px;height:12px;vertical-align:-1px;margin-right:5px"><path d="M12 5v14M5 12h14"/></svg>Add metaball</button></div>
+        <div class="field"><label>Blend</label><input type="range" id="b-blendk" min="0.05" max="1.2" step="0.01" value="0.35"/><span class="val" id="b-blendk-v">0.35</span></div>
+        <div class="field"><label>Ball size</label><input type="range" id="b-ballr" min="0.2" max="3" step="0.02" value="1"/><span class="val" id="b-ballr-v">1.00</span></div>
+        <div class="row"><button class="btn ghost full" id="b-bakeblob">Bake blob → mesh</button></div>
+        <div class="empty" style="padding:6px 4px;font-size:11px">Raymarched SDF on the GPU - the melt is perfectly smooth at any zoom. Boxes / cylinders / cones / tori keep their shape inside the blend; drag the dots to reshape, set per-dot colour via Material colour. <b>Bake</b> turns it into a real mesh for Export.</div>
+        </div>
+      </details>
+
+      <details class="wv-acc" open>
+        <summary>Boolean (hard CSG) <span class="tag" id="selinfo"></span></summary>
+        <div class="wv-acc-body">
+        <div class="row">
+          <button class="btn" data-bool="union">Union</button>
+          <button class="btn" data-bool="subtract">Subtract</button>
+          <button class="btn" data-bool="intersect">Intersect</button>
+        </div>
+        <div class="field"><label>Liquid merge</label><input type="range" id="b-smooth" min="0" max="14" step="1" value="6"/><span class="val" id="b-smooth-v">6</span></div>
+        <div class="row"><button class="btn ghost full" id="b-blob">Bake fused mesh (static)</button></div>
+        <div class="row"><button class="btn ghost full" id="b-liquefy">Liquefy selected</button></div>
+        </div>
+      </details>
+
+      <details class="wv-acc">
+        <summary>Deform <span class="tag">non-destructive</span></summary>
+        <div class="wv-acc-body">
+        <div class="field"><label>Twist</label><input type="range" id="d-twist" min="-3.14" max="3.14" step="0.02" value="0"/><span class="val" id="d-twist-v">0</span></div>
+        <div class="field"><label>Bend</label><input type="range" id="d-bend" min="-3.14" max="3.14" step="0.02" value="0"/><span class="val" id="d-bend-v">0</span></div>
+        <div class="field"><label>Taper</label><input type="range" id="d-taper" min="-1" max="1" step="0.02" value="0"/><span class="val" id="d-taper-v">0</span></div>
+        <div class="field"><label>Inflate</label><input type="range" id="d-inflate" min="-0.6" max="0.6" step="0.01" value="0"/><span class="val" id="d-inflate-v">0</span></div>
+        <div class="field"><label>Noise / melt</label><input type="range" id="d-noise" min="0" max="0.6" step="0.01" value="0"/><span class="val" id="d-noise-v">0</span></div>
+        <div class="row"><button class="btn ghost full" id="d-reset">Reset deform</button></div>
+        </div>
+      </details>
+
+      <div class="group" id="anim-group" style="display:none">
+        <div class="label">Imported clip <span class="tag">rigged glb</span></div>
+        <div class="field"><label>Clip</label><select id="anim-clip"></select></div>
+        <div class="row"><button class="btn on full" id="anim-play">Pause</button></div>
+      </div>
+
+      <details class="wv-acc">
+        <summary>Effects</summary>
+        <div class="wv-acc-body">
+        <div class="row">
+          <button class="btn" id="fur-toggle">Fur on/off</button>
+          <button class="btn ghost" id="duplicate">Duplicate</button>
+        </div>
+        <div class="field"><label>Fur length</label><input type="range" id="fur-len" min="0.05" max="0.6" step="0.01" value="0.28"/><span class="val" id="fur-len-v">.28</span></div>
+        <div class="field"><label>Fur gravity</label><input type="range" id="fur-grav" min="0" max="1.5" step="0.05" value="0.55"/><span class="val" id="fur-grav-v">.55</span></div>
+        <div class="row" style="margin-top:6px"><button class="btn ghost full warn" id="delete">Delete object</button></div>
+        </div>
+      </details>
+    </div>
+
+    <details class="wv-acc" open>
+      <summary>Import 3D</summary>
+      <div class="wv-acc-body">
+      <div class="row"><button class="btn ghost full" id="import-btn">Import .glb / .gltf…</button></div>
+      <input type="file" id="import-file" accept=".glb,.gltf,model/gltf-binary" style="display:none"/>
+      <div class="empty" style="padding:8px 4px;font-size:11px">Upload a model, drag-drop onto the canvas, or link a 3D-gen node into this tool's input.</div>
+      </div>
+    </details>
+
+    <details class="wv-acc">
+      <summary>Extrude SVG <span class="tag" id="ex-tag"></span></summary>
+      <div class="wv-acc-body">
+      <div class="row"><button class="btn ghost full" id="ex-btn">Import .svg → extrude…</button></div>
+      <input type="file" id="ex-file" accept=".svg,image/svg+xml" style="display:none"/>
+      <div class="field"><label>Depth</label><input type="range" id="ex-depth" min="0.05" max="2" step="0.05" value="0.5"/><span class="val" id="ex-depth-v">.50</span></div>
+      <div class="field"><label>Corner (bevel)</label><input type="range" id="ex-bevel" min="0" max="0.5" step="0.01" value="0.08"/><span class="val" id="ex-bevel-v">.08</span></div>
+      </div>
+    </details>
+
+    <details class="wv-acc">
+      <summary>3D Text <span class="tag" id="txt-tag"></span></summary>
+      <div class="wv-acc-body">
+      <div class="field"><label>Text</label><input type="text" id="txt-text" value="Hello" placeholder="Type text…" style="flex:1;min-width:0"/></div>
+      <div class="field"><label>Font</label>
+        <select id="txt-font">
+          <option value="helvetiker">Helvetiker</option>
+          <option value="helvetiker_bold">Helvetiker Bold</option>
+          <option value="optimer">Optimer</option>
+          <option value="gentilis">Gentilis</option>
+          <option value="droid_sans">Droid Sans</option>
+          <option value="droid_serif">Droid Serif</option>
+        </select>
+      </div>
+      <div class="field"><label>Size</label><input type="range" id="txt-size" min="0.3" max="3" step="0.05" value="1"/><span class="val" id="txt-size-v">1.0</span></div>
+      <div class="field"><label>Depth</label><input type="range" id="txt-depth" min="0.05" max="2" step="0.05" value="0.4"/><span class="val" id="txt-depth-v">.40</span></div>
+      <div class="field"><label>Bevel</label><input type="range" id="txt-bevel" min="0" max="0.3" step="0.01" value="0.04"/><span class="val" id="txt-bevel-v">.04</span></div>
+      <div class="row"><button class="btn ghost full" id="txt-add">Add 3D Text</button></div>
+      <div class="empty" style="padding:6px 4px;font-size:11px">Real extruded + beveled text. Uses the selected Material (glass / metal / etc.), orbits, lights and bakes into the .glb on Export. Edit the fields then re-add, or tweak a selected text object live.</div>
+      </div>
+    </details>
+
+    <details class="wv-acc">
+      <summary>Simulation</summary>
+      <div class="wv-acc-body">
+      <div class="field"><label>Physics (gravity)</label><button class="btn" id="sim-toggle" style="flex:0 0 64px">Off</button></div>
+      <div class="field"><label>Gravity</label><input type="range" id="sim-gravity" min="-30" max="0" step="0.5" value="-10"/><span class="val" id="sim-gravity-v">-10</span></div>
+      <div class="field"><label>Wind (cloth)</label><input type="range" id="sim-wind" min="0" max="3" step="0.05" value="0.6"/><span class="val" id="sim-wind-v">.60</span></div>
+      </div>
+    </details>
+
+    <details class="wv-acc">
+      <summary>Curated palettes</summary>
+      <div class="wv-acc-body">
+      <div id="palettes"></div>
+      </div>
+    </details>
+
+    <details class="wv-acc">
+      <summary>Lighting &amp; environment</summary>
+      <div class="wv-acc-body">
+      <div class="field"><label>Environment</label><input type="range" id="l-env" min="0" max="3" step="0.05" value="1"/><span class="val" id="l-env-v">1.0</span></div>
+      <div class="field"><label>Key light</label><input type="range" id="l-key" min="0" max="5" step="0.05" value="2"/><span class="val" id="l-key-v">2.0</span></div>
+      <div class="field"><label>Soft shadows</label><input type="checkbox" id="l-shadow" checked/></div>
+      <div class="field"><label>Fog</label><input type="checkbox" id="l-fog"/></div>
+      <div class="field"><label>Fog density</label><input type="range" id="l-fogd" min="0" max="0.12" step="0.002" value="0.03"/><span class="val" id="l-fogd-v">.030</span></div>
+      <div class="field"><label>Background</label><input type="color" id="l-bg" value="#e7e4fb"/></div>
+      <div class="field"><label>Preset</label>
+        <select id="l-preset"><option value="studio">Studio soft</option><option value="sunset">Warm sunset</option><option value="cool">Cool dusk</option><option value="noir">Noir</option></select>
+      </div>
+      <div class="field"><label>Camera</label>
+        <select id="cam-mode"><option value="persp">Perspective</option><option value="ortho">Orthographic</option></select>
+      </div>
+      </div>
+    </details>
+
+    <div class="group"><div class="row"><button class="btn ghost full" id="export">Export .glb</button></div></div>
+  </div>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://esm.sh/three@0.163.0",
+    "three/addons/": "https://esm.sh/three@0.163.0/examples/jsm/",
+    "three-mesh-bvh": "https://esm.sh/three-mesh-bvh@0.7.0?deps=three@0.163.0",
+    "three-bvh-csg": "https://esm.sh/three-bvh-csg@0.0.16?deps=three@0.163.0,three-mesh-bvh@0.7.0"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { TransformControls } from 'three/addons/controls/TransformControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { SVGLoader } from 'three/addons/loaders/SVGLoader.js';
+import { FontLoader } from 'three/addons/loaders/FontLoader.js';
+import { TextGeometry } from 'three/addons/geometries/TextGeometry.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { MeshBVH } from 'three-mesh-bvh';
+import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
+import { Brush, Evaluator, ADDITION, SUBTRACTION, INTERSECTION } from 'three-bvh-csg';
+import { Sources } from '../_shared/sources.js';
+
+const $ = s => document.querySelector(s);
+const clock = new THREE.Clock();
+
+// ── Renderer / scene / cameras ────────────────────────────────────────────
+const stage = $('#stage');
+const coreEl = $('#coreCanvas');   // central viewport (pinned to node rect in detached mode)
+// Size the renderer/camera to #coreCanvas, NOT the window: in detached-panels mode
+// the iframe is grown beyond the node and #coreCanvas is pinned to the node's core
+// rect. Falls back to the window when #coreCanvas is missing/zero (the default
+// non-detached layout, where #coreCanvas fills the iframe → ≈ window).
+function coreSize() {
+  const w = coreEl && coreEl.clientWidth, h = coreEl && coreEl.clientHeight;
+  return (w > 0 && h > 0) ? { w, h } : { w: innerWidth, h: innerHeight };
+}
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+{ const s = coreSize(); renderer.setSize(s.w, s.h); }
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.1;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+stage.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+// Soft light gradient background - a vertical lavender wash.
+function makeGradientBg(hex) {
+  const c = document.createElement('canvas'); c.width = 16; c.height = 256; const x = c.getContext('2d');
+  const base = new THREE.Color(hex);
+  const top = base.clone().multiplyScalar(0.94);
+  const bot = base.clone().lerp(new THREE.Color('#ffffff'), 0.32);
+  const g = x.createLinearGradient(0, 0, 0, 256);
+  g.addColorStop(0, '#' + top.getHexString()); g.addColorStop(1, '#' + bot.getHexString());
+  x.fillStyle = g; x.fillRect(0, 0, 16, 256);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+let bgHex = '#e7e4fb';
+const bgColor = new THREE.Color('#d9d4f5');   // mid-tone, used for fog
+scene.background = makeGradientBg(bgHex);
+
+let camera = new THREE.PerspectiveCamera(45, coreSize().w / coreSize().h, 0.1, 200);
+camera.position.set(5.5, 4.2, 7);
+const orthoCam = new THREE.OrthographicCamera(-6, 6, 4, -4, 0.1, 200);
+orthoCam.position.copy(camera.position);
+
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 1.0;
+
+const hemi = new THREE.HemisphereLight(0xffffff, 0xd9d4f5, 0.85); scene.add(hemi);
+const key = new THREE.DirectionalLight(0xffffff, 2.0);
+key.position.set(6, 10, 6); key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+key.shadow.camera.near = 1; key.shadow.camera.far = 40;
+key.shadow.camera.left = -12; key.shadow.camera.right = 12; key.shadow.camera.top = 12; key.shadow.camera.bottom = -12;
+key.shadow.bias = -0.0004; key.shadow.radius = 8; scene.add(key);
+const fill = new THREE.DirectionalLight(0x9bb0ff, 0.5); fill.position.set(-7, 4, -5); scene.add(fill);
+
+const FLOOR = -1;
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.ShadowMaterial({ opacity: 0.28 }));
+ground.rotation.x = -Math.PI / 2; ground.position.y = FLOOR - 0.0001; ground.receiveShadow = true; scene.add(ground);
+const grid = new THREE.GridHelper(40, 40, 0xb9b2e0, 0xcdc8ee);
+grid.position.y = FLOOR; grid.material.transparent = true; grid.material.opacity = 0.55; scene.add(grid);
+
+// ── Controls ──────────────────────────────────────────────────────────────
+const orbit = new OrbitControls(camera, renderer.domElement);
+orbit.enableDamping = true; orbit.dampingFactor = 0.08; orbit.target.set(0, 0.4, 0); orbit.maxPolarAngle = Math.PI * 0.495;
+const gizmo = new TransformControls(camera, renderer.domElement);
+gizmo.setSize(0.85);
+gizmo.addEventListener('dragging-changed', e => { orbit.enabled = !e.value; });
+scene.add(gizmo);
+
+// ── State ───────────────────────────────────────────────────────────────
+const objects = [];   // selectable Brushes
+const sims = [];       // { type:'cloth'|'liquid', update(dt) }
+let selection = [];
+const evaluator = new Evaluator(); evaluator.attributes = ['position', 'normal'];
+let nextHue = 0.62;
+let physicsOn = false, gravity = -10, wind = 0.6;
+
+// ── Generated textures (matcap, toon ramp, procedural maps) ────────────────
+function makeMatcap() {
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const x = c.getContext('2d');
+  const g = x.createRadialGradient(96, 80, 20, 128, 128, 150);
+  g.addColorStop(0, '#ffffff'); g.addColorStop(0.4, '#b9c2d6'); g.addColorStop(0.8, '#41485c'); g.addColorStop(1, '#1a1d27');
+  x.fillStyle = g; x.beginPath(); x.arc(128, 128, 128, 0, Math.PI * 2); x.fill();
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+function makeToonRamp() {
+  const d = new Uint8Array([60, 60, 60, 130, 130, 130, 210, 210, 210, 255, 255, 255]);
+  const t = new THREE.DataTexture(d, 4, 1, THREE.RGBFormat); t.needsUpdate = true; return t;
+}
+const MATCAP = makeMatcap(), TOON = makeToonRamp();
+
+function procTexture(kind, color) {
+  const N = 256, c = document.createElement('canvas'); c.width = c.height = N;
+  const x = c.getContext('2d');
+  x.fillStyle = '#ffffff'; x.fillRect(0, 0, N, N);
+  x.fillStyle = '#000000';
+  if (kind === 'noise') {
+    const img = x.getImageData(0, 0, N, N), d = img.data;
+    for (let i = 0; i < d.length; i += 4) { const v = 120 + Math.random() * 135; d[i] = d[i+1] = d[i+2] = v; d[i+3] = 255; }
+    x.putImageData(img, 0, 0);
+  } else if (kind === 'checker') {
+    const s = N / 8; for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) if ((i + j) % 2) x.fillRect(i*s, j*s, s, s);
+  } else if (kind === 'grid') {
+    x.strokeStyle = '#000'; x.lineWidth = 6; const s = N / 8;
+    for (let i = 0; i <= 8; i++) { x.beginPath(); x.moveTo(i*s,0); x.lineTo(i*s,N); x.moveTo(0,i*s); x.lineTo(N,i*s); x.stroke(); }
+  } else if (kind === 'dots') {
+    const s = N / 6; for (let i = 0; i < 6; i++) for (let j = 0; j < 6; j++) { x.beginPath(); x.arc(i*s+s/2, j*s+s/2, s*0.28, 0, 7); x.fill(); }
+  } else if (kind === 'stripes') {
+    const s = N / 10; for (let i = 0; i < 10; i += 2) x.fillRect(i*s, 0, s, N);
+  } else if (kind === 'fabric') {
+    // woven over/under weave
+    const s = N / 16; x.strokeStyle = '#000'; x.lineWidth = s * 0.55;
+    for (let i = 0; i < 16; i++) { x.globalAlpha = 0.5 + 0.5 * (i % 2); x.beginPath(); x.moveTo(i*s+s/2, 0); x.lineTo(i*s+s/2, N); x.stroke(); }
+    for (let j = 0; j < 16; j++) { x.globalAlpha = 0.5 + 0.5 * ((j+1) % 2); x.beginPath(); x.moveTo(0, j*s+s/2); x.lineTo(N, j*s+s/2); x.stroke(); }
+    x.globalAlpha = 1;
+  }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; return t;
+}
+
+// ── Materials ───────────────────────────────────────────────────────────
+function physicalMat(hex) {
+  // Glossy candy/jelly default: full clearcoat,
+  // low roughness, a touch of sheen so highlights read wet.
+  return new THREE.MeshPhysicalMaterial({ color: new THREE.Color(hex), roughness: 0.16, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.08, sheen: 0.4, sheenColor: new THREE.Color(0xffffff), envMapIntensity: 1.25 });
+}
+const MODE = {
+  liquid:  m => Object.assign(m, { transmission: 0, metalness: 0, roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.06, sheen: 0.5, transparent: false, envMapIntensity: 1.35 }),
+  solid:   m => Object.assign(m, { transmission: 0, metalness: 0, roughness: 0.16, clearcoat: 1, clearcoatRoughness: 0.08, transparent: false }),
+  glass:   m => Object.assign(m, { transmission: 1, metalness: 0, roughness: 0.04, ior: 1.5, thickness: 0.5, clearcoat: 0, sheen: 0, transparent: false, envMapIntensity: 0.85 }),
+  metal:   m => Object.assign(m, { transmission: 0, metalness: 1, roughness: 0.18, clearcoat: 0, transparent: false }),
+  plastic: m => Object.assign(m, { transmission: 0, metalness: 0, roughness: 0.35, clearcoat: 0.8, transparent: false }),
+  matte:   m => Object.assign(m, { transmission: 0, metalness: 0, roughness: 0.95, clearcoat: 0, transparent: false }),
+};
+// Fresnel rim - injected once into a physical material.
+function makeFresnel(m) {
+  m.transmission = 0; m.metalness = 0; m.roughness = 0.4;
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uRim = { value: new THREE.Color(0x9bdcff) };
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 uRim;')
+      .replace('#include <emissivemap_fragment>',
+        '#include <emissivemap_fragment>\nfloat fres = pow(1.0 - max(dot(normalize(vNormal), normalize(vViewPosition)), 0.0), 2.5);\ntotalEmissiveRadiance += uRim * fres * 1.6;');
+  };
+  m.needsUpdate = true; return m;
+}
+function applyMode(brush, mode) {
+  const hex = '#' + (brush.material.color ? brush.material.color.getHexString() : 'cccccc');
+  // Carry the albedo map AND the PBR stack across a mode swap (both serialize).
+  const maps = {};
+  ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'bumpMap'].forEach(k => { if (brush.material[k]) maps[k] = brush.material[k]; });
+  let m;
+  if (mode === 'toon') { m = new THREE.MeshToonMaterial({ color: hex, gradientMap: TOON }); }
+  else if (mode === 'matcap') { m = new THREE.MeshMatcapMaterial({ color: hex, matcap: MATCAP }); }
+  else if (mode === 'normal') { m = new THREE.MeshNormalMaterial(); m.userData.normal = true; }
+  else if (mode === 'fresnel') { m = makeFresnel(physicalMat(hex)); }
+  else { m = physicalMat(hex); (MODE[mode] || MODE.solid)(m); }
+  for (const k in maps) if (k in m) m[k] = maps[k];
+  brush.material.dispose && brush.material.dispose();
+  brush.material = m; brush.userData.mode = mode; m.needsUpdate = true;
+}
+
+// ── Geometry ──────────────────────────────────────────────────────────────
+function helixGeo() {
+  const pts = [];
+  for (let i = 0; i <= 220; i++) { const t = i / 220 * Math.PI * 6; pts.push(new THREE.Vector3(Math.cos(t) * 0.8, (i / 220 - 0.5) * 2.4, Math.sin(t) * 0.8)); }
+  return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 220, 0.18, 12, false);
+}
+function makeGeometry(kind) {
+  switch (kind) {
+    case 'box':          return new RoundedBoxGeometry(1.4, 1.4, 1.4, 4, 0.12);
+    case 'sphere':       return new THREE.SphereGeometry(1, 48, 32);
+    case 'cylinder':     return new THREE.CylinderGeometry(0.85, 0.85, 1.8, 48);
+    case 'cone':         return new THREE.ConeGeometry(1, 1.8, 48);
+    case 'torus':        return new THREE.TorusGeometry(0.9, 0.35, 24, 64);
+    case 'torusknot':    return new THREE.TorusKnotGeometry(0.7, 0.26, 128, 20);
+    case 'icosahedron':  return new THREE.IcosahedronGeometry(1.1, 0);
+    case 'pyramid':      return new THREE.ConeGeometry(1.1, 1.7, 4);
+    case 'helix':        return helixGeo();
+    default:             return new THREE.BoxGeometry(1, 1, 1);
+  }
+}
+function addShape(kind) {
+  const hex = new THREE.Color().setHSL(nextHue % 1, 0.6, 0.6); nextHue += 0.17;
+  const brush = new Brush(makeGeometry(kind), physicalMat('#ffffff'));
+  brush.material.color.copy(hex);
+  brush.castShadow = brush.receiveShadow = true;
+  brush.position.set((Math.random() - 0.5) * 2, 0.4, (Math.random() - 0.5) * 2);
+  brush.name = kind + '-' + (objects.length + 1);
+  brush.userData.mode = 'solid'; brush.userData.vel = new THREE.Vector3(); brush.userData.kind = kind;
+  scene.add(brush); objects.push(brush); select([brush]); refresh(); saveSoon();
+}
+
+// ── Import 3D asset (.glb / .gltf) ─────────────────────────────────────────
+// Loads a model - uploaded by the user OR fed from an upstream node (a 3d-gen /
+// Meshy output linked into this node, surfaced as window.__SPLINE3D_IMPORT).
+// Each mesh is baked to world space, normalised to fit, and added as a normal
+// selectable object (its PBR material + textures preserved).
+const gltfLoader = new GLTFLoader();
+function addImportedScene(gltf, label, srcUrl) {
+  const root0 = gltf.scene || gltf.scenes[0]; root0.updateMatrixWorld(true);
+  const clips = gltf.animations || [];
+  let skinned = false; root0.traverse(o => { if (o.isSkinnedMesh) skinned = true; });
+
+  // ── Animated / rigged glb: keep the scene graph INTACT (skinning needs the
+  // bones + SkinnedMeshes - baking geometry would break it) and drive it with
+  // an AnimationMixer. Added as ONE selectable group object. ──────────────────
+  if (clips.length > 0 || skinned) {
+    const root = root0;
+    let box = new THREE.Box3().setFromObject(root);
+    const size = box.getSize(new THREE.Vector3()), maxd = Math.max(size.x, size.y, size.z) || 1;
+    const k = 2.4 / maxd; root.scale.setScalar(k); root.updateMatrixWorld(true);
+    box = new THREE.Box3().setFromObject(root); const c = box.getCenter(new THREE.Vector3());
+    root.position.set(-c.x, 0.8 - c.y, -c.z);
+    root.traverse(o => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; if (o.material && 'envMapIntensity' in o.material) o.material.envMapIntensity = 1.0; } });
+    root.name = (label || 'import');
+    root.userData.mode = 'imported'; root.userData.vel = new THREE.Vector3();
+    if (srcUrl) root.userData.importUrl = srcUrl;
+    if (clips.length) {
+      const mixer = new THREE.AnimationMixer(root);
+      const action = mixer.clipAction(clips[0]); action.play();
+      root.userData.mixer = mixer; root.userData.clips = clips;
+      root.userData.action = action; root.userData.animIndex = 0; root.userData.animPlaying = true;
+    }
+    scene.add(root); objects.push(root);
+    if (srcUrl) { const arr = __loadedImports.get(srcUrl) || []; arr.push(root); __loadedImports.set(srcUrl, arr); }
+    select([root]);
+    flash('Imported · ' + (label || 'model') + (clips.length ? ' · ' + clips.length + ' animation' + (clips.length === 1 ? '' : 's') : ' (rigged)'));
+    refresh(); rebuildWiredPositionsIfActive(); return;
+  }
+
+  // ── Static glb: bake each mesh to world space → individually editable. ──────
+  const root = root0;
+  const box = new THREE.Box3().setFromObject(root);
+  const size = box.getSize(new THREE.Vector3()), maxd = Math.max(size.x, size.y, size.z) || 1;
+  const k = 2.2 / maxd, center = box.getCenter(new THREE.Vector3());
+  const meshes = []; root.traverse(o => { if (o.isMesh && o.geometry) meshes.push(o); });
+  if (!meshes.length) { flash('No mesh in file'); return; }
+  let last = null; const created = [];
+  meshes.forEach((m, i) => {
+    m.updateMatrixWorld(true);
+    const geo = m.geometry.clone(); geo.applyMatrix4(m.matrixWorld);
+    geo.translate(-center.x, -center.y, -center.z); geo.scale(k, k, k);
+    const mesh = new THREE.Mesh(geo, Array.isArray(m.material) ? m.material[0] : m.material);
+    if (mesh.material && 'envMapIntensity' in mesh.material) mesh.material.envMapIntensity = 1.0;
+    mesh.castShadow = mesh.receiveShadow = true;
+    mesh.position.set(0, 0.6 + (size.y * k) / 2 - (box.max.y - center.y) * k, 0);
+    mesh.name = (label || 'import') + (i ? '-' + i : '');
+    mesh.userData.mode = 'imported'; mesh.userData.vel = new THREE.Vector3();
+    if (srcUrl) mesh.userData.importUrl = srcUrl;
+    scene.add(mesh); objects.push(mesh); last = mesh; created.push(mesh);
+  });
+  // Track by source URL so applyImports() can remove this import later.
+  if (srcUrl) { const arr = __loadedImports.get(srcUrl) || []; created.forEach(m => arr.push(m)); __loadedImports.set(srcUrl, arr); }
+  if (last) select([last]);
+  flash('Imported · ' + (label || 'model') + ' (' + meshes.length + ' mesh' + (meshes.length === 1 ? '' : 'es') + ')');
+  refresh();
+  rebuildWiredPositionsIfActive();   // late-arriving imports → fold into any wired arrangement
+}
+function importGLBfromURL(url, label) {
+  gltfLoader.load(url, g => addImportedScene(g, label, url), undefined, err => { flash('Import failed: ' + url.split('/').pop()); console.error(err); });
+}
+function importGLBfromBuffer(buf, label) {
+  gltfLoader.parse(buf, '', g => addImportedScene(g, label), err => { flash('Import failed'); console.error(err); });
+}
+
+// ── SVG → extruded 3D (depth + soft beveled corners) ──
+const svgLoader = new SVGLoader();
+function shapesFromSVG(svgText) {
+  const data = svgLoader.parse(svgText);
+  const shapes = [];
+  for (const path of data.paths) for (const sh of SVGLoader.createShapes(path)) shapes.push(sh);
+  return shapes;
+}
+// Build the extruded geometry for a set of THREE.Shapes. `bevel` softens the
+// corners of each shape.
+function extrudeGeometry(shapes, depth, bevel) {
+  const geo = new THREE.ExtrudeGeometry(shapes, {
+    depth, curveSegments: 32, steps: 1,
+    bevelEnabled: bevel > 0.0001, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 4,
+  });
+  geo.computeBoundingBox();
+  const c = new THREE.Vector3(); geo.boundingBox.getCenter(c);
+  geo.translate(-c.x, -c.y, -c.z);
+  geo.scale(1, -1, 1);                          // SVG y is down → flip upright
+  // normalise to ~2.4 units on the largest axis
+  geo.computeBoundingBox(); const sz = geo.boundingBox.getSize(new THREE.Vector3());
+  const k = 2.4 / (Math.max(sz.x, sz.y, sz.z) || 1); geo.scale(k, k, k);
+  geo.computeVertexNormals();
+  return geo;
+}
+function addExtrudedSVG(svgText, label) {
+  let shapes; try { shapes = shapesFromSVG(svgText); } catch (e) { flash('Bad SVG'); console.error(e); return; }
+  if (!shapes.length) { flash('No shapes in SVG'); return; }
+  const depth = parseFloat($('#ex-depth').value), bevel = parseFloat($('#ex-bevel').value);
+  const brush = new Brush(extrudeGeometry(shapes, depth, bevel), physicalMat('#ffffff'));
+  brush.material.color.set('#6c7bff');
+  brush.castShadow = brush.receiveShadow = true; brush.position.set(0, 0.6, 0);
+  brush.name = (label || 'svg') + '-' + (objects.length + 1);
+  brush.userData.mode = 'solid'; brush.userData.vel = new THREE.Vector3();
+  brush.userData.svgShapes = shapes; brush.userData.extrude = { depth, bevel }; brush.userData.svgText = svgText;
+  scene.add(brush); objects.push(brush); select([brush]);
+  flash('Extruded SVG · depth ' + depth.toFixed(2) + ' · corner ' + bevel.toFixed(2)); refresh(); saveSoon();
+}
+// Re-extrude the selected SVG object when depth/corner sliders move.
+function reExtrude(brush, depth, bevel) {
+  if (!brush.userData.svgShapes) return;
+  brush.geometry.dispose();
+  brush.geometry = extrudeGeometry(brush.userData.svgShapes, depth, bevel);
+  brush.userData.extrude = { depth, bevel };
+}
+
+// ── 3D Text (extruded + beveled, real geometry) ────────────────────────────
+// Real beveled glyph geometry via three.js TextGeometry, so it reuses the
+// tool's MeshPhysicalMaterial pipeline (glass / metal / clearcoat), orbits and
+// lights like every other object, and bakes into the .glb on Export exactly
+// like the extruded-SVG path. Fonts are typeface.json loaded from a CDN, cached
+// per name, and fail SOFT - a missing CDN flashes a notice and adds nothing
+// (never throws). troika-three-text was the SDF alternative but its custom
+// shader is flat (no extrude/bevel) and does not honour the glass/metal
+// material modes, so TextGeometry is the clean fit here.
+const FONT_BASE = 'https://esm.sh/three@0.163.0/examples/fonts/';
+const FONT_URLS = {
+  helvetiker:      FONT_BASE + 'helvetiker_regular.typeface.json',
+  helvetiker_bold: FONT_BASE + 'helvetiker_bold.typeface.json',
+  optimer:         FONT_BASE + 'optimer_regular.typeface.json',
+  gentilis:        FONT_BASE + 'gentilis_regular.typeface.json',
+  droid_sans:      FONT_BASE + 'droid/droid_sans_regular.typeface.json',
+  droid_serif:     FONT_BASE + 'droid/droid_serif_regular.typeface.json',
+};
+const fontLoader = new FontLoader();
+const fontCache = new Map();          // name → THREE.Font
+function loadFont(name) {
+  if (fontCache.has(name)) return Promise.resolve(fontCache.get(name));
+  const url = FONT_URLS[name] || FONT_URLS.helvetiker;
+  return new Promise((resolve, reject) => {
+    fontLoader.load(url, font => { fontCache.set(name, font); resolve(font); }, undefined, reject);
+  });
+}
+// Build centred, upright, normalised beveled glyph geometry for `text`.
+function textGeometry(font, text, size, depth, bevel) {
+  const geo = new TextGeometry(text || ' ', {
+    font, size, height: depth, curveSegments: 8,
+    bevelEnabled: bevel > 0.0001, bevelThickness: bevel, bevelSize: bevel * 0.8, bevelSegments: 3,
+  });
+  geo.computeBoundingBox();
+  const c = new THREE.Vector3(); geo.boundingBox.getCenter(c);
+  geo.translate(-c.x, -c.y, -c.z);     // centre on origin so it orbits cleanly
+  geo.computeVertexNormals();
+  return geo;
+}
+function buildTextMesh(brush, spec) {
+  return loadFont(spec.font).then(font => {
+    const next = textGeometry(font, spec.text, spec.size, spec.depth, spec.bevel);
+    brush.geometry.dispose();
+    brush.geometry = next;
+    brush.userData.text3d = { text: spec.text, font: spec.font, size: spec.size, depth: spec.depth, bevel: spec.bevel };
+  });
+}
+// Create the (placeholder) brush for a text object and register it in the
+// scene. Shared by addText3D (interactive) and restoreScene (no DOM access).
+// Geometry is filled in asynchronously by buildTextMesh once the font resolves.
+function makeTextBrush(spec) {
+  const hex = new THREE.Color().setHSL(nextHue % 1, 0.6, 0.6); nextHue += 0.17;
+  // Start with a tiny placeholder so the object exists even before the font
+  // resolves (fail-soft); buildTextMesh swaps in the real glyphs when ready.
+  const brush = new Brush(new THREE.BoxGeometry(0.01, 0.01, 0.01), physicalMat('#ffffff'));
+  brush.material.color.copy(hex);
+  brush.castShadow = brush.receiveShadow = true; brush.position.set(0, 0.6, 0);
+  brush.name = 'text-' + (objects.length + 1);
+  brush.userData.mode = 'solid'; brush.userData.vel = new THREE.Vector3();
+  brush.userData.text3d = { ...spec };
+  scene.add(brush); objects.push(brush);
+  return brush;
+}
+function addText3D() {
+  const spec = {
+    text:  ($('#txt-text').value || 'Text'),
+    font:  $('#txt-font').value || 'helvetiker',
+    size:  parseFloat($('#txt-size').value),
+    depth: parseFloat($('#txt-depth').value),
+    bevel: parseFloat($('#txt-bevel').value),
+  };
+  const brush = makeTextBrush(spec);
+  select([brush]);
+  buildTextMesh(brush, spec).then(() => {
+    flash('3D Text · "' + spec.text + '" · ' + spec.font); refresh(); saveSoon();
+  }).catch(err => {
+    flash('Font unavailable - 3D Text skipped'); console.error(err);
+    // Fail soft: remove the empty placeholder rather than leave a speck.
+    scene.remove(brush); const i = objects.indexOf(brush); if (i >= 0) objects.splice(i, 1);
+    select([]); refresh();
+  });
+}
+// Live re-build the selected text object when a field changes.
+function reText(brush, patch) {
+  if (!brush || !brush.userData.text3d) return;
+  const spec = { ...brush.userData.text3d, ...patch };
+  buildTextMesh(brush, spec).then(() => { refresh(); saveSoon(); }).catch(err => { flash('Font unavailable'); console.error(err); });
+}
+
+// ── Selection ─────────────────────────────────────────────────────────────
+const ray = new THREE.Raycaster(); const ptr = new THREE.Vector2(); let down = null;
+function setOutline(b, on) { if (!b.material) return; if ('emissive' in b.material) { b.material.emissive = b.material.emissive || new THREE.Color(0); b.material.emissive.setHex(on ? 0x202a55 : 0x000000); } }
+function select(list) {
+  selection.forEach(b => setOutline(b, false));
+  selection = list.filter(Boolean);
+  selection.forEach(b => setOutline(b, true));
+  if (selection.length === 1) gizmo.attach(selection[0]); else gizmo.detach();
+  refresh();
+}
+renderer.domElement.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY }; });
+renderer.domElement.addEventListener('pointerup', e => {
+  if (VIEW_ONLY) { down = null; return; }   // read-only preview: orbit only, no picking
+  if (!down) return; const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y); down = null;
+  if (moved > 5 || gizmo.dragging) return;
+  // NDC relative to the GL canvas rect (== #coreCanvas in detached mode), not the
+  // window - otherwise raycasts are offset/scaled when the iframe is grown.
+  const cr = renderer.domElement.getBoundingClientRect();
+  ptr.x = ((e.clientX - cr.left) / cr.width) * 2 - 1; ptr.y = -((e.clientY - cr.top) / cr.height) * 2 + 1;
+  ray.setFromCamera(ptr, camera);
+  // IK handles take priority - click one to drag it (it poses the chain live).
+  if (rigState && rigState.handles.length) {
+    const ih = ray.intersectObjects(rigState.handles, false)[0];
+    if (ih) { select([]); gizmo.attach(ih.object); return; }
+  }
+  // Recursive: animated/rigged imports are groups - hit a child mesh then walk
+  // up to the registered top-level object so the whole model is selected.
+  const hit = ray.intersectObjects(objects, true)[0];
+  if (!hit) { if (!e.shiftKey) select([]); return; }
+  let obj = hit.object; while (obj && objects.indexOf(obj) === -1) obj = obj.parent;
+  if (!obj) { if (!e.shiftKey) select([]); return; }
+  if (e.shiftKey) { const i = selection.indexOf(obj); if (i >= 0) select(selection.filter(o => o !== obj)); else select([...selection, obj].slice(-2)); }
+  else select([obj]);
+});
+
+// ── Liquid smoothing (Taubin λ|μ) - rounds CSG seams into a liquid blend ────
+// Plain CSG leaves hard polygonal seams. To round the joints,
+// we weld the result (CSG splits verts), build vertex adjacency,
+// then run Taubin smoothing (alternating positive λ / negative μ passes so the
+// mesh rounds WITHOUT shrinking like naive Laplacian would).
+function smoothTaubin(geo, iterations, lambda, mu) {
+  lambda = lambda ?? 0.5; mu = mu ?? -0.53;
+  const pos = geo.attributes.position, n = pos.count, index = geo.index.array;
+  const nbr = Array.from({ length: n }, () => new Set());
+  for (let i = 0; i < index.length; i += 3) {
+    const a = index[i], b = index[i + 1], c = index[i + 2];
+    nbr[a].add(b); nbr[a].add(c); nbr[b].add(a); nbr[b].add(c); nbr[c].add(a); nbr[c].add(b);
+  }
+  const src = pos.array, dst = new Float32Array(src.length);
+  const pass = (f) => {
+    for (let i = 0; i < n; i++) {
+      const s = nbr[i]; const px = src[i*3], py = src[i*3+1], pz = src[i*3+2];
+      if (!s.size) { dst[i*3] = px; dst[i*3+1] = py; dst[i*3+2] = pz; continue; }
+      let ax = 0, ay = 0, az = 0; s.forEach(j => { ax += src[j*3]; ay += src[j*3+1]; az += src[j*3+2]; });
+      const inv = 1 / s.size; ax *= inv; ay *= inv; az *= inv;
+      dst[i*3] = px + (ax - px) * f; dst[i*3+1] = py + (ay - py) * f; dst[i*3+2] = pz + (az - pz) * f;
+    }
+    src.set(dst);
+  };
+  for (let k = 0; k < iterations; k++) { pass(lambda); pass(mu); }
+  pos.needsUpdate = true; geo.computeVertexNormals();
+}
+// Weld + smooth a brush's geometry in place (keeps pivot).
+function liquefy(brush, iterations) {
+  if (iterations <= 0) return;
+  const geo = mergeVertices(brush.geometry, 1e-4);
+  smoothTaubin(geo, iterations);
+  brush.geometry.dispose(); brush.geometry = geo;
+}
+
+let boolSmooth = 6;   // liquid-merge strength applied to boolean results
+
+// ── Blob merge - true metaball/SDF fusion of NORMAL objects ────────────────
+// CSG (even Taubin-smoothed) leaves a crease where two solids meet. To fuse
+// arbitrary objects as seamlessly as the water metaballs, we sample each one
+// into a signed-distance field (three-mesh-bvh closest-point + face-normal
+// sign), smooth-union the fields (polynomial smin), then re-polygonise the
+// combined field with MarchingCubes - the same engine the liquid uses.
+const _bvA=new THREE.Vector3(),_bvB=new THREE.Vector3(),_bvC=new THREE.Vector3(),_bcb=new THREE.Vector3(),_bab=new THREE.Vector3(),_bn=new THREE.Vector3(),_bd=new THREE.Vector3();
+function faceNormalLocal(geo, fi, out) {
+  const idx = geo.index, pos = geo.attributes.position; let a, b, c;
+  if (idx) { a = idx.getX(fi*3); b = idx.getX(fi*3+1); c = idx.getX(fi*3+2); } else { a = fi*3; b = fi*3+1; c = fi*3+2; }
+  _bvA.fromBufferAttribute(pos, a); _bvB.fromBufferAttribute(pos, b); _bvC.fromBufferAttribute(pos, c);
+  _bcb.subVectors(_bvC, _bvB); _bab.subVectors(_bvA, _bvB); return out.crossVectors(_bcb, _bab).normalize();
+}
+function smin(a, b, k) { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * 0.25; }
+
+async function blobMerge(sel, strength) {
+  if (sel.length < 2) { flash('Select 2+ objects'); return; }
+  flash('Blob merging…'); await new Promise(r => setTimeout(r, 30));   // let the flash paint
+  const box = new THREE.Box3(); sel.forEach(o => { o.updateMatrixWorld(true); box.expandByObject(o); });
+  box.expandByScalar(0.25 + strength * 0.12);
+  const center = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
+  const dim = Math.max(size.x, size.y, size.z) || 1;
+  const objs = sel.map(o => {
+    const g = o.geometry;
+    if (!g.boundsTree) { try { g.boundsTree = new MeshBVH(g); } catch (e) { g.boundsTree = new MeshBVH(g.index ? g : mergeVertices(g)); } }
+    return { bvh: g.boundsTree, geo: g, inv: new THREE.Matrix4().copy(o.matrixWorld).invert(), s: (o.scale.x + o.scale.y + o.scale.z) / 3, mode: o.userData.mode, color: o.material.color && o.material.color.clone() };
+  });
+  const RES = 52, mc = new MarchingCubes(RES, new THREE.MeshBasicMaterial(), true, false, 400000);
+  const N = mc.size, field = mc.field, k = 0.1 + strength * 0.06;
+  const wp = new THREE.Vector3(), lp = new THREE.Vector3(), hit = {};
+  for (let z = 0; z < N; z++) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    wp.set(center.x + (x/(N-1)-0.5)*dim, center.y + (y/(N-1)-0.5)*dim, center.z + (z/(N-1)-0.5)*dim);
+    let sd = 1e9;
+    for (const ob of objs) {
+      lp.copy(wp).applyMatrix4(ob.inv);
+      ob.bvh.closestPointToPoint(lp, hit);
+      let dist = hit.distance * ob.s;
+      faceNormalLocal(ob.geo, hit.faceIndex, _bn); _bd.copy(lp).sub(hit.point);
+      if (_bd.dot(_bn) < 0) dist = -dist;          // inside → negative
+      sd = smin(sd, dist, k);                        // smooth union
+    }
+    field[x + y*N + z*N*N] = -sd;                    // MarchingCubes: positive = inside
+  }
+  mc.isolation = 0;
+  mc.update();                                         // polygonise the field
+  const cnt = mc.count;
+  if (!cnt) { flash('Blob merge produced nothing - overlap the objects more'); return; }
+  const src = mc.geometry.attributes.position.array;
+  const arr = new Float32Array(cnt * 3); arr.set(src.subarray(0, cnt * 3));
+  let geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+  geo.scale(dim / 2, dim / 2, dim / 2);               // mc local [-1,1] → world
+  geo = mergeVertices(geo, 1e-4); geo.computeVertexNormals();
+  const result = new Brush(geo, physicalMat('#ffffff'));
+  if (objs[0].color) result.material.color.copy(objs[0].color);
+  applyMode(result, objs[0].mode || 'liquid');
+  result.position.copy(center); result.castShadow = result.receiveShadow = true;
+  result.name = 'blob-merge'; result.userData.mode = objs[0].mode || 'liquid'; result.userData.vel = new THREE.Vector3();
+  scene.add(result);
+  sel.forEach(o => { detachFur(o); scene.remove(o); objects.splice(objects.indexOf(o), 1); });
+  objects.push(result); select([result]);
+  flash('Blob merged · seamless');
+}
+
+// ── Boolean ─────────────────────────────────────────────────────────────
+function boolOp(op) {
+  if (selection.length !== 2) { flash('Select exactly 2 objects'); return; }
+  const [a, b] = selection; a.updateMatrixWorld(true); b.updateMatrixWorld(true);
+  const OP = op === 'union' ? ADDITION : op === 'subtract' ? SUBTRACTION : INTERSECTION;
+  let result; try { result = evaluator.evaluate(a, b, OP); } catch (err) { flash('Boolean failed'); console.error(err); return; }
+  result.material = a.material; result.castShadow = result.receiveShadow = true; result.name = op + '-result';
+  result.geometry.computeBoundingBox(); const c = new THREE.Vector3(); result.geometry.boundingBox.getCenter(c);
+  result.geometry.translate(-c.x, -c.y, -c.z); result.position.copy(c);
+  result.userData.mode = a.userData.mode || 'liquid'; result.userData.vel = new THREE.Vector3();
+  // Liquid merge: weld the seam and apply Taubin smoothing.
+  if (boolSmooth > 0) {
+    let geo = mergeVertices(result.geometry, 1e-4);
+    smoothTaubin(geo, boolSmooth);
+    result.geometry.dispose(); result.geometry = geo;
+  }
+  scene.add(result);
+  [a, b].forEach(o => { detachFur(o); scene.remove(o); objects.splice(objects.indexOf(o), 1); });
+  objects.push(result); select([result]);
+  flash(op + ' · liquid-smoothed ×' + boolSmooth);
+}
+function duplicate() {
+  if (selection.length !== 1) return; const s = selection[0];
+  const d = new Brush(s.geometry.clone(), s.material.clone());
+  d.position.copy(s.position).add(new THREE.Vector3(0.8, 0, 0.8)); d.rotation.copy(s.rotation); d.scale.copy(s.scale);
+  d.castShadow = d.receiveShadow = true; d.name = s.name + '-copy';
+  d.userData.mode = s.userData.mode; d.userData.vel = new THREE.Vector3();
+  scene.add(d); objects.push(d); select([d]);
+}
+function removeSelected() {
+  selection.forEach(o => {
+    detachFur(o); scene.remove(o); objects.splice(objects.indexOf(o), 1);
+    if (o.userData.isBlobDot && liveBlob) { liveBlob.sources = liveBlob.sources.filter(s => s.dot !== o); blobDirty = true; }
+  });
+  select([]);
+}
+
+// ── Live Blob - smooth, EDITABLE metaball merge, rendered on the GPU ────────
+// Unlike the baked CSG/SDF blobMerge (frozen + faceted), this keeps a LIVE
+// field of movable handle "dots". Drag a dot → the blob flows; always editable.
+// RENDERING is a raymarched SDF (see the GPU blob block below): the analytic
+// smooth-union is sphere-traced in a fragment shader, so the melt is perfectly
+// smooth at any zoom - no marching-cube blockiness. The MarchingCubes mesh
+// here is kept ONLY as the shadow caster + glb-export body, hidden from the
+// camera (colorWrite off). If the shader ever fails, it un-hides (old look).
+let liveBlob = null, blobDirty = true;   // dirty flag - only re-polygonise on change
+const BLOB_VOL = 9;   // world size of the live field cube (centred at origin-ish)
+const BLOB_CENTER = new THREE.Vector3(0, 0.8, 0);
+function ensureLiveBlob() {
+  if (liveBlob) return liveBlob;
+  const mat = physicalMat('#8b93ff'); MODE.liquid(mat);
+  const mc = new MarchingCubes(64, mat, true, false, 250000);
+  mc.isolation = 46; mc.castShadow = mc.receiveShadow = true;
+  mc.position.copy(BLOB_CENTER); mc.scale.setScalar(BLOB_VOL / 2);
+  if (!__blobGPU.failed) { mat.colorWrite = false; mat.depthWrite = false; }   // camera sees the raymarch instead
+  scene.add(mc);
+  liveBlob = { mc, sources: [], color: new THREE.Color('#8b93ff') };
+  sims.push({ type: 'liveblob', mesh: mc, update: updateLiveBlob });
+  return liveBlob;
+}
+// Map a scene object to its SDF source spec: unit-space params + a single
+// scale s (the "Ball size" knob scales the whole primitive uniformly).
+function blobSpecFor(o) {
+  const k = o.userData.kind, sc = o.scale, avg = (sc.x + sc.y + sc.z) / 3;
+  if (k === 'box') { const hx = 0.7 * sc.x, hy = 0.7 * sc.y, hz = 0.7 * sc.z, s = Math.max(hx, hy, hz); return { shape: 1, s, prm: [hx / s, hy / s, hz / s] }; }
+  if (k === 'cylinder') { const r = 0.85 * avg, h = 0.9 * sc.y, s = Math.max(r, h); return { shape: 2, s, prm: [r / s, h / s, 0] }; }
+  if (k === 'cone') { const r = 1.0 * avg, h = 0.9 * sc.y, s = Math.max(r, h); return { shape: 3, s, prm: [r / s, h / s, 0] }; }
+  if (k === 'torus') { const R = 0.9 * avg, rr = 0.35 * avg, s = R + rr; return { shape: 4, s, prm: [R / s, rr / s, 0] }; }
+  o.geometry.computeBoundingSphere();
+  const r = (o.geometry.boundingSphere ? o.geometry.boundingSphere.radius : 1) * Math.max(sc.x, sc.y, sc.z);
+  return { shape: 0, s: Math.max(0.3, r * (k === 'sphere' ? 1 : 0.8)), prm: [1, 0, 0] };
+}
+function addBlobSource(pos, r, color, shape, prm) {
+  const lb = ensureLiveBlob();
+  const hex = color || '#' + lb.color.getHexString();
+  const dot = new THREE.Mesh(new THREE.SphereGeometry(0.13, 16, 12),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(hex).multiplyScalar(0.4), depthTest: false }));
+  dot.renderOrder = 999; dot.position.copy(pos || new THREE.Vector3(0, 0.8, 0));
+  dot.userData.isBlobDot = true; dot.userData.r = r || 1; dot.userData.vel = new THREE.Vector3();
+  dot.userData.shape = shape || 0; dot.userData.prm = prm || [1, 0, 0]; dot.userData.color = hex;
+  dot.name = 'blob-source-' + (lb.sources.length + 1);
+  scene.add(dot); objects.push(dot); lb.sources.push({ dot });
+  if (color && lb.sources.length === 1) { lb.color.set(color); lb.mc.material.color.copy(lb.color); }
+  blobDirty = true; select([dot]); refresh();
+}
+function liveBlobFromSelected() {
+  const sel = selection.filter(o => !o.userData.isBlobDot);
+  if (!sel.length) { flash('Select object(s) first'); return; }
+  sel.forEach(o => {
+    const spec = blobSpecFor(o);
+    const col = (o.material && o.material.color) ? '#' + o.material.color.getHexString() : null;
+    addBlobSource(o.getWorldPosition(new THREE.Vector3()), spec.s, col, spec.shape, spec.prm);
+  });
+  // remove the originals - they're now metaball sources
+  sel.forEach(o => { detachFur(o); scene.remove(o); const i = objects.indexOf(o); if (i >= 0) objects.splice(i, 1); });
+  flash('Live blob · ' + sel.length + ' source' + (sel.length === 1 ? '' : 's') + ' - drag the dots, tune Blend'); refresh(); saveSoon();
+}
+function updateLiveBlob() {
+  const lb = liveBlob; if (!lb) return;
+  if (!lb.sources.length) { lb.mc.visible = false; return; }
+  // Only re-polygonise when a source moved / was added - idle frames are free.
+  let moved = blobDirty;
+  for (const s of lb.sources) {
+    if (!s._last) { s._last = s.dot.position.clone(); moved = true; }
+    else if (!s._last.equals(s.dot.position)) { s._last.copy(s.dot.position); moved = true; }
+  }
+  if (!moved) return;
+  blobDirty = false;
+  lb.mc.visible = true; lb.mc.reset();
+  for (const s of lb.sources) {
+    const p = s.dot.position;
+    const nx = (p.x - BLOB_CENTER.x) / BLOB_VOL + 0.5;
+    const ny = (p.y - BLOB_CENTER.y) / BLOB_VOL + 0.5;
+    const nz = (p.z - BLOB_CENTER.z) / BLOB_VOL + 0.5;
+    const str = 0.95 * (s.dot.userData.r || 1);
+    if (nx > 0 && nx < 1 && ny > 0 && ny < 1 && nz > 0 && nz < 1) lb.mc.addBall(nx, ny, nz, str, 12);
+  }
+  lb.mc.update();
+}
+
+// ── GPU blob - raymarched SDF surface for the live blob ────────────────────
+// A fullscreen pass sphere-traces the analytic smooth-union (polynomial smin)
+// of the source SDFs each frame. Infinite-resolution smoothness (the blend is
+// evaluated per PIXEL, not on a voxel grid), per-source colour blending, and
+// real depth compositing: gl_FragDepth is written from the hit point, so scene
+// meshes occlude / intersect the blob correctly. Shading approximates the
+// tool's liquid look (hemi + key + fill lights, glossy spec, fresnel env) and
+// runs through the renderer's ACES tonemapping + sRGB output via the chunks.
+const MAXB = 24;            // uniform-array budget; plenty for hand-made blobs
+let blobK = 0.35;           // smooth-union width (world units) - the Blend knob
+const __blobGPU = { mesh: null, mat: null, failed: false };
+const BLOB_VERT = /* glsl */`
+varying vec2 vNdc;
+void main() { vNdc = position.xy; gl_Position = vec4(position.xy, 1.0, 1.0); }`;
+const BLOB_FRAG = /* glsl */`
+varying vec2 vNdc;
+uniform mat4 uPV, uInvPV;
+uniform int uCount;
+uniform vec4 uPosR[${MAXB}];   // xyz = centre, w = scale s
+uniform vec4 uPrm[${MAXB}];    // xyz = unit-space params, w = shape (0 sph / 1 box / 2 cyl / 3 cone / 4 torus)
+uniform vec3 uCol[${MAXB}];
+uniform float uK;
+uniform vec4 uBound;           // xyz = centre, w = radius (bounding sphere of all sources)
+uniform vec3 uKeyDir, uKeyCol, uFillDir, uFillCol, uSky, uGnd, uBg;
+uniform float uEnvI;
+// three injects its tonemapping/colorspace PARS (toneMapping(), the exposure
+// uniform, linearToOutputTexel()) into custom GLSL3 shaders, but NOT the
+// gl_FragColor alias - so declare our own output and call them ourselves.
+out vec4 outColor;
+float sdSrc(vec3 p, vec4 pr, vec4 prm) {
+  vec3 q = (p - pr.xyz) / pr.w;
+  int t = int(prm.w + 0.5);
+  float d;
+  if (t == 1) {          // rounded box
+    vec3 b = abs(q) - prm.xyz + 0.09;
+    d = length(max(b, 0.0)) + min(max(b.x, max(b.y, b.z)), 0.0) - 0.09;
+  } else if (t == 2) {   // capped cylinder
+    vec2 w = vec2(length(q.xz) - prm.x, abs(q.y) - prm.y);
+    d = min(max(w.x, w.y), 0.0) + length(max(w, 0.0));
+  } else if (t == 3) {   // capped cone, apex up (lateral term scaled conservative for sphere tracing)
+    float rr = prm.x * clamp(0.5 - 0.5 * q.y / prm.y, 0.0, 1.0);
+    vec2 w = vec2((length(q.xz) - rr) * prm.y / length(vec2(prm.x, prm.y)), abs(q.y) - prm.y);
+    d = min(max(w.x, w.y), 0.0) + length(max(w, 0.0));
+  } else if (t == 4) {   // torus around y
+    vec2 w = vec2(length(q.xz) - prm.x, q.y);
+    d = length(w) - prm.y;
+  } else {               // sphere
+    d = length(q) - 1.0;
+  }
+  return d * pr.w;
+}
+float map(vec3 p) {
+  float d = 100.0;   // sentinel must stay SMALL: seeding 1e9 makes fp32 mix() cancel to exactly 0
+  for (int i = 0; i < ${MAXB}; i++) {
+    if (i >= uCount) break;
+    float di = sdSrc(p, uPosR[i], uPrm[i]);
+    float h = clamp(0.5 + 0.5 * (d - di) / uK, 0.0, 1.0);
+    d = mix(d, di, h) - uK * h * (1.0 - h);
+  }
+  return d;
+}
+vec3 mapColor(vec3 p) {
+  float d = 100.0; vec3 c = vec3(1.0);
+  for (int i = 0; i < ${MAXB}; i++) {
+    if (i >= uCount) break;
+    float di = sdSrc(p, uPosR[i], uPrm[i]);
+    float h = clamp(0.5 + 0.5 * (d - di) / uK, 0.0, 1.0);
+    d = mix(d, di, h) - uK * h * (1.0 - h);
+    c = mix(c, uCol[i], h);
+  }
+  return c;
+}
+vec3 calcN(vec3 p) {
+  vec2 e = vec2(1.0, -1.0) * 0.0015;
+  return normalize(e.xyy * map(p + e.xyy) + e.yyx * map(p + e.yyx) + e.yxy * map(p + e.yxy) + e.xxx * map(p + e.xxx));
+}
+float calcAO(vec3 p, vec3 n) {
+  float occ = 0.0, sca = 1.0;
+  for (int i = 1; i <= 5; i++) { float h = 0.06 * float(i); occ += (h - map(p + n * h)) * sca; sca *= 0.6; }
+  return clamp(1.0 - 2.0 * occ, 0.0, 1.0);
+}
+void main() {
+  if (uCount == 0) discard;
+  vec4 a = uInvPV * vec4(vNdc, -1.0, 1.0); a /= a.w;
+  vec4 b = uInvPV * vec4(vNdc, 1.0, 1.0); b /= b.w;
+  vec3 ro = a.xyz, rd = normalize(b.xyz - a.xyz);
+  vec3 oc = ro - uBound.xyz;                     // ray vs bounding sphere - skip empty pixels
+  float bq = dot(oc, rd), cq = dot(oc, oc) - uBound.w * uBound.w;
+  float disc = bq * bq - cq;
+  if (disc < 0.0) discard;
+  float tF = -bq + sqrt(disc);
+  float t = max(-bq - sqrt(disc), 0.0);
+  bool hit = false;
+  for (int i = 0; i < 96; i++) {
+    float d = map(ro + rd * t);
+    if (d < max(0.001 * t, 0.0004)) { hit = true; break; }
+    t += d * 0.9;
+    if (t > tF) break;
+  }
+  if (!hit) discard;
+  vec3 p = ro + rd * t, n = calcN(p), alb = mapColor(p);
+  float ao = calcAO(p, n);
+  vec3 hemi = mix(uGnd, uSky, n.y * 0.5 + 0.5);
+  float dif = max(dot(n, uKeyDir), 0.0);
+  float dif2 = max(dot(n, uFillDir), 0.0);
+  vec3 hv = normalize(uKeyDir - rd);
+  float spec = pow(max(dot(n, hv), 0.0), 110.0) * (0.35 + 0.65 * dif);
+  float spec2 = pow(max(dot(n, hv), 0.0), 18.0) * 0.12;
+  float fres = pow(1.0 - max(dot(n, -rd), 0.0), 3.0);
+  vec3 env = mix(uBg * 0.85, vec3(1.05), clamp(reflect(rd, n).y * 0.7 + 0.45, 0.0, 1.0)) * uEnvI;
+  vec3 col = alb * (hemi * 0.62 * ao + uKeyCol * dif * 0.95 + uFillCol * dif2 * 0.45)
+           + uKeyCol * (spec * 1.15 + spec2)
+           + env * fres * 0.55;
+  vec4 clip = uPV * vec4(p, 1.0);
+  gl_FragDepth = (clip.z / clip.w) * 0.5 + 0.5;
+  outColor = vec4(col, 1.0);
+  #if defined( TONE_MAPPING )
+  outColor.rgb = toneMapping(outColor.rgb);
+  #endif
+  outColor = linearToOutputTexel(outColor);
+}`;
+function ensureBlobGPU() {
+  if (__blobGPU.mesh || __blobGPU.failed) return __blobGPU;
+  const u = {
+    uPV: { value: new THREE.Matrix4() }, uInvPV: { value: new THREE.Matrix4() },
+    uCount: { value: 0 },
+    uPosR: { value: Array.from({ length: MAXB }, () => new THREE.Vector4()) },
+    uPrm: { value: Array.from({ length: MAXB }, () => new THREE.Vector4(1, 0, 0, 0)) },
+    uCol: { value: Array.from({ length: MAXB }, () => new THREE.Color('#8b93ff')) },
+    uK: { value: blobK }, uBound: { value: new THREE.Vector4(0, 0.8, 0, 1) },
+    uKeyDir: { value: new THREE.Vector3(0, 1, 0) }, uKeyCol: { value: new THREE.Color() },
+    uFillDir: { value: new THREE.Vector3(0, 1, 0) }, uFillCol: { value: new THREE.Color() },
+    uSky: { value: new THREE.Color() }, uGnd: { value: new THREE.Color() },
+    uBg: { value: new THREE.Color() }, uEnvI: { value: 1 },
+  };
+  const mat = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: BLOB_VERT, fragmentShader: BLOB_FRAG, uniforms: u });
+  const geo = new THREE.BufferGeometry();   // one clip-space triangle covering the screen
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.frustumCulled = false; mesh.renderOrder = 2; mesh.visible = false;
+  scene.add(mesh);
+  __blobGPU.mesh = mesh; __blobGPU.mat = mat;
+  return __blobGPU;
+}
+// Shader-compile fallback: if OUR blob program fails (only ours - matched on a
+// uniform name), un-hide the MarchingCubes mesh so the blob still shows.
+renderer.debug.onShaderError = (gl, program, vs, fs) => {
+  const src = (fs && gl.getShaderSource(fs)) || '';
+  console.error('[spline3d] shader error', gl.getProgramInfoLog(program), fs && gl.getShaderInfoLog(fs));
+  if (src.indexOf('uBound') >= 0 && !__blobGPU.failed) {
+    __blobGPU.failed = true;
+    if (__blobGPU.mesh) __blobGPU.mesh.visible = false;
+    if (liveBlob) { liveBlob.mc.material.colorWrite = true; liveBlob.mc.material.depthWrite = true; }
+    flash('GPU blob unavailable - mesh fallback');
+  }
+};
+const _bgTmp = new THREE.Vector3();
+function updateBlobGPU() {
+  const lb = liveBlob;
+  if (!lb || !lb.sources.length || __blobGPU.failed) { if (__blobGPU.mesh) __blobGPU.mesh.visible = false; return; }
+  const g = ensureBlobGPU(); if (!g.mesh) return;
+  const u = g.mat.uniforms, n = Math.min(lb.sources.length, MAXB);
+  u.uCount.value = n; u.uK.value = blobK;
+  let cx = 0, cy = 0, cz = 0;
+  for (let i = 0; i < n; i++) { const p = lb.sources[i].dot.position; cx += p.x; cy += p.y; cz += p.z; }
+  cx /= n; cy /= n; cz /= n;
+  let R = 0;
+  for (let i = 0; i < n; i++) {
+    const dot = lb.sources[i].dot, p = dot.position, s = dot.userData.r || 1;
+    const prm = dot.userData.prm || [1, 0, 0];
+    u.uPosR.value[i].set(p.x, p.y, p.z, s);
+    u.uPrm.value[i].set(prm[0], prm[1], prm[2], dot.userData.shape || 0);
+    u.uCol.value[i].set(dot.userData.color || '#' + lb.color.getHexString());
+    const ext = s * Math.max(1, prm[0], prm[1], prm[2]);
+    R = Math.max(R, _bgTmp.set(p.x - cx, p.y - cy, p.z - cz).length() + ext + blobK + 0.3);
+  }
+  u.uBound.value.set(cx, cy, cz, R);
+  u.uPV.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+  u.uInvPV.value.copy(u.uPV.value).invert();
+  u.uKeyDir.value.copy(key.position).normalize();
+  u.uKeyCol.value.copy(key.color).multiplyScalar(key.intensity * 0.5);
+  u.uFillDir.value.copy(fill.position).normalize();
+  u.uFillCol.value.copy(fill.color).multiplyScalar(fill.intensity);
+  u.uSky.value.copy(hemi.color).multiplyScalar(hemi.intensity);
+  u.uGnd.value.copy(hemi.groundColor).multiplyScalar(hemi.intensity);
+  u.uBg.value.set(bgHex); u.uEnvI.value = scene.environmentIntensity;
+  g.mesh.visible = true;
+}
+// CPU mirror of the shader field - used by the bake so the mesh matches the
+// GPU surface exactly (same primitives, same smin, same k).
+function jsSdSrc(x, y, z, sp) {
+  const s = sp.s, qx = (x - sp.x) / s, qy = (y - sp.y) / s, qz = (z - sp.z) / s;
+  const p = sp.prm; let d;
+  if (sp.shape === 1) {
+    const r0 = 0.09, bx = Math.abs(qx) - p[0] + r0, by = Math.abs(qy) - p[1] + r0, bz = Math.abs(qz) - p[2] + r0;
+    d = Math.hypot(Math.max(bx, 0), Math.max(by, 0), Math.max(bz, 0)) + Math.min(Math.max(bx, Math.max(by, bz)), 0) - r0;
+  } else if (sp.shape === 2) {
+    const wx = Math.hypot(qx, qz) - p[0], wy = Math.abs(qy) - p[1];
+    d = Math.min(Math.max(wx, wy), 0) + Math.hypot(Math.max(wx, 0), Math.max(wy, 0));
+  } else if (sp.shape === 3) {
+    const rr = p[0] * Math.min(Math.max(0.5 - 0.5 * qy / p[1], 0), 1);
+    const wx = (Math.hypot(qx, qz) - rr) * p[1] / Math.hypot(p[0], p[1]), wy = Math.abs(qy) - p[1];
+    d = Math.min(Math.max(wx, wy), 0) + Math.hypot(Math.max(wx, 0), Math.max(wy, 0));
+  } else if (sp.shape === 4) {
+    d = Math.hypot(Math.hypot(qx, qz) - p[0], qy) - p[1];
+  } else d = Math.hypot(qx, qy, qz) - 1;
+  return d * s;
+}
+function jsBlobField(x, y, z, srcs, k, colOut) {
+  let d = 100, cr = 1, cg = 1, cb = 1;   // same sentinel as the shader so bake == GPU surface
+  for (const sp of srcs) {
+    const di = jsSdSrc(x, y, z, sp);
+    const h = Math.min(Math.max(0.5 + 0.5 * (d - di) / k, 0), 1);
+    d = d + (di - d) * h - k * h * (1 - h);
+    if (colOut) { cr += (sp.col.r - cr) * h; cg += (sp.col.g - cg) * h; cb += (sp.col.b - cb) * h; }
+  }
+  if (colOut) { colOut.r = cr; colOut.g = cg; colOut.b = cb; }
+  return d;
+}
+// Bake the live blob into a real mesh (96³ one-shot polygonise of the SAME
+// analytic field, with per-vertex colours from the colour blend) - so it can
+// Export to .glb / take booleans. The live blob dissolves into the result.
+async function bakeLiveBlob() {
+  const lb = liveBlob;
+  if (!lb || !lb.sources.length) { flash('No live blob to bake'); return; }
+  flash('Baking blob to mesh…'); await new Promise(r => setTimeout(r, 30));
+  const srcs = lb.sources.map(({ dot }) => ({
+    x: dot.position.x, y: dot.position.y, z: dot.position.z,
+    s: dot.userData.r || 1, shape: dot.userData.shape || 0, prm: dot.userData.prm || [1, 0, 0],
+    col: new THREE.Color(dot.userData.color || '#' + lb.color.getHexString()),
+  }));
+  const box = new THREE.Box3();
+  for (const sp of srcs) {
+    const ext = sp.s * Math.max(1, sp.prm[0], sp.prm[1], sp.prm[2]) + blobK + 0.25;
+    box.expandByPoint(new THREE.Vector3(sp.x - ext, sp.y - ext, sp.z - ext));
+    box.expandByPoint(new THREE.Vector3(sp.x + ext, sp.y + ext, sp.z + ext));
+  }
+  const center = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3());
+  const dim = Math.max(size.x, size.y, size.z) || 1;
+  const RES = 96, mc = new MarchingCubes(RES, new THREE.MeshBasicMaterial(), true, false, 800000);
+  const N = mc.size, field = mc.field;
+  for (let z = 0; z < N; z++) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    field[x + y * N + z * N * N] = -jsBlobField(
+      center.x + (x / (N - 1) - 0.5) * dim,
+      center.y + (y / (N - 1) - 0.5) * dim,
+      center.z + (z / (N - 1) - 0.5) * dim, srcs, blobK, null);
+  }
+  mc.isolation = 0; mc.update();
+  const cnt = mc.count;
+  if (!cnt) { flash('Bake produced nothing'); return; }
+  const raw = mc.geometry.attributes.position.array;
+  const arr = new Float32Array(cnt * 3); arr.set(raw.subarray(0, cnt * 3));
+  let geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+  geo.scale(dim / 2, dim / 2, dim / 2);
+  geo = mergeVertices(geo, 1e-4); geo.computeVertexNormals();
+  const vp = geo.attributes.position, vc = new Float32Array(vp.count * 3), cTmp = new THREE.Color();
+  for (let i = 0; i < vp.count; i++) {
+    jsBlobField(vp.getX(i) + center.x, vp.getY(i) + center.y, vp.getZ(i) + center.z, srcs, blobK, cTmp);
+    vc[i * 3] = cTmp.r; vc[i * 3 + 1] = cTmp.g; vc[i * 3 + 2] = cTmp.b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(vc, 3));
+  const result = new Brush(geo, physicalMat('#ffffff'));
+  applyMode(result, 'liquid');
+  result.material.vertexColors = true; result.material.needsUpdate = true;
+  result.position.copy(center); result.castShadow = result.receiveShadow = true;
+  result.name = 'blob-bake'; result.userData.mode = 'liquid'; result.userData.vel = new THREE.Vector3();
+  for (const { dot } of lb.sources.slice()) { scene.remove(dot); const i = objects.indexOf(dot); if (i >= 0) objects.splice(i, 1); }
+  scene.remove(lb.mc); lb.mc.material.dispose();
+  const si = sims.findIndex(s => s.type === 'liveblob'); if (si >= 0) sims.splice(si, 1);
+  liveBlob = null; blobDirty = true;
+  if (__blobGPU.mesh) __blobGPU.mesh.visible = false;
+  scene.add(result); objects.push(result); select([result]);
+  flash('Blob baked to mesh · exportable'); refresh(); saveSoon();
+}
+
+// ── Parametric deformers (bend / twist / taper / inflate / noise) ──────────
+// Non-destructive: the ORIGINAL positions+normals are cached once, and every
+// slider change re-applies all deformers from that base - so any slider back to
+// 0 restores the original. Operate in object-local space, normalised by the
+// base bounding box (ny ∈ [-1,1] up the object).
+function ensureBase(o) {
+  if (o.userData.baseGeo) return;
+  if (!o.geometry.attributes.normal) o.geometry.computeVertexNormals();
+  o.userData.baseGeo = { pos: o.geometry.attributes.position.array.slice(), nor: o.geometry.attributes.normal.array.slice() };
+  o.geometry.computeBoundingBox();
+  const bb = o.geometry.boundingBox;
+  o.userData.baseBox = { c: bb.getCenter(new THREE.Vector3()), h: bb.getSize(new THREE.Vector3()).multiplyScalar(0.5) };
+}
+function applyDeformers(o) {
+  ensureBase(o);
+  const d = o.userData.deform || {};
+  const bend = d.bend || 0, twist = d.twist || 0, taper = d.taper || 0, inflate = d.inflate || 0, noise = d.noise || 0;
+  const base = o.userData.baseGeo, box = o.userData.baseBox;
+  const cx = box.c.x, cy = box.c.y, cz = box.c.z, hy = box.h.y || 1e-3;
+  const pos = o.geometry.attributes.position.array, bp = base.pos, bn = base.nor;
+  for (let i = 0; i < bp.length; i += 3) {
+    let x = bp[i], y = bp[i + 1], z = bp[i + 2];
+    const ny = (y - cy) / hy;
+    if (taper)  { const s = 1 + taper * ny; x = cx + (x - cx) * s; z = cz + (z - cz) * s; }
+    if (twist)  { const a = twist * ny, c = Math.cos(a), s = Math.sin(a), xx = x - cx, zz = z - cz; x = cx + xx * c - zz * s; z = cz + xx * s + zz * c; }
+    if (bend)   { const a = bend * ny, c = Math.cos(a), s = Math.sin(a), xx = x - cx, yy = y - cy; x = cx + xx * c - yy * s; y = cy + xx * s + yy * c; }
+    if (inflate){ x += bn[i] * inflate; y += bn[i + 1] * inflate; z += bn[i + 2] * inflate; }
+    if (noise)  { const n = Math.sin(bp[i] * 4.1 + bp[i + 1] * 2.3) * Math.cos(bp[i + 2] * 3.7 + bp[i + 1] * 1.9); x += bn[i] * n * noise; y += bn[i + 1] * n * noise; z += bn[i + 2] * n * noise; }
+    pos[i] = x; pos[i + 1] = y; pos[i + 2] = z;
+  }
+  o.geometry.attributes.position.needsUpdate = true;
+  o.geometry.computeVertexNormals(); o.geometry.computeBoundingSphere();
+}
+function setDeform(o, key, val) { o.userData.deform = o.userData.deform || {}; o.userData.deform[key] = val; applyDeformers(o); }
+function resetDeform(o) { o.userData.deform = {}; if (o.userData.baseGeo) applyDeformers(o); }
+
+// ── Fur (shell fur) ─────────────────────────────────────────────────────
+function furAlpha() {
+  const N = 256, c = document.createElement('canvas'); c.width = c.height = N; const x = c.getContext('2d');
+  x.fillStyle = '#000'; x.fillRect(0, 0, N, N);
+  for (let i = 0; i < 9000; i++) { const v = Math.random() * 255 | 0; x.fillStyle = `rgb(${v},${v},${v})`; x.fillRect(Math.random()*N|0, Math.random()*N|0, 2, 2); }
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(6, 6); return t;
+}
+const FUR_ALPHA = furAlpha();
+let furGravity = 0.55;   // how much fur droops under gravity
+function buildFur(brush, length) {
+  detachFur(brush);
+  const group = new THREE.Group(); const SHELLS = 32;
+  const base = '#' + (brush.material.color ? brush.material.color.getHexString() : 'cccccc');
+  brush.geometry.computeBoundingSphere();
+  const r = (brush.geometry.boundingSphere ? brush.geometry.boundingSphere.radius : 1);
+  // Shared per-fur force uniform (local space) - gravity droop + motion lag.
+  // All shells reference the SAME {value} so one update/frame drives the coat.
+  const forceU = { value: new THREE.Vector3() };
+  group.userData.forceUniform = forceU;
+  group.userData.furLen = length * r;
+  group.userData.prevPos = brush.getWorldPosition(new THREE.Vector3());
+  for (let i = 1; i <= SHELLS; i++) {
+    const f = i / SHELLS;
+    const off = f * length * r;
+    const tip = (f * f).toFixed(4);   // tips (f→1) bend most, roots stay put
+    const mat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(base).multiplyScalar(0.45 + 0.55 * f),
+      roughness: 0.95, transparent: true, alphaMap: FUR_ALPHA, alphaTest: 0.01 + f * 0.45, depthWrite: false,
+    });
+    // Each shell extrudes along the normal AND bends by uForce∝tip². The offset
+    // is baked literal, so a distinct program cache key per (off,tip) is REQUIRED
+    // or three reuses one program and the shells collapse to the surface.
+    mat.onBeforeCompile = sh => {
+      sh.uniforms.uForce = forceU;
+      sh.vertexShader = 'uniform vec3 uForce;\n' + sh.vertexShader.replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\ntransformed += normalize(objectNormal) * ' + off.toFixed(5) + ' + uForce * ' + tip + ';'
+      );
+    };
+    mat.customProgramCacheKey = () => 'furd' + off.toFixed(5) + '_' + tip;
+    const shell = new THREE.Mesh(brush.geometry, mat); shell.castShadow = i < 8;
+    group.add(shell);
+  }
+  brush.add(group); brush.userData.fur = group;
+}
+// Per-frame fur dynamics: gravity droop (always) + inertial sway when the object
+// moves. Force is built in world space then rotated into the object's local
+// frame (the shells displace in local space); springy lerp gives lag + settle.
+const _fwForce = new THREE.Vector3(), _fwQuat = new THREE.Quaternion(), _fwPos = new THREE.Vector3();
+function updateFurDynamics() {
+  for (const o of objects) {
+    const g = o.userData.fur; if (!g || !g.userData.forceUniform) continue;
+    o.getWorldPosition(_fwPos);
+    const pv = g.userData.prevPos;
+    const vx = _fwPos.x - pv.x, vy = _fwPos.y - pv.y, vz = _fwPos.z - pv.z;
+    pv.copy(_fwPos);
+    const len = g.userData.furLen || 0.2, K = 5;   // K = inertia gain
+    _fwForce.set(-vx * K, -furGravity * len - vy * K, -vz * K);   // gravity down + lag opposite motion
+    o.getWorldQuaternion(_fwQuat).invert();
+    _fwForce.applyQuaternion(_fwQuat);
+    g.userData.forceUniform.value.lerp(_fwForce, 0.18);   // spring → lag + settle
+  }
+}
+function detachFur(brush) { if (brush.userData && brush.userData.fur) { brush.remove(brush.userData.fur); brush.userData.fur = null; } }
+function toggleFur() {
+  if (selection.length !== 1) { flash('Select one object'); return; }
+  const s = selection[0];
+  if (s.userData.fur) detachFur(s); else buildFur(s, parseFloat($('#fur-len').value));
+}
+
+// ── Cloth (verlet fabric) ─────────────────────────────────────────────────
+function addCloth() {
+  const W = 22, H = 22, size = 3.2, rest = size / (W - 1);
+  const parts = [];
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const p = new THREE.Vector3((x / (W - 1) - 0.5) * size, 2.2, (y / (H - 1) - 0.5) * size * 0.05 + (y / (H - 1)) * 0.001);
+    p.y = 2.4; p.z = (y / (H - 1) - 0.5) * size; p.x = (x / (W - 1) - 0.5) * size;
+    parts.push({ pos: p.clone(), prev: p.clone(), pin: (y === 0 && (x === 0 || x === W - 1 || x === (W >> 1))) });
+  }
+  const idx = (x, y) => y * W + x;
+  const geo = new THREE.BufferGeometry();
+  const verts = new Float32Array(W * H * 3);
+  const tris = [];
+  for (let y = 0; y < H - 1; y++) for (let x = 0; x < W - 1; x++) {
+    tris.push(idx(x, y), idx(x + 1, y), idx(x, y + 1), idx(x + 1, y), idx(x + 1, y + 1), idx(x, y + 1));
+  }
+  geo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+  geo.setIndex(tris); geo.computeVertexNormals();
+  const mat = new THREE.MeshPhysicalMaterial({ color: 0xff6f91, roughness: 0.75, metalness: 0, side: THREE.DoubleSide, sheen: 1, sheenColor: new THREE.Color(0xffd0dd), map: procTexture('fabric'), envMapIntensity: 0.8 });
+  if (mat.map) mat.map.repeat.set(4, 4);
+  const mesh = new THREE.Mesh(geo, mat); mesh.castShadow = mesh.receiveShadow = true; mesh.name = 'cloth-' + (sims.length + 1);
+  scene.add(mesh);
+  const constraints = [];
+  const link = (a, b) => { const d = parts[a].pos.distanceTo(parts[b].pos); constraints.push([a, b, d]); };
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    if (x < W - 1) link(idx(x, y), idx(x + 1, y));
+    if (y < H - 1) link(idx(x, y), idx(x, y + 1));
+    if (x < W - 1 && y < H - 1) { link(idx(x, y), idx(x + 1, y + 1)); link(idx(x + 1, y), idx(x, y + 1)); }
+  }
+  const tmp = new THREE.Vector3();
+  const sim = {
+    type: 'cloth', mesh,
+    update(dt) {
+      const g = gravity * 0.4, t = clock.getElapsedTime();
+      for (const p of parts) {
+        if (p.pin) continue;
+        tmp.copy(p.pos).sub(p.prev).multiplyScalar(0.98);
+        p.prev.copy(p.pos);
+        p.pos.add(tmp);
+        p.pos.y += g * dt * dt;
+        p.pos.z += Math.sin(t * 1.5 + p.pos.x) * wind * dt * dt * 60;
+        p.pos.x += Math.cos(t * 1.1 + p.pos.y) * wind * 0.4 * dt * dt * 60;
+        if (p.pos.y < FLOOR + 0.02) p.pos.y = FLOOR + 0.02;
+      }
+      for (let it = 0; it < 4; it++) for (const [a, b, d] of constraints) {
+        const pa = parts[a].pos, pb = parts[b].pos; tmp.copy(pb).sub(pa);
+        const dist = tmp.length() || 1e-5, diff = (dist - d) / dist * 0.5;
+        const mv = tmp.multiplyScalar(diff);
+        if (!parts[a].pin) pa.add(mv); if (!parts[b].pin) pb.sub(mv);
+      }
+      const pos = geo.attributes.position.array;
+      for (let i = 0; i < parts.length; i++) { pos[i*3] = parts[i].pos.x; pos[i*3+1] = parts[i].pos.y; pos[i*3+2] = parts[i].pos.z; }
+      geo.attributes.position.needsUpdate = true; geo.computeVertexNormals();
+    }
+  };
+  sims.push(sim); refresh(); flash('Cloth added - drape animates live');
+}
+
+// ── Liquid (marching-cubes metaballs) ─────────────────────────────────────
+function addLiquid() {
+  const mat = new THREE.MeshPhysicalMaterial({ color: 0x9fd8ff, roughness: 0.04, metalness: 0, transmission: 1, ior: 1.33, thickness: 1.2, transparent: false, envMapIntensity: 0.9 });
+  const mc = new MarchingCubes(56, mat, true, false, 90000);
+  mc.scale.set(2.6, 2.6, 2.6); mc.position.set(0, 0.4, 0); mc.isolation = 70; mc.castShadow = true;
+  scene.add(mc);
+  const balls = [];
+  for (let i = 0; i < 6; i++) balls.push({ phase: Math.random() * 7, sx: 0.6 + Math.random() * 0.6, sy: 0.5 + Math.random(), sz: 0.6 + Math.random() * 0.6, str: 0.5 + Math.random() * 0.3 });
+  const sim = {
+    type: 'liquid', mesh: mc,
+    update() {
+      const t = clock.getElapsedTime(); mc.reset();
+      const sink = 0.5 + 0.18 * Math.sin(t * 0.6);
+      for (const b of balls) {
+        const x = 0.5 + 0.26 * Math.sin(t * b.sx + b.phase);
+        const z = 0.5 + 0.26 * Math.cos(t * b.sz + b.phase * 1.3);
+        const y = sink + 0.12 * Math.sin(t * b.sy + b.phase);
+        mc.addBall(x, y, z, b.str, 12);
+      }
+      mc.addPlaneY(2.2, 8); // pooling floor so it reads as liquid settling
+      mc.update();
+    }
+  };
+  sims.push(sim); refresh(); flash('Liquid added - metaball blobs merge live');
+}
+
+// ── UI wiring ─────────────────────────────────────────────────────────────
+const toolbar = $('#toolbar');
+toolbar.querySelectorAll('[data-add]').forEach(b => b.addEventListener('click', () => {
+  const k = b.dataset.add;
+  if (k === 'cloth') addCloth(); else if (k === 'liquid') addLiquid(); else if (k === 'text3d') addText3D(); else addShape(k);
+}));
+toolbar.querySelectorAll('[data-tool]').forEach(b => b.addEventListener('click', () => setTool(b.dataset.tool)));
+function setTool(t) { toolbar.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('active', b.dataset.tool === t)); gizmo.setMode(t === 'rotate' ? 'rotate' : t === 'scale' ? 'scale' : 'translate'); }
+
+document.querySelectorAll('[data-bool]').forEach(b => b.addEventListener('click', () => boolOp(b.dataset.bool)));
+$('#b-smooth').addEventListener('input', e => { boolSmooth = parseInt(e.target.value); $('#b-smooth-v').textContent = boolSmooth; });
+$('#b-liveblob').addEventListener('click', liveBlobFromSelected);
+$('#b-addball').addEventListener('click', () => addBlobSource(new THREE.Vector3((Math.random()-0.5)*1.5, 0.8, (Math.random()-0.5)*1.5), 1));
+$('#b-blendk').addEventListener('input', e => { blobK = parseFloat(e.target.value); $('#b-blendk-v').textContent = blobK.toFixed(2); blobDirty = true; saveSoon(); });
+$('#b-ballr').addEventListener('input', e => {
+  const v = parseFloat(e.target.value); $('#b-ballr-v').textContent = v.toFixed(2);
+  let n = 0; selection.forEach(s => { if (s.userData.isBlobDot) { s.userData.r = v; n++; } });
+  if (n) { blobDirty = true; saveSoon(); } else flash('Select a blob dot first');
+});
+$('#b-bakeblob').addEventListener('click', () => bakeLiveBlob());
+$('#b-blob').addEventListener('click', () => blobMerge(selection.slice(), boolSmooth));
+$('#b-liquefy').addEventListener('click', () => { if (!selection.length) { flash('Select an object'); return; } selection.forEach(s => liquefy(s, boolSmooth || 6)); flash('Liquefied ×' + (boolSmooth || 6)); });
+$('#duplicate').addEventListener('click', duplicate);
+$('#delete').addEventListener('click', removeSelected);
+$('#fur-toggle').addEventListener('click', toggleFur);
+$('#fur-len').addEventListener('input', e => { $('#fur-len-v').textContent = (+e.target.value).toFixed(2).slice(1); if (selection[0] && selection[0].userData.fur) buildFur(selection[0], +e.target.value); });
+$('#fur-grav').addEventListener('input', e => { furGravity = +e.target.value; $('#fur-grav-v').textContent = furGravity.toFixed(2).slice(1); });
+
+// Animation playback for imported animated/rigged glbs.
+$('#anim-clip').addEventListener('change', e => {
+  const s = selection[0]; if (!s || !s.userData.mixer) return;
+  const i = parseInt(e.target.value); const clips = s.userData.clips;
+  if (s.userData.action) s.userData.action.stop();
+  const action = s.userData.mixer.clipAction(clips[i]); action.reset(); action.play();
+  if (!s.userData.animPlaying) action.paused = true;
+  s.userData.action = action; s.userData.animIndex = i;
+});
+$('#anim-play').addEventListener('click', () => {
+  const s = selection[0]; if (!s || !s.userData.action) return;
+  s.userData.animPlaying = !s.userData.animPlaying;
+  s.userData.action.paused = !s.userData.animPlaying;
+  $('#anim-play').textContent = s.userData.animPlaying ? 'Pause' : 'Play';
+  $('#anim-play').classList.toggle('on', s.userData.animPlaying);
+});
+
+// ── Agent-authored rig + animation (model-derived, NOT presets) ─────────────
+// The scene JSON may carry a `rig` (a joint hierarchy over the named parts) and
+// an `anim` (keyframe tracks on those joints, + optional IK chains). The model-
+// GENERATING agent authors both - it knows the parts it built (legs, neck,
+// head), so it defines where the joints pivot, what parents what, and what the
+// motion is (a giraffe walks; an orca undulates). The editor only PLAYS what it
+// is given and bakes it into glTF. No motion is hardcoded here.
+let currentRig = null, currentAnim = null;   // the agent's spec, round-tripped verbatim
+let rigState = null;                          // runtime: { joints, root, bindings, mixer, action, clip, iks, handles, playing }
+const _ik = { jp: new THREE.Vector3(), ep: new THREE.Vector3(), a: new THREE.Vector3(), b: new THREE.Vector3(), q: new THREE.Quaternion(), wq: new THREE.Quaternion(), e: new THREE.Euler() };
+
+function partByName(name) {
+  if (name == null) return null;
+  if (typeof name === 'number') return objects[name] || null;
+  let o = objects.find(x => x.name === name && !x.userData.isBlobDot);
+  if (!o && /^#\d+$/.test(String(name))) o = objects[parseInt(String(name).slice(1))];
+  return o || null;
+}
+function clearRig() {
+  if (!rigState) return;
+  for (const part of rigState.bindings.keys()) { try { scene.attach(part); } catch (e) {} }   // detach parts, keep world pose
+  if (rigState.root) { try { scene.remove(rigState.root); } catch (e) {} }
+  (rigState.handles || []).forEach(h => { try { scene.remove(h); h.geometry.dispose(); h.material.dispose(); } catch (e) {} });
+  rigState = null;
+  syncRigUI();
+}
+// Build the joint hierarchy, attach bound parts, then the clip (mixer) + IK chains.
+function buildRig(rig, anim) {
+  clearRig();
+  syncRigUI();
+  if (!rig || !Array.isArray(rig.joints) || !rig.joints.length) return;
+  const joints = new Map();
+  for (const j of rig.joints) { const node = new THREE.Object3D(); node.name = j.name; node.userData.wp = Array.isArray(j.pos) ? j.pos.slice() : [0, 0, 0]; joints.set(j.name, node); }
+  let root = null;
+  for (const j of rig.joints) {
+    const node = joints.get(j.name), wp = new THREE.Vector3().fromArray(node.userData.wp);
+    const parent = j.parent ? joints.get(j.parent) : null;
+    if (parent) { node.position.copy(wp).sub(new THREE.Vector3().fromArray(parent.userData.wp)); parent.add(node); }
+    else { node.position.copy(wp); if (!root) root = node; }
+  }
+  if (!root) return;
+  scene.add(root); root.updateMatrixWorld(true);
+  const bindings = new Map(), bind = rig.bind || {};
+  for (const partName in bind) { const part = partByName(partName), j = joints.get(bind[partName]); if (part && j) { j.attach(part); bindings.set(part, j); } }
+  rigState = { joints, root, bindings, mixer: null, action: null, clip: null, iks: [], handles: [], playing: false };
+
+  if (anim && Array.isArray(anim.tracks) && anim.tracks.length) {
+    const ktracks = [];
+    let maxT = 0;
+    for (const tr of anim.tracks) {
+      const node = joints.get(tr.joint) || partByName(tr.joint); if (!node || !tr.times || !tr.times.length) continue;
+      maxT = Math.max(maxT, tr.times[tr.times.length - 1]);
+      const type = tr.type || 'rotation', nm = node.name;
+      if (type === 'rotation') {
+        const q = []; for (const v of tr.values) { _ik.e.set(v[0] || 0, v[1] || 0, v[2] || 0); _ik.q.setFromEuler(_ik.e); q.push(_ik.q.x, _ik.q.y, _ik.q.z, _ik.q.w); }
+        ktracks.push(new THREE.QuaternionKeyframeTrack(nm + '.quaternion', tr.times, q));
+      } else if (type === 'quaternion') {
+        ktracks.push(new THREE.QuaternionKeyframeTrack(nm + '.quaternion', tr.times, (tr.values[0] && tr.values[0].length) ? tr.values.flat() : tr.values));
+      } else if (type === 'position' || type === 'scale') {
+        ktracks.push(new THREE.VectorKeyframeTrack(nm + '.' + type, tr.times, (tr.values[0] && tr.values[0].length) ? tr.values.flat() : tr.values));
+      }
+    }
+    if (ktracks.length) {
+      rigState.clip = new THREE.AnimationClip('rig_motion', anim.duration || maxT || 1, ktracks);
+      rigState.mixer = new THREE.AnimationMixer(root);
+      rigState.action = rigState.mixer.clipAction(rigState.clip);
+      rigState.action.setLoop(anim.loop === false ? THREE.LoopOnce : THREE.LoopRepeat);
+      rigState.action.clampWhenFinished = true; rigState.action.play();
+      rigState.playing = true;
+    }
+  }
+  if (anim && Array.isArray(anim.ik)) {
+    for (const spec of anim.ik) {
+      const chain = (spec.chain || []).map(n => joints.get(n)).filter(Boolean);
+      const effector = joints.get(spec.effector) || (chain.length ? chain[chain.length - 1] : null);
+      if (!chain.length || !effector) continue;
+      effector.updateWorldMatrix(true, false);
+      const tipw = spec.target ? new THREE.Vector3().fromArray(spec.target) : effector.getWorldPosition(new THREE.Vector3());
+      const handle = new THREE.Mesh(new THREE.SphereGeometry(0.1, 12, 10), new THREE.MeshBasicMaterial({ color: 0x37e0a0, depthTest: false, transparent: true, opacity: 0.9 }));
+      handle.renderOrder = 999; handle.userData.isIKHandle = true; handle.position.copy(tipw); scene.add(handle);
+      rigState.iks.push({ chain, effector, handle }); rigState.handles.push(handle);
+    }
+  }
+  syncRigUI(); refresh(); saveSoon();
+}
+// Minimal CCD over an Object3D joint chain (rigid hierarchy - no skinning needed).
+function solveCCD(chain, effector, targetWorld, iters) {
+  for (let it = 0; it < (iters || 8); it++) {
+    for (let i = chain.length - 1; i >= 0; i--) {
+      const j = chain[i];
+      j.updateWorldMatrix(true, false); _ik.jp.setFromMatrixPosition(j.matrixWorld);
+      effector.updateWorldMatrix(true, false); _ik.ep.setFromMatrixPosition(effector.matrixWorld);
+      _ik.a.copy(_ik.ep).sub(_ik.jp); _ik.b.copy(targetWorld).sub(_ik.jp);
+      if (_ik.a.lengthSq() < 1e-8 || _ik.b.lengthSq() < 1e-8) continue;
+      _ik.a.normalize(); _ik.b.normalize();
+      _ik.q.setFromUnitVectors(_ik.a, _ik.b);              // world-space delta rotation
+      j.getWorldQuaternion(_ik.wq);
+      const local = _ik.wq.clone().invert().multiply(_ik.q).multiply(_ik.wq);   // → joint local
+      j.quaternion.multiply(local); j.updateWorldMatrix(true, true);
+    }
+  }
+}
+function driveRig(dt) {
+  if (!rigState) return;
+  if (rigState.mixer && rigState.playing) rigState.mixer.update(dt);
+  for (const ik of rigState.iks) solveCCD(ik.chain, ik.effector, ik.handle.position, 8);
+}
+function rigClipsForExport() { return rigState && rigState.clip ? [rigState.clip] : []; }
+// Set/replace the scene's rig + animation spec (used by restore + the edit-agent path).
+function setRigSpec(rig, anim) { currentRig = rig || null; currentAnim = anim || null; buildRig(currentRig, currentAnim); }
+function syncRigUI() {
+  const g = $('#rig-anim-group'); if (!g) return;
+  if (!rigState) { g.style.display = 'none'; return; }
+  g.style.display = 'block';
+  const joints = rigState.joints ? rigState.joints.size : 0, hasClip = !!rigState.clip, nIK = rigState.iks.length;
+  $('#rig-status').textContent = 'Rigged · ' + joints + ' joints' + (hasClip ? ' · clip playing' : '') + (nIK ? ' · ' + nIK + ' IK chain' + (nIK === 1 ? '' : 's') : '');
+  const pb = $('#rig-play'); pb.style.display = hasClip ? 'block' : 'none'; pb.textContent = rigState.playing ? 'Pause' : 'Play'; pb.classList.toggle('on', rigState.playing);
+  $('#rig-ik-row').style.display = nIK ? 'block' : 'none';
+}
+$('#rig-play').addEventListener('click', () => {
+  if (!rigState || !rigState.action) return;
+  rigState.playing = !rigState.playing; rigState.action.paused = !rigState.playing; syncRigUI();
+});
+$('#rig-rest').addEventListener('click', () => {
+  if (!rigState) return;
+  for (const j of rigState.joints.values()) j.quaternion.identity();
+  rigState.iks.forEach(ik => { ik.effector.updateWorldMatrix(true, false); ik.handle.position.copy(ik.effector.getWorldPosition(new THREE.Vector3())); });
+  flash('Reset to rest pose');
+});
+
+// Deform sliders (non-destructive - re-applied from cached base each change)
+[['#d-twist','twist'],['#d-bend','bend'],['#d-taper','taper'],['#d-inflate','inflate'],['#d-noise','noise']].forEach(([sel, key]) => {
+  $(sel).addEventListener('input', e => {
+    const v = parseFloat(e.target.value); $(sel + '-v').textContent = v.toFixed(2);
+    const s = selection[0]; if (s && s.geometry && s.geometry.attributes && s.geometry.attributes.position) setDeform(s, key, v);
+  });
+});
+$('#d-reset').addEventListener('click', () => {
+  const s = selection[0]; if (!s) return; resetDeform(s);
+  ['twist','bend','taper','inflate','noise'].forEach(k => { $('#d-' + k).value = 0; $('#d-' + k + '-v').textContent = '0'; });
+  flash('Deform reset');
+});
+$('#m-mode').addEventListener('change', e => { selection.forEach(s => applyMode(s, e.target.value)); refresh(); });
+
+const sliders = [['#m-rough', 'roughness', '#m-rough-v'], ['#m-metal', 'metalness', '#m-metal-v'], ['#m-trans', 'transmission', '#m-trans-v'], ['#m-ior', 'ior', '#m-ior-v']];
+sliders.forEach(([sel, prop, valSel]) => $(sel).addEventListener('input', e => {
+  const v = parseFloat(e.target.value);
+  selection.forEach(s => { if (prop in s.material) { s.material[prop] = v; if (prop === 'transmission') s.material.transparent = false; s.material.needsUpdate = true; } });
+  $(valSel).textContent = v.toFixed(2);
+}));
+$('#m-color').addEventListener('input', e => selection.forEach(s => {
+  // Blob dots carry their own SDF colour - the handle shows a darkened tint.
+  if (s.userData.isBlobDot) { s.userData.color = e.target.value; s.material.color.set(e.target.value).multiplyScalar(0.4); blobDirty = true; saveSoon(); return; }
+  if (s.material.color) s.material.color.set(e.target.value);
+}));
+
+// Texture
+// Every texture is tagged with where it came from (userData.pattern for a
+// procedural one, userData.ref for an image: a project path or URL) so
+// serializeScene can write it into the scene and restoreScene can rebuild it.
+function applyTexture(brush, tex) { if ('map' in brush.material) { brush.material.map = tex; brush.material.needsUpdate = true; } }
+function patternTexture(kind, rep) { const t = procTexture(kind); t.repeat.set(rep, rep); t.userData = { pattern: kind }; return t; }
+$('#t-pattern').addEventListener('change', e => {
+  const rep = parseInt($('#t-repeat').value);
+  if (!selection.length) { flash('Select an object first'); return; }
+  selection.forEach(s => {
+    if (e.target.value === 'none') { applyTexture(s, null); return; }
+    applyTexture(s, patternTexture(e.target.value, rep));
+  });
+});
+$('#t-repeat').addEventListener('input', e => {
+  const r = parseInt(e.target.value); $('#t-repeat-v').textContent = r;
+  const keys = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'bumpMap', 'emissiveMap'];
+  selection.forEach(s => keys.forEach(k => { const t = s.material && s.material[k]; if (t && t.repeat) { t.repeat.set(r, r); t.needsUpdate = true; } }));
+});
+$('#t-image').addEventListener('click', () => { if (!selection.length) { flash('Select an object first'); return; } $('#t-file').click(); });
+$('#t-file').addEventListener('change', e => {
+  const f = e.target.files[0], targets = selection.slice(); e.target.value = ''; if (!f) return;
+  if (!targets.length) { flash('Select an object first'); return; }
+  const r = new FileReader();
+  r.onload = async () => {
+    const ref = await storeUpload(r.result, 'map');
+    const tex = loadRefTexture(ref, true, parseInt($('#t-repeat').value));
+    targets.forEach(s => applyTexture(s, tex)); refresh();
+    flash(ref === r.result ? 'Image texture applied (kept inline: not saved to the project)' : 'Image texture applied');
+  };
+  r.readAsDataURL(f);
+});
+
+// ── PBR map channels (per-channel image uploads) ───────────────────────────
+// Beyond the albedo `map` above, drop a real PBR stack onto the selected
+// surface (or a Meshy-imported model): normal / roughness / metalness / AO /
+// height. Uploads are written into the project like the albedo upload and
+// serialize as material.map.pbr. `after` runs on apply. AO needs
+// a 2nd UV set; we mirror uv -> uv2 on demand. (No emissive channel: the
+// selection outline reuses material.emissive, so an emissive map would be
+// stomped on the next select/deselect.)
+const PBR_MAPS = [
+  { key:'normalMap',    label:'Normal',            srgb:false, after:m=>{ if (m.normalScale) m.normalScale.set(1, 1); } },
+  { key:'roughnessMap', label:'Roughness',         srgb:false, after:m=>{ m.roughness = 1; } },
+  { key:'metalnessMap', label:'Metalness',         srgb:false, after:m=>{ m.metalness = 1; } },
+  { key:'aoMap',        label:'Ambient occlusion', srgb:false, needsUV2:true, after:m=>{ m.aoMapIntensity = 1; } },
+  { key:'bumpMap',      label:'Height',            srgb:false, after:m=>{ m.bumpScale = 0.05; } },
+];
+function ensureUV2(geo) { if (geo && geo.attributes && geo.attributes.uv && !geo.attributes.uv2) geo.setAttribute('uv2', geo.attributes.uv.clone()); }
+let pbrTarget = null;   // channel key the hidden file input is loading for
+function applyPBRMap(channel, tex, targets = selection) {
+  const cfg = PBR_MAPS.find(c => c.key === channel); if (!cfg) return;
+  targets.forEach(s => {
+    const m = s.material; if (!m || !(channel in m)) return;
+    if (tex && cfg.needsUV2) ensureUV2(s.geometry);
+    m[channel] = tex || null;
+    if (tex && cfg.after) cfg.after(m);
+    m.needsUpdate = true;
+  });
+}
+(function buildPBRMapRows() {
+  const wrap = $('#pbr-maps'); if (!wrap) return;
+  PBR_MAPS.forEach(cfg => {
+    const row = document.createElement('div'); row.className = 'field'; row.style.alignItems = 'center';
+    const lab = document.createElement('label'); lab.textContent = cfg.label;
+    const thumb = document.createElement('div'); thumb.className = 'swatch'; thumb.dataset.k = cfg.key;
+    thumb.style.cssText = 'width:22px;height:22px;border-radius:5px;flex:0 0 auto;background:var(--wv-surface-2)';
+    const btn = document.createElement('button'); btn.className = 'btn ghost'; btn.textContent = 'Upload'; btn.style.flex = '1';
+    const clr = document.createElement('button'); clr.className = 'btn ghost'; clr.dataset.clr = '1'; clr.textContent = '×';
+    clr.title = 'Remove map'; clr.style.cssText = 'flex:0 0 auto;padding:0 9px;display:none';
+    btn.addEventListener('click', () => { if (!selection.length) { flash('Select an object first'); return; } pbrTarget = cfg.key; $('#pbr-file').click(); });
+    clr.addEventListener('click', () => { if (!selection.length) return; applyPBRMap(cfg.key, null); flash(cfg.label + ' map removed'); refresh(); });
+    row.appendChild(lab); row.appendChild(thumb); row.appendChild(btn); row.appendChild(clr);
+    wrap.appendChild(row);
+  });
+})();
+$('#pbr-file').addEventListener('change', e => {
+  const f = e.target.files[0], channel = pbrTarget; e.target.value = ''; if (!f || !channel) return;
+  if (!selection.length) { flash('Select an object first'); return; }
+  const cfg = PBR_MAPS.find(c => c.key === channel), targets = selection.slice();
+  const r = new FileReader();
+  r.onload = async () => {
+    const ref = await storeUpload(r.result, channel);
+    const tex = loadRefTexture(ref, cfg.srgb, parseInt($('#t-repeat').value));
+    applyPBRMap(channel, tex, targets);
+    refresh(); flash(cfg.label + ' map applied');
+  };
+  r.readAsDataURL(f);
+});
+
+// Simulation
+$('#sim-toggle').addEventListener('click', e => { physicsOn = !physicsOn; e.target.textContent = physicsOn ? 'On' : 'Off'; e.target.classList.toggle('on', physicsOn); if (physicsOn) objects.forEach(o => o.userData.vel.set(0, 0, 0)); });
+$('#sim-gravity').addEventListener('input', e => { gravity = +e.target.value; $('#sim-gravity-v').textContent = gravity; });
+$('#sim-wind').addEventListener('input', e => { wind = +e.target.value; $('#sim-wind-v').textContent = wind.toFixed(2).slice(1); });
+
+// Palettes
+const PALETTES = { Aurora:['#6c7bff','#38e0c8','#a78bfa','#22d3ee','#f472b6','#818cf8'], Sunset:['#ff7e5f','#feb47b','#ff5d6c','#ffd166','#ef476f','#ffb4a2'], Mint:['#2dd4bf','#34d399','#a7f3d0','#10b981','#5eead4','#bbf7d0'], Candy:['#f472b6','#c084fc','#60a5fa','#fb7185','#facc15','#4ade80'], Mono:['#f8fafc','#cbd5e1','#94a3b8','#64748b','#334155','#0f172a'] };
+const palWrap = $('#palettes');
+Object.entries(PALETTES).forEach(([name, cols]) => {
+  const t = document.createElement('div'); t.className = 'palette-name'; t.textContent = name;
+  const grid = document.createElement('div'); grid.className = 'swatches';
+  cols.forEach(hex => { const sw = document.createElement('div'); sw.className = 'swatch'; sw.style.background = hex; sw.title = hex;
+    sw.addEventListener('click', () => { if (selection.length) { selection.forEach(s => { if (s.material.color) s.material.color.set(hex); }); $('#m-color').value = hex; } else flash('Select an object first'); }); grid.appendChild(sw); });
+  palWrap.appendChild(t); palWrap.appendChild(grid);
+});
+
+// Lighting + scene
+$('#l-env').addEventListener('input', e => { scene.environmentIntensity = +e.target.value; $('#l-env-v').textContent = (+e.target.value).toFixed(2); });
+$('#l-key').addEventListener('input', e => { key.intensity = +e.target.value; $('#l-key-v').textContent = (+e.target.value).toFixed(2); });
+$('#l-shadow').addEventListener('change', e => { renderer.shadowMap.enabled = e.target.checked; scene.traverse(o => { if (o.isMesh && o.material) o.material.needsUpdate = true; }); });
+$('#l-fog').addEventListener('change', e => updateFog());
+$('#l-fogd').addEventListener('input', e => { $('#l-fogd-v').textContent = (+e.target.value).toFixed(3).slice(1); updateFog(); });
+function updateFog() { scene.fog = $('#l-fog').checked ? new THREE.FogExp2(bgColor.getHex(), parseFloat($('#l-fogd').value)) : null; }
+function setBg(hex) { bgHex = hex; scene.background = makeGradientBg(hex); bgColor.set(hex).lerp(new THREE.Color('#ffffff'), 0.12); if (scene.fog) scene.fog.color.copy(bgColor); }
+$('#l-bg').addEventListener('input', e => setBg(e.target.value));
+$('#l-preset').addEventListener('change', e => applyLightPreset(e.target.value));
+let lightPreset = null;   // null = the boot rig below (no preset picked yet)
+function applyLightPreset(p) {
+  const sets = {
+    initial: { sky:0xffffff, gnd:0xd9d4f5, k:0xffffff, f:0x9bb0ff, pos:[6,10,6], bg:'#e7e4fb' },
+    studio: { sky:0xffffff, gnd:0xd9d4f5, k:0xffffff, f:0xc8d0ff, pos:[6,10,6], bg:'#e7e4fb' },
+    sunset: { sky:0xffe6cc, gnd:0xffd9c0, k:0xffd0a0, f:0xff9e7a, pos:[8,6,4], bg:'#ffe7d6' },
+    cool:   { sky:0xdce8ff, gnd:0xc8d4f5, k:0xeaf1ff, f:0x9bb0ff, pos:[4,9,7], bg:'#dde6ff' },
+    noir:   { sky:0x404048, gnd:0x101014, k:0xffffff, f:0x303040, pos:[3,12,2], bg:'#0a0a0d' },
+  }[p];
+  if (!sets) return;
+  lightPreset = p === 'initial' ? null : p;
+  hemi.color.setHex(sets.sky); hemi.groundColor.setHex(sets.gnd); key.color.setHex(sets.k); key.position.set(...sets.pos); fill.color.setHex(sets.f);
+  $('#l-bg').value = sets.bg; setBg(sets.bg);
+}
+// Lighting & environment + camera mode serialize as the scene's env block, so
+// they survive a reload and reach the node / .scene.json like the objects do.
+function serializeEnv() {
+  return {
+    envIntensity: scene.environmentIntensity, key: key.intensity, shadows: renderer.shadowMap.enabled,
+    fog: $('#l-fog').checked, fogDensity: parseFloat($('#l-fogd').value), bg: bgHex,
+    preset: lightPreset, camera: camera === orthoCam ? 'ortho' : 'persp',
+  };
+}
+// A scene without env (older saves) gets the boot defaults, so a re-driven
+// scene never inherits the previous scene's lighting.
+function restoreEnv(env) {
+  env = env || {};
+  const n = (v, d) => (typeof v === 'number' && isFinite(v)) ? v : d;
+  const pr = ['studio', 'sunset', 'cool', 'noir'].includes(env.preset) ? env.preset : null;
+  applyLightPreset(pr || 'initial'); $('#l-preset').value = pr || 'studio';
+  if (env.bg) { $('#l-bg').value = env.bg; setBg(env.bg); }
+  const ei = n(env.envIntensity, 1), ki = n(env.key, 2), fd = n(env.fogDensity, 0.03);
+  scene.environmentIntensity = ei; $('#l-env').value = ei; $('#l-env-v').textContent = ei.toFixed(2);
+  key.intensity = ki; $('#l-key').value = ki; $('#l-key-v').textContent = ki.toFixed(2);
+  const sh = env.shadows !== false;
+  if (renderer.shadowMap.enabled !== sh) { renderer.shadowMap.enabled = sh; scene.traverse(o => { if (o.isMesh && o.material) o.material.needsUpdate = true; }); }
+  $('#l-shadow').checked = sh;
+  $('#l-fog').checked = !!env.fog; $('#l-fogd').value = fd; $('#l-fogd-v').textContent = fd.toFixed(3).slice(1); updateFog();
+  const cm = env.camera === 'ortho' ? 'ortho' : 'persp';
+  if ((camera === orthoCam) !== (cm === 'ortho')) switchCamera(cm);
+  $('#cam-mode').value = cm;
+}
+$('#cam-mode').addEventListener('change', e => switchCamera(e.target.value));
+function switchCamera(mode) {
+  const s = coreSize();
+  const old = camera; const next = mode === 'ortho' ? orthoCam : (camera === orthoCam ? new THREE.PerspectiveCamera(45, s.w / s.h, 0.1, 200) : camera);
+  if (mode === 'ortho') { orthoCam.position.copy(old.position); camera = orthoCam; }
+  else { const pc = new THREE.PerspectiveCamera(45, s.w / s.h, 0.1, 200); pc.position.copy(old.position); camera = pc; }
+  orbit.object = camera; gizmo.camera = camera;
+}
+
+// Export - reparent the REAL objects (and, when present, the rig's joint tree
+// with its bound parts) into a temporary origin group so the hierarchy exports
+// intact, attach the agent's animation clip, then reparent everything back.
+$('#export').addEventListener('click', () => {
+  const exporter = new GLTFExporter(), group = new THREE.Group();
+  scene.add(group);
+  const clips = rigClipsForExport(), moved = [];
+  const bound = rigState ? new Set(rigState.bindings.keys()) : null;
+  if (rigState && rigState.root) { moved.push({ o: rigState.root, p: rigState.root.parent || scene }); group.add(rigState.root); }   // carries joints + bound parts
+  objects.forEach(o => { if (o.userData.isBlobDot || (bound && bound.has(o))) return; moved.push({ o, p: o.parent || scene }); group.add(o); });
+  sims.forEach(s => { moved.push({ o: s.mesh, p: s.mesh.parent || scene }); group.add(s.mesh); });
+  const restore = () => { moved.forEach(({ o, p }) => p.add(o)); scene.remove(group); };
+  exporter.parse(group, glb => {
+    restore();
+    const blob = new Blob([glb], { type: 'model/gltf-binary' }), a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = 'scene.glb'; a.click(); URL.revokeObjectURL(a.href);
+    flash('Exported .glb' + (clips.length ? ' · ' + clips.length + ' clip' + (clips.length === 1 ? '' : 's') : ''));
+  }, err => { restore(); flash('Export failed'); console.error(err); }, { binary: true, animations: clips });
+});
+$('#save-now').addEventListener('click', () => { persist(); flash('Scene saved'); });
+$('#save-clear').addEventListener('click', clearSave);
+$('#bake').addEventListener('click', bake);
+
+// Import wiring - button, file picker, canvas drag-drop.
+$('#import-btn').addEventListener('click', () => $('#import-file').click());
+$('#import-file').addEventListener('change', e => {
+  const f = e.target.files[0]; if (!f) return;
+  const r = new FileReader();
+  r.onload = () => importGLBfromBuffer(r.result, f.name.replace(/\.(glb|gltf)$/i, ''));
+  r.readAsArrayBuffer(f); e.target.value = '';
+});
+stage.addEventListener('dragover', e => { e.preventDefault(); });
+stage.addEventListener('drop', e => {
+  e.preventDefault(); const f = e.dataTransfer.files[0]; if (!f) return;
+  const r = new FileReader();
+  if (/\.(glb|gltf)$/i.test(f.name)) { r.onload = () => importGLBfromBuffer(r.result, f.name.replace(/\.(glb|gltf)$/i, '')); r.readAsArrayBuffer(f); }
+  else if (/\.svg$/i.test(f.name)) { r.onload = () => addExtrudedSVG(r.result, f.name.replace(/\.svg$/i, '')); r.readAsText(f); }
+  else flash('Drop a .glb, .gltf or .svg');
+});
+
+// SVG extrude wiring
+$('#ex-btn').addEventListener('click', () => $('#ex-file').click());
+$('#ex-file').addEventListener('change', e => {
+  const f = e.target.files[0]; if (!f) return;
+  const r = new FileReader(); r.onload = () => addExtrudedSVG(r.result, f.name.replace(/\.svg$/i, '')); r.readAsText(f); e.target.value = '';
+});
+$('#ex-depth').addEventListener('input', e => {
+  const v = parseFloat(e.target.value); $('#ex-depth-v').textContent = v.toFixed(2).slice(1);
+  const s = selection[0]; if (s && s.userData.svgShapes) reExtrude(s, v, parseFloat($('#ex-bevel').value));
+});
+$('#ex-bevel').addEventListener('input', e => {
+  const v = parseFloat(e.target.value); $('#ex-bevel-v').textContent = v.toFixed(2).slice(1);
+  const s = selection[0]; if (s && s.userData.svgShapes) reExtrude(s, parseFloat($('#ex-depth').value), v);
+});
+
+// 3D Text wiring
+$('#txt-add').addEventListener('click', addText3D);
+$('#txt-text').addEventListener('input', e => { const s = selection[0]; if (s && s.userData.text3d) reText(s, { text: e.target.value || ' ' }); });
+$('#txt-font').addEventListener('change', e => { const s = selection[0]; if (s && s.userData.text3d) reText(s, { font: e.target.value }); });
+$('#txt-size').addEventListener('input', e => {
+  const v = parseFloat(e.target.value); $('#txt-size-v').textContent = v.toFixed(1);
+  const s = selection[0]; if (s && s.userData.text3d) reText(s, { size: v });
+});
+$('#txt-depth').addEventListener('input', e => {
+  const v = parseFloat(e.target.value); $('#txt-depth-v').textContent = v.toFixed(2).slice(1);
+  const s = selection[0]; if (s && s.userData.text3d) reText(s, { depth: v });
+});
+$('#txt-bevel').addEventListener('input', e => {
+  const v = parseFloat(e.target.value); $('#txt-bevel-v').textContent = v.toFixed(2).slice(1);
+  const s = selection[0]; if (s && s.userData.text3d) reText(s, { bevel: v });
+});
+
+// Inspector refresh
+function refresh() {
+  $('#count').textContent = (objects.length + sims.length) + ' object' + ((objects.length + sims.length) === 1 ? '' : 's');
+  const has = selection.length > 0;
+  $('#inspector').style.display = has ? 'block' : 'none';
+  $('#empty').style.display = (objects.length + sims.length) ? 'none' : 'block';
+  $('#selinfo').textContent = selection.length === 2 ? '· 2 selected' : selection.length === 1 ? '· 1 selected' : '';
+  if (selection.length) {
+    const s = selection[0], m = s.material;
+    $('#mat-kind').textContent = '· ' + (s.userData.mode || 'solid');
+    $('#m-mode').value = s.userData.mode || 'solid';
+    if (m && m.color) $('#m-color').value = '#' + m.color.getHexString();
+    const set = (sel, v) => { $(sel).value = v; $(sel + '-v').textContent = (+v).toFixed(2); };
+    if (m) { set('#m-rough', m.roughness ?? 0.35); set('#m-metal', m.metalness ?? 0); set('#m-trans', m.transmission ?? 0); set('#m-ior', m.ior ?? 1.5); }
+    // Blob dot selected → colour picker shows the SOURCE colour (not the dark
+    // handle tint) and the Ball size slider tracks this dot.
+    if (s.userData.isBlobDot) {
+      $('#m-color').value = s.userData.color || '#8b93ff';
+      $('#b-ballr').value = s.userData.r || 1; $('#b-ballr-v').textContent = (+(s.userData.r || 1)).toFixed(2);
+    }
+    // Sync PBR map slots (thumbnail + clear) to the selected material.
+    document.querySelectorAll('#pbr-maps [data-k]').forEach(thumb => {
+      const tex = m && m[thumb.dataset.k], src = tex && tex.userData && tex.userData.src;
+      thumb.style.background = src ? 'center/cover url("' + src + '")' : (tex ? '#6c7bff' : 'var(--wv-surface-2)');
+      const clr = thumb.parentElement.querySelector('[data-clr]'); if (clr) clr.style.display = tex ? 'inline-block' : 'none';
+    });
+    // Texture panel shows the selected object's map (pattern / uploaded image / none).
+    const mt = m && m.map, mud = (mt && mt.userData) || {};
+    $('#t-pattern').value = mud.pattern || (mt ? 'image' : 'none');
+    const tr = (mt || (m && PBR_MAPS.map(c => m[c.key]).find(Boolean)) || { repeat: { x: +$('#t-repeat').value } }).repeat.x;
+    $('#t-repeat').value = tr; $('#t-repeat-v').textContent = tr;
+    $('#fur-toggle').classList.toggle('on', !!s.userData.fur);
+    // Imported-clip controls - for a Meshy/imported glb that carries baked
+    // animation clips on the selected object. (The model's own rig + motion is
+    // the scene-level Animation panel, driven by the agent-authored rig/anim.)
+    const anim = $('#anim-group');
+    if (anim) {
+      if (s.userData.mixer && s.userData.clips && s.userData.clips.length) {
+        anim.style.display = 'block';
+        const sel = $('#anim-clip'); sel.innerHTML = '';
+        s.userData.clips.forEach((c, i) => { const o = document.createElement('option'); o.value = i; o.textContent = c.name || ('clip ' + (i + 1)); sel.appendChild(o); });
+        sel.value = s.userData.animIndex || 0;
+        $('#anim-play').textContent = s.userData.animPlaying ? 'Pause' : 'Play';
+        $('#anim-play').classList.toggle('on', !!s.userData.animPlaying);
+      } else { anim.style.display = 'none'; }
+    }
+    // Sync deform sliders to the selected object's stored deform state.
+    const df = s.userData.deform || {};
+    [['#d-twist','twist'],['#d-bend','bend'],['#d-taper','taper'],['#d-inflate','inflate'],['#d-noise','noise']].forEach(([sel, key]) => {
+      const v = df[key] || 0; $(sel).value = v; $(sel + '-v').textContent = (+v).toFixed(2);
+    });
+    // Sync extrude sliders to the selected SVG object (live re-extrude target).
+    const ex = s.userData.extrude;
+    $('#ex-tag').textContent = ex ? '· editing selected' : '';
+    if (ex) {
+      $('#ex-depth').value = ex.depth; $('#ex-depth-v').textContent = ex.depth.toFixed(2).slice(1);
+      $('#ex-bevel').value = ex.bevel; $('#ex-bevel-v').textContent = ex.bevel.toFixed(2).slice(1);
+    }
+    // Sync 3D Text fields to the selected text object (live re-build target).
+    const tx = s.userData.text3d;
+    $('#txt-tag').textContent = tx ? '· editing selected' : '';
+    if (tx) {
+      $('#txt-text').value = tx.text; $('#txt-font').value = tx.font;
+      $('#txt-size').value = tx.size; $('#txt-size-v').textContent = (+tx.size).toFixed(1);
+      $('#txt-depth').value = tx.depth; $('#txt-depth-v').textContent = (+tx.depth).toFixed(2).slice(1);
+      $('#txt-bevel').value = tx.bevel; $('#txt-bevel-v').textContent = (+tx.bevel).toFixed(2).slice(1);
+    }
+  } else { $('#ex-tag').textContent = ''; $('#txt-tag').textContent = ''; }
+}
+
+// Keyboard
+addEventListener('keydown', e => {
+  if (VIEW_ONLY) return;   // read-only preview: no authoring shortcuts
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  const k = e.key.toLowerCase();
+  if (k === 'w') setTool('select'); else if (k === 'e') setTool('rotate'); else if (k === 'r') setTool('scale');
+  else if (k === 'd' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); duplicate(); }
+  else if (k === 'delete' || k === 'backspace') removeSelected();
+});
+
+let flashT;
+function flash(msg) {
+  let el = document.getElementById('flash');
+  if (!el) { el = document.createElement('div'); el.id = 'flash'; el.className = 'hint'; el.style.bottom = '60px'; document.body.appendChild(el); }
+  el.innerHTML = '<b>' + msg + '</b>'; el.style.opacity = 1; clearTimeout(flashT); flashT = setTimeout(() => el.style.opacity = 0, 1700);
+}
+
+// Physics step (gravity drop + ground bounce on solid objects)
+function stepPhysics(dt) {
+  if (!physicsOn) return;
+  for (const o of objects) {
+    if (o.userData.isBlobDot) continue;   // blob handles aren't physics bodies
+    const v = o.userData.vel; v.y += gravity * dt;
+    o.position.addScaledVector(v, dt);
+    o.geometry.boundingSphere || o.geometry.computeBoundingSphere();
+    const r = (o.geometry.boundingSphere ? o.geometry.boundingSphere.radius : 1) * Math.max(o.scale.x, o.scale.y, o.scale.z);
+    if (o.position.y - r * 0.4 < FLOOR) { o.position.y = FLOOR + r * 0.4; v.y *= -0.45; v.x *= 0.85; v.z *= 0.85; }
+  }
+}
+
+// ── Wired spec consumption (effects + positions) ───────────────────────────
+// ADDITIVE layers driven by spec nodes the host forwards alongside scene/imports
+// (effects[] = shader-lab post-effects, positions[] = grid-3d/scatter-3d
+// arrangements). Both are tolerant: absent → exactly the original behaviour.
+// Neither mutates the scene JSON / serialization, and neither echoes a scene
+// edit back to the host (these are EXTERNAL inputs, not user edits).
+let WIRED_EFFECTS = [];     // [{type,intensity,params,glsl?}]
+let WIRED_POSITIONS = [];   // [{mode,params}] (3D: grid-3d / scatter-3d)
+
+// Tolerant reader - pulls `effects` / `positions` off any handshake/content
+// message if present, ignores them otherwise. Returns true if either changed.
+function setWiredSpecs(d) {
+  let changed = false;
+  if (d && 'effects' in d) {
+    const next = Array.isArray(d.effects) ? d.effects : [];
+    if (JSON.stringify(next) !== JSON.stringify(WIRED_EFFECTS)) { WIRED_EFFECTS = next; changed = true; }
+  }
+  if (d && 'positions' in d) {
+    const next = Array.isArray(d.positions) ? d.positions : [];
+    if (JSON.stringify(next) !== JSON.stringify(WIRED_POSITIONS)) { WIRED_POSITIONS = next; changed = true; }
+  }
+  if (changed) { applyWiredPositions(); refreshFXOverlayVisibility(); }
+  return changed;
+}
+
+// ── Wired effects: screen post-process blitted onto an overlay 2D canvas ─────
+// fx.js owns the GLSL chain; we feed it the WebGL canvas each frame and draw the
+// result on top. intensity 0 / empty array ⇒ passthrough ⇒ overlay hidden.
+const fxOverlay = document.getElementById('fx-overlay');
+const fxOverlayCtx = fxOverlay.getContext('2d');
+let fxChain = null, fxImportTried = false, fxWarned = false;
+async function ensureFXChain() {
+  if (fxImportTried) return fxChain;
+  fxImportTried = true;
+  try { const fx = await import('../_shared/fx.js'); fxChain = fx.createFXChain(); }
+  catch (e) { fxChain = null; if (!fxWarned) { fxWarned = true; console.warn('[spline3d] fx.js unavailable; wired effects skipped.', e); } }
+  return fxChain;
+}
+function activeEffects() {
+  // Drop passthrough/zero-intensity entries so an all-zero chain is a true no-op.
+  return (Array.isArray(WIRED_EFFECTS) ? WIRED_EFFECTS : [])
+    .filter(e => e && typeof e === 'object' && (e.intensity == null || +e.intensity > 0));
+}
+function refreshFXOverlayVisibility() {
+  const on = activeEffects().length > 0;
+  if (!on) { fxOverlay.style.display = 'none'; fxOverlayCtx.clearRect(0, 0, fxOverlay.width, fxOverlay.height); }
+}
+let fxBusy = false;
+function applyWiredFX(t) {
+  const fx = activeEffects();
+  if (!fx.length) { if (fxOverlay.style.display !== 'none') refreshFXOverlayVisibility(); return; }
+  if (fxBusy) return;   // skip frames while the chain (re-)imports; never block the GL loop
+  fxBusy = true;
+  ensureFXChain().then(chain => {
+    fxBusy = false;
+    if (!chain) { fxOverlay.style.display = 'none'; return; }
+    try {
+      chain.setTime(t);
+      const out = chain.apply(renderer.domElement, fx);   // -> a detached canvas
+      if (!out) { fxOverlay.style.display = 'none'; return; }
+      if (fxOverlay.width !== renderer.domElement.width || fxOverlay.height !== renderer.domElement.height) {
+        fxOverlay.width = renderer.domElement.width; fxOverlay.height = renderer.domElement.height;
+      }
+      fxOverlay.style.display = 'block';
+      fxOverlayCtx.clearRect(0, 0, fxOverlay.width, fxOverlay.height);
+      fxOverlayCtx.drawImage(out, 0, 0, fxOverlay.width, fxOverlay.height);
+    } catch (e) {
+      if (!fxWarned) { fxWarned = true; console.warn('[spline3d] wired effects apply failed; passthrough.', e); }
+      fxOverlay.style.display = 'none';
+    }
+  }, () => { fxBusy = false; });
+}
+
+// ── Wired positions: NON-DESTRUCTIVE replication of the scene into a 3D arrangement
+// (grid-3d / scatter-3d). The originals stay put; we add a sibling group of
+// clones - never touching `objects`, the rig, sims, or serialization. Rebuilt
+// whenever the spec changes; skipped modes are ignored gracefully.
+let wiredPosGroup = null;
+function clearWiredPositions() {
+  if (!wiredPosGroup) return;
+  // Clones SHARE the originals' geometry + material (clone(true) copies the
+  // graph but keeps those refs), so we must NOT dispose them here - just detach.
+  try { scene.remove(wiredPosGroup); } catch (e) {}
+  wiredPosGroup = null;
+}
+// Source meshes to replicate: the current editable objects (+ imported meshes),
+// minus blob handles. Read-only - we clone geometry/material refs.
+function wiredPosSources() {
+  const out = [];
+  for (const o of objects) { if (o && !o.userData.isBlobDot && (o.isMesh || o.isGroup)) out.push(o); }
+  return out;
+}
+function num(v, d) { const n = +v; return Number.isFinite(n) ? n : d; }
+// Parametric drive (number-generator / timeline / per-cell overrides) for the
+// replicated clones. Scalar bindings overlay onto the arrangement params; vector
+// bindings + overrides drive each clone's rotation/scale/position per instance.
+// Time-varying sources (timeline / algorithmic-with-t) are re-applied per frame.
+let wiredPosDyn = null;   // { spec, count, dims } when a dynamic source is active
+function applyDyn3D(c, spec, i, count, time, dims) {
+  const r = Sources.resolve3D(spec, i, count, time, dims);
+  if (!r.has) return;
+  const bp = c.userData._basePos, br = c.userData._baseRot, bs = c.userData._baseScale;
+  c.position.set(r.x != null ? r.x : bp.x, r.y != null ? r.y : bp.y, r.z != null ? r.z : bp.z);
+  c.rotation.set(r.rx != null ? r.rx : br.x, r.ry != null ? r.ry : br.y, r.rz != null ? r.rz : br.z);
+  if (r.scale != null) c.scale.setScalar(r.scale); else c.scale.set(bs.x, bs.y, bs.z);
+}
+function applyWiredPositions() {
+  clearWiredPositions();
+  wiredPosDyn = null;
+  const specs = (Array.isArray(WIRED_POSITIONS) ? WIRED_POSITIONS : [])
+    .filter(p => p && (p.mode === 'grid-3d' || p.mode === 'scatter-3d'));
+  if (!specs.length) return;
+  const sources = wiredPosSources();
+  if (!sources.length) return;
+  const spec = specs[0];   // one arrangement; first wins (others ignored)
+  const pr = Object.assign({}, spec.params || {});
+  const t0 = clock.getElapsedTime();
+  // Scalar (non-per-instance) bindings drive the arrangement params themselves.
+  const b = spec._bindings;
+  if (b) for (const k in b) { const s = b[k]; if (s && !Sources.isVector(s)) pr[k] = Sources.eval(s, { index: 0, time: t0, count: 1 }); }
+  const group = new THREE.Group(); group.name = 'wired-positions'; group.userData.wiredPositions = true;
+  let total = 0, dims = { cols: 1, rows: 1 };
+  const place = (x, y, z, i) => {
+    const src = sources[i % sources.length];
+    const c = src.clone(true);            // clone subtree; shares geometry/material (cheap, read-only)
+    c.position.set(x, y, z);
+    c.traverse(o => { o.userData = Object.assign({}, o.userData); });   // detach userData refs so we never mutate originals
+    c.userData._basePos = { x, y, z };
+    c.userData._baseRot = { x: c.rotation.x, y: c.rotation.y, z: c.rotation.z };
+    c.userData._baseScale = { x: c.scale.x, y: c.scale.y, z: c.scale.z };
+    c.userData._wiredIdx = i;
+    group.add(c);
+  };
+  if (spec.mode === 'grid-3d') {
+    const cols = Math.max(1, Math.min(32, num(pr.cols, 3) | 0));
+    const rows = Math.max(1, Math.min(32, num(pr.rows, 1) | 0));
+    const layers = Math.max(1, Math.min(32, num(pr.layers, 1) | 0));
+    const sp = num(pr.spacing, 2.2) || 2.2;
+    let i = 0;
+    const ox = (cols - 1) * sp / 2, oy = (layers - 1) * sp / 2, oz = (rows - 1) * sp / 2;
+    for (let ly = 0; ly < layers; ly++) for (let r = 0; r < rows; r++) for (let cc = 0; cc < cols; cc++) {
+      // skip the origin cell so the originals aren't doubled-up at (0,0,0)-ish
+      place(cc * sp - ox, ly * sp - oy, r * sp - oz, i++);
+    }
+    total = i; dims = { cols, rows };
+  } else if (spec.mode === 'scatter-3d') {
+    const count = Math.max(0, Math.min(512, num(pr.count, 12) | 0));
+    const b2 = Array.isArray(pr.bounds) ? pr.bounds : [6, 6, 6];
+    const bx = num(b2[0], 6), by = num(b2[1], 6), bz = num(b2[2], 6);
+    // deterministic pseudo-random so the arrangement is stable across rebuilds
+    let seed = 1337;
+    const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+    for (let i = 0; i < count; i++) {
+      place((rnd() - 0.5) * bx, num(pr.lift, 0.6) + (rnd() - 0.5) * by, (rnd() - 0.5) * bz, i);
+    }
+    total = count;
+  }
+  // Per-instance vector bindings + overrides - applied now (static frame), and
+  // re-applied per frame if any source is time-varying.
+  for (const c of group.children) applyDyn3D(c, spec, c.userData._wiredIdx, total, t0, dims);
+  if (group.children.length) {
+    wiredPosGroup = group; scene.add(group);
+    if (Sources.isDynamic(spec)) wiredPosDyn = { spec, count: total, dims };
+  }
+}
+// Per-frame: re-apply time-varying parametric drive to the replicated clones.
+function updateWiredPositionsDynamic() {
+  if (!wiredPosDyn || !wiredPosGroup) return;
+  const t = clock.getElapsedTime();
+  const { spec, count, dims } = wiredPosDyn;
+  for (const c of wiredPosGroup.children) applyDyn3D(c, spec, c.userData._wiredIdx, count, t, dims);
+}
+// Re-replicate only when a wired arrangement is actually active (cheap no-op
+// otherwise) - used by late-arriving async imports.
+function rebuildWiredPositionsIfActive() {
+  if (Array.isArray(WIRED_POSITIONS) && WIRED_POSITIONS.some(p => p && (p.mode === 'grid-3d' || p.mode === 'scatter-3d'))) applyWiredPositions();
+}
+
+// Resize + loop
+// Fit the renderer + camera to #coreCanvas (the central viewport), NOT the window.
+// Default non-detached layout: #coreCanvas fills the iframe so this matches the old
+// window-sized behaviour; detached mode: it fits the pinned core rect.
+function fitToCore() {
+  const { w, h } = coreSize();
+  const a = w / h;
+  camera.aspect && (camera.aspect = a); camera.updateProjectionMatrix && camera.updateProjectionMatrix();
+  orthoCam.left = -6 * a / (16/9 > a ? 1 : 1); orthoCam.updateProjectionMatrix();
+  renderer.setSize(w, h);
+}
+addEventListener('resize', fitToCore);
+// Frame the camera on whatever the scene actually contains. Used by the
+// view-only preview, where nobody is around to orbit the camera into a useful
+// spot. The ground plane + grid are excluded on purpose: they're 40-60 units
+// wide and would swamp the fit, leaving the model a speck in the middle.
+function frameSceneForView() {
+  const box = new THREE.Box3();
+  let any = false;
+  for (const o of objects) { box.expandByObject(o); any = true; }
+  if (wiredPosGroup && wiredPosGroup.children.length) { box.expandByObject(wiredPosGroup); any = true; }
+  if (!any || box.isEmpty()) return false;
+  const size = box.getSize(new THREE.Vector3());
+  const center = box.getCenter(new THREE.Vector3());
+  const radius = Math.max(size.length() * 0.5, 0.4);
+  const vFov = (camera.fov || 45) * Math.PI / 180;
+  const hFov = 2 * Math.atan(Math.tan(vFov / 2) * (camera.aspect || 1));
+  const dist = (radius / Math.sin(Math.min(vFov, hFov) / 2)) * 1.12;
+  orbit.target.copy(center);
+  camera.position.set(center.x + dist * 0.58, center.y + dist * 0.40, center.z + dist * 0.71);
+  camera.near = Math.max(dist / 500, 0.01); camera.far = dist * 20;
+  camera.updateProjectionMatrix();
+  orbit.update();
+  return true;
+}
+// Re-fit whenever #coreCanvas changes size (node resize while detached, or the
+// float/unfloat reflow) - event-driven, never per-frame polling.
+if (coreEl && 'ResizeObserver' in window) {
+  const _coreRO = new ResizeObserver(() => fitToCore());
+  _coreRO.observe(coreEl);
+}
+
+let last = performance.now(), frames = 0, fpsT = 0;
+function tick(now) {
+  requestAnimationFrame(tick);
+  const dt = Math.min((now - last) / 1000, 0.033); last = now; fpsT += (now - last) + dt * 1000; frames++;
+  if (fpsT > 500) { document.getElementById('fps').textContent = Math.round(frames / (fpsT / 1000)) + ' fps'; fpsT = 0; frames = 0; }
+  clock.getDelta();
+  stepPhysics(dt);
+  updateFurDynamics();
+  for (const o of objects) { if (o.userData.mixer) o.userData.mixer.update(dt); }   // animated glb playback
+  driveRig(dt);   // agent-authored rig: keyframe clip playback + IK chains
+  for (const s of sims) s.update(dt);
+  updateWiredPositionsDynamic();   // time-varying number/timeline drive on replicated clones
+  updateBlobGPU();                 // raymarched live-blob uniforms (no-op when no blob)
+  orbit.update();
+  renderer.render(scene, camera);
+  applyWiredFX(now / 1000);   // ADDITIVE: wired post-process onto the overlay (no-op when none)
+}
+
+// Linked image textures (window.__SPLINE3D_TEXTURES = ["../images/x.png", …]),
+// injected by the Tool pathway when image assets are wired into this node.
+// Shown as clickable swatches under the Texture section - click to apply the
+// image as the selected object's surface map.
+// v4.0 - node-embed bridge. When embedded as a `spline-3d` node iframe, config
+// arrives via URL params (the static tool is SHARED across nodes, so we can't
+// inject per-node globals the way the old skill pathway did). Standalone (no
+// params) → globals or nothing, exactly as before.
+const __SP_Q = new URLSearchParams(location.search);
+const __splitList = (s) => (s ? s.split(',').map(x => x.trim()).filter(Boolean) : []);
+const __SP_SAVE = window.__SPLINE3D_SAVE || (__SP_Q.get('writePath') ? {
+  project: __SP_Q.get('project') || '',
+  writePath: __SP_Q.get('writePath'),
+  readUrl: __SP_Q.get('readUrl') || ('/' + __SP_Q.get('writePath')),
+} : null);
+const __SP_NODE = __SP_Q.get('nodeId') || '';
+const __SP_FORCE_SIDECAR = __SP_Q.get('forceSidecar') === '1';
+// v4.0 - EMBEDDED (rendered inside a spline-3d node) → the host node is the
+// single source of truth. No localStorage, no self-sidecar-write, no
+// self-boot: the node drives scene + imports via postMessage and owns the
+// sidecar write. Standalone (opened directly, no nodeId) keeps localStorage +
+// sidecar boot + download-bake exactly as before.
+const EMBEDDED = !!__SP_NODE;
+// Embedded, the node owns persistence (every edit is saved into it), so the
+// browser-only Save now / Clear saved buttons would be no-ops: hide them.
+if (EMBEDDED) {
+  const row = document.getElementById('save-row'), hint = document.getElementById('save-hint');
+  if (row) row.style.display = 'none';
+  if (hint) hint.innerHTML = 'Every edit saves into this node and its project <b>.scene.json</b> automatically, including textures and lighting. Imported .glb / baked meshes aren\'t serialised.';
+}
+// v4.1 - VIEW-ONLY. An asset card holding a baked `.scene.json` renders THIS
+// tool with `?view=1&readUrl=<file>`: it fetches the scene itself, hides every
+// authoring surface, frames the camera on the model and slowly orbits. Nothing
+// about the file changes - a .scene.json stays a .scene.json; this is purely a
+// read path so the card shows the scene instead of a dead "SCENE" glyph.
+const VIEW_ONLY = __SP_Q.get('view') === '1';
+const VIEW_URL = __SP_Q.get('readUrl') || '';
+// Texture images live in the project, not in the scene JSON: an upload is
+// written to source/<branch>/images/ via /__write_binary and the scene stores
+// that short path (a "ref"). No project (standalone / hosted copy) keeps the
+// data URL inline so the texture still survives a reload.
+const __SP_PID = __SP_Q.get('project') || (__SP_SAVE && __SP_SAVE.project) || '';
+function spApi(p) { return __SP_PID ? p + (p.includes('?') ? '&' : '?') + 'project=' + encodeURIComponent(__SP_PID) : p; }
+function spBranch() {
+  try { const b = parent !== window && parent.activePrototypeSlug && parent.activePrototypeSlug(); if (b) return b; } catch (e) {}
+  const m = /^source\/([^/]+)\//.exec((__SP_SAVE && __SP_SAVE.writePath) || ''); return (m && m[1]) || 'main';
+}
+function texUrl(ref) { return /^source\//.test(ref) ? spApi('/' + ref) : ref; }
+async function storeUpload(dataUrl, tag) {
+  if (!__SP_PID || VIEW_ONLY) return dataUrl;
+  const mime = (/^data:([^;,]+)/.exec(dataUrl) || [])[1] || 'image/png';
+  const ext = { 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'image/svg+xml': 'svg' }[mime] || 'png';
+  let h = 5381; for (let i = 0; i < dataUrl.length; i++) h = ((h << 5) + h + dataUrl.charCodeAt(i)) | 0;
+  const path = 'source/' + spBranch() + '/images/spline-' + (__SP_NODE || 'scene') + '-' + tag + '-' + (h >>> 0).toString(36) + '.' + ext;
+  try {
+    const r = await fetch(spApi('/__write_binary'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path, dataUrl }) });
+    if (r.ok) return path;
+  } catch (e) {}
+  return dataUrl;
+}
+// Returns the texture at once (tagged, so it serializes before the image lands).
+function loadRefTexture(ref, srgb, rep) {
+  const url = texUrl(ref), r = rep || 3;
+  const tex = new THREE.TextureLoader().load(url, undefined, undefined,
+    () => flash('Texture failed to load' + (/^data:/.test(ref) ? '' : ': ' + String(ref).split('/').pop())));
+  tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(r, r);
+  tex.userData = { ref, src: url };
+  return tex;
+}
+// Imported .glb/.gltf meshes are NOT serialized into the scene JSON, so the
+// node owns the import list and we track loaded meshes by source URL to add /
+// remove them idempotently (reload-free).
+const __loadedImports = new Map();   // url -> [mesh, …]
+const LINKED_TEX = Array.isArray(window.__SPLINE3D_TEXTURES) ? window.__SPLINE3D_TEXTURES : __splitList(__SP_Q.get('textures'));
+(function buildLinkedTextures() {
+  const wrap = $('#t-linked'); if (!wrap) return;
+  LINKED_TEX.forEach(url => {
+    const sw = document.createElement('div'); sw.className = 'swatch';
+    sw.style.background = 'center/cover url("' + url + '")'; sw.title = url.split('/').pop();
+    sw.addEventListener('click', () => {
+      if (!selection.length) { flash('Select an object first'); return; }
+      const tex = loadRefTexture(url, true, parseInt($('#t-repeat').value));
+      selection.forEach(s => applyTexture(s, tex)); refresh();
+      flash('Applied linked texture');
+    });
+    wrap.appendChild(sw);
+  });
+})();
+
+// ── Persistence (autosave to localStorage, keyed by this editor's file path) ─
+// The editor is otherwise in-memory - reopening it (node OR prototype tab) would
+// start fresh. We serialise the RECONSTRUCTABLE scene (primitives, transforms,
+// materials, deform, fur, live-blob, extruded SVG) and restore it on load, so
+// the same node remembers your work in this browser. (Imported .glb and baked
+// boolean/blob meshes aren't serialised - re-link or re-bake those.)
+const SAVE_KEY = 'spline3d:' + (__SP_NODE || location.pathname || 'default');
+let lastSaved = '', saveTimer = null;
+function persist() {
+  if (EMBEDDED || VIEW_ONLY) return;   // node-driven / read-only: never write localStorage
+  try { const s = JSON.stringify(serializeScene()); if (s !== lastSaved) { localStorage.setItem(SAVE_KEY, s); lastSaved = s; blip('Saved'); } }
+  catch (e) { console.warn('save failed', e); }
+}
+function saveSoon() { clearTimeout(saveTimer); saveTimer = setTimeout(persist, 300); }
+function clearSave() { try { localStorage.removeItem(SAVE_KEY); lastSaved = ''; } catch (e) {} blip('Cleared - reload to reset'); }
+function blip(msg) { const el = document.getElementById('save-state'); if (el) { el.textContent = msg; el.style.opacity = 1; clearTimeout(el._t); el._t = setTimeout(() => el.style.opacity = 0.35, 1200); } }
+function serializeScene() {
+  const objs = [];
+  for (const o of objects) {
+    if (o.userData.isBlobDot) continue;
+    if (!o.userData.kind && !o.userData.svgText && !o.userData.text3d) continue;   // only reconstructable
+    const m = o.material;
+    objs.push({
+      name: o.name || null,
+      kind: o.userData.kind || null, svgText: o.userData.svgText || null, extrude: o.userData.extrude || null,
+      text3d: o.userData.text3d || null,
+      pos: o.position.toArray(), rot: [o.rotation.x, o.rotation.y, o.rotation.z], scl: o.scale.toArray(),
+      mode: o.userData.mode || 'solid', color: (m && m.color) ? '#' + m.color.getHexString() : '#cccccc',
+      rough: m && 'roughness' in m ? m.roughness : null, metal: m && 'metalness' in m ? m.metalness : null,
+      trans: m && 'transmission' in m ? m.transmission : null, ior: m && 'ior' in m ? m.ior : null,
+      deform: o.userData.deform || null, fur: o.userData.fur ? (o.userData.fur.userData.furLen || 0.28) : null,
+      map: serializeMaps(m),
+    });
+  }
+  const blob = liveBlob && liveBlob.sources.length
+    ? { color: '#' + liveBlob.color.getHexString(), k: blobK,
+        sources: liveBlob.sources.map(s => ({ p: s.dot.position.toArray(), r: s.dot.userData.r, shape: s.dot.userData.shape || 0, prm: s.dot.userData.prm || [1, 0, 0], color: s.dot.userData.color || null })) }
+    : null;
+  return {
+    v: 1,
+    // Self-documenting schema hint for agents that author/edit this file. Ignored on import.
+    _doc: "PARTS objects[]: {name:'legFL', kind:box|sphere|cylinder|cone|torus|torusknot|icosahedron|pyramid|helix, pos:[x,y,z], rot:[x,y,z]radians, scl:[x,y,z], color:'#hex', rough, metal, trans, ior}. " +
+          "RIG (model-derived - author it from the parts you built): rig:{ joints:[{name,parent|null,pos:[x,y,z]}], bind:{ '<partName>':'<jointName>' } }. A joint's pos is its world pivot; bind attaches a part to a joint so it follows that joint. " +
+          "ANIMATION anim:{ duration, loop, tracks:[{joint:'<jointName>', type:'rotation'|'position'|'scale', times:[..s], values:[[x,y,z],..] }], ik:[{chain:['hip','knee'], effector:'foot', target:[x,y,z]}] }. rotation values are euler radians per key. " +
+          "Derive motion from the MODEL: a quadruped → leg joints (hip/knee/ankle) + a gait of rotation keyframes; a fish → a spine chain + an undulation; do NOT use one generic wiggle for everything. Plays live AND bakes into glTF clips on Export. " +
+          "TEXTURE per object map:{ pattern:noise|checker|grid|dots|stripes|fabric OR src:'source/<branch>/images/x.png', repeat:1-12, pbr:{ normalMap|roughnessMap|metalnessMap|aoMap|bumpMap:'<path>' } }. " +
+          "ENV env:{ envIntensity 0-3, key 0-5, shadows, fog, fogDensity 0-0.12, bg:'#hex', preset:studio|sunset|cool|noir|null, camera:persp|ortho }.",
+    objects: objs,
+    rig: currentRig || null,
+    anim: currentAnim || null,
+    blob,
+    env: serializeEnv(),
+  };
+}
+// Albedo map + PBR stack of one material → { pattern|src, repeat, pbr:{channel:ref} }
+// (null when the material carries no tagged texture). Untagged maps (an
+// imported model's own textures) are left to the model file.
+function serializeMaps(m) {
+  if (!m) return null;
+  const out = {}, t = m.map, ud = t && t.userData;
+  let rep = null;
+  if (ud && ud.pattern) { out.pattern = ud.pattern; rep = t.repeat.x; }
+  else if (ud && ud.ref) { out.src = ud.ref; rep = t.repeat.x; }
+  const pbr = {};
+  for (const c of PBR_MAPS) { const pt = m[c.key]; if (pt && pt.userData && pt.userData.ref) { pbr[c.key] = pt.userData.ref; if (rep == null) rep = pt.repeat.x; } }
+  if (Object.keys(pbr).length) out.pbr = pbr;
+  if (!Object.keys(out).length) return null;
+  out.repeat = rep || 3;
+  return out;
+}
+function restoreMaps(o, d) {
+  if (!d || typeof d !== 'object') return;
+  const rep = Math.max(1, Math.min(12, parseInt(d.repeat) || 3));
+  if (d.pattern && d.pattern !== 'none') applyTexture(o, patternTexture(d.pattern, rep));
+  else if (d.src) applyTexture(o, loadRefTexture(d.src, true, rep));
+  if (d.pbr && typeof d.pbr === 'object') {
+    for (const c of PBR_MAPS) if (d.pbr[c.key]) applyPBRMap(c.key, loadRefTexture(d.pbr[c.key], c.srgb, rep), [o]);
+  }
+}
+function restoreScene(data) {
+  if (!data || !Array.isArray(data.objects)) return false;
+  for (const d of data.objects) {
+    let o = null;
+    if (d.svgText) { addExtrudedSVG(d.svgText, 'svg'); o = objects[objects.length - 1]; if (d.extrude && o && o.userData.svgShapes) reExtrude(o, d.extrude.depth, d.extrude.bevel); }
+    else if (d.text3d) { o = makeTextBrush(d.text3d); buildTextMesh(o, d.text3d).then(() => { refresh(); }).catch(err => console.error(err)); }
+    else if (d.kind) { addShape(d.kind); o = objects[objects.length - 1]; }
+    if (!o) continue;
+    if (d.name) o.name = d.name;   // stable name so the rig's bind can target this part
+    o.position.fromArray(d.pos); o.rotation.set(d.rot[0], d.rot[1], d.rot[2]); o.scale.fromArray(d.scl);
+    if (d.mode) applyMode(o, d.mode);
+    restoreMaps(o, d.map);   // before rough/metal: a PBR map's apply hook resets those sliders
+    if (o.material.color && d.color) o.material.color.set(d.color);
+    if (d.rough != null && 'roughness' in o.material) o.material.roughness = d.rough;
+    if (d.metal != null && 'metalness' in o.material) o.material.metalness = d.metal;
+    if (d.trans != null && 'transmission' in o.material) { o.material.transmission = d.trans; o.material.transparent = false; }
+    if (d.ior != null && 'ior' in o.material) o.material.ior = d.ior;
+    o.material.needsUpdate = true;
+    if (d.deform) { o.userData.deform = d.deform; applyDeformers(o); }
+    if (d.fur) buildFur(o, d.fur);
+  }
+  if (data.blob && Array.isArray(data.blob.sources)) {
+    if (data.blob.k) { blobK = +data.blob.k; const el = $('#b-blendk'); if (el) { el.value = blobK; $('#b-blendk-v').textContent = blobK.toFixed(2); } }
+    // per-source shape/prm/color are v2 fields; old saves fall back to spheres in the base colour
+    data.blob.sources.forEach(sp => addBlobSource(new THREE.Vector3().fromArray(sp.p), sp.r, sp.color || data.blob.color, sp.shape || 0, sp.prm || [1, 0, 0]));
+  }
+  // Agent-authored rig + animation (built after all parts exist so bind resolves).
+  if (data.rig || data.anim) setRigSpec(data.rig, data.anim);
+  restoreEnv(data.env);
+  select([]); return true;
+}
+gizmo.addEventListener('objectChange', saveSoon);
+// Diff-based catch-all: persists whenever the serialised scene changes - covers
+// EVERY edit path (sliders, palette, transforms, blob dots) with no per-handler
+// hooks. Cheap for the small scenes this tool makes.
+setInterval(persist, 1200);
+
+// ── Scene reset + linked-import diffing (node-driven re-hydration) ──────────
+// resetScene disposes the whole editable scene so the host node can re-drive it
+// (init / agent edit). Reuses the dispose pattern proven in removeSelected/boolOp.
+function resetScene() {
+  select([]);
+  clearWiredPositions();   // drop replicated clones - they reference objects we're about to dispose
+  clearRig(); currentRig = null; currentAnim = null;
+  for (const o of objects.slice()) {
+    try {
+      detachFur(o); scene.remove(o);
+      if (o.geometry) o.geometry.dispose();
+      const mm = Array.isArray(o.material) ? o.material : [o.material];
+      mm.forEach(m => m && m.dispose && m.dispose());
+    } catch (e) {}
+  }
+  objects.length = 0;
+  for (const s of sims.slice()) {
+    try { if (s.mesh) { scene.remove(s.mesh); s.mesh.geometry && s.mesh.geometry.dispose(); s.mesh.material && s.mesh.material.dispose && s.mesh.material.dispose(); } } catch (e) {}
+  }
+  sims.length = 0;
+  if (liveBlob) { try { scene.remove(liveBlob.mc); liveBlob.mc.geometry && liveBlob.mc.geometry.dispose(); liveBlob.mc.material && liveBlob.mc.material.dispose && liveBlob.mc.material.dispose(); } catch (e) {} liveBlob = null; }
+  blobDirty = true; __loadedImports.clear();
+  refresh();
+}
+// Add/remove linked imports idempotently to match the node-owned URL list.
+function applyImports(urls) {
+  urls = Array.isArray(urls) ? urls : [];
+  for (const u of Array.from(__loadedImports.keys())) {
+    if (urls.indexOf(u) < 0) {
+      for (const mesh of (__loadedImports.get(u) || [])) {
+        try { detachFur(mesh); scene.remove(mesh); const i = objects.indexOf(mesh); if (i >= 0) objects.splice(i, 1); mesh.geometry && mesh.geometry.dispose(); } catch (e) {}
+      }
+      __loadedImports.delete(u);
+    }
+  }
+  for (const u of urls) { if (!__loadedImports.has(u)) { __loadedImports.set(u, []); importGLBfromURL(u, 'linked'); } }
+  refresh();
+}
+
+// The friendly starter scene - also the never-blank fallback. Reused by the
+// Default demo objects removed by request - the editor starts EMPTY (standalone
+// boot + embedded handshake both call this; it is now a deliberate no-op so a
+// fresh node has no annoying torusknot/sphere to delete).
+function seedDemo() {}
+
+// ── Node bridge (EMBEDDED): the host node owns scene + imports; this iframe is
+// a driven VIEW. Emit edits up (debounced diff); apply init / imports / set-scene
+// down. No localStorage, no self-sidecar-write here - the NODE writes the sidecar.
+let lastEmitted = '', __gotInit = false;
+function emitSceneIfChanged(force) {
+  if (!EMBEDDED) return;
+  try {
+    const s = JSON.stringify(serializeScene());
+    if (!force && s === lastEmitted) return;
+    lastEmitted = s;
+    parent.postMessage({ type: 'spline:scene', nodeId: __SP_NODE, scene: JSON.parse(s) }, '*');
+  } catch (e) {}
+}
+// ── Floating panels on select ──────────────────────────────────────────────
+// When the host posts spline:select{selected:true} we toggle body.detached-panels
+// (the shared detached-panels.css then floats the left toolbar + right inspector
+// outside #coreCanvas), measure the two side panels, set the --panel-* extents on
+// <body>, and report them back so the host can size/position the iframe so
+// #coreCanvas lands exactly on the node's core rect. No top/bottom panels here.
+function reportPanels() {
+  const left = document.getElementById('toolbar');
+  const right = document.querySelector('.panel');
+  const panelL = (left ? Math.round(left.getBoundingClientRect().width) : 0) + 8;
+  const panelR = (right ? Math.round(right.getBoundingClientRect().width) : 0) + 8;
+  const panelT = 0, panelB = 0;
+  const s = document.body.style;
+  s.setProperty('--panel-l', panelL + 'px');
+  s.setProperty('--panel-r', panelR + 'px');
+  s.setProperty('--panel-t', panelT + 'px');
+  s.setProperty('--panel-b', panelB + 'px');
+  try { parent.postMessage({ type: 'spline:panels', nodeId: __SP_NODE, panelL, panelR, panelT, panelB }, '*'); } catch (e) {}
+}
+
+if (EMBEDDED) {
+  setInterval(() => emitSceneIfChanged(false), 800);
+  window.addEventListener('message', (ev) => {
+    const d = ev && ev.data;
+    if (!d || typeof d !== 'object' || (d.nodeId && d.nodeId !== __SP_NODE)) return;
+    if (d.type === 'spline:init') {
+      __gotInit = true;
+      resetScene();
+      if (d.scene) restoreScene(d.scene);
+      applyImports(d.imports || []);
+      // Fresh node (no saved scene, no wired model) → friendly demo so the
+      // editor never looks dead.
+      if (!d.scene && (!d.imports || !d.imports.length) && objects.length === 0) seedDemo();
+      setWiredSpecs(d);   // tolerant: reads effects/positions if present (rebuilds AFTER scene exists)
+      try { lastEmitted = JSON.stringify(serializeScene()); } catch (e) {}
+    } else if (d.type === 'spline:set-scene') {
+      __gotInit = true;
+      const keep = Array.from(__loadedImports.keys());
+      resetScene(); if (d.scene) restoreScene(d.scene); applyImports(keep);
+      setWiredSpecs(d);   // re-read specs; positions re-replicate against the new scene
+      applyWiredPositions();   // ensure replication matches the rebuilt object set
+      try { lastEmitted = JSON.stringify(serializeScene()); } catch (e) {}
+    } else if (d.type === 'spline:imports') {
+      __gotInit = true;
+      applyImports(d.urls || []);
+      setWiredSpecs(d);
+    } else if (d.type === 'spline:content') {
+      // Tolerant content channel - host may push effects/positions (and/or
+      // imports) here without a full scene re-drive. Ignore absent fields.
+      __gotInit = true;
+      if ('imports' in d || 'urls' in d) applyImports(d.imports || d.urls || []);
+      setWiredSpecs(d);
+    } else if (d.type === 'spline:select') {
+      // Node selected/deselected → enter/leave floating-panels mode, then
+      // measure + report the panel extents on the next frame (after the class
+      // change has laid the panels out).
+      document.body.classList.toggle('detached-panels', !!d.selected);
+      // After the class toggle reflows the layout, re-fit the renderer to the new
+      // #coreCanvas size (on select AND deselect) and report panel extents.
+      requestAnimationFrame(() => { reportPanels(); fitToCore(); });
+    }
+  });
+
+  // Detached mode: a click on the transparent iframe backdrop (outside the
+  // floating panels + core canvas) means "click outside the node" → ask the host
+  // to deselect/collapse this node. Capture phase so it runs before tool handlers.
+  window.addEventListener('mousedown', (e) => {
+    if (!document.body.classList.contains('detached-panels')) return;
+    const t = e.target;
+    if (t && t.closest && (t.closest('#coreCanvas') || t.closest('[data-float-panel]'))) return;
+    // backdrop click → forward deselect (this tool posts inline with nodeId: __SP_NODE)
+    try { parent.postMessage({ type: 'spline:deselect', nodeId: __SP_NODE }, '*'); } catch (e) {}
+  }, true);
+}
+
+// Standalone-only sidecar autosave (embedded uses postMessage + the node as the
+// single sidecar writer).
+let lastSidecar = '';
+async function persistSidecar(force) {
+  if (!__SP_SAVE || !__SP_SAVE.writePath) return false;
+  try {
+    const data = JSON.stringify(serializeScene());
+    if (!force && data === lastSidecar) return false;
+    const r = await fetch('/__write_text?project=' + encodeURIComponent(__SP_SAVE.project), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: __SP_SAVE.writePath, text: data }),
+    });
+    if (r.ok) { lastSidecar = data; return true; }
+  } catch (e) {}
+  return false;
+}
+if (!EMBEDDED && __SP_SAVE && __SP_SAVE.writePath) setInterval(() => persistSidecar(false), 1800);
+
+// ── Bake - embedded: push the scene to the host node (it writes the sidecar).
+// Standalone with a sidecar target: write directly; otherwise download.
+async function bake() {
+  if (EMBEDDED) { emitSceneIfChanged(true); flash('Saved into project ✓'); blip('Saved'); return; }
+  const save = __SP_SAVE, data = JSON.stringify(serializeScene());
+  if (save && save.writePath) {
+    if (await persistSidecar(true)) { flash('Baked into project ✓ - shareable, travels with the repo'); blip('Baked'); return; }
+    flash('Bake failed'); return;
+  } else {
+    const blob = new Blob([data], { type: 'application/json' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'scene.spline3d.json'; a.click(); URL.revokeObjectURL(a.href);
+    flash('Downloaded scene JSON (open this editor from a node to bake into the project)');
+  }
+}
+
+const LINKED = Array.isArray(window.__SPLINE3D_IMPORT) ? window.__SPLINE3D_IMPORT : __splitList(__SP_Q.get('imports'));
+(async function boot() {
+  // VIEW-ONLY: read the file straight off disk, frame it, orbit it. No
+  // localStorage, no sidecar write, no demo seed, no gizmo - an asset card is a
+  // preview surface, not an editor. Two sources, one viewer: a `.scene.json`
+  // from the 3D editor goes through restoreScene; a `.glb`/`.gltf` (the voxel
+  // editor's bake, a 3D-gen asset, a dropped model) goes through the same import
+  // path the editor uses. Either way the file itself is untouched.
+  if (VIEW_ONLY) {
+    const isModel = (u) => /\.(glb|gltf)(\?|$)/i.test(u || '');
+    const glbs = __splitList(__SP_Q.get('imports'));
+    if (isModel(VIEW_URL)) glbs.unshift(VIEW_URL);
+    else if (VIEW_URL) {
+      try {
+        const r = await fetch(VIEW_URL, { cache: 'no-store' });
+        if (r.ok) restoreScene(await r.json());
+      } catch (e) { console.warn('scene preview load failed', e); }
+    }
+    // Await the imports so the first framing pass sees real geometry rather
+    // than an empty scene (the retries below only cover late async parts).
+    for (const u of glbs) {
+      await new Promise(res => gltfLoader.load(
+        u,
+        g => { try { addImportedScene(g, 'preview', u); } catch (e) { console.warn(e); } res(); },
+        undefined,
+        err => { console.warn('model preview load failed', u, err); res(); }));
+    }
+    select([]); gizmo.detach(); scene.remove(gizmo);
+    orbit.enablePan = false;
+    orbit.autoRotate = true; orbit.autoRotateSpeed = 0.85;
+    frameSceneForView();
+    setTimeout(frameSceneForView, 400);
+    setTimeout(frameSceneForView, 1400);
+    return;
+  }
+  // EMBEDDED: start empty + announce ready; the host node then pushes
+  // spline:init (scene + imports). Single source of truth = the node.
+  if (EMBEDDED) {
+    try { lastEmitted = JSON.stringify(serializeScene()); } catch (e) {}
+    // Announce ready so the host node pushes spline:init. Retry once (covers a
+    // listener-not-yet-attached race), and if NO init ever arrives (e.g. a
+    // stale cached app.js that doesn't speak the protocol), fall back to the
+    // demo seed so the editor is never blank.
+    const announce = () => { try { parent.postMessage({ type: 'spline:ready', nodeId: __SP_NODE }, '*'); } catch (e) {} };
+    announce();
+    setTimeout(() => { if (!__gotInit) announce(); }, 600);
+    setTimeout(() => { if (!__gotInit && objects.length === 0) seedDemo(); }, 2200);
+    return;
+  }
+  // Standalone load order: localStorage → sidecar → linked imports → demo seed.
+  let loaded = false;
+  const tryLocal = () => {
+    try { const raw = localStorage.getItem(SAVE_KEY); if (raw && restoreScene(JSON.parse(raw))) { blip('Restored'); return true; } }
+    catch (e) { console.warn('restore failed', e); }
+    return false;
+  };
+  const trySidecar = async () => {
+    const save = __SP_SAVE;
+    if (save && save.readUrl) {
+      try { const r = await fetch(save.readUrl, { cache: 'no-store' }); if (r.ok && restoreScene(await r.json())) { blip('Loaded baked'); return true; } } catch (e) {}
+    }
+    return false;
+  };
+  loaded = tryLocal(); if (!loaded) loaded = await trySidecar();
+  if (LINKED.length) { LINKED.forEach((u, i) => importGLBfromURL(u, 'linked' + (i ? '-' + i : ''))); loaded = true; }
+  if (!loaded) seedDemo();
+  try { lastSaved = JSON.stringify(serializeScene()); lastSidecar = lastSaved; } catch (e) {}
+})();
+requestAnimationFrame(tick);
+window.__spline3d = { scene, objects, sims, addShape, addCloth, addLiquid, boolOp, blobMerge, liveBlobFromSelected, addBlobSource, bakeLiveBlob, liquefy, applyMode, toggleFur, updateFurDynamics, setDeform, resetDeform, importGLBfromURL, importGLBfromBuffer, addExtrudedSVG, select, setRigSpec, buildRig, partByName, driveRig, get rigState(){ return rigState; }, get selection() { return selection; }, setPhysics(v){ physicsOn = v; }, setBoolSmooth(v){ boolSmooth = v; }, setBlobBlend(v){ blobK = +v; blobDirty = true; }, get blobGPU(){ return __blobGPU; }, get liveBlob(){ return liveBlob; } };
+</script>
+</body>
+</html>

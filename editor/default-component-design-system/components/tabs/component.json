@@ -1,0 +1,41 @@
+{
+  "name": "tabs",
+  "title": "Tabs",
+  "layer": "molecule",
+  "oneLine": "Switches between sibling views of one page: underline, cards or buttons.",
+  "useWhen": "Sections of one record or page (Overview / Activity / Settings).",
+  "notForUseWhen": "Changing a value in a form (ds-segmented). Moving to other pages (ds-subnav, sidebar).",
+  "rootClass": "tabs",
+  "classRoots": [
+    "tab"
+  ],
+  "props": {
+    "labels": {
+      "type": "list",
+      "desc": "Tab labels (simple form)."
+    },
+    "items": {
+      "type": "json",
+      "desc": "[{label, count?, sub?}] for counts or sub-labels."
+    },
+    "active": {
+      "type": "string",
+      "desc": "The label of the active tab."
+    },
+    "look": {
+      "type": "enum",
+      "values": [
+        "underline",
+        "cards",
+        "buttons"
+      ],
+      "default": "underline"
+    }
+  },
+  "events": [
+    "ds:change"
+  ],
+  "states": [
+    "is-active"
+  ]
+}

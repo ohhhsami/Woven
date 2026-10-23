@@ -1,0 +1,43 @@
+/* chart */
+.chart{display:block;width:100%;height:auto;overflow:visible;font-family:var(--font);font-size:var(--text-xs);color:var(--chart-axis);}
+.chart .chart__axis{stroke:var(--chart-axis);stroke-width:1;fill:none;}
+.chart .chart__grid{stroke:var(--chart-grid);stroke-width:1;fill:none;shape-rendering:crispEdges;}
+.chart .chart__tick{fill:var(--chart-axis);font-size:var(--text-xs);}
+.chart--bar .chart__bar{fill:var(--series-1);}
+.chart--bar .chart__bar:hover{opacity:.85;}
+.chart--bar .chart__bar--2{fill:var(--series-2);}
+.chart--bar .chart__bar--3{fill:var(--series-3);}
+.chart--bar .chart__bar--4{fill:var(--series-4);}
+.chart--bar .chart__bar--5{fill:var(--series-5);}
+.chart--line .chart__series,.chart--line .chart__line{fill:none;stroke:var(--series-1);stroke-width:2;stroke-linejoin:round;stroke-linecap:round;}
+.chart--line .chart__series--2{stroke:var(--series-2);}
+.chart--line .chart__series--3{stroke:var(--series-3);}
+.chart--line .chart__series--4{stroke:var(--series-4);}
+.chart--line .chart__series--5{stroke:var(--series-5);}
+.chart--line .chart__dot{fill:var(--surface);stroke:var(--series-1);stroke-width:2;}
+.chart--area .chart__fill,.chart--area .chart__area{fill:var(--series-1);fill-opacity:.18;stroke:none;}
+.chart--area .chart__fill--2{fill:var(--series-2);}
+.chart--area .chart__fill--3{fill:var(--series-3);}
+.chart--area .chart__stroke,.chart--area .chart__line{fill:none;stroke:var(--series-1);stroke-width:2;stroke-linejoin:round;stroke-linecap:round;}
+.chart--area .chart__stroke--2{stroke:var(--series-2);}
+.chart--area .chart__stroke--3{stroke:var(--series-3);}
+.chart--donut{max-width:160px;}
+.chart--donut .chart__arc{fill:none;stroke-width:18;stroke-linecap:butt;}
+.chart--donut .chart__arc--1{stroke:var(--series-1);}
+.chart--donut .chart__arc--2{stroke:var(--series-2);}
+.chart--donut .chart__arc--3{stroke:var(--series-3);}
+.chart--donut .chart__arc--4{stroke:var(--series-4);}
+.chart--donut .chart__track{fill:none;stroke:var(--chart-grid);stroke-width:18;}
+.chart--donut .chart__center{fill:var(--fg-default);font-size:var(--text-h5);font-weight:var(--w-semibold);font-variant-numeric:tabular-nums;text-anchor:middle;dominant-baseline:central;}
+
+/* added for the component markup */
+.chart--area .chart__fill--4{fill:var(--series-4);} .chart--area .chart__fill--5{fill:var(--series-5);}
+.chart--area .chart__stroke--4{stroke:var(--series-4);} .chart--area .chart__stroke--5{stroke:var(--series-5);}
+.chart--donut .chart__arc--5{stroke:var(--series-5);}
+.chart--donut{margin-inline:auto;}
+/* strokes keep their pixel width however wide the chart grows: hairline grid
+   and baseline, 2.5px series; the end dot is two round caps (ring and hole) */
+.chart .chart__grid,.chart .chart__axis{vector-effect:non-scaling-stroke;}
+.chart--line .chart__series,.chart--area .chart__stroke{stroke-width:2.5;vector-effect:non-scaling-stroke;}
+.chart--line .chart__dot{fill:none;stroke-width:10;stroke-linecap:round;vector-effect:non-scaling-stroke;}
+.chart--line .chart__dot-hole{fill:none;stroke:var(--surface);stroke-width:5;stroke-linecap:round;vector-effect:non-scaling-stroke;}

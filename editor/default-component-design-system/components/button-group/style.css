@@ -1,0 +1,10 @@
+/* button-group */
+.btn-group{display:inline-flex;border:1px solid var(--primary-border);border-radius:var(--radius-xl);overflow:hidden;}
+.btn-group .btn{border-radius:0;border:0;border-right:1px solid var(--primary-border);background:transparent;color:var(--primary-fg);}
+.btn-group .btn:last-child{border-right:0;}
+.btn-group .btn.is-active{background:var(--primary-surface);color:var(--on-primary);}
+.btn-group.is-readonly{border-color:var(--border-default);}
+.btn-group.is-readonly .btn{border-right-color:var(--border-default);color:var(--fg-default);}
+
+/* added for the component markup */
+.btn-group.is-readonly .btn.is-active{color:var(--on-primary);}

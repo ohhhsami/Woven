@@ -1,0 +1,17 @@
+/* timeline */
+.timeline{display:flex;flex-direction:column;}
+.timeline__item{display:grid;grid-template-columns:20px 1fr;gap:var(--space-s);padding-bottom:18px;position:relative;}
+.timeline__item:not(:last-child)::before{content:"";position:absolute;left:9px;top:18px;bottom:0;width:2px;background:var(--border-default);}
+.timeline__icon{width:18px;height:18px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;z-index:1;color:var(--white);}
+.timeline__icon svg{width:12px;height:12px;}
+.timeline__date{font-size:var(--text-xs);color:var(--fg-subtle);}
+.timeline--current-pending .timeline__icon{background:var(--primary-surface);}
+.timeline--future-pending .timeline__icon{background:var(--surface);border:2px solid var(--neutral-300);}
+.timeline--success .timeline__icon{background:var(--success-500);}
+.timeline--unsuccessful .timeline__icon{background:var(--error-500);}
+.timeline--cancelled .timeline__icon{background:var(--neutral-400);}
+
+/* added for the component markup */
+.timeline__icon .icon{stroke-width:3;}
+.timeline--current-pending .timeline__label{font-weight:var(--w-medium);}
+.timeline--cancelled .timeline__label{color:var(--fg-subtle);}

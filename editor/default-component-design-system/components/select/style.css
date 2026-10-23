@@ -1,0 +1,10 @@
+/* select */
+.select{width:100%;font:var(--w-regular) var(--text-base)/1.6 var(--font);color:var(--fg-default);background:var(--surface);border:1px solid var(--border-default);border-radius:var(--radius-base);transition:border-color var(--ease);}
+.select{height:40px;padding:6px var(--space-s);}
+.select:hover{border-color:var(--neutral-300);}
+.select:focus{outline:none;border-color:var(--primary-border);}
+.select:disabled{background:var(--surface-strong);border-color:var(--neutral-200);color:var(--fg-subtle);cursor:not-allowed;}
+.select.is-error{border-color:var(--error-600);}
+.select.is-focus{border-color:var(--primary-border);outline:none;}
+.select{appearance:none;background-image:var(--select-chevron);background-repeat:no-repeat;background-position:right 12px center;padding-right:38px;}
+.select.is-valid{border-color:var(--success-500);}

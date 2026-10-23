@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in</title>
+<link rel="stylesheet" href="../build/ds.css">
+<script src="../build/ds-runtime.js"></script>
+</head>
+<body>
+<ds-auth>
+  <ds-notice-banner slot="header" text="This is a sample sign-in page."></ds-notice-banner>
+  <ds-login-card title="Sign in" sub="Welcome back to Brand">
+    <ds-field label="Email" for="email"><ds-input type="email" id="email" placeholder="you@example.com"></ds-input></ds-field>
+    <ds-field label="Password"><ds-input-affix type="password" reveal></ds-input-affix></ds-field>
+    <ds-button label="Sign in" size="l" block></ds-button>
+    <ds-link label="Forgot password?" href="#"></ds-link>
+    <ds-button slot="alt" variant="outline-mono" label="Continue with SSO" size="l" block></ds-button>
+  </ds-login-card>
+  <ds-site-footer slot="footer" brand="Brand" blurb="Use an up-to-date browser for the best experience." links="Privacy,Terms of use,Contact" legal="© 2026 Your organisation" note="Last updated 01 Jan 2026"></ds-site-footer>
+</ds-auth>
+</body>
+</html>

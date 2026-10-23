@@ -1,0 +1,30 @@
+{
+  "name": "progress",
+  "title": "Progress",
+  "layer": "atom",
+  "oneLine": "Linear completion bar.",
+  "useWhen": "Upload, quota, completion of a multi-part task.",
+  "notForUseWhen": "Steps of a flow (ds-steps).",
+  "rootClass": "progress",
+  "props": {
+    "value": {
+      "type": "number",
+      "default": 0,
+      "desc": "Percent complete, 0 to 100."
+    },
+    "tone": {
+      "type": "enum",
+      "values": [
+        "default",
+        "pending",
+        "error",
+        "success"
+      ],
+      "default": "default"
+    },
+    "light": {
+      "type": "boolean",
+      "desc": "Lighter track, for use on grey surfaces."
+    }
+  }
+}

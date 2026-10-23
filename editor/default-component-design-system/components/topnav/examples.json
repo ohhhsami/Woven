@@ -1,0 +1,46 @@
+[
+  {
+    "title": "Top menu",
+    "props": {
+      "brand": "Brand",
+      "title": "Workspace",
+      "logout": "Log out",
+      "items": [
+        {
+          "label": "Home",
+          "icon": "home",
+          "active": true
+        },
+        {
+          "label": "Links",
+          "icon": "link"
+        },
+        {
+          "label": "Tags",
+          "icon": "tag"
+        },
+        {
+          "divider": true
+        },
+        {
+          "label": "Assets",
+          "icon": "layers",
+          "caret": true
+        },
+        {
+          "label": "Users",
+          "icon": "users",
+          "caret": true
+        }
+      ]
+    }
+  },
+  {
+    "title": "Mobile bar",
+    "props": {
+      "brand": "Brand",
+      "title": "Workspace",
+      "burger": true
+    }
+  }
+]

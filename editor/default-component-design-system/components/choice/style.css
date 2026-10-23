@@ -1,0 +1,4 @@
+/* choice */
+.choice{display:inline-flex;align-items:center;gap:var(--space-xs);cursor:pointer;}
+.choice.is-readonly{color:var(--fg-muted);pointer-events:none;}
+.choice.is-readonly .checkbox,.choice.is-readonly .radio{border-color:var(--neutral-200);background:var(--surface-default);}

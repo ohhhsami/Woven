@@ -1,0 +1,40 @@
+{
+  "name": "sidebar",
+  "title": "Sidebar",
+  "layer": "organism",
+  "oneLine": "The app's side rail: brand, sections, nav links with icons and a user row.",
+  "useWhen": "Primary navigation of an app. Place it in the app shell's rail slot.",
+  "notForUseWhen": "In-page navigation (ds-subnav). Marketing sites (ds-topbar look=marketing).",
+  "rootClass": "sidebar",
+  "classRoots": [
+    "nav-link",
+    "nav-label"
+  ],
+  "props": {
+    "items": {
+      "type": "json",
+      "desc": "[{label, icon?, href?, active?, sub?}] or {section: 'Title'}."
+    },
+    "brand": {
+      "type": "string",
+      "default": "Brand",
+      "desc": "Logo accessible name."
+    },
+    "title": {
+      "type": "string",
+      "desc": "Product name beside the logo."
+    },
+    "user": {
+      "type": "string",
+      "desc": "Signed-in user's name for the bottom row."
+    },
+    "user-href": {
+      "type": "string",
+      "default": "#"
+    }
+  },
+  "contains": [
+    "logo",
+    "icon"
+  ]
+}

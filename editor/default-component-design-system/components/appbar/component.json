@@ -1,0 +1,44 @@
+{
+  "name": "appbar",
+  "title": "App bar",
+  "layer": "organism",
+  "oneLine": "A phone screen's top bar: optional back or menu button, title, icon actions. Sticks to the top of the screen.",
+  "useWhen": "The first child of every ds-phone screen.",
+  "notForUseWhen": "Desktop headers (ds-topbar).",
+  "rootClass": "appbar",
+  "props": {
+    "title": {
+      "type": "string",
+      "required": true
+    },
+    "lead": {
+      "type": "enum",
+      "values": [
+        "none",
+        "back",
+        "menu"
+      ],
+      "default": "none",
+      "desc": "Leading button."
+    },
+    "center": {
+      "type": "boolean",
+      "desc": "Centre the title."
+    },
+    "actions": {
+      "type": "json",
+      "desc": "Trailing icon buttons: [{icon, label}] (label is the accessible name)."
+    }
+  },
+  "contains": [
+    "icon"
+  ],
+  "events": [
+    "ds:action"
+  ],
+  "copy": {
+    "title": {
+      "maxWords": 3
+    }
+  }
+}

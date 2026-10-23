@@ -1,0 +1,62 @@
+[
+  {
+    "title": "Default",
+    "props": {
+      "placeholder": "Select...",
+      "options": [
+        "Monthly",
+        "Quarterly",
+        "Yearly"
+      ]
+    }
+  },
+  {
+    "title": "Selected",
+    "props": {
+      "options": [
+        "Monthly",
+        "Quarterly",
+        "Yearly"
+      ],
+      "value": "Quarterly"
+    }
+  },
+  {
+    "title": "Error",
+    "props": {
+      "placeholder": "Select...",
+      "options": [
+        "A",
+        "B"
+      ],
+      "state": "error"
+    }
+  },
+  {
+    "title": "Valid",
+    "props": {
+      "options": [
+        "Monthly"
+      ],
+      "state": "valid"
+    }
+  },
+  {
+    "title": "Focus (documentation state)",
+    "props": {
+      "options": [
+        "Monthly"
+      ],
+      "state": "focus"
+    }
+  },
+  {
+    "title": "Disabled",
+    "props": {
+      "options": [
+        "Locked"
+      ],
+      "disabled": true
+    }
+  }
+]

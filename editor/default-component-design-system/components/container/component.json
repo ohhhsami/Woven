@@ -1,0 +1,15 @@
+{
+  "name": "container",
+  "title": "Container",
+  "layer": "layout",
+  "oneLine": "Centers page content at the DS max width with side padding.",
+  "useWhen": "Every marketing or content section that should line up with the masthead and footer.",
+  "notForUseWhen": "App screens inside the app shell (the shell already pads its content).",
+  "rootClass": "shell-wrap",
+  "props": {},
+  "slots": {
+    "default": {
+      "accepts": "any"
+    }
+  }
+}

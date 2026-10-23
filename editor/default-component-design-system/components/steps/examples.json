@@ -1,0 +1,39 @@
+[
+  {
+    "title": "Horizontal",
+    "props": {
+      "items": [
+        {
+          "label": "Details",
+          "state": "done"
+        },
+        {
+          "label": "Documents",
+          "state": "current"
+        },
+        {
+          "label": "Review"
+        }
+      ]
+    }
+  },
+  {
+    "title": "Vertical",
+    "props": {
+      "vertical": true,
+      "items": [
+        {
+          "label": "Details",
+          "state": "done"
+        },
+        {
+          "label": "Documents",
+          "state": "current"
+        },
+        {
+          "label": "Review"
+        }
+      ]
+    }
+  }
+]

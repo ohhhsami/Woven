@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mobile home</title>
+<link rel="stylesheet" href="../build/ds.css">
+<script src="../build/ds-runtime.js"></script>
+<style>
+  body{margin:0;min-height:100vh;background:var(--surface-strong);display:flex;align-items:center;justify-content:center;}
+  .m-greet{padding:var(--space-base) var(--space-base) var(--space-2xs);}
+  .m-greet p{margin:0;font-size:var(--text-s);color:var(--fg-muted);}
+  .m-greet h1{margin:2px 0 0;font-size:var(--text-h4);font-weight:var(--w-semibold);color:var(--fg-default);}
+  .m-pad{padding:0 var(--space-base);}
+  .m-section{display:flex;align-items:center;justify-content:space-between;padding:var(--space-base) var(--space-base) var(--space-2xs);}
+  .m-section__title{font-size:var(--text-s);font-weight:var(--w-semibold);text-transform:uppercase;letter-spacing:.05em;color:var(--fg-subtle);}
+  .m-quick{display:grid;grid-template-columns:1fr 1fr;gap:var(--space-s);padding:0 var(--space-base);}
+  .m-tile{display:flex;flex-direction:column;gap:var(--space-xs);}
+  .m-tile__icon{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:var(--radius-m);background:color-mix(in srgb,var(--primary-fg-emphasis) 14%,var(--surface));color:var(--primary-fg);}
+  .m-tile__label{font-size:var(--text-base);font-weight:var(--w-medium);color:var(--fg-default);}
+  .m-tile__sub{font-size:var(--text-xs);color:var(--fg-subtle);}
+  .m-end{height:var(--space-base);}
+</style>
+</head>
+<body>
+<ds-phone>
+  <ds-appbar title="Aster" actions='[{"icon":"bell","label":"Notifications"}]'></ds-appbar>
+  <div class="m-greet"><p>Good morning</p><h1>Ada Morgan</h1></div>
+  <div class="m-pad">
+    <ds-stat-hero label="Total balance" value="$12,840.55" delta="+4.2% this week" trend="up" spark="16,24,20,38,32,50,56" spark-fill></ds-stat-hero>
+  </div>
+
+  <div class="m-section"><span class="m-section__title">Quick actions</span></div>
+  <div class="m-quick">
+    <ds-card look="plain" compact><div class="m-tile"><span class="m-tile__icon"><ds-icon name="plus"></ds-icon></span><span class="m-tile__label">Add money</span><span class="m-tile__sub">Top up balance</span></div></ds-card>
+    <ds-card look="plain" compact><div class="m-tile"><span class="m-tile__icon"><ds-icon name="send"></ds-icon></span><span class="m-tile__label">Send</span><span class="m-tile__sub">Pay a contact</span></div></ds-card>
+    <ds-card look="plain" compact><div class="m-tile"><span class="m-tile__icon"><ds-icon name="card"></ds-icon></span><span class="m-tile__label">Cards</span><span class="m-tile__sub">Manage cards</span></div></ds-card>
+    <ds-card look="plain" compact><div class="m-tile"><span class="m-tile__icon"><ds-icon name="trend"></ds-icon></span><span class="m-tile__label">Insights</span><span class="m-tile__sub">Spending trends</span></div></ds-card>
+  </div>
+
+  <div class="m-section"><span class="m-section__title">Recent activity</span><ds-button variant="tertiary" size="s" label="See all"></ds-button></div>
+  <ds-mobile-list items='[{"title":"Northbank Market","sub":"Groceries, 8:12 AM","icon":"cart","meta":"-$48.20"},{"title":"Jules Rivera","sub":"Transfer received","initials":"JR","meta":"+$120.00","positive":true},{"title":"Aster Pro","sub":"Subscription, yesterday","icon":"card","meta":"-$9.99"},{"title":"Sami Khan","sub":"Split, dinner","initials":"SK","meta":"+$26.50","positive":true}]'></ds-mobile-list>
+
+  <div class="m-section"><span class="m-section__title">Theme</span></div>
+  <div class="m-pad"><ds-segmented block options="Light,Dark,Auto" value="Auto"></ds-segmented></div>
+  <div class="m-end"></div>
+
+  <ds-tabbar slot="tabbar" items='[{"label":"Home","icon":"home","active":true},{"label":"Activity","icon":"list"},{"label":"Cards","icon":"card"},{"label":"Profile","icon":"user"}]'></ds-tabbar>
+</ds-phone>
+</body>
+</html>

@@ -1,0 +1,9 @@
+/* foundations/base - split from the template's styles.css. */
+*,*::before,*::after{box-sizing:border-box;}
+html{-webkit-text-size-adjust:100%;}
+body{margin:0;font-family:var(--font);font-size:var(--text-base);font-weight:var(--w-regular);line-height:var(--lh-relaxed);color:var(--fg-default);background:var(--surface);-webkit-font-smoothing:antialiased;}
+a{color:var(--primary-fg);text-decoration:none;}
+a:hover{text-decoration:underline;}
+:focus-visible{outline:2px solid var(--focus-ring);outline-offset:1px;}
+h1,h2,h3,h4,h5,h6{font-family:var(--font-heading);}
+code,pre,kbd,samp{font-family:var(--font-mono);}

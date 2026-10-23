@@ -1,0 +1,36 @@
+[
+  {
+    "title": "Statistic",
+    "props": {
+      "value": "99",
+      "caption": "Statistic"
+    }
+  },
+  {
+    "title": "Filled",
+    "props": {
+      "look": "filled",
+      "value": "99",
+      "caption": "Filled"
+    }
+  },
+  {
+    "title": "Plain with content",
+    "props": {
+      "look": "plain"
+    },
+    "slots": {
+      "default": "<div class=\"text-xs text-subtle\">1 April 2026</div><h3 class=\"h5\">Announcement</h3><p class=\"text-s text-muted\">Lorem ipsum dolor sit amet.</p><ds-button variant=\"text\" label=\"Read more\"></ds-button>"
+    }
+  },
+  {
+    "title": "Compact tile",
+    "props": {
+      "look": "plain",
+      "compact": true
+    },
+    "slots": {
+      "default": "<ds-icon name=\"send\"></ds-icon><div class=\"text-strong\">Send</div><div class=\"text-xs text-subtle\">Pay a contact</div>"
+    }
+  }
+]

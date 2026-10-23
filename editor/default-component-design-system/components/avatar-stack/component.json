@@ -1,0 +1,19 @@
+{
+  "name": "avatar-stack",
+  "title": "Avatar stack",
+  "layer": "molecule",
+  "oneLine": "Overlapping avatars for a group of people.",
+  "useWhen": "Several owners or participants in a row or card.",
+  "rootClass": "avatar-stack",
+  "props": {},
+  "slots": {
+    "default": {
+      "accepts": [
+        "avatar"
+      ]
+    }
+  },
+  "contains": [
+    "avatar"
+  ]
+}

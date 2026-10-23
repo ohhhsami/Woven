@@ -1,0 +1,44 @@
+{
+  "name": "login-card",
+  "title": "Login card",
+  "layer": "organism",
+  "oneLine": "Centered sign-in card: brand, title, fields, primary action and alternatives.",
+  "useWhen": "Sign-in, sign-up and verification screens, inside the auth shell.",
+  "rootClass": "login-card",
+  "classRoots": [
+    "login-divider"
+  ],
+  "props": {
+    "brand": {
+      "type": "string",
+      "default": "Brand"
+    },
+    "title": {
+      "type": "string",
+      "required": true
+    },
+    "sub": {
+      "type": "string"
+    },
+    "divider": {
+      "type": "string",
+      "default": "or"
+    }
+  },
+  "slots": {
+    "default": {
+      "accepts": "any"
+    },
+    "alt": {
+      "accepts": [
+        "button",
+        "link"
+      ]
+    }
+  },
+  "contains": [
+    "logo",
+    "field",
+    "button"
+  ]
+}

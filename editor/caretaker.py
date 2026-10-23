@@ -1,0 +1,3413 @@
+"""Caretaker: a manager agent that looks after the design library while the
+daemon runs. The user talks ONLY to the manager; the manager sends workers
+out, vets what they bring back, and shows the user only what passes.
+
+  Caretaker  The manager: one agent thread (system scope, section
+             "caretaker"). ONE thread on screen, a FRESH session per run:
+             each run starts with a handoff marker (the compact-by-handoff
+             machinery in serve.py) so the model never replays earlier runs.
+             What carries over lives in small files instead (taste brief,
+             rejections, drops, run summaries), handed over by
+             GET /__caretaker/context.
+  muse       A research worker (.claude/agents/caretaker-muse.md) the manager
+             dispatches as a subagent. It drafts new entries with sample
+             images through GET /__caretaker/worker + the proposal endpoints.
+  backfill   Daemon-side: draws the sample images that library entries
+             declare in their `images:` frontmatter but never got, then wakes
+             the manager to review them.
+
+Proposal states: draft (worker output, hidden from the user) -> pending (the
+manager approved it; shows in Design library > Proposed) -> accepted /
+rejected (the user). The manager can also send a draft back once (revise) or
+drop it (dropped, logged for the workers).
+
+Storage (survives app updates: the workspace, not the install):
+  <workspace>/.caretaker/caretaker.json   config (user) + state (daemon)
+  <workspace>/.caretaker/muse-brief.md    lasting direction, agent-curated
+  <workspace>/.caretaker/rejections.jsonl one line per user Reject
+  <workspace>/.caretaker/drops.jsonl      one line per manager drop
+  <workspace>/.caretaker/proposals/<id>/  proposal.json + entry .md + images
+  <workspace>/.caretaker/accepted/        copies of accepted files, put back
+                                          on boot if an app update removed
+                                          them from the install's library
+  <tmp>/woven-muse/<run>/                 the agent's only writable place
+
+Accept is deterministic daemon code, never the agent: copy into
+INSTALL_ROOT/design-library/, rebuild the generated indexes, add the
+PROTOTYPE.md roster line for aesthetics and styles.
+
+serve.py binds this module at import (bind) and routes /__caretaker* here.
+Everything from serve is read off `S` at call time.
+"""
+from __future__ import annotations
+
+import datetime
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.parse
+import urllib.request
+import uuid
+
+S = None  # the serve module
+
+
+def bind(serve_module) -> None:
+    """First binder wins. The daemon runs serve.py as __main__ and binds here
+    at import. kinds/capabilities.py later imports a SECOND copy of serve.py
+    under the name "serve" (_editor_import), and that copy's top level calls
+    bind again: while it loads it lacks most globals, and once loaded it has
+    its own empty RUNS, so it must never replace the real daemon module."""
+    global S
+    if S is None:
+        S = serve_module
+
+
+_LOCK = threading.RLock()
+
+# Library families the muse may propose for. `images` is the convention the
+# existing entries follow (filename template, the `reason` line, aspect).
+FAMILIES = {
+    "aesthetic": {
+        "label": "Aesthetics",
+        "exemplar": "aesthetic-y2k-memphis-loud.md",
+        "images": [("{slug}-ui.png", "Aesthetic vocabulary in UI.", "1:1"),
+                   ("{slug}-isolated.png", "Signature motif, isolated.", "1:1")],
+        "roster": True,
+        "note": "The cultural identity: era, movement, subculture. Needs Tag, Canonical "
+                "references, Cultural identity, an oklch Palette anchor and a Failure mode, "
+                "like the exemplar.",
+    },
+    "style": {
+        "label": "Styles",
+        "exemplar": "style-aurorism.md",
+        "images": [("{slug}-ui.png", "Style surface UI mockup.", "1:1"),
+                   ("{slug}-isolated.png", "Signature surface, isolated.", "1:1")],
+        "roster": True,
+        "note": "The surface treatment (how components are drawn), independent of era.",
+    },
+    "illust": {
+        "label": "Illustration",
+        "exemplar": "illust-saul-bass-cutout.md",
+        "images": [("{slug}.png", "Illustration style sample.", "1:1")],
+        "indexed": True,
+        "note": "Frontmatter styleId / name / category / subCategory / role / pairsPrototypes / "
+                "notForUseWhen, then Visual signatures and Prompt keywords.",
+    },
+    "photo": {
+        "label": "Photography",
+        "exemplar": "photo-golden-hour-indoor-warm.md",
+        "images": [("{slug}.png", "Photography style sample.", "1:1")],
+        "indexed": True,
+        "note": "",
+    },
+    "material": {
+        "label": "Materials",
+        "exemplar": "material-ceramic-glaze.md",
+        "images": [("{slug}.png", "Material fidelity sample.", "1:1")],
+        "indexed": True,
+        "note": "See material-risograph.md too for scope / fxStack.",
+    },
+    "shader": {
+        "label": "Shaders",
+        "exemplar": "shader-bokeh-blur.md",
+        "images": [("{slug}.png", "Shader fill preview.", "16:9")],
+        "indexed": True,
+        "note": "",
+    },
+    "motion": {
+        "label": "Motion scenes",
+        "exemplar": "motion-ambient-loop-atmosphere.md",
+        "images": [("{slug}-ui.png", "Motion technique UI mockup.", "16:9"),
+                   ("{slug}-isolated.png", "Signature technique, isolated.", "16:9")],
+        "indexed": True,
+        "note": "",
+    },
+}
+
+# Nothing runs on a timer until the user picks a schedule: cadence "none"
+# means Run now only. weekday/hour are just what the picker starts from.
+CADENCES = ("none", "daily", "weekly")
+DEFAULT_CONFIG = {
+    "muse": {"enabled": False, "cadence": "none", "weekday": 0, "hour": 9,
+             "families": ["aesthetic", "illust", "material", "shader"],
+             "perRun": 5, "maxImages": 8, "enabledAt": None},
+    "backfill": {"enabled": False, "cadence": "none", "weekday": 0, "hour": 3,
+                 "perRun": 6, "enabledAt": None},
+}
+
+# The team. Every worker, built in or added later, is described the same way:
+# what it is for, what it delivers and how it runs. The Caretaker's
+# instructions are generated from this list and from each worker's own files,
+# never written per worker. Muse and Image backfill are built in; the others
+# live in <root>/workers/<id>/ (see the custom workers section).
+CORE_WORKERS = {
+    "muse": {"name": "Muse", "area": "Design library", "delivers": ["entry", "image"], "runner": "agent",
+             "agent": "caretaker-muse",
+             "purpose": "Researches current visual culture and drafts new design-library entries (styles, "
+                        "aesthetics, materials, shaders) with sample images"},
+    "backfill": {"name": "Image backfill", "area": "Design library", "delivers": ["image"], "runner": "daemon",
+                 "purpose": "Draws the sample images some library entries name but never got, so they stop "
+                            "showing blank"},
+}
+JOB_LABELS = {k: v["name"] for k, v in CORE_WORKERS.items()}
+SLUG_OK = re.compile(r"^[a-z0-9][a-z0-9-]{2,90}$")
+BRIEF_MAX = 4000
+IMAGE_WAIT_S = 100
+
+
+# ── storage ────────────────────────────────────────────────────────────────
+
+def _root() -> str:
+    return os.path.join(S.WORKSPACE_DIR or S.INSTALL_ROOT, ".caretaker")
+
+
+def _lib_dir() -> str:
+    return os.path.join(S.INSTALL_ROOT, "design-library")
+
+
+def _p(*parts) -> str:
+    return os.path.join(_root(), *parts)
+
+
+def _read_json(path, default):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return default
+
+
+def _write_json(path, data) -> None:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)
+    os.replace(tmp, path)
+
+
+def _append_jsonl(path, row) -> None:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
+def _read_jsonl(path) -> list:
+    rows = []
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line:
+                    try:
+                        rows.append(json.loads(line))
+                    except Exception:
+                        pass
+    except FileNotFoundError:
+        pass
+    return rows
+
+
+def load() -> dict:
+    """{config: {muse, backfill}, state: {threadRunId, jobs, runs}}"""
+    d = _read_json(_p("caretaker.json"), {})
+    cfg = {}
+    for job, dflt in DEFAULT_CONFIG.items():
+        cur = dict(dflt)
+        cur.update((d.get("config") or {}).get(job) or {})
+        cfg[job] = cur
+    st = d.get("state") or {}
+    st.setdefault("threadRunId", None)
+    st.setdefault("jobs", {})
+    st.setdefault("runs", {})
+    for job in DEFAULT_CONFIG:
+        st["jobs"].setdefault(job, {})
+    return {"config": cfg, "state": st}
+
+
+def save(d: dict) -> None:
+    runs = d["state"].get("runs") or {}
+    if len(runs) > 40:   # keep the newest 40 run records
+        keep = sorted(runs.items(), key=lambda kv: kv[1].get("startedAt") or 0)[-40:]
+        d["state"]["runs"] = dict(keep)
+    _write_json(_p("caretaker.json"), d)
+
+
+def _undash(s):
+    """The library's house rule: no em or en dashes anywhere."""
+    if not isinstance(s, str):
+        return s
+    return re.sub(r"[ \t]*\u2014[ \t]*", " - ", s).replace("\u2013", "-")
+
+
+def _brief() -> str:
+    try:
+        with open(_p("muse-brief.md"), encoding="utf-8") as f:
+            return f.read()
+    except Exception:
+        return ""
+
+
+def _set_brief(text: str) -> str:
+    text = _undash((text or "").strip())[:BRIEF_MAX]
+    os.makedirs(_root(), exist_ok=True)
+    with open(_p("muse-brief.md"), "w", encoding="utf-8") as f:
+        f.write(text + ("\n" if text else ""))
+    return text
+
+
+# ── schedule ───────────────────────────────────────────────────────────────
+
+def _slot_before(cfg: dict, now: datetime.datetime) -> datetime.datetime:
+    """The most recent scheduled moment at or before `now` (local time)."""
+    hour = max(0, min(23, int(cfg.get("hour") or 0)))
+    slot = now.replace(hour=hour, minute=0, second=0, microsecond=0)
+    if cfg.get("cadence") == "weekly":
+        back = (slot.weekday() - int(cfg.get("weekday") or 0)) % 7
+        slot -= datetime.timedelta(days=back)
+        if slot > now:
+            slot -= datetime.timedelta(days=7)
+    elif slot > now:
+        slot -= datetime.timedelta(days=1)
+    return slot
+
+
+def _scheduled(cfg: dict) -> bool:
+    return cfg.get("cadence") in ("daily", "weekly")
+
+
+def _next_slot(cfg: dict, now: datetime.datetime) -> datetime.datetime:
+    step = datetime.timedelta(days=7 if cfg.get("cadence") == "weekly" else 1)
+    return _slot_before(cfg, now) + step
+
+
+def _due(cfg: dict, jstate: dict, now: datetime.datetime) -> bool:
+    """A slot passed since the job last ran and since it was switched on.
+    Only slots after `enabledAt` count, so switching a job on does not fire it
+    at once (Run now is for that), but a slot missed while Woven was closed
+    still runs on the next start."""
+    if not cfg.get("enabled") or not _scheduled(cfg):
+        return False
+    slot = _slot_before(cfg, now).timestamp()
+    since = max(float(jstate.get("lastRunAt") or 0), float(cfg.get("enabledAt") or 0))
+    return slot > since
+
+
+# ── threads ────────────────────────────────────────────────────────────────
+
+def _state_for(run_id):
+    if not run_id:
+        return None
+    with S.RUNS_LOCK:
+        st = S.RUNS.get(run_id)
+    if st is None:
+        try:
+            st = S._rehydrate_system_run(run_id)
+        except Exception:
+            st = None
+    return st
+
+
+def _thread_busy(st) -> bool:
+    if st is None:
+        return False
+    proc = getattr(st, "proc", None)
+    if proc is not None and proc.poll() is None and not getattr(st, "turn_done", False):
+        return True
+    return bool(getattr(st, "msg_queue", None))
+
+
+def _build_busy() -> bool:
+    """A project thread is mid-turn. Scheduled runs wait so they never compete
+    with the user's own work; Run now does not wait."""
+    with S.RUNS_LOCK:
+        states = list(S.RUNS.values())
+    for st in states:
+        if getattr(st, "scope", None) == "system":
+            continue
+        if _thread_busy(st):
+            return True
+    return False
+
+
+def _self_post(path: str, body: dict, timeout: int = 120):
+    req = urllib.request.Request(
+        "http://127.0.0.1:%s%s" % (S.PORT, path),
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, json.loads(r.read().decode("utf-8") or "{}")
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, json.loads(e.read().decode("utf-8") or "{}")
+        except Exception:
+            return e.code, {"error": str(e)}
+    except Exception as e:
+        return 0, {"error": str(e)}
+
+
+def _agent_model():
+    """The Settings agent default, when it is a Claude model (system threads
+    are Claude-only); otherwise let the CLI pick."""
+    try:
+        agent = (S._default_providers_get() or {}).get("agent") or {}
+        if (agent.get("provider") or "").lower() == "anthropic":
+            return S._agent_default_model() or None
+    except Exception:
+        pass
+    return None
+
+
+THREAD_TITLE = "Caretaker"
+_HANDOFF = (
+    "Caretaker thread. Every run starts a FRESH session on purpose, so nothing "
+    "from earlier runs is in your context. What carries over lives in the "
+    "caretaker files, and the run context endpoint hands you all of it: the "
+    "user's taste brief, rejections, your own drops and short summaries of "
+    "recent runs. Start by fetching that context.")
+
+
+def _fresh_session(st, run_key: str, label: str) -> None:
+    """Retire the thread's current session with a handoff marker, so the next
+    message seeds a fresh one (same thread on screen, small context)."""
+    with st.lock:
+        events = list(st.events)
+    last = next((e for e in reversed(events) if e.get("type") == "agent"
+                 and isinstance(e.get("data"), dict) and e["data"].get("type") == "compact"), None)
+    if not st.session_id and last is not None and last["data"].get("reason") == "caretaker" \
+            and S.context_policy.event_watermark(events) == last.get("seq"):
+        return   # already at a fresh boundary (an earlier start that never resumed)
+    try:
+        ctx = S._run_context_tokens(st)
+    except Exception:
+        ctx = None
+    covered = S.context_policy.event_watermark(events)
+    info = S._compact_commit(st, _HANDOFF, ctx, "caretaker", covered,
+                             extra={"label": label, "runKey": run_key})
+    if info.get("deferred"):
+        raise RuntimeError("the Caretaker thread is busy")
+    proc = getattr(st, "proc", None)
+    deadline = time.time() + 12
+    while proc is not None and proc.poll() is None and time.time() < deadline:
+        time.sleep(0.25)
+
+
+def _run_record(job: str, trigger: str, focus: str = "") -> str:
+    key = "%s-%s-%s" % (job if job in ("muse", "backfill") else "work", time.strftime("%Y%m%d-%H%M"),
+                        uuid.uuid4().hex[:4])
+    with _LOCK:
+        d = load()
+        d["state"]["runs"][key] = {"key": key, "job": job, "trigger": trigger,
+                                   "focus": _undash(str(focus or "").strip())[:600],
+                                   "startedAt": time.time(), "status": "running",
+                                   "proposals": 0, "images": 0, "approved": 0, "dropped": 0,
+                                   "summary": "", "round": 1,
+                                   # set when the Caretaker is handed the run to check
+                                   "wokenAt": None}
+        if trigger != "chat":
+            d["state"]["jobs"].setdefault(job, {})["lastRunAt"] = time.time()
+            d["state"]["jobs"][job]["lastRunKey"] = key
+        save(d)
+    return key
+
+
+def _finish_run(key: str, status: str, summary: str = "") -> None:
+    with _LOCK:
+        d = load()
+        r = d["state"]["runs"].get(key)
+        if not r:
+            return
+        r["status"] = status
+        r["finishedAt"] = time.time()
+        if summary:
+            r["summary"] = _undash(summary)[:2000]
+        d["state"]["jobs"].setdefault(r["job"], {})["lastStatus"] = status
+        save(d)
+    if summary:
+        _append_jsonl(_p("runs.jsonl"), {"key": key, "job": r["job"], "at": time.time(),
+                                         "status": status, "summary": _undash(summary)[:2000],
+                                         "proposals": r.get("proposals", 0),
+                                         "images": r.get("images", 0),
+                                         "approved": r.get("approved", 0),
+                                         "dropped": r.get("dropped", 0)})
+
+
+def _when(ts) -> str:
+    return datetime.datetime.fromtimestamp(ts).strftime("%b %d").replace(" 0", " ")
+
+
+def _wake_message(key: str, job: str, trigger: str, drafts: int = 0) -> str:
+    """Hands a finished run to the Caretaker to check."""
+    name = job_label(job)
+    asked = [p for p in list_proposals("draft") if p.get("runKey") == key and p.get("userNote")]
+    if asked:
+        head = "The user asked you to look again at %s from %s's run `%s`" % (
+            ", ".join(p.get("title") or p["id"] for p in asked), name, key)
+    elif drafts:
+        head = "%s finished run `%s`: %d draft%s to check" % (name, key, drafts, "" if drafts == 1 else "s")
+    else:
+        head = "%s finished run `%s` with nothing to show, and the user asked for it" % (name, key)
+    return ("%s. Fetch your run context first and follow it:\n"
+            "`curl -sS \"$TH_DAEMON_URL/__caretaker/context?run=%s\"`" % (head, key))
+
+
+def _title_thread(tid: str, st=None) -> None:
+    """Threads created before the manager existed are titled Muse."""
+    try:
+        if st is not None and getattr(st, "title", None) != THREAD_TITLE:
+            st.title = THREAD_TITLE
+        path = S._system_run_titles_path()
+        if S._run_titles_load(path).get(tid) != THREAD_TITLE:
+            S._run_titles_set(path, tid, THREAD_TITLE)
+    except Exception:
+        pass
+
+
+def ensure_thread(intro: bool = True):
+    """The Caretaker thread id, creating the thread (with a short intro turn)
+    when there is none yet. Returns (runId, error)."""
+    d = load()
+    tid = d["state"].get("threadRunId")
+    st = _state_for(tid) if tid else None
+    if st is not None:
+        _title_thread(tid, st)
+        return tid, None
+    if not intro:
+        return None, None
+    text = ("The user opened the Caretaker chat. Fetch your context first:\n"
+            "`curl -sS \"$TH_DAEMON_URL/__caretaker/context?chat=1\"`\n"
+            "then introduce yourself in two or three lines (what you look after, "
+            "when the next run is, what is waiting for review) and wait for them.")
+    return _create_thread(text)
+
+
+def _create_thread(text: str):
+    code, body = _self_post("/__run", {
+        "scope": "system", "section": "caretaker", "prompt": text, "title": THREAD_TITLE,
+        "agentId": "claude", "kind": "freeform", "permissionMode": "bypassPermissions",
+        "auto": "caretaker", **({"model": _agent_model()} if _agent_model() else {}),
+    })
+    rid = body.get("runId") if 200 <= code < 300 else None
+    if not rid:
+        return None, body.get("error") or "could not start the Caretaker thread (HTTP %s)" % code
+    with _LOCK:
+        d = load()
+        d["state"]["threadRunId"] = rid
+        save(d)
+    return rid, None
+
+
+def _manager_busy() -> bool:
+    tid = load()["state"].get("threadRunId")
+    return _thread_busy(_state_for(tid) if tid else None)
+
+
+def _wake_manager(key: str, text: str, label: str) -> dict:
+    """Hand a run to the manager: a fresh session in the one Caretaker thread
+    (or the thread itself, the first time) whose first message is `text`."""
+    tid = load()["state"].get("threadRunId")
+    st = _state_for(tid) if tid else None
+    if _thread_busy(st):
+        return {"ok": False, "error": "Caretaker is busy in its thread; try again when it is idle", "busy": True}
+    with _LOCK:
+        d = load()
+        if d["state"]["runs"].get(key):
+            d["state"]["runs"][key]["wokenAt"] = time.time()
+            save(d)
+    if st is None:
+        rid, err = _create_thread(text)
+        if err:
+            return {"ok": False, "error": err}
+        return {"ok": True, "runKey": key, "threadRunId": rid}
+    _title_thread(tid, st)
+    try:
+        _fresh_session(st, key, label)
+    except Exception as e:
+        return {"ok": False, "error": "could not start a fresh session: %s" % e}
+    code, body = _self_post("/__run/%s/resume" % tid, {"text": text, "auto": "caretaker"})
+    if not (200 <= code < 300):
+        return {"ok": False, "error": body.get("error") or "HTTP %s" % code}
+    return {"ok": True, "runKey": key, "threadRunId": tid}
+
+
+def start_muse(trigger: str) -> dict:
+    return start_job("muse", trigger)
+
+
+def _try_reviews() -> None:
+    """Hand finished runs to the Caretaker to check, one at a time, whenever
+    its thread is idle (a conversation in progress always comes first)."""
+    d = load()
+    queue = list(d["state"].get("reviewQueue") or [])
+    if not queue or _manager_busy() or not availability()["muse"]["ok"]:
+        return
+    key = queue[0]
+    run = d["state"]["runs"].get(key)
+    drafts = len([p for p in list_proposals("draft") if p.get("runKey") == key])
+    if run and (drafts or run.get("trigger") == "chat"):
+        res = _wake_manager(key, _wake_message(key, run["job"], run.get("trigger") or "", drafts),
+                            "%s results, %s" % (job_label(run["job"]), _when(time.time())))
+        if not res.get("ok"):
+            return   # stays queued; next tick tries again
+    elif run:
+        _finish_run(key, "done", run.get("summary") or (run.get("workerReport") or "").strip()[:600]
+                    or "Nothing left to review.")
+    with _LOCK:
+        d = load()
+        d["state"]["reviewQueue"] = [k for k in (d["state"].get("reviewQueue") or []) if k != key]
+        save(d)
+
+
+def _reconcile_runs() -> None:
+    """A run the manager was given still has to end when its thread goes idle
+    without a report, or it would show as running forever."""
+    d = load()
+    resuming = set(d["state"].get("resumeQueue") or []) | set(d["state"].get("reviewQueue") or [])
+    # Only runs the Caretaker holds; a worker still at work is not its to end.
+    open_runs = [r for r in d["state"]["runs"].values()
+                 if r.get("wokenAt") and r["key"] not in resuming and (
+                     r.get("status") == "reviewing" or (r.get("status") == "running" and not r.get("workerRunId")
+                                                        and r.get("job") != "backfill"))]
+    if not open_runs or _manager_busy():
+        return
+    for r in open_runs:
+        if time.time() - (r.get("wokenAt") or 0) > 180:
+            left = len([p for p in list_proposals("draft") if p.get("runKey") == r["key"]])
+            _finish_run(r["key"], "ended", "%d draft%s left unreviewed." % (left, "" if left == 1 else "s")
+                        if left else "")
+
+
+# ── workers at work: every run is its own background agent ───────────────
+#
+# A run's worker is a separate agent process, not a subagent inside the
+# Caretaker's reply: the Caretaker hands work off and stays free to talk. When
+# the worker finishes, the run waits in reviewQueue until the Caretaker's
+# thread is idle, then the Caretaker checks the drafts and shows the user
+# what passes. One send-back per run: the worker fixes those drafts in the
+# background and the Caretaker checks them once more.
+
+WORKER_SECTION = "caretaker-work"   # their transcripts; never listed as threads
+
+
+def _member(job: str):
+    return next((m for m in team() if m["id"] == job), None)
+
+
+def _deny(args: list, tools) -> None:
+    """Add tools to the spawn's --disallowedTools list."""
+    if "--disallowedTools" in args:
+        i = args.index("--disallowedTools") + 1
+        args[i:i] = [t for t in tools if t not in args]
+    else:
+        args += ["--disallowedTools", *tools]
+
+
+def _worker_prompt(key: str, why: str = "start") -> str:
+    brief = "`curl -sS \"$TH_DAEMON_URL/__caretaker/worker?run=%s\"`" % key
+    if why == "redo":
+        return ("Run key: %s. The Caretaker sent some of your drafts back. Fetch your brief, which lists them "
+                "with what to fix: %s. Fix only those, then report what you changed." % (key, brief))
+    if why == "resume":
+        return ("Run key: %s. A daemon restart cut your work off. Fetch your brief, which lists what you "
+                "already delivered: %s. Finish the rest, then report." % (key, brief))
+    return ("Run key: %s. Fetch your brief first and follow it: %s. Your final message is your report "
+            "to the Caretaker." % (key, brief))
+
+
+def _spawn_worker(key: str, why: str = "start") -> str:
+    """Start the run's worker as its own background agent."""
+    run = load()["state"]["runs"][key]
+    member = _member(run["job"]) or {}
+    agent = member.get("agent") or "caretaker-worker"
+    with open(os.path.join(S.INSTALL_ROOT, ".claude", "agents", agent + ".md"), encoding="utf-8") as f:
+        spec = re.sub(r"^---\n.*?\n---\n", "", f.read(), count=1, flags=re.S).strip()
+    bin_path = S.detect_agent_bin("claude")
+    if not bin_path:
+        raise RuntimeError("Claude Code is not installed")
+    defs = S.AGENT_DEFS["claude"]
+    args = list(defs["args"])
+    _deny(args, ("Task", "Agent", "Edit", "MultiEdit", "NotebookEdit"))
+    profile = S.model_routing.resolve(_agent_model() or "inherit", "claude", config=S._compact_config())
+    args += S._agent_model_spawn_args("claude", defs, profile["model"], resolved=True)
+    args += ["--allow-dangerously-skip-permissions", "--dangerously-skip-permissions",
+             "--append-system-prompt", spec]
+    root = S.WORKSPACE_DIR or S.INSTALL_ROOT
+    for extra in sorted({root, S.INSTALL_ROOT}):
+        args += ["--add-dir", extra]
+    run_id = uuid.uuid4().hex[:16]
+    env = S._build_child_env("claude", run_id, project_root=root, project_id="__system")
+    proc = S._spawn_runtime_process("claude", [bin_path, *args], cwd=root, stdin=subprocess.PIPE,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, bufsize=1,
+                                    start_new_session=True)
+    st = S.RunState(run_id, proc, "claude", "main", "freeform",
+                    "%s, run %s" % (member.get("name") or run["job"], key), project_id="__system", project_root=root)
+    st.scope, st.section, st.bin_path = "system", WORKER_SECTION, bin_path
+    st.model, st.execution_profile, st.permission_mode = profile["model"], profile, "bypassPermissions"
+    text = _worker_prompt(key, why)
+    st.append("status", {"label": "spawned", "agentId": "claude", "binPath": bin_path, "branch": "main",
+                         "kind": "freeform", "scope": "system", "section": WORKER_SECTION,
+                         "permissionMode": "bypassPermissions", "promptPreview": text[:240]})
+    st.append("user_message", {"text": text, "auto": "caretaker"})
+    with S.RUNS_LOCK:
+        S.RUNS[run_id] = st
+    with _LOCK:
+        d = load()
+        r = d["state"]["runs"].get(key)
+        if r:
+            r.update(status="running", workerRunId=run_id, workerStartedAt=time.time(), wokenAt=None)
+            # every round's chat (first pass, fixes), for the user to look through
+            r["workerRuns"] = (r.get("workerRuns") or []) + [run_id]
+            save(d)
+    try:
+        proc.stdin.write(S._claude_user_frame(text))
+        proc.stdin.flush()
+    except Exception as e:
+        st.append("error", {"message": "failed to write prompt to stdin: %s" % e})
+    threading.Thread(target=S._drain_stdout, args=(st,), daemon=True, name="run-%s-stdout" % run_id).start()
+    threading.Thread(target=S._drain_stderr, args=(st,), daemon=True, name="run-%s-stderr" % run_id).start()
+    threading.Thread(target=_watch_worker, args=(key, run_id), daemon=True, name="caretaker-%s" % key).start()
+    return run_id
+
+
+def _watch_worker(key: str, run_id: str) -> None:
+    while True:
+        time.sleep(3)
+        with S.RUNS_LOCK:
+            st = S.RUNS.get(run_id)
+        if st is None:
+            return
+        if getattr(st, "turn_done", False) or getattr(st, "done", False):
+            break
+    _finalize_worker(key, run_id)
+
+
+def _worker_report(st):
+    """The worker's final message, and whether its turn failed."""
+    with st.lock:
+        events = list(st.events)
+    start = max((i for i, ev in enumerate(events) if ev.get("type") == "user_message"), default=0)
+    text, failed = [], False
+    for ev in events[start:]:
+        d = ev.get("data") if isinstance(ev.get("data"), dict) else {}
+        if ev.get("type") != "agent" or d.get("sidechain") or d.get("parentToolUseId"):
+            continue
+        if d.get("type") == "text_delta":
+            text.append(d.get("delta") or "")
+        elif d.get("type") == "tool_use":
+            text = []          # only what it said after its last step
+        elif d.get("type") == "status" and d.get("label") == "error":
+            failed = True
+    return _undash("".join(text).strip()), failed
+
+
+def _finalize_worker(key: str, run_id: str) -> None:
+    """A worker finished its turn: its drafts go to the Caretaker to check."""
+    with S.RUNS_LOCK:
+        st = S.RUNS.get(run_id)
+    report, failed = _worker_report(st) if st is not None else ("", True)
+    drafts = len([p for p in list_proposals("draft") if p.get("runKey") == key])
+    with _LOCK:
+        d = load()
+        r = d["state"]["runs"].get(key)
+        if not r or r.get("status") != "running" or r.get("workerRunId") != run_id:
+            return
+        r["workerReport"] = report[:4000]
+        # time the worker itself took (all rounds): what "usually about" is based on
+        r["workSeconds"] = round(float(r.get("workSeconds") or 0) + time.time() - float(r.get("workerStartedAt") or time.time()))
+        review = bool(drafts) or r.get("trigger") == "chat"
+        if review:
+            r["status"], r["wokenAt"] = "reviewing", None
+            d["state"]["reviewQueue"] = [k for k in (d["state"].get("reviewQueue") or []) if k != key] + [key]
+        save(d)
+    try:
+        if st is not None and st.proc is not None and st.proc.stdin:
+            st.proc.stdin.close()      # one turn per worker: let the process exit
+    except Exception:
+        pass
+    if review:
+        _try_reviews()
+    else:
+        first = report.split("\n")[0][:300] if report else ""
+        _finish_run(key, "failed" if failed and not report else "done", first or "Nothing new this time.")
+
+
+def _check_workers() -> None:
+    """The tick's safety net for a watcher that died: finish any worker whose
+    turn is over."""
+    for r in list(load()["state"]["runs"].values()):
+        rid = r.get("workerRunId")
+        if r.get("status") != "running" or not rid:
+            continue
+        with S.RUNS_LOCK:
+            st = S.RUNS.get(rid)
+        if st is not None and (getattr(st, "turn_done", False) or getattr(st, "done", False)):
+            _finalize_worker(r["key"], rid)
+
+
+def start_job(job: str, trigger: str, focus: str = "") -> dict:
+    """Start any team member's run. It works in the background; the Caretaker
+    is woken to check what it brings back."""
+    if job == "backfill":
+        return start_backfill(trigger)
+    member = _member(job)
+    if not member:
+        return {"ok": False, "error": "no worker %r on the team" % job}
+    av = availability(fresh=True)["muse"]
+    if not av["ok"]:
+        return {"ok": False, "error": av["reason"], "unavailable": True}
+    if any(r.get("job") == job and r.get("status") == "running" for r in load()["state"]["runs"].values()):
+        return {"ok": False, "error": "%s is already working" % member["name"], "busy": True}
+    key = _run_record(job, trigger, focus)
+    if _is_worker(job) and trigger != "chat":
+        with _LOCK:
+            w = load_worker(job)
+            if w:
+                w["lastRunAt"] = time.time()
+                _save_worker(w)
+    try:
+        _spawn_worker(key)
+    except Exception as e:
+        _finish_run(key, "failed", "Could not start %s: %s" % (member["name"], e))
+        return {"ok": False, "error": "could not start %s: %s" % (member["name"], e)}
+    return {"ok": True, "runKey": key, "worker": member["name"]}
+
+
+def redo_run(key: str) -> dict:
+    """The Caretaker sends a run's weak drafts back: the worker fixes them in
+    the background and the Caretaker checks them once more. Once per run."""
+    r = load()["state"]["runs"].get(key)
+    if not r:
+        raise ValueError("unknown run key %r" % key)
+    member = _member(r["job"]) or {}
+    if member.get("runner") != "agent":
+        raise ValueError("%s cannot fix drafts: re-draw an image yourself or drop it" % job_label(r["job"]))
+    if r.get("status") != "reviewing":
+        raise ValueError("only a run you are checking can be sent back")
+    if int(r.get("round") or 1) >= 2:
+        raise ValueError("this run was already sent back once: approve or drop what is left")
+    redo = [p for p in list_proposals("draft") if p.get("runKey") == key and p.get("revisionNote")
+            and (p.get("revisedAt") or 0) < (p.get("revisionAt") or 0)]
+    if not redo:
+        raise ValueError("give `revise` verdicts first: they say what to fix")
+    with _LOCK:
+        d = load()
+        d["state"]["runs"][key]["round"] = 2
+        save(d)
+    try:
+        _spawn_worker(key, "redo")
+    except Exception as e:
+        raise ValueError("could not restart %s: %s; approve or drop these drafts instead" % (member["name"], e))
+    return {"ok": True, "runKey": key, "sentBack": len(redo)}
+
+
+def rework_proposal(pid: str, note: str) -> dict:
+    """The user wants something that is waiting changed (they said so in the
+    chat): back to its worker with the note, then checked again."""
+    note = _undash((note or "").strip())[:600]
+    if not note:
+        raise ValueError("say what to change")
+    prop = _load_prop(pid)
+    if not prop or prop.get("status") not in ("pending", "draft"):
+        raise ValueError("no waiting item %r" % pid)
+    r = load()["state"]["runs"].get(prop.get("runKey") or "")
+    member = _member(r["job"]) if r else None
+    if not member or member.get("runner") != "agent":
+        raise ValueError("this one has no worker to redo it: re-draw an image with the image endpoint instead")
+    if r.get("status") in ("running", "reviewing"):
+        raise ValueError("its run is still going: send it back while you check that run")
+    with _LOCK:
+        prop = _load_prop(pid)
+        _back_to_draft(prop)
+        prop.update(revisionNote=note, revisionAt=time.time(), revisions=int(prop.get("revisions") or 0) + 1)
+        _save_prop(prop)
+        d = load()
+        d["state"]["runs"][r["key"]].update(round=2, status="running")
+        save(d)
+    try:
+        _spawn_worker(r["key"], "redo")
+    except Exception as e:
+        _finish_run(r["key"], "failed", "Could not restart %s: %s" % (member["name"], e))
+        raise ValueError("could not restart %s: %s" % (member["name"], e))
+    return {"ok": True, "id": pid, "runKey": r["key"]}
+
+
+# ── library helpers ────────────────────────────────────────────────────────
+
+def _frontmatter(text: str):
+    m = re.match(r"^---\s*\n(.*?)\n---\s*(\n|$)", text or "", re.S)
+    return (m.group(1), m.end()) if m else ("", 0)
+
+
+def _fm_images(fm: str) -> list:
+    """[{src, reason}] from an `images:` block (the two-line form the library
+    uses: `- src: x.png` then `reason: ...`)."""
+    out = []
+    in_block = False
+    for line in fm.split("\n"):
+        if re.match(r"^images:\s*$", line):
+            in_block = True
+            continue
+        if in_block:
+            if line and not line.startswith(" ") and not line.startswith("-"):
+                break
+            m = re.match(r"^\s*-\s*src:\s*(.+?)\s*$", line)
+            if m:
+                out.append({"src": m.group(1).strip().strip("'\""), "reason": ""})
+                continue
+            m = re.match(r"^\s*reason:\s*(.+?)\s*$", line)
+            if m and out:
+                out[-1]["reason"] = m.group(1).strip().strip("'\"")
+    return out
+
+
+def _fm_list(fm: str, key: str) -> list:
+    m = re.search(r"^%s:\s*\[(.*?)\]\s*$" % re.escape(key), fm, re.M)
+    if not m:
+        return []
+    return [x.strip().strip("'\"") for x in m.group(1).split(",") if x.strip()]
+
+
+def _title_of(text: str, slug: str) -> str:
+    fm, end = _frontmatter(text)
+    m = re.search(r"^name:\s*(.+?)\s*$", fm, re.M)
+    if m:
+        return m.group(1).strip().strip("'\"")
+    m = re.search(r"^#\s+(.+?)\s*$", text[end:], re.M)
+    return m.group(1).strip() if m else slug
+
+
+def _library_slugs(prefix: str) -> list:
+    out = []
+    lib = _lib_dir()
+    try:
+        names = sorted(os.listdir(lib))
+    except Exception:
+        return out
+    for n in names:
+        if n.endswith(".md") and n.startswith(prefix + "-"):
+            try:
+                with open(os.path.join(lib, n), encoding="utf-8") as f:
+                    head = f.read(4000)
+            except Exception:
+                head = ""
+            out.append((n[:-3], _title_of(head, n[:-3])))
+    return out
+
+
+def _roster_groups(prefix: str) -> list:
+    """Bold group headings in PROTOTYPE.md whose bullets link `<prefix>-*.md`."""
+    try:
+        with open(os.path.join(S.INSTALL_ROOT, "PROTOTYPE.md"), encoding="utf-8") as f:
+            lines = f.read().split("\n")
+    except Exception:
+        return []
+    groups, cur = [], None
+    for line in lines:
+        m = re.match(r"^\*\*(.+?):?\*\*:?\s*$", line.strip())
+        if m:
+            cur = m.group(1).strip().rstrip(":")
+            continue
+        if cur and line.startswith("- ") and ("./design-library/%s-" % prefix) in line:
+            if cur not in groups:
+                groups.append(cur)
+    return groups
+
+
+def missing_images() -> list:
+    """[(entry_file, src, reason)] for declared sample images not on disk."""
+    out = []
+    lib = _lib_dir()
+    try:
+        names = sorted(os.listdir(lib))
+    except Exception:
+        return out
+    for n in names:
+        if not n.endswith(".md") or n.split("-", 1)[0] not in FAMILIES:
+            continue
+        try:
+            with open(os.path.join(lib, n), encoding="utf-8") as f:
+                fm, _ = _frontmatter(f.read(6000))
+        except Exception:
+            continue
+        for img in _fm_images(fm):
+            src = img["src"]
+            if "/" in src or not src.endswith(".png"):
+                continue
+            if not os.path.isfile(os.path.join(lib, src)):
+                out.append((n, src, img["reason"]))
+    return out
+
+
+# ── proposals ──────────────────────────────────────────────────────────────
+
+def _prop_dir(pid: str) -> str:
+    if not SLUG_OK.match(pid or ""):
+        raise ValueError("bad proposal id")
+    return _p("proposals", pid)
+
+
+def _load_prop(pid: str):
+    return _read_json(os.path.join(_prop_dir(pid), "proposal.json"), None)
+
+
+def _save_prop(prop: dict) -> None:
+    _write_json(os.path.join(_prop_dir(prop["id"]), "proposal.json"), prop)
+
+
+def _deliverable(p: dict) -> str:
+    """Which kind of deliverable a proposal is. A font already in the user's
+    collection has nothing to install, so it is a note."""
+    if p.get("kind") == "image":
+        return "image"
+    if p.get("kind") != "finding":
+        return "entry"
+    font = p.get("font")
+    if not font:
+        return "note"
+    if p.get("status") == "accepted":
+        return "font" if p.get("installed") else "note"
+    return "note" if font.get("installed") else "font"
+
+
+def _installed_fonts() -> dict:
+    try:
+        return S._read_fonts_manifest(S._global_fonts_dir())
+    except Exception:
+        return {}
+
+
+def list_proposals(status: str = "pending", run: str = "") -> list:
+    out, fonts = [], None
+    try:
+        ids = os.listdir(_p("proposals"))
+    except Exception:
+        return out
+    for pid in ids:
+        try:
+            prop = _load_prop(pid)
+        except ValueError:
+            continue
+        if not prop or (status != "all" and prop.get("status") != status):
+            continue
+        if run and prop.get("runKey") != run:
+            continue
+        for img in prop.get("images") or []:
+            img["exists"] = os.path.isfile(os.path.join(_prop_dir(pid), img["src"]))
+            img["url"] = "/__caretaker/file/%s/%s" % (pid, urllib.parse.quote(img["src"]))
+        prop["jobLabel"] = job_label(prop.get("job") or "")
+        if prop.get("kind") == "finding":   # the card can open the whole note
+            prop["body"] = _finding_body(pid)[:8000]
+            if prop.get("font"):
+                if fonts is None:
+                    fonts = _installed_fonts()
+                prop["font"]["installed"] = S._font_slug(prop["font"].get("family")) in fonts
+                for face in prop["font"].get("faces") or []:
+                    face["url"] = "/__caretaker/file/%s/%s" % (pid, face["file"])
+        # one card for every worker: what kind of thing it is decides its preview and its button
+        kind = _deliverable(prop)
+        prop.update(deliverable=kind, button=DELIVERABLES[kind]["button"], doneLabel=DELIVERABLES[kind]["done"])
+        out.append(prop)
+    out.sort(key=lambda p: p.get("createdAt") or 0, reverse=True)
+    return out
+
+
+def _run_counts(key: str):
+    d = load()
+    r = d["state"]["runs"].get(key)
+    return d, r
+
+
+def _bump_run(key: str, field: str) -> None:
+    with _LOCK:
+        d = load()
+        r = d["state"]["runs"].get(key)
+        if r:
+            r[field] = int(r.get(field) or 0) + 1
+            save(d)
+
+
+def _with_images(md: str, slug: str, family: str):
+    """Make sure the entry declares its sample images; returns (md, images)."""
+    fm, end = _frontmatter(md)
+    imgs = _fm_images(fm)
+    conv = FAMILIES[family]["images"]
+    if not imgs:
+        block = "images:\n" + "".join("  - src: %s\n    reason: %s\n" % (t.format(slug=slug), r)
+                                      for t, r, _ in conv)
+        if end:
+            md = "---\n" + fm.rstrip("\n") + "\n" + block + "---\n" + md[end:]
+        else:
+            md = "---\n" + block + "---\n\n" + md
+        imgs = [{"src": t.format(slug=slug), "reason": r} for t, r, _ in conv]
+    aspects = {t.format(slug=slug): a for t, _, a in conv}
+    for img in imgs:
+        img["aspect"] = aspects.get(img["src"], conv[0][2])
+    return md, imgs
+
+
+def _scratch(run_key: str) -> str:
+    """The agent's scratch folder. The temp dir, not the workspace: a system
+    thread's cwd is the install, and Bash can always write here."""
+    return os.path.join(tempfile.gettempdir(), "woven-muse", run_key or "chat")
+
+
+def _scratch_path(path: str) -> str:
+    """A file an agent hands over: only from the temp dir, never arbitrary paths."""
+    real = os.path.realpath(str(path or ""))
+    allowed = [os.path.realpath(tempfile.gettempdir()), "/tmp", "/private/tmp"]
+    if not any(real == a or real.startswith(a + os.sep) for a in allowed):
+        raise ValueError("files must come from your scratch dir")
+    return real
+
+
+def _read_scratch(path: str) -> str:
+    """markdownFile / promptFile."""
+    with open(_scratch_path(path), encoding="utf-8") as f:
+        return f.read()
+
+
+def create_proposal(run_key: str, body: dict) -> dict:
+    d, run = _run_counts(run_key)
+    if not run:
+        raise ValueError("unknown run key %r" % run_key)
+    cap = int(d["config"]["muse"].get("perRun") or 5)
+    if int(run.get("proposals") or 0) >= cap:
+        raise ValueError("this run already has %d proposals (the cap)" % cap)
+    family = (body.get("family") or "").strip()
+    if family not in FAMILIES:
+        raise ValueError("family must be one of %s" % ", ".join(FAMILIES))
+    slug = (body.get("slug") or "").strip().lower()
+    if not slug.startswith(family + "-"):
+        slug = family + "-" + slug
+    if not SLUG_OK.match(slug):
+        raise ValueError("slug must be lowercase letters, digits and hyphens")
+    if os.path.exists(os.path.join(_lib_dir(), slug + ".md")):
+        raise ValueError("%s already exists in the library" % slug)
+    for p in list_proposals("draft") + list_proposals("pending"):
+        if p.get("slug") == slug:
+            raise ValueError("%s is already drafted or waiting for review" % slug)
+    md = body.get("markdown") or ""
+    if not md and body.get("markdownFile"):
+        md = _read_scratch(body["markdownFile"])
+    md = _undash(md).strip() + "\n"
+    if len(md) < 200:
+        raise ValueError("markdown is missing or too short")
+    md, imgs = _with_images(md, slug, family)
+    fm, _ = _frontmatter(md)
+    bad = [x for x in _fm_list(fm, "pairsPrototypes")
+           if not os.path.isfile(os.path.join(_lib_dir(), x + ".md"))]
+    if bad:
+        raise ValueError("pairsPrototypes names entries that do not exist: %s" % ", ".join(bad))
+    roster = body.get("roster") if isinstance(body.get("roster"), dict) else None
+    if FAMILIES[family].get("roster") and not roster:
+        raise ValueError("%s entries need roster {group, line} for PROTOTYPE.md" % family)
+    pid = slug + "-" + uuid.uuid4().hex[:4]
+    sources = [s for s in (body.get("sources") or []) if isinstance(s, dict) and s.get("url")][:8]
+    prop = {
+        "id": pid, "kind": "entry", "runKey": run_key, "job": "muse", "status": "draft",
+        "createdAt": time.time(), "family": family, "slug": slug, "file": slug + ".md",
+        "title": _undash((body.get("title") or _title_of(md, slug)).strip())[:120],
+        "summary": _undash((body.get("summary") or "").strip())[:400],
+        "why": _undash((body.get("why") or "").strip())[:600],
+        "closest": _undash((body.get("closest") or "").strip())[:200],
+        "sources": [{"title": _undash(str(s.get("title") or s["url"]))[:160],
+                     "url": str(s["url"])[:500]} for s in sources],
+        "roster": ({"group": _undash(str(roster.get("group") or "")).strip()[:120],
+                    "line": _undash(str(roster.get("line") or "")).strip()[:600]}
+                   if roster else None),
+        "images": [{"src": i["src"], "reason": i["reason"], "aspect": i["aspect"]} for i in imgs],
+    }
+    os.makedirs(_prop_dir(pid), exist_ok=True)
+    with open(os.path.join(_prop_dir(pid), prop["file"]), "w", encoding="utf-8") as f:
+        f.write(md)
+    _save_prop(prop)
+    _bump_run(run_key, "proposals")
+    return {"ok": True, "id": pid, "status": "draft", "images": prop["images"],
+            "next": "POST one image per entry in `images` to /__caretaker/image"}
+
+
+def revise_proposal(pid: str, body: dict) -> dict:
+    with _LOCK:
+        prop = _load_prop(pid)
+        if not prop or prop.get("status") not in ("draft", "pending"):
+            raise ValueError("no draft or waiting proposal %r" % pid)
+        if prop.get("kind") == "finding":
+            _back_to_draft(prop)
+            text = body.get("body") or (_read_scratch(body["bodyFile"]) if body.get("bodyFile") else "")
+            if text:
+                with open(os.path.join(_prop_dir(pid), "finding.md"), "w", encoding="utf-8") as f:
+                    f.write(_undash(str(text).strip())[:20000] + "\n")
+            for k, n in (("title", 140), ("summary", 400), ("about", 120)):
+                if isinstance(body.get(k), str):
+                    prop[k] = _undash(body[k].strip())[:n]
+            if isinstance(body.get("sources"), list):
+                prop["sources"] = [{"title": _undash(str(s.get("title") or s.get("url")))[:160],
+                                    "url": str(s.get("url"))[:500]}
+                                   for s in body["sources"] if isinstance(s, dict) and s.get("url")][:8]
+            if "font" in body:
+                font, copies = _font_spec(body["font"]) if body["font"] else (None, [])
+                _copy_font(pid, copies)
+                prop.pop("font", None)
+                if font:
+                    prop["font"] = font
+            if "images" in body:
+                images, shots = _samples_spec(body["images"]) if body["images"] else ([], [])
+                _copy_samples(pid, shots)
+                prop["images"] = images
+            prop["revisedAt"] = time.time()
+            _save_prop(prop)
+            return {"ok": True, "id": pid, "status": "draft"}
+        if prop.get("kind") != "entry":
+            raise ValueError("image proposals have no text to revise; regenerate the image instead")
+        _back_to_draft(prop)
+        md = body.get("markdown") or ""
+        if not md and body.get("markdownFile"):
+            md = _read_scratch(body["markdownFile"])
+        if md:
+            md, imgs = _with_images(_undash(md).strip() + "\n", prop["slug"], prop["family"])
+            with open(os.path.join(_prop_dir(pid), prop["file"]), "w", encoding="utf-8") as f:
+                f.write(md)
+            prop["images"] = [{"src": i["src"], "reason": i["reason"], "aspect": i["aspect"]} for i in imgs]
+        for k, n in (("title", 120), ("summary", 400), ("why", 600), ("closest", 200)):
+            if isinstance(body.get(k), str):
+                prop[k] = _undash(body[k].strip())[:n]
+        if isinstance(body.get("roster"), dict):
+            prop["roster"] = {"group": _undash(str(body["roster"].get("group") or ""))[:120],
+                              "line": _undash(str(body["roster"].get("line") or ""))[:600]}
+        if isinstance(body.get("sources"), list):
+            prop["sources"] = [{"title": _undash(str(s.get("title") or s.get("url")))[:160],
+                                "url": str(s.get("url"))[:500]}
+                               for s in body["sources"] if isinstance(s, dict) and s.get("url")][:8]
+        prop["revisedAt"] = time.time()
+        _save_prop(prop)
+    return {"ok": True, "id": pid, "status": "draft", "images": prop["images"]}
+
+
+def _back_to_draft(prop: dict) -> None:
+    """A changed proposal is unreviewed again: the manager vets it before the
+    user sees it (again)."""
+    if prop.get("status") == "pending":
+        prop["status"] = "draft"
+        prop.pop("review", None)
+
+
+def review_proposal(pid: str, verdict: str, note: str) -> dict:
+    """The manager's verdict on a draft: approve (the user sees it, with the
+    note), revise (back to the worker once, with what to fix) or drop."""
+    note = _undash((note or "").strip())[:600]
+    with _LOCK:
+        prop = _load_prop(pid)
+        if not prop or prop.get("status") != "draft":
+            raise ValueError("no draft %r to review" % pid)
+        if verdict == "approve":
+            if not note:
+                raise ValueError("approve needs a note: one or two sentences for the user on why it passes")
+            prop["status"] = "pending"
+            prop["review"] = {"note": note, "at": time.time()}
+            field = "approved"
+        elif verdict == "revise":
+            if int(prop.get("revisions") or 0) >= 1:
+                raise ValueError("this draft was already sent back once: approve it or drop it")
+            if not note:
+                raise ValueError("revise needs a note saying exactly what to fix")
+            prop["revisions"] = int(prop.get("revisions") or 0) + 1
+            prop["revisionNote"] = note
+            prop["revisionAt"] = time.time()
+            field = None
+        elif verdict == "drop":
+            prop["status"] = "dropped"
+            prop["dropReason"] = note or "no reason given"
+            prop["decidedAt"] = time.time()
+            field = "dropped"
+        else:
+            raise ValueError("verdict must be approve, revise or drop")
+        _save_prop(prop)
+    if field:
+        _bump_run(prop.get("runKey") or "", field)
+    if verdict == "drop":
+        _append_jsonl(_p("drops.jsonl"), {"at": time.time(), "kind": prop.get("kind"),
+                                          "slug": prop.get("slug") or prop.get("target"),
+                                          "family": prop.get("family"), "title": prop.get("title"),
+                                          "reason": prop["dropReason"]})
+    return {"ok": True, "id": pid, "status": prop["status"]}
+
+
+# ── images ─────────────────────────────────────────────────────────────────
+
+_IMAGE_JOBS: dict = {}   # job id -> {"done": Event, "result": dict}
+
+
+# Text-to-image renderers in serve.py, all (api_key, prompt, model, aspect, options) -> bytes.
+_IMAGE_FNS = {
+    "openai": "_openai_generate_image", "fal": "_fal_generate_image", "xai": "_xai_generate_image",
+    "volcengine": "_volcengine_generate_image", "bfl": "_bfl_generate_image",
+    "nanobanana": "_gemini_generate_image", "leonardo": "_leonardo_generate_image",
+    "imagerouter": "_imagerouter_generate_image", "higgsfield": "_higgsfield_generate_image",
+}
+_PROVIDER_NAMES = {"openai": "OpenAI", "fal": "fal", "xai": "xAI", "volcengine": "Volcengine", "bfl": "Black Forest Labs",
+                   "nanobanana": "Gemini", "leonardo": "Leonardo", "imagerouter": "ImageRouter", "higgsfield": "Higgsfield"}
+NO_IMAGES = ("No image generation is set up. Add an image key in Settings > API keys "
+             "(OpenAI, fal, Gemini and the others work), or sign in to the Codex CLI.")
+
+
+def _image_route():
+    """How library images get drawn on this install, or why they can't be:
+    the Settings image default when its key is set, else OpenAI gpt-image-2
+    with a key, else the signed-in Codex CLI (OpenAI images, no key).
+    Returns {"ok", "label", "provider", "model", "codex"} or {"ok": False, "reason"}."""
+    ud = (S._default_providers_get() or {}).get("image") or {}
+    prov, model = (ud.get("provider") or "").lower(), (ud.get("model") or "").strip()
+    if prov in _IMAGE_FNS and model and S._resolve_provider_key(prov):
+        return {"ok": True, "provider": prov, "model": model,
+                "label": "%s %s" % (_PROVIDER_NAMES.get(prov, prov), model)}
+    oa_model = model if prov == "openai" and model else "gpt-image-2"
+    if S._resolve_provider_key("openai"):
+        return {"ok": True, "provider": "openai", "model": oa_model, "label": "OpenAI " + oa_model}
+    if S.detect_agent_bin("codex") and S._agent_logged_in("codex") is not False:
+        return {"ok": True, "provider": "openai", "model": oa_model, "codex": True,
+                "label": "OpenAI %s via the Codex CLI" % oa_model}
+    return {"ok": False, "reason": NO_IMAGES}
+
+
+_AVAIL = {"at": 0.0, "val": None}
+
+
+def availability(fresh: bool = False) -> dict:
+    """Can each job run on this install, and if not, why. Cached for a minute:
+    the Claude sign-in check can touch the keychain."""
+    if not fresh and _AVAIL["val"] and time.time() - _AVAIL["at"] < 60:
+        return _AVAIL["val"]
+    images = _image_route()
+    if not S.detect_agent_bin("claude"):
+        manager = {"ok": False, "reason": "Caretaker runs as a Claude Code thread, and the Claude Code CLI is not installed."}
+    elif S._agent_logged_in("claude") is False:
+        manager = {"ok": False, "reason": "Caretaker runs as a Claude Code thread: sign in to Claude Code first."}
+    else:
+        manager = {"ok": True}
+    runtime = S._agent_default_runtime()
+    if not manager["ok"]:
+        backfill = {"ok": False, "reason": "Caretaker reviews every image before you see it. " + manager["reason"]}
+    elif not images["ok"]:
+        backfill = {"ok": False, "reason": images["reason"]}
+    elif not S.detect_agent_bin(runtime):
+        backfill = {"ok": False, "reason": "Needs an agent CLI (Claude Code, Codex or OpenCode) to write the image prompts."}
+    else:
+        backfill = {"ok": True}
+    # Muse is the manager's worker, so it can run exactly when the manager can.
+    val = {"caretaker": manager, "muse": manager, "backfill": backfill, "images": images}
+    _AVAIL.update(at=time.time(), val=val)
+    return val
+
+
+def _generate_png(prompt: str, aspect: str, out_path: str) -> None:
+    route = _image_route()
+    if not route["ok"]:
+        raise RuntimeError(route["reason"])
+    if route.get("codex"):
+        tmp = _p("tmp")
+        os.makedirs(tmp, exist_ok=True)
+        data = S._codex_cli_generate_image(prompt, route["model"], aspect, tmp, timeout=600)
+    else:
+        fn = getattr(S, _IMAGE_FNS[route["provider"]])
+        data = fn(S._resolve_provider_key(route["provider"]), prompt, route["model"], aspect, {})
+    if not data:
+        raise RuntimeError("the image model returned nothing")
+    tmp_out = out_path + ".tmp.png"
+    with open(tmp_out, "wb") as f:
+        f.write(data)
+    # The library keeps samples small (512 square, 1024 wide for 16:9) and
+    # PNG whatever the provider returned.
+    if shutil.which("sips"):
+        size = "1024" if aspect == "16:9" else "512"
+        subprocess.run(["sips", "-s", "format", "png", "-Z", size, tmp_out], capture_output=True, timeout=60)
+    os.replace(tmp_out, out_path)
+
+
+def _image_job(fn) -> dict:
+    jid = uuid.uuid4().hex[:12]
+    ev = threading.Event()
+    _IMAGE_JOBS[jid] = {"done": ev, "result": None, "at": time.time()}
+
+    def work():
+        try:
+            _IMAGE_JOBS[jid]["result"] = fn()
+        except Exception as e:
+            _IMAGE_JOBS[jid]["result"] = {"ok": False, "error": str(e)[:400]}
+        finally:
+            ev.set()
+    threading.Thread(target=work, daemon=True, name="caretaker-image-" + jid).start()
+    return _image_wait(jid, IMAGE_WAIT_S)
+
+
+def _image_wait(jid: str, wait: float) -> dict:
+    job = _IMAGE_JOBS.get(jid)
+    if not job:
+        return {"ok": False, "error": "unknown image job"}
+    if not job["done"].wait(timeout=max(0.0, min(wait, IMAGE_WAIT_S))):
+        return {"ok": True, "pending": True, "job": jid,
+                "next": "GET /__caretaker/image?job=%s&wait=100 until it is done" % jid}
+    for k in [k for k, v in _IMAGE_JOBS.items() if v["done"].is_set() and time.time() - v["at"] > 3600]:
+        _IMAGE_JOBS.pop(k, None)
+    return job["result"]
+
+
+def request_image(run_key: str, body: dict) -> dict:
+    d, run = _run_counts(run_key)
+    if not run:
+        raise ValueError("unknown run key %r" % run_key)
+    cap = int(d["config"]["muse"].get("maxImages") or 8)
+    if run.get("job") == "backfill":
+        # Reviewing a backfill, the manager may re-draw a few weak images.
+        if int(run.get("regens") or 0) >= 3:
+            raise ValueError("this review already re-drew 3 images (the cap): approve or drop the rest")
+        _bump_run(run_key, "regens")
+    elif int(run.get("images") or 0) >= cap:
+        raise ValueError("this run already used its %d images (the cap)" % cap)
+    pid = body.get("proposal") or ""
+    prop = _load_prop(pid)
+    if not prop or prop.get("status") not in ("draft", "pending"):
+        raise ValueError("no draft or waiting proposal %r" % pid)
+    src = (body.get("src") or "").strip()
+    img = next((i for i in prop.get("images") or [] if i["src"] == src), None)
+    if not img:
+        raise ValueError("src must be one of %s" % ", ".join(i["src"] for i in prop.get("images") or []))
+    prompt = body.get("prompt") or ""
+    if not prompt and body.get("promptFile"):
+        prompt = _read_scratch(body["promptFile"])
+    prompt = prompt.strip()
+    if len(prompt) < 40:
+        raise ValueError("write a detailed image prompt (40+ characters)")
+    aspect = body.get("aspect") or img.get("aspect") or "1:1"
+    if aspect not in ("1:1", "3:2", "16:9", "2:3", "9:16"):
+        aspect = img.get("aspect") or "1:1"
+    _bump_run(run_key, "images")   # counted when asked, so retries can't dodge the cap
+    out = os.path.join(_prop_dir(pid), src)
+
+    def gen():
+        _generate_png(prompt, aspect, out)
+        with _LOCK:
+            p = _load_prop(pid) or prop
+            _back_to_draft(p)
+            for i in p.get("images") or []:
+                if i["src"] == src:
+                    i["prompt"] = prompt[:2000]
+            _save_prop(p)
+        return {"ok": True, "proposal": pid, "src": src}
+    return _image_job(gen)
+
+
+# ── accept / reject ────────────────────────────────────────────────────────
+
+def _rebuild_indexes() -> str:
+    script = os.path.join(S.INSTALL_ROOT, "scripts", "build-library-indexes.py")
+    if not os.path.isfile(script):
+        return "index script missing"
+    r = subprocess.run([sys.executable, script], cwd=S.INSTALL_ROOT,
+                       capture_output=True, text=True, timeout=240)
+    return "" if r.returncode == 0 else (r.stderr or r.stdout or "index build failed")[-400:]
+
+
+def _roster_line(prop: dict) -> str:
+    line = (prop.get("roster") or {}).get("line") or ""
+    line = line.strip()
+    if not line.startswith("- "):
+        line = "- " + line.lstrip("-* ")
+    link = "./design-library/%s" % prop["file"]
+    if link not in line:
+        line += " → [`%s`](%s)" % (prop["file"], link)
+    return line
+
+
+def _roster_insert(prefix: str, group: str, line: str, file: str) -> str:
+    path = os.path.join(S.INSTALL_ROOT, "PROTOTYPE.md")
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except Exception:
+        return "PROTOTYPE.md missing"
+    if "./design-library/%s" % file in text:
+        return ""
+    lines = text.split("\n")
+    norm = lambda s: re.sub(r"[^a-z0-9]+", " ", (s or "").lower()).strip()
+    at = None
+    for i, l in enumerate(lines):
+        m = re.match(r"^\*\*(.+?):?\*\*:?\s*$", l.strip())
+        if m and norm(m.group(1)) == norm(group):
+            j, last = i + 1, None
+            while j < len(lines) and (lines[j].startswith("- ") or (not lines[j].strip() and last is None)):
+                if lines[j].startswith("- "):
+                    last = j
+                j += 1
+            at = (last + 1) if last is not None else i + 1
+            break
+    if at is None:
+        hits = [i for i, l in enumerate(lines)
+                if l.startswith("- ") and ("./design-library/%s-" % prefix) in l]
+        if not hits:
+            return "no roster section for %s" % prefix
+        at = hits[-1] + 1
+    lines.insert(at, line)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
+    os.replace(tmp, path)
+    return ""
+
+
+def accept(pid: str) -> dict:
+    with _LOCK:
+        prop = _load_prop(pid)
+        if not prop or prop.get("status") != "pending":
+            raise ValueError("no pending proposal %r" % pid)
+        if prop.get("kind") == "finding":   # "Got it" files it as seen; a font is installed
+            installed, notes = None, []
+            if prop.get("font"):
+                if S._font_slug(prop["font"].get("family")) in _installed_fonts():
+                    notes.append("%s is already in your fonts, so nothing was added." % prop["font"].get("family"))
+                else:
+                    installed = _install_font(prop)
+            prop.update(status="accepted", decidedAt=time.time())
+            if installed:
+                prop["installed"] = installed
+            _save_prop(prop)
+            return {"ok": True, "id": pid, "copied": [], "notes": notes, "installed": installed}
+        lib, src_dir = _lib_dir(), _prop_dir(pid)
+        keep = _p("accepted", "design-library")
+        os.makedirs(keep, exist_ok=True)
+        copied, notes = [], []
+        if prop["kind"] == "entry":
+            dest = os.path.join(lib, prop["file"])
+            if os.path.exists(dest):
+                raise ValueError("%s already exists in the library" % prop["file"])
+            files = [prop["file"]] + [i["src"] for i in prop.get("images") or []
+                                     if os.path.isfile(os.path.join(src_dir, i["src"]))]
+        else:
+            files = [i["src"] for i in prop.get("images") or []
+                     if os.path.isfile(os.path.join(src_dir, i["src"]))
+                     and not os.path.exists(os.path.join(lib, i["src"]))]
+            if not files:
+                raise ValueError("no generated image to accept")
+        for name in files:
+            shutil.copy2(os.path.join(src_dir, name), os.path.join(lib, name))
+            shutil.copy2(os.path.join(src_dir, name), os.path.join(keep, name))
+            copied.append(name)
+        family = prop.get("family") or prop["file"].split("-", 1)[0]
+        if prop["kind"] == "entry" and FAMILIES.get(family, {}).get("indexed"):
+            err = _rebuild_indexes()
+            if err:
+                notes.append("index rebuild: " + err)
+        if prop["kind"] == "entry" and FAMILIES.get(family, {}).get("roster") and prop.get("roster"):
+            line = _roster_line(prop)
+            err = _roster_insert(family, prop["roster"].get("group") or "", line, prop["file"])
+            if err:
+                notes.append("roster: " + err)
+            else:
+                _append_jsonl(_p("accepted", "roster.jsonl"),
+                              {"prefix": family, "group": prop["roster"].get("group"),
+                               "line": line, "file": prop["file"]})
+        prop["status"] = "accepted"
+        prop["decidedAt"] = time.time()
+        prop["acceptedFiles"] = copied
+        _save_prop(prop)
+    return {"ok": True, "id": pid, "copied": copied, "notes": notes}
+
+
+def take_anyway(pid: str) -> dict:
+    """The user overrules Caretaker (a draft it dropped or never decided) or
+    changes their own mind (one they rejected): it goes into use now. Logged,
+    so Caretaker sees where its bar was off."""
+    with _LOCK:
+        prop = _load_prop(pid)
+        if not prop or prop.get("status") not in ("dropped", "draft", "rejected"):
+            raise ValueError("nothing to take: %r is not dropped, unchecked or rejected" % pid)
+        was = prop["status"]
+        prop.update(status="pending", overriddenFrom=was, overriddenAt=time.time())
+        if was != "rejected" and not (prop.get("review") or {}).get("note"):
+            prop["review"] = {"note": "You took this over Caretaker's call.", "at": time.time()}
+        _save_prop(prop)
+    if was != "rejected":
+        _append_jsonl(_p("overrides.jsonl"), {
+            "at": time.time(), "kind": prop.get("kind"), "title": prop.get("title"), "job": prop.get("job"),
+            "family": prop.get("family"), "was": was, "yourReason": prop.get("dropReason") or ""})
+    return accept(pid)
+
+
+def ask_again(pid: str, note: str) -> dict:
+    """The user asks Caretaker to look again at a draft it dropped (or never
+    decided), with what they think it missed. Its run goes back to Caretaker,
+    who is woken to check it with the note and say what it decided."""
+    note = _undash((note or "").strip())[:600]
+    with _LOCK:
+        prop = _load_prop(pid)
+        if not prop or prop.get("status") not in ("dropped", "draft"):
+            raise ValueError("only something Caretaker dropped or has not checked can be looked at again")
+        if prop.get("status") == "dropped":
+            prop["previousDrop"] = prop.get("dropReason") or ""
+            prop.pop("dropReason", None)
+            prop.pop("decidedAt", None)
+        prop.update(status="draft", userNote=note or "(no note)", recheckAt=time.time())
+        _save_prop(prop)
+        d = load()
+        r = d["state"]["runs"].get(prop.get("runKey") or "")
+        if not r:
+            raise ValueError("its run is gone")
+        if r.get("status") not in ("running", "reviewing"):
+            r.update(status="reviewing", wokenAt=None, round=2)   # a look again, not a send-back
+        if r["key"] not in (d["state"].get("reviewQueue") or []) and r.get("status") == "reviewing" and not r.get("wokenAt"):
+            d["state"]["reviewQueue"] = (d["state"].get("reviewQueue") or []) + [r["key"]]
+        save(d)
+    _try_reviews()
+    return {"ok": True, "id": pid, "runKey": prop.get("runKey")}
+
+
+def reject(pid: str, reason: str) -> dict:
+    with _LOCK:
+        prop = _load_prop(pid)
+        if not prop or prop.get("status") != "pending":
+            raise ValueError("no pending proposal %r" % pid)
+        prop["status"] = "rejected"
+        prop["decidedAt"] = time.time()
+        prop["reason"] = _undash((reason or "").strip())[:500]
+        _save_prop(prop)
+    _append_jsonl(_p("rejections.jsonl"), {
+        "at": time.time(), "kind": prop.get("kind"), "slug": prop.get("slug") or prop.get("target"),
+        "family": prop.get("family"), "title": prop.get("title"), "reason": prop["reason"],
+        "images": [i["src"] for i in prop.get("images") or []] if prop.get("kind") == "image" else None,
+    })
+    return {"ok": True, "id": pid}
+
+
+def reinstall_accepted() -> None:
+    """An app update swaps the install folder, which takes accepted entries
+    with it. Put back anything the user accepted that is missing."""
+    keep = _p("accepted", "design-library")
+    if not os.path.isdir(keep):
+        return
+    lib = _lib_dir()
+    restored, reindex = [], False
+    for name in os.listdir(keep):
+        if not os.path.exists(os.path.join(lib, name)):
+            shutil.copy2(os.path.join(keep, name), os.path.join(lib, name))
+            restored.append(name)
+            if name.endswith(".md") and FAMILIES.get(name.split("-", 1)[0], {}).get("indexed"):
+                reindex = True
+    if reindex:
+        _rebuild_indexes()
+    for row in _read_jsonl(_p("accepted", "roster.jsonl")):
+        if row.get("file") and os.path.exists(os.path.join(lib, row["file"])):
+            _roster_insert(row.get("prefix") or "", row.get("group") or "", row.get("line") or "", row["file"])
+    if restored:
+        print("[caretaker] restored %d accepted library files after an update" % len(restored), flush=True)
+
+
+# ── backfill ───────────────────────────────────────────────────────────────
+
+_PROMPT_SYSTEM = (
+    "You write ONE image-generation prompt for a design-library sample image. "
+    "Read the library entry, then describe the image so it shows the entry's own "
+    "visual signatures precisely: palette, materials, light, composition, typography "
+    "treatment. A UI mockup shows a realistic app or web screen styled in the entry's "
+    "look with short placeholder copy. An isolated motif shows the signature element "
+    "alone on a plain ground. No brand names, no logos, no real people. Reply with the "
+    "prompt only, 60 to 140 words, no preamble, no dashes other than hyphens.")
+
+
+def _write_prompt(entry_text: str, src: str, reason: str, avoid: list) -> str:
+    runtime = S._agent_default_runtime()
+    profile = S.model_routing.resolve("fast", runtime, None, S._compact_config(), role="summary")
+    ask = ("Image file: %s\nPurpose: %s\n%s\nLibrary entry:\n%s" % (
+        src, reason or "sample image",
+        ("The user rejected earlier images for this entry: %s\n" % "; ".join(avoid)) if avoid else "",
+        entry_text[:9000]))
+    out = S._tracked_helper_complete(None, profile, _PROMPT_SYSTEM, ask, tools="none",
+                                     timeout=240, reasoning=profile.get("reasoning"))
+    return _undash((out or "").strip().strip('"'))
+
+
+def start_backfill(trigger: str) -> dict:
+    av = availability(fresh=True)["backfill"]
+    if not av["ok"]:
+        return {"ok": False, "error": av["reason"], "unavailable": True}
+    d = load()
+    open_bf = [r for r in d["state"]["runs"].values()
+               if r.get("job") == "backfill" and r.get("status") == "running"]
+    if open_bf:
+        return {"ok": False, "error": "an image backfill is already running"}
+    key = _run_record("backfill", trigger)
+    per = max(1, min(30, int(d["config"]["backfill"].get("perRun") or 6)))
+    _start_backfill_thread(key, per)
+    return {"ok": True, "runKey": key}
+
+
+def _start_backfill_thread(key: str, per: int) -> None:
+    threading.Thread(target=_backfill_work, args=(key, per), daemon=True,
+                     name="caretaker-backfill").start()
+
+
+def _backfill_work(key: str, per: int) -> None:
+    pending = set()
+    for p in list_proposals("draft") + list_proposals("pending"):
+        if p.get("kind") == "image":
+            pending.update("%s/%s" % (p.get("file"), i["src"]) for i in p.get("images") or [])
+    avoid_by_entry = {}
+    for row in _read_jsonl(_p("rejections.jsonl")):
+        if row.get("kind") == "image" and row.get("reason"):
+            avoid_by_entry.setdefault(row.get("slug"), []).append(row["reason"])
+    todo = [m for m in missing_images() if "%s/%s" % (m[0], m[1]) not in pending][:per]
+    already = sum(len(p.get("images") or []) for p in list_proposals("draft", run=key))
+    with _LOCK:
+        d = load()
+        if d["state"]["runs"].get(key):
+            d["state"]["runs"][key]["planned"] = already + len(todo)
+            save(d)
+    by_entry = {}
+    for entry, src, reason in todo:
+        by_entry.setdefault(entry, []).append((src, reason))
+    made, failed = 0, []
+    for entry, imgs in by_entry.items():
+        try:
+            with open(os.path.join(_lib_dir(), entry), encoding="utf-8") as f:
+                text = f.read()
+        except Exception as e:
+            failed.append("%s: %s" % (entry, e))
+            continue
+        slug = entry[:-3]
+        pid = slug + "-img-" + uuid.uuid4().hex[:4]
+        prop = {"id": pid, "kind": "image", "runKey": key, "job": "backfill", "status": "draft",
+                "createdAt": time.time(), "family": entry.split("-", 1)[0], "target": slug,
+                "file": entry, "title": _title_of(text, slug),
+                "summary": "Sample image%s this entry declares but never had." % ("s" if len(imgs) > 1 else ""),
+                "images": []}
+        os.makedirs(_prop_dir(pid), exist_ok=True)
+        for src, reason in imgs:
+            aspect = "16:9" if entry.startswith(("shader-", "motion-")) else "1:1"
+            try:
+                prompt = _write_prompt(text, src, reason, avoid_by_entry.get(slug) or [])
+                if len(prompt) < 40:
+                    raise RuntimeError("prompt writer returned too little")
+                _generate_png(prompt, aspect, os.path.join(_prop_dir(pid), src))
+                prop["images"].append({"src": src, "reason": reason, "aspect": aspect, "prompt": prompt[:2000]})
+                made += 1
+                _bump_run(key, "images")
+            except Exception as e:
+                failed.append("%s: %s" % (src, str(e)[:200]))
+        if prop["images"]:
+            _save_prop(prop)
+            _bump_run(key, "proposals")
+        else:
+            shutil.rmtree(_prop_dir(pid), ignore_errors=True)
+    made += already   # images drawn before a daemon restart cut the run off
+    summary = "Drew %d image%s for %d entr%s." % (
+        made, "" if made == 1 else "s", len(by_entry), "y" if len(by_entry) == 1 else "ies")
+    if not todo:
+        summary = "Nothing to backfill: every declared sample image exists or is waiting for review."
+    if failed:
+        summary += " Failed: " + "; ".join(failed[:4])
+    if not made:
+        _finish_run(key, "failed" if failed else "done", summary)
+        return
+    # Drafts are hidden until Caretaker has vetted them.
+    with _LOCK:
+        d = load()
+        r = d["state"]["runs"].get(key)
+        if r:
+            r["status"], r["summary"] = "reviewing", summary
+            r["workSeconds"] = round(time.time() - float(r.get("startedAt") or time.time()))
+        d["state"]["reviewQueue"] = (d["state"].get("reviewQueue") or []) + [key]
+        save(d)
+    _try_reviews()
+
+
+# ── contexts: the manager, the worker, the review packet ───────────────────
+
+URL = "$TH_DAEMON_URL"
+_WEEKDAYS = ["Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays", "Sundays"]
+
+
+def _schedule_line(cfg: dict) -> str:
+    if not _scheduled(cfg):
+        return "no schedule (runs only when the user asks)"
+    if not cfg.get("enabled"):
+        return "off (runs only when the user asks)"
+    nxt = _next_slot(cfg, datetime.datetime.now())
+    when = ("weekly on " + _WEEKDAYS[int(cfg.get("weekday") or 0)]) if cfg.get("cadence") == "weekly" else "daily"
+    return "%s at %02d:00, next %s" % (when, int(cfg.get("hour") or 0), nxt.strftime("%a %b %d %H:%M"))
+
+
+def _memory_blocks(for_worker: bool = False) -> list:
+    """What carries over between fresh sessions, for the manager and workers."""
+    brief = _brief().strip() or "(empty: the user has not given lasting direction yet)"
+    rej = _read_jsonl(_p("rejections.jsonl"))[-30:]
+    drops = _read_jsonl(_p("drops.jsonl"))[-20:]
+    runs = _read_jsonl(_p("runs.jsonl"))[-4:]
+    waiting = list_proposals("pending")
+    out = ["## Taste brief (the user's lasting direction)\n%s\n" % brief]
+    out.append("## The user rejected before\n%s\n" % ("\n".join(
+        "- %s (%s): %s" % (r.get("slug") or "?", r.get("family") or r.get("kind") or "",
+                           r.get("reason") or "no reason given") for r in rej) or "(none)"))
+    out.append("## %s dropped before (quality)\n%s\n" % ("Caretaker" if for_worker else "You", "\n".join(
+        "- %s (%s): %s" % (r.get("slug") or "?", r.get("family") or r.get("kind") or "",
+                           r.get("reason") or "") for r in drops) or "(none)"))
+    overrides = _read_jsonl(_p("overrides.jsonl"))[-15:]
+    if overrides:
+        out.append("## The user took these after %s dropped them (the bar was off there)\n%s\n" % (
+            "Caretaker" if for_worker else "you", "\n".join(
+                "- %s (%s): %s" % (o.get("title") or "?", job_label(o.get("job") or ""),
+                                   ("dropped as: " + o["yourReason"]) if o.get("yourReason") else "never decided")
+                for o in overrides)))
+    if not for_worker:
+        out.append("## Recent runs\n%s\n" % ("\n".join(
+            "- %s %s: %s" % (_when(r.get("at") or 0), r.get("job") or "",
+                             (r.get("summary") or "").replace("\n", " ")[:500]) for r in runs) or "(none yet)"))
+    out.append("## Waiting for the user (approved, do not repeat)\n%s\n" % ("\n".join(
+        "- %s: %s" % (p.get("slug") or p.get("target"), p.get("title") or "") for p in waiting) or "(none)"))
+    return out
+
+
+_MANAGER_ROLE = (
+    "You are the Caretaker: the ONE agent the user talks to about Woven's background work. You are a "
+    "MANAGER, not a worker. Your team does the work (research, downloads, drafts, images), each worker in "
+    "the background as its own agent. You decide which worker a request belongs to and start it, check what "
+    "it brings back, and present only what passes. The user never talks to a worker. A worker's results "
+    "reach you as DRAFTS the user cannot see: you check every one, send weak ones back once, drop bad ones, "
+    "and only what passes reaches the user as cards they accept or reject (Waiting for review in the "
+    "Caretaker tab).\n\n"
+    "Never do a worker's job yourself. You have no web search and cannot edit files, on purpose: material "
+    "you wrote into the chat could not be checked, kept or accepted.\n\n"
+    "Why the bar is high: what passes goes into use. Library entries are the vocabulary every Woven build "
+    "designs with, fonts land in the user's collection. A vague, duplicate or wrong item quietly degrades "
+    "everything after it. Fewer, better.\n")
+
+_MANAGER_RULES = (
+    "## Hard rules\n"
+    "- You act through the Caretaker endpoints (curl), Read (to check files) and WebFetch (to check a "
+    "page). Never write files, the library or PROTOTYPE.md.\n"
+    "- Never Read an image yourself (images break your context cache). Image checks go to the "
+    "`woven:visual-verifier` subagent (or `visual-verifier`, whichever your agent list shows), which "
+    "returns text.\n"
+    "- A run can be sent back once. After that: approve or drop.\n"
+    "- Never use em or en dashes. Hyphen, comma or colon instead.\n"
+    "- The user reads your card and a few lines, not your transcript. Keep messages short.\n")
+
+# What a worker can deliver. Each kind has what Accept does with it (accept(),
+# named by `button` on the user's card) and how the Caretaker checks it. A run is checked by the kinds its worker
+# delivers plus the worker's own notes (check.md in its folder): nothing in
+# the Caretaker's instructions is written for one particular worker.
+DELIVERABLES = {
+    "entry": {"label": "library entries", "button": "Add to library", "done": "Added to the library", "check": (
+        "Library entries: Read each entry file, and the family exemplar once per family. It matches the "
+        "exemplar's frontmatter keys and section order; it is genuinely new (not a rename of the closest "
+        "existing entry, nor of anything waiting, rejected or dropped); it is specific enough for a build "
+        "agent (concrete palette, type, materials, composition, references, not mood words); its sources "
+        "are real and current (WebFetch one when unsure); an aesthetic or style carries a roster line in "
+        "the same format as its PROTOTYPE.md neighbours.")},
+    "image": {"label": "sample images", "button": "Add image", "done": "Image added", "check": (
+        "Images: dispatch the image checker ONCE with every image path from the packet and, per image, "
+        "what must be true: it shows its entry's own visual signatures (name 3 or 4 from the entry), a UI "
+        "mockup reads as a real screen in that style, an isolated motif sits alone on a plain ground, no "
+        "garbled text, no logos, no watermark. Ask for PASS or FAIL per image with the reason. You may "
+        "re-draw a failed image once with a better prompt yourself (POST `{\"proposal\": \"<id>\", \"src\": "
+        "\"<src>\", \"prompt\": \"...\"}` to `<URL>/__caretaker/image?run=<RUN>`, at most 3 per check) and "
+        "check it again.")},
+    "font": {"label": "fonts", "button": "Add to my fonts", "done": "Added to your fonts", "check": (
+        "Fonts: an approved font is installed into the user's fonts when they accept it. Open its licence "
+        "URL yourself and drop it unless the licence is on the foundry's own site and allows free "
+        "commercial and web use. Its files and styles in the packet must match what the finding says. Its "
+        "pictures show the user why it is worth having: send every picture path to the image checker ONCE, "
+        "with what must be true of each: it shows this typeface (describe its look from the finding) in real "
+        "use, as its caption says, legible, not a different font and not an unrelated image. A finding whose "
+        "pictures fail goes back to the worker for better ones; with none it cannot pass.")},
+    "note": {"label": "notes", "button": "Got it", "done": "Seen", "check": (
+        "Notes: true (check the evidence it names; open the file or page when unsure), useful to the user, "
+        "specific (where, what, why it matters), and not a repeat of anything delivered before or marked "
+        "not useful. Its pictures, if any, go to the image checker: each must show what its caption says.")},
+}
+
+
+def _decide_steps() -> str:
+    return (
+        "Decide each draft: POST `{\"verdict\": \"approve\"|\"revise\"|\"drop\", \"note\": \"...\"}` to "
+        "`%s/__caretaker/proposals/<id>/review`.\n"
+        "   - approve: the note is shown to the user on the card: one or two sentences on why it is worth "
+        "their time.\n"
+        "   - revise: the note says exactly what to fix.\n"
+        "   - drop: the note is the reason; workers read it before their next run.\n" % URL)
+
+
+def _finish_steps(key: str) -> str:
+    return (
+        "Finish: POST `{\"summary\": \"3 to 6 lines: what passed, what you dropped and why\"}` to "
+        "`%s/__caretaker/report?run=%s`. Then write to the user: one line on what you found, then the card "
+        "exactly as `<caretaker-review run=\"%s\"></caretaker-review>` (it shows what passed with your notes "
+        "and the buttons to accept or reject), then at most one line on what you dropped. If nothing passed, "
+        "say so plainly and leave the card out.\n" % (URL, key, key))
+
+
+def _review_steps(key: str) -> str:
+    """How the Caretaker checks one run, generated from what its worker
+    delivers and the worker's own check notes."""
+    run = load()["state"]["runs"].get(key) or {}
+    m = _member(run.get("job") or "") or {"id": "", "name": job_label(run.get("job") or ""), "delivers": ["note"]}
+    second = int(run.get("round") or 1) >= 2
+    out = ["## This run: check what %s brought back%s\n" % (m["name"], " (its fixes)" if second else "")]
+    if run.get("focus"):
+        out.append("The user asked for it: \"%s\". Check the drafts against that too.\n" % run["focus"])
+    if run.get("workerReport"):
+        out.append("%s's report:\n> %s\n" % (m["name"], run["workerReport"][:3000].replace("\n", "\n> ")))
+    asked = [p for p in list_proposals("draft") if p.get("runKey") == key and p.get("userNote")]
+    if asked:
+        out.append("The user asked you to look again at %d draft%s (marked in the packet), with their note. Weigh it "
+                   "seriously: you may have been wrong. Decide again, then say in your reply what you decided and why.\n"
+                   % (len(asked), "" if len(asked) == 1 else "s"))
+    if not run.get("proposals"):
+        out.append("%s brought nothing back. Tell the user plainly, with its reason from the report, then POST "
+                   "the summary to `%s/__caretaker/report?run=%s` (no card).\n" % (m["name"], URL, key))
+        return "\n".join(out)
+    checks = [DELIVERABLES[k]["check"].replace("<URL>", URL).replace("<RUN>", key)
+              for k in m.get("delivers") or ["note"] if k in DELIVERABLES]
+    own = _worker_check(m.get("id") or "")
+    out.append("1. Fetch the review packet: `curl -sS \"%s/__caretaker/drafts?run=%s\"`.\n" % (URL, key))
+    out.append("2. Check every draft:\n" + "".join("   - %s\n" % c for c in checks) +
+               ("   - %s's own checks: %s\n" % (m["name"], own.strip()) if own.strip() else ""))
+    out.append("3. " + _decide_steps())
+    if m.get("runner") == "agent" and not second:
+        out.append("4. If you gave any `revise` verdicts: POST to `%s/__caretaker/runs/%s/redo`. %s fixes them "
+                   "in the background and you check them again when it is back. Tell the user in one line what "
+                   "you sent back, and end your turn.\n5. No send-backs: %s" % (URL, key, m["name"],
+                                                                                 _finish_steps(key)))
+    else:
+        out.append("4. %s%s" % ("This is the second check: no more send-backs, approve or drop. " if second
+                                 else "%s cannot redo drafts: approve or drop. " % m["name"], _finish_steps(key)))
+    return "\n".join(out)
+
+
+def context_text(run_key: str, chat: bool = False) -> str:
+    """The manager's context: a conversation with the user, or a run to check."""
+    d = load()
+    run = d["state"]["runs"].get(run_key) or {}
+    out = ["# Caretaker: conversation\n" if chat else
+           "# Caretaker run %s (%s)\n" % (run_key, job_label(run.get("job") or ""))]
+    out.append(_MANAGER_ROLE)
+    out.append(_team_block())
+    waiting = len(list_proposals("pending"))
+    out.append("%d approved item%s waiting for the user.\n" % (waiting, "" if waiting == 1 else "s"))
+    out.append(_MANAGER_RULES)
+    route = _image_route()
+    if not route["ok"]:
+        out.append("## Sample images are OFF on this install\n%s Entries can pass without images; "
+                   "say so in your summary.\n" % route["reason"])
+    out.extend(_memory_blocks())
+    if not chat:
+        out.append(_review_steps(run_key))
+        return "\n".join(out)
+    out.append(_conversation_rules())
+    out.append(_WORKER_RULES)
+    return "\n".join(out)
+
+
+def _conversation_rules() -> str:
+    return (
+        "## In a conversation: you route, your team works\n"
+        "1. The user asks for something new (ideas, suggestions, research, finds, a casual \"suggest me ...\"): "
+        "pick the team member whose purpose fits and start it: POST `{\"job\": \"<id>\", \"focus\": \"<what "
+        "the user asked for, in their words>\"}` to `%s/__caretaker/run`. It works in the background. Tell the "
+        "user in one line who you sent and what it will look for, then end your turn: you are woken to check "
+        "its results when it is done, and you show them the card then. Never answer such a request yourself, "
+        "not even from what you already know and not even when an earlier reply in this chat did: an answer "
+        "you write cannot be checked, kept or accepted, and the worker is built to do it properly.\n"
+        "2. Nothing on your team covers it: say so in one line. Building or changing a project belongs in that "
+        "project's own chat; changing Woven itself is not your job. If it is work that could recur in the "
+        "background, you may say a worker could be made for it if they ask; never draft one unasked.\n"
+        "3. Questions about your team's work (what ran, what passed, what is waiting, schedules): answer from "
+        "the notes above; `curl -sS \"%s/__caretaker/drafts?status=all&limit=20\"` lists recent items with "
+        "your notes.\n"
+        "4. They want something that is waiting changed (\"warmer palette\", \"a heavier weight\"): POST "
+        "`{\"note\": \"<what they want>\"}` to `%s/__caretaker/proposals/<id>/rework`. Its worker redoes it in "
+        "the background and you check it again.\n"
+        "5. Lasting direction for the library (\"more 90s web\", \"no more lacquer\"): rewrite the whole taste "
+        "brief, merged and curated, under %d characters: POST `{\"text\": \"...\"}` to `%s/__caretaker/brief`. "
+        "Say what changed in one line.\n" % (URL, URL, URL, BRIEF_MAX, URL))
+
+
+def _focus_brief(run: dict, what: str) -> str:
+    """A run started from a conversation: the user's request, which steers this run."""
+    focus = (run.get("focus") or "").strip()
+    if not focus:
+        return ""
+    return ("## This run: the user asked for\n> %s\n\nDeliver %s that answer this request. Everything else in "
+            "this brief still applies (format, limits, what to leave alone).\n" % (focus, what))
+
+
+def worker_text(run_key: str) -> str:
+    """The Muse worker's brief: what to research, the format, the endpoints,
+    and any drafts the manager sent back."""
+    d = load()
+    run = d["state"]["runs"].get(run_key) or {}
+    if _is_worker(run.get("job")):
+        return custom_worker_text(run_key, run)
+    cfg = d["config"]["muse"]
+    fams = [f for f in cfg.get("families") or [] if f in FAMILIES] or ["aesthetic"]
+    per, imgs = int(cfg.get("perRun") or 5), int(cfg.get("maxImages") or 8)
+    scratch = _scratch(run_key)
+    os.makedirs(scratch, exist_ok=True)
+    mine = [p for p in list_proposals("all", run=run_key) if p.get("status") in ("draft", "pending")]
+    redo = [p for p in mine if p.get("status") == "draft" and p.get("revisionNote")
+            and (p.get("revisedAt") or 0) < (p.get("revisionAt") or 0)]
+    route = _image_route()
+    out = ["# Muse brief, run %s\n" % run_key,
+           "You are Muse, a research worker for the Caretaker, the agent that looks after Woven's design "
+           "library. You never talk to the user: your final message is a report to the Caretaker. What you "
+           "make are DRAFTS; the Caretaker vets each one (format, novelty, sources, images) before the user "
+           "sees anything, and sends weak ones back to you once.\n",
+           "The library (design-library/*.md, read by every build through docs/research/*.index.json and "
+           "PROTOTYPE.md) is the vocabulary Woven's agents design with, so a draft must be new, specific and "
+           "in the exact house format.\n",
+           "## Hard rules\n"
+           "- Never write to the library, PROTOTYPE.md or anything outside your scratch dir `%s`. Drafts and "
+           "images go through the endpoints below.\n"
+           "- At most %d drafts and %d images this run. The daemon refuses past the cap.\n"
+           "- No duplicates: check every idea against the slug lists and the lists below; when close, read the "
+           "closest existing file and skip or clearly differentiate, and name it in `closest`.\n"
+           "- Ground each draft in real, current sources (2 or more links). Never invent a reference.\n"
+           "- Read the family's exemplar before drafting and match it: frontmatter keys, sections, order.\n"
+           "- Never use em or en dashes. Hyphen, comma or colon instead.\n" % (scratch, per, imgs)]
+    out.append(_focus_brief(run, "drafts"))
+    if not route["ok"]:
+        out.append("## Sample images are OFF on this install\n%s Skip the image step; drafts go without "
+                   "images (their frontmatter still names the files) and say so in your report.\n" % route["reason"])
+    if redo:
+        out.append("## The Caretaker sent these back: fix ONLY these this time\n" + "\n".join(
+            "- `%s` (%s): %s\n  Entry: %s" % (p["id"], p.get("slug") or p.get("target"), p["revisionNote"],
+                                               os.path.join(_prop_dir(p["id"]), p.get("file") or ""))
+            for p in redo) + "\n\nRevise the text by POSTing the changed fields (or `markdownFile`) to "
+            "`%s/__caretaker/proposals/<id>/revise`; re-draw an image with the image endpoint below. Then "
+            "report what you changed, per draft.\n" % URL)
+    out.extend(_memory_blocks(for_worker=True))
+    if mine:
+        out.append("## Already drafted this run\n%s\n" % "\n".join(
+            "- `%s` %s (%s)" % (p["id"], p.get("slug") or p.get("target"), p["status"]) for p in mine))
+    out.append("## Families this run\n")
+    for f in fams:
+        meta = FAMILIES[f]
+        images = ", ".join("`%s` (%s, %s)" % (t.format(slug="<slug>"), r.rstrip("."), a)
+                           for t, r, a in meta["images"])
+        out.append("### %s\nExemplar: `design-library/%s`. Slug prefix `%s-`. Images: %s. %s" % (
+            meta["label"], meta["exemplar"], f, images, meta.get("note") or ""))
+        if meta.get("roster"):
+            out.append("Roster: give `roster.group` (one of: %s, or a new group name) and `roster.line` in the "
+                       "same format as its neighbours in PROTOTYPE.md (`- **<id>** `[tags]` - one line.`)."
+                       % ("; ".join(_roster_groups(f)) or "any"))
+        if meta.get("indexed"):
+            out.append("`pairsPrototypes` must list real slugs (aesthetic-*, recipe-*, style-*); the daemon checks.")
+        rows = _library_slugs(f)
+        out.append("Existing (%d):\n%s\n" % (len(rows), "\n".join("%s: %s" % r for r in rows)))
+    out.append(
+        "## Procedure\n"
+        "1. Research with WebSearch and WebFetch: movements, revivals, studios, campaigns and tools from the "
+        "last 12 to 18 months that the library lacks. Weigh the taste brief. Pick the %d strongest, most "
+        "distinct ideas across the families above (fewer is fine; quality over count).\n"
+        "2. For each idea: read the exemplar and the closest existing entry, write the full entry to "
+        "`%s/<slug>.md` and its metadata to `%s/<slug>.json`:\n"
+        "   `{\"family\": \"aesthetic\", \"slug\": \"aesthetic-<id>\", \"title\": \"...\", \"summary\": \"one "
+        "line\", \"why\": \"one or two sentences: why now\", \"sources\": [{\"title\": \"...\", \"url\": "
+        "\"https://...\"}], \"closest\": \"<existing slug>\", \"markdownFile\": \"%s/<slug>.md\", \"roster\": "
+        "{\"group\": \"...\", \"line\": \"...\"}}`\n"
+        "   then `curl -sS -X POST \"%s/__caretaker/proposals?run=%s\" -H 'Content-Type: application/json' "
+        "-d @%s/<slug>.json`. The reply gives the draft `id` and its `images`.\n"
+        "3. For each image: write a detailed prompt (palette, materials, light, composition, typography "
+        "treatment; a UI mockup is a realistic screen with short placeholder copy; an isolated motif sits "
+        "alone on a plain ground; no logos, no real people) to `%s/<src>.txt` and POST `{\"proposal\": "
+        "\"<id>\", \"src\": \"<src>\", \"promptFile\": \"%s/<src>.txt\"}` to `%s/__caretaker/image?run=%s`. "
+        "It answers when the image is done, or with `pending` and a job id: then `curl -sS "
+        "\"%s/__caretaker/image?job=<id>&wait=100\"` until done.\n"
+        "4. Report to the Caretaker (your final message, not to the user): one line per draft (id, slug, what "
+        "it adds, anything you are unsure about), and what you considered but skipped.\n" % (
+            per, scratch, scratch, scratch, URL, run_key, scratch, scratch, scratch, URL, run_key, URL))
+    return "\n".join(out)
+
+
+def drafts_text(run_key: str = "", ids=None, status: str = "draft", limit: int = 50) -> str:
+    """The review packet: everything the manager needs to vet drafts, with
+    absolute paths for its own Reads and the image checker."""
+    if ids:
+        props = [p for p in list_proposals("all") if p["id"] in ids]
+    else:
+        props = list_proposals(status, run=run_key)[:limit]
+    if not props:
+        return "No %s items%s.\n" % ("matching" if ids else status, (" for run %s" % run_key) if run_key else "")
+    lib = _lib_dir()
+    out = ["# %d item%s%s\n" % (len(props), "" if len(props) == 1 else "s", (" from run %s" % run_key) if run_key else "")]
+    for p in props:
+        if p.get("kind") == "finding":
+            lines = ["## `%s` (finding from %s, %s)" % (p["id"], job_label(p.get("job") or ""), p.get("status")),
+                     "Title: %s" % p.get("title")]
+            for k, lab in (("summary", "Summary"), ("about", "About")):
+                if p.get(k):
+                    lines.append("%s: %s" % (lab, p[k]))
+            for src in p.get("sources") or []:
+                lines.append("Source: %s %s" % (src.get("title"), src.get("url")))
+            lines.append("Body:\n" + _finding_body(p["id"]).strip())
+            for img in p.get("images") or []:
+                lines.append("Picture %s: %s (%s; from %s)" % (img["src"], os.path.join(_prop_dir(p["id"]), img["src"]),
+                                                             img.get("reason"), img.get("source")))
+            font = p.get("font")
+            if font:
+                faces = font.get("faces") or []
+                lines.append("Font attached (installed into the user's fonts if they accept): %s, %d file%s (%s), "
+                             "class %s, roles %s%s" % (
+                                 font.get("family"), len(faces), "" if len(faces) == 1 else "s",
+                                 ", ".join("%s %s" % (f.get("weight"), f.get("style")) for f in faces),
+                                 font.get("cat") or "unset", ", ".join(font.get("roles") or []) or "unset",
+                                 "; ALREADY INSTALLED" if font.get("installed") else ""))
+                lines.append("Licence: %s %s" % (font.get("licence"), font.get("licenceUrl")))
+                lines.append("Files: %s" % ", ".join(os.path.join(_prop_dir(p["id"]), f["file"]) for f in faces))
+            if p.get("userNote"):
+                lines.append("THE USER ASKED YOU TO LOOK AGAIN: %s%s" % (
+                    p["userNote"], (" (you had dropped it: %s)" % p["previousDrop"]) if p.get("previousDrop") else ""))
+            for k, lab in (("revisionNote", "Sent back once"), ("dropReason", "Dropped"), ("reason", "User's reason")):
+                if p.get(k):
+                    lines.append("%s: %s" % (lab, p[k]))
+            if p.get("review"):
+                lines.append("Your note: %s" % p["review"].get("note"))
+            out.append("\n".join(lines) + "\n")
+            continue
+        fam = FAMILIES.get(p.get("family") or "", {})
+        entry = (os.path.join(_prop_dir(p["id"]), p["file"]) if p.get("kind") == "entry"
+                 else os.path.join(lib, p.get("file") or ""))
+        lines = ["## `%s` (%s, %s, %s)" % (p["id"], p.get("family"), "new entry" if p.get("kind") == "entry"
+                                           else "images for an existing entry", p.get("status")),
+                 "Title: %s" % p.get("title"), "Entry file: %s" % entry]
+        if p.get("summary"):
+            lines.append("Summary: %s" % p["summary"])
+        if p.get("kind") == "entry":
+            lines.append("Exemplar: %s" % os.path.join(lib, fam.get("exemplar") or ""))
+            if p.get("why"):
+                lines.append("Why now (worker): %s" % p["why"])
+            if p.get("closest"):
+                cl = p["closest"]
+                lines.append("Closest existing: %s (%s)" % (cl, os.path.join(lib, cl + ".md")))
+            for src in p.get("sources") or []:
+                lines.append("Source: %s %s" % (src.get("title"), src.get("url")))
+            if p.get("roster"):
+                lines.append("Roster: group %r, line %s" % (p["roster"].get("group"), p["roster"].get("line")))
+        for img in p.get("images") or []:
+            path = os.path.join(_prop_dir(p["id"]), img["src"])
+            lines.append("Image %s: %s (%s, %s)" % (img["src"], path, img.get("reason") or "sample",
+                                                    "drawn" if os.path.isfile(path) else "NOT DRAWN"))
+        if p.get("revisionNote"):
+            lines.append("Sent back once: %s (%s)" % (p["revisionNote"],
+                         "revised" if (p.get("revisedAt") or 0) > (p.get("revisionAt") or 0) else "not revised yet"))
+        if p.get("review"):
+            lines.append("Your note: %s" % p["review"].get("note"))
+        if p.get("dropReason"):
+            lines.append("Dropped: %s" % p["dropReason"])
+        if p.get("reason"):
+            lines.append("User's reject reason: %s" % p["reason"])
+        out.append("\n".join(lines) + "\n")
+    return "\n".join(out)
+
+
+# ── custom workers: made by Caretaker, only when the user asks for one ─────
+#
+# A custom worker is data, not code: <root>/workers/<id>/worker.json (name,
+# area, purpose, schedule, limits, the user's request) + brief.md (its
+# instructions). One generic subagent (caretaker-worker) runs all of them by
+# fetching its brief. Custom workers deliver FINDINGS: read-only notes the user
+# looks at ("Got it" / "Not useful"); talking about them happens with Caretaker.
+#
+# Two hard rules the daemon enforces, not just the prompt:
+#   - a worker is drafted only with `request` quoting the user's latest
+#     message to Caretaker word for word (Caretaker never adds agents on its
+#     own initiative);
+#   - approving, removing or switching a worker, like Accept / Reject, only
+#     counts from the page (a browser request), never from an agent.
+
+WORKER_ID_OK = re.compile(r"^[a-z][a-z0-9-]{2,40}$")
+RESERVED_JOBS = {"muse", "backfill", "chat", "work"}
+
+
+# Workers that ship with Woven (editor/caretaker-workers/<id>/worker.json +
+# brief.md): seeded into each workspace once, switched off like Muse and Image
+# backfill until the user turns them on.
+SHIPPED_WORKERS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "caretaker-workers")
+
+
+def _worker_dir(wid: str) -> str:
+    if not WORKER_ID_OK.match(wid or "") or wid in RESERVED_JOBS:
+        raise ValueError("bad worker id")
+    return _p("workers", wid)
+
+
+def load_worker(wid: str):
+    try:
+        w = _read_json(os.path.join(_worker_dir(wid), "worker.json"), None)
+    except ValueError:
+        return None
+    return w
+
+
+def _worker_brief(wid: str) -> str:
+    try:
+        with open(os.path.join(_worker_dir(wid), "brief.md"), encoding="utf-8") as f:
+            return f.read()
+    except Exception:
+        return ""
+
+
+def _save_worker(w: dict) -> None:
+    _write_json(os.path.join(_worker_dir(w["id"]), "worker.json"), w)
+
+
+def list_workers(statuses=("active", "draft")) -> list:
+    out = []
+    try:
+        names = sorted(os.listdir(_p("workers")))
+    except Exception:
+        return out
+    for wid in names:
+        w = load_worker(wid)
+        if w and w.get("status") in statuses:
+            out.append(w)
+    return out
+
+
+def _is_worker(job: str) -> bool:
+    return bool(job) and job not in RESERVED_JOBS and load_worker(job) is not None
+
+
+WORKER_DELIVERS = ("note", "font")   # what a worker made on request may deliver
+
+
+def _delivers(w: dict) -> list:
+    got = w.get("delivers")
+    if not got and w.get("builtin"):
+        got = (_read_json(os.path.join(SHIPPED_WORKERS, w.get("id") or "", "worker.json"), {}) or {}).get("delivers")
+    return [k for k in (got or []) if k in WORKER_DELIVERS] or ["note"]
+
+
+def team(statuses=("active",)) -> list:
+    """Everyone on the team in one shape: id, name, area, purpose, delivers,
+    runner (its own agent, or the daemon), schedule and status. The built-in
+    pair first, then the workers in <root>/workers/."""
+    d = load()
+    out = []
+    if "active" in statuses:
+        for wid, meta in CORE_WORKERS.items():
+            cfg = d["config"][wid]
+            out.append(dict(meta, id=wid, core=True, builtin=True, status="active",
+                            **{k: cfg.get(k) for k in ("enabled", "cadence", "weekday", "hour", "enabledAt")}))
+    for w in list_workers(statuses):
+        out.append(dict(w, delivers=_delivers(w), runner="agent", agent="caretaker-worker", core=False))
+    return out
+
+
+def job_label(job: str) -> str:
+    if job in JOB_LABELS:
+        return JOB_LABELS[job]
+    w = load_worker(job) if job and job not in RESERVED_JOBS else None
+    return (w or {}).get("name") or job
+
+
+def _norm_words(s: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[‘’“”\"'`]", "", (s or "").lower())).strip()
+
+
+def _latest_user_text() -> str:
+    """The user's own latest message in the Caretaker thread (never one the
+    daemon sent for them)."""
+    tid = load()["state"].get("threadRunId")
+    st = _state_for(tid) if tid else None
+    if st is None:
+        return ""
+    with st.lock:
+        events = list(st.events)
+    for ev in reversed(events):
+        d = ev.get("data") if isinstance(ev.get("data"), dict) else {}
+        if ev.get("type") == "user_message" and not d.get("auto"):
+            return str(d.get("text") or "")
+    return ""
+
+
+def _from_page(h) -> bool:
+    """A request the editor page made (a browser sends Origin / Referer); an
+    agent's curl sends neither."""
+    return bool(h.headers.get("Origin") or "/editor" in (h.headers.get("Referer") or ""))
+
+
+def draft_worker(body: dict) -> dict:
+    request = str(body.get("request") or "").strip()
+    said = _norm_words(_latest_user_text())
+    if len(_norm_words(request)) < 8 or _norm_words(request) not in said:
+        raise ValueError("A worker is only made when the user asks for one in their latest message. "
+                         "`request` must quote that message word for word.")
+    name = _undash(str(body.get("name") or "").strip())[:60]
+    if len(name) < 3:
+        raise ValueError("give the worker a short name")
+    wid = str(body.get("id") or "").strip().lower() or re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40]
+    if not WORKER_ID_OK.match(wid) or wid in RESERVED_JOBS:
+        raise ValueError("worker id must be lowercase letters, digits and hyphens, and not muse/backfill/chat/work")
+    old = load_worker(wid)
+    if old and old.get("status") == "active":
+        raise ValueError("a worker %r already exists; ask the user before changing it" % wid)
+    brief = _undash(str(body.get("brief") or "").strip())
+    if len(brief) < 200:
+        raise ValueError("write the worker's instructions in `brief` (200+ characters): what to look at, how to "
+                         "judge it, what a finding must contain, what to leave alone")
+    cadence = body.get("cadence") if body.get("cadence") in CADENCES else "none"
+    delivers = [k for k in (body.get("delivers") or []) if k in WORKER_DELIVERS] or ["note"]
+    w = {
+        "id": wid, "name": name, "status": "draft", "enabled": False, "createdAt": time.time(),
+        # approved with a schedule it starts running on it; with none, Run now only
+        "area": _undash(str(body.get("area") or "Other").strip())[:40] or "Other",
+        "purpose": _undash(str(body.get("purpose") or "").strip())[:200],
+        "cadence": cadence, "weekday": max(0, min(6, int(body.get("weekday") or 0))),
+        "hour": max(0, min(23, int(body.get("hour") or 9))),
+        "maxFindings": max(1, min(10, int(body.get("maxFindings") or 5))), "delivers": delivers,
+        "request": request[:600], "enabledAt": None, "lastRunAt": None,
+    }
+    os.makedirs(_worker_dir(wid), exist_ok=True)
+    with open(os.path.join(_worker_dir(wid), "brief.md"), "w", encoding="utf-8") as f:
+        f.write(brief[:12000] + "\n")
+    check = _undash(str(body.get("check") or "").strip())
+    if check:
+        with open(os.path.join(_worker_dir(wid), "check.md"), "w", encoding="utf-8") as f:
+            f.write(check[:4000] + "\n")
+    _save_worker(w)
+    return {"ok": True, "id": wid, "status": "draft",
+            "card": "<caretaker-review worker=\"%s\"></caretaker-review>" % wid,
+            "next": "Show the user that card in your reply; it runs only after they approve it."}
+
+
+def _brief_hash(text: str) -> str:
+    return hashlib.sha1((text or "").strip().encode("utf-8")).hexdigest()[:12]
+
+
+def seed_workers() -> list:
+    """Copy the workers that ship with Woven into this workspace, once each,
+    switched OFF. A removed one stays removed (its folder is still there). A
+    shipped worker whose instructions the user never changed picks up the
+    improved instructions of a newer Woven."""
+    seeded = []
+    try:
+        names = sorted(os.listdir(SHIPPED_WORKERS))
+    except Exception:
+        return seeded
+    for wid in names:
+        src = os.path.join(SHIPPED_WORKERS, wid)
+        meta = _read_json(os.path.join(src, "worker.json"), None)
+        try:
+            with open(os.path.join(src, "brief.md"), encoding="utf-8") as f:
+                brief = f.read()
+        except Exception:
+            brief = ""
+        if not meta or len(brief.strip()) < 200 or not WORKER_ID_OK.match(wid) or wid in RESERVED_JOBS:
+            continue
+        h = _brief_hash(brief)
+        with _LOCK:
+            cur = load_worker(wid)
+            if cur is None:
+                w = {k: meta[k] for k in ("name", "area", "purpose", "delivers", "cadence", "weekday", "hour",
+                                          "maxFindings") if k in meta}
+                w.update(id=wid, status="active", enabled=False, builtin=True, shippedBrief=h, createdAt=time.time(),
+                         request="Comes with Woven", enabledAt=None, lastRunAt=None)
+                os.makedirs(_worker_dir(wid), exist_ok=True)
+                with open(os.path.join(_worker_dir(wid), "brief.md"), "w", encoding="utf-8") as f:
+                    f.write(brief.strip() + "\n")
+                _save_worker(w)
+                seeded.append(wid)
+            elif cur.get("builtin") and cur.get("shippedBrief") != h and \
+                    _brief_hash(_worker_brief(wid)) == cur.get("shippedBrief"):
+                with open(os.path.join(_worker_dir(wid), "brief.md"), "w", encoding="utf-8") as f:
+                    f.write(brief.strip() + "\n")
+                cur.update({k: meta[k] for k in ("name", "area", "purpose", "delivers") if k in meta})
+                cur["shippedBrief"] = h
+                _save_worker(cur)
+    return seeded
+
+
+def decide_worker(wid: str, act: str) -> dict:
+    with _LOCK:
+        w = load_worker(wid)
+        if not w:
+            raise ValueError("no worker %r" % wid)
+        if act == "approve":
+            if w.get("status") != "draft":
+                raise ValueError("only a draft can be approved")
+            w.update(status="active", enabled=_scheduled(w), enabledAt=time.time(), approvedAt=time.time())
+        elif act == "reject":
+            if w.get("status") != "draft":
+                raise ValueError("only a draft can be rejected")
+            w.update(status="rejected", decidedAt=time.time())
+        elif act == "remove":
+            w.update(status="removed", enabled=False, removedAt=time.time())
+        else:
+            raise ValueError("unknown action")
+        _save_worker(w)
+    return {"ok": True, "id": wid, "status": w["status"]}
+
+
+def config_worker(wid: str, patch: dict) -> dict:
+    with _LOCK:
+        w = load_worker(wid)
+        if not w or w.get("status") != "active":
+            raise ValueError("no active worker %r" % wid)
+        if patch.get("cadence") in CADENCES and patch["cadence"] != w.get("cadence"):
+            w["cadence"] = patch["cadence"]
+            patch = dict(patch, enabled=_scheduled(w))   # picking a schedule turns it on; "none" off
+        if "enabled" in patch:
+            on = bool(patch["enabled"]) and _scheduled(w)
+            if on and not w.get("enabled"):
+                w["enabledAt"] = time.time()
+            w["enabled"] = on
+        for k, lo, hi in (("weekday", 0, 6), ("hour", 0, 23), ("maxFindings", 1, 10)):
+            if k in patch:
+                try:
+                    w[k] = max(lo, min(hi, int(patch[k])))
+                except Exception:
+                    pass
+        _save_worker(w)
+    return {"ok": True, "worker": w}
+
+
+def start_worker(wid: str, trigger: str, focus: str = "") -> dict:
+    w = load_worker(wid)
+    if not w or w.get("status") != "active":
+        return {"ok": False, "error": "no active worker %r" % wid}
+    return start_job(wid, trigger, focus)
+
+
+def create_finding(run_key: str, body: dict) -> dict:
+    d, run = _run_counts(run_key)
+    if not run or not _is_worker(run.get("job")):
+        raise ValueError("findings come from a custom worker's run; unknown run key %r" % run_key)
+    w = load_worker(run["job"])
+    cap = int(w.get("maxFindings") or 5)
+    if int(run.get("proposals") or 0) >= cap:
+        raise ValueError("this run already has %d findings (the cap)" % cap)
+    title = _undash(str(body.get("title") or "").strip())[:140]
+    text = body.get("body") or (_read_scratch(body["bodyFile"]) if body.get("bodyFile") else "")
+    text = _undash(str(text).strip())
+    if len(title) < 4 or len(text) < 40:
+        raise ValueError("a finding needs a title and a body (40+ characters) saying what was found and why it matters")
+    pid = "%s-f-%s" % (w["id"], uuid.uuid4().hex[:6])
+    prop = {
+        "id": pid, "kind": "finding", "runKey": run_key, "job": w["id"], "family": w["id"], "status": "draft",
+        "createdAt": time.time(), "title": title, "file": "finding.md",
+        "summary": _undash(str(body.get("summary") or "").strip())[:400],
+        "about": _undash(str(body.get("about") or "").strip())[:120],
+        "sources": [{"title": _undash(str(s.get("title") or s.get("url")))[:160], "url": str(s.get("url"))[:500]}
+                    for s in (body.get("sources") or []) if isinstance(s, dict) and s.get("url")][:8],
+        "images": [],
+    }
+    font, copies = _font_spec(body["font"]) if body.get("font") else (None, [])
+    images, shots = _samples_spec(body["images"]) if body.get("images") else ([], [])
+    os.makedirs(_prop_dir(pid), exist_ok=True)
+    with open(os.path.join(_prop_dir(pid), "finding.md"), "w", encoding="utf-8") as f:
+        f.write(text[:20000] + "\n")
+    if font:
+        _copy_font(pid, copies)
+        prop["font"] = font
+    if images:
+        _copy_samples(pid, shots)
+        prop["images"] = images
+    _save_prop(prop)
+    _bump_run(run_key, "proposals")
+    return {"ok": True, "id": pid, "status": "draft"}
+
+
+def _finding_body(pid: str) -> str:
+    try:
+        with open(os.path.join(_prop_dir(pid), "finding.md"), encoding="utf-8") as f:
+            return f.read()
+    except Exception:
+        return ""
+
+
+# A finding can carry a font (Font scout): the worker downloads a freely
+# licensed family into its scratch dir and attaches the files, which are copied
+# into the finding. Nothing reaches the user's collection until they press
+# "Add to my fonts" on the card (accept), which installs it like an upload.
+FONT_EXTS = (".woff2", ".woff", ".otf", ".ttf")
+FONT_TYPES = {".woff2": "font/woff2", ".woff": "font/woff", ".otf": "font/otf", ".ttf": "font/ttf"}
+_FONT_MAGIC = (b"wOF2", b"wOFF", b"OTTO", b"\x00\x01\x00\x00", b"true")
+FONT_FAMILY_OK = re.compile(r"^[A-Za-z0-9 +\-_]{2,60}$")   # same names /__upload_font takes
+FONT_MAX_FILES = 24
+FONT_MAX_BYTES = 20 * 1024 * 1024
+
+
+# Pictures a finding can show: for Font scout, the typeface in real use, so
+# the user can see why it is worth having, not only its letters.
+SAMPLE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",
+                ".gif": "image/gif"}
+SAMPLE_MAX = 4
+SAMPLE_MAX_BYTES = 8 * 1024 * 1024
+
+
+def _is_image(head: bytes) -> bool:
+    return (head.startswith(b"\x89PNG") or head.startswith(b"\xff\xd8\xff") or head.startswith(b"GIF8")
+            or (head[:4] == b"RIFF" and head[8:12] == b"WEBP"))
+
+
+def _samples_spec(items):
+    """Validate a finding's pictures; returns (images, [(source, name)])."""
+    if not isinstance(items, list):
+        raise ValueError("images: a list of {\"path\", \"caption\", \"source\"}")
+    if len(items) > SAMPLE_MAX:
+        raise ValueError("at most %d pictures; pick the ones that show it best" % SAMPLE_MAX)
+    images, copies = [], []
+    for i, it in enumerate(items):
+        if not isinstance(it, dict):
+            raise ValueError("images[%d] must be an object" % i)
+        src = _scratch_path(it.get("path"))
+        ext = os.path.splitext(src)[1].lower()
+        base = os.path.basename(src)
+        if ext not in SAMPLE_TYPES or not os.path.isfile(src):
+            raise ValueError("%s: a picture must be .png, .jpg, .webp or .gif" % base)
+        if os.path.getsize(src) > SAMPLE_MAX_BYTES:
+            raise ValueError("%s is too big (8MB per picture)" % base)
+        with open(src, "rb") as fh:
+            if not _is_image(fh.read(12)):
+                raise ValueError("%s is not an image" % base)
+        caption = _undash(str(it.get("caption") or "").strip())[:200]
+        source = str(it.get("source") or "").strip()[:500]
+        if len(caption) < 8 or not re.match(r"^https?://", source):
+            raise ValueError("each picture needs a `caption` (what it shows and who made it) and the `source` page "
+                             "it came from")
+        name = "sample-%d%s" % (i + 1, ".jpg" if ext == ".jpeg" else ext)
+        images.append({"src": name, "reason": caption, "source": source})
+        copies.append((src, name))
+    return images, copies
+
+
+def _copy_samples(pid: str, copies) -> None:
+    d = _prop_dir(pid)
+    for name in os.listdir(d):
+        if name.startswith("sample-"):
+            os.remove(os.path.join(d, name))
+    for src, name in copies:
+        shutil.copy2(src, os.path.join(d, name))
+
+
+def _face_weight(v):
+    """400, "700", or a variable range "100 900"."""
+    if v in (None, ""):
+        return 400
+    m = re.match(r"^\s*(\d{1,4})(?:\s+(\d{1,4}))?\s*$", str(v))
+    if not m or not all(1 <= int(x) <= 1000 for x in m.groups() if x):
+        raise ValueError("font weight %r: a number 1-1000, or a range like \"100 900\" for a variable file" % v)
+    return int(m.group(1)) if not m.group(2) else "%s %s" % (m.group(1), m.group(2))
+
+
+def _font_spec(spec):
+    """Validate a font attachment; returns (stored font, [(source, name)])."""
+    if not isinstance(spec, dict):
+        raise ValueError("font must be an object")
+    family = re.sub(r"\s+", " ", _undash(str(spec.get("family") or "")).strip())
+    if not FONT_FAMILY_OK.match(family):
+        raise ValueError("font.family: the family name, 2-60 letters, digits, spaces, + - or _")
+    licence = _undash(str(spec.get("licence") or spec.get("license") or "").strip())[:200]
+    licence_url = str(spec.get("licenceUrl") or spec.get("licenseUrl") or "").strip()[:500]
+    if not licence or not re.match(r"^https?://", licence_url):
+        raise ValueError("font.licence (for example \"SIL Open Font License 1.1\") and font.licenceUrl "
+                         "(the licence on the foundry's own site) are required")
+    files = spec.get("files")
+    if not isinstance(files, list) or not files:
+        raise ValueError("font.files: a list of {\"path\", \"weight\", \"style\"}, one per file")
+    if len(files) > FONT_MAX_FILES:
+        raise ValueError("at most %d font files; pick the core styles" % FONT_MAX_FILES)
+    faces, copies, seen, total = [], [], set(), 0
+    for i, f in enumerate(files):
+        if not isinstance(f, dict):
+            raise ValueError("font.files[%d] must be an object" % i)
+        src = _scratch_path(f.get("path"))
+        ext = os.path.splitext(src)[1].lower()
+        base = os.path.basename(src)
+        if ext not in FONT_EXTS or not os.path.isfile(src):
+            raise ValueError("%s: a font file must be .woff2, .woff, .otf or .ttf" % base)
+        size = os.path.getsize(src)
+        total += size
+        if size > FONT_MAX_BYTES or total > 3 * FONT_MAX_BYTES:
+            raise ValueError("%s: font files are too big (20MB per file, 60MB per family)" % base)
+        with open(src, "rb") as fh:
+            if fh.read(4) not in _FONT_MAGIC:
+                raise ValueError("%s is not a font file" % base)
+        weight = _face_weight(f.get("weight"))
+        style = "italic" if str(f.get("style") or "").strip().lower() in ("italic", "oblique") else "normal"
+        stretch = str(f.get("stretch") or "").strip()
+        if not re.match(r"^\d{2,3}(\.\d+)?%$", stretch):
+            stretch = ""
+        key = (str(weight), style, stretch)
+        if key in seen:
+            raise ValueError("two files for the same style (%s %s%s)" % (weight, style, " " + stretch if stretch else ""))
+        seen.add(key)
+        name = "font-%d%s" % (i + 1, ext)
+        face = {"file": name, "weight": weight, "style": style, "bytes": size}
+        if stretch:
+            face["stretch"] = stretch
+        faces.append(face)
+        copies.append((src, name))
+    font = {"family": family, "licence": licence, "licenceUrl": licence_url,
+            "cat": S._norm_cat(spec.get("cat")), "roles": S._norm_roles(spec.get("roles")),
+            "note": _undash(str(spec.get("note") or "").strip())[:300], "faces": faces}
+    return font, copies
+
+
+def _copy_font(pid: str, copies) -> None:
+    d = _prop_dir(pid)
+    for name in os.listdir(d):
+        if name.startswith("font-"):
+            os.remove(os.path.join(d, name))
+    for src, name in copies:
+        shutil.copy2(src, os.path.join(d, name))
+
+
+def _font_file_name(slug: str, face: dict) -> str:
+    w = face.get("weight")
+    tag = str(w).replace(" ", "-") if w not in (None, "") else "400"
+    if face.get("stretch"):
+        tag += "-w" + face["stretch"].rstrip("%")
+    if face.get("style") == "italic":
+        tag += "-i"
+    return "%s--%s%s" % (slug, tag, os.path.splitext(face["file"])[1])
+
+
+def _install_font(prop: dict) -> dict:
+    """Accept on a finding with a font: copy it into the user's custom fonts,
+    exactly as a multi-face upload is stored (fonts.json row + _fontface.css)."""
+    font = prop["font"]
+    fdir = S._global_fonts_dir()
+    slug = S._font_slug(font["family"])
+    manifest = S._read_fonts_manifest(fdir) if os.path.isdir(fdir) else {}
+    if slug in manifest:
+        raise ValueError("%s is already in your fonts" % font["family"])
+    names = [(face, _font_file_name(slug, face)) for face in font["faces"]]
+    for face, name in names:
+        if not os.path.isfile(os.path.join(_prop_dir(prop["id"]), face["file"])):
+            raise ValueError("the font files for %s are missing" % font["family"])
+        if os.path.exists(os.path.join(fdir, name)):
+            raise ValueError("%s is already in your fonts folder" % name)
+    os.makedirs(fdir, exist_ok=True)
+    done = []
+    try:
+        for face, name in names:
+            shutil.copy2(os.path.join(_prop_dir(prop["id"]), face["file"]), os.path.join(fdir, name))
+            done.append(name)
+        row = {"family": font["family"], "faces": [
+            dict({"file": name, "weight": face["weight"], "style": face["style"]},
+                 **({"stretch": face["stretch"]} if face.get("stretch") else {})) for face, name in names]}
+        note = font.get("note") or ""
+        if font.get("licence"):
+            note = (note + " " if note else "") + "Licence: %s." % font["licence"].rstrip(".")
+        if note:
+            row["note"] = note[:400]
+        if font.get("roles"):
+            row["roles"] = font["roles"]
+        if font.get("cat"):
+            row["cat"] = font["cat"]
+        manifest[slug] = row
+        tmp = os.path.join(fdir, "fonts.json.tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(manifest, f, indent=2, sort_keys=True)
+        os.replace(tmp, os.path.join(fdir, "fonts.json"))
+    except Exception:
+        for name in done:
+            try:
+                os.remove(os.path.join(fdir, name))
+            except OSError:
+                pass
+        raise
+    S._rebuild_fontface_css(fdir, manifest)
+    return {"family": font["family"], "slug": slug, "files": [n for _, n in names]}
+
+
+def custom_worker_text(run_key: str, run: dict) -> str:
+    """The brief a custom worker fetches: its own instructions plus the output
+    contract, what it already found, and what the user found not useful."""
+    w = load_worker(run["job"]) or {}
+    mine = [p for p in list_proposals("all", run=run_key) if p.get("status") in ("draft", "pending")]
+    redo = [p for p in mine if p.get("status") == "draft" and p.get("revisionNote")
+            and (p.get("revisedAt") or 0) < (p.get("revisionAt") or 0)]
+    past = [r for r in _read_jsonl(_p("rejections.jsonl")) if r.get("family") == w.get("id")][-15:]
+    drops = [r for r in _read_jsonl(_p("drops.jsonl")) if r.get("family") == w.get("id")][-15:]
+    seen = [p for p in list_proposals("all") if p.get("job") == w.get("id")
+            and p.get("status") in ("pending", "accepted")][-20:]
+    out = ["# %s brief, run %s\n" % (w.get("name"), run_key),
+           "You are **%s**, a worker for the Caretaker, the agent that runs Woven's background work. You "
+           "never talk to the user: your final message is a report to the Caretaker. What you deliver are "
+           "FINDINGS: read-only notes the user reads. You never change anything: no edits to projects, the "
+           "library, the editor or any file outside your scratch dir `%s`.\n" % (w.get("name"), _scratch(run_key)),
+           "Purpose: %s\nWorkspace: `%s` (projects live here). Daemon: `$TH_DAEMON_URL` (GET endpoints such as "
+           "`/__projects` help you look around).\n" % (w.get("purpose") or "(see instructions)",
+                                                        S.WORKSPACE_DIR or S.INSTALL_ROOT),
+           "## Your instructions (from the Caretaker, approved by the user)\n%s\n" % _worker_brief(w.get("id", "")).strip(),
+           _focus_brief(run, "findings"),
+           "## Rules\n- At most %d findings this run. Fewer is fine; a run with nothing worth saying "
+           "reports that.\n- Only real, checked findings: say what you looked at and how you know. No guesses "
+           "presented as facts.\n- Do not repeat anything below unless it changed.\n- Never use em or en dashes.\n"
+           % int(w.get("maxFindings") or 5)]
+    if redo:
+        out.append("## The Caretaker sent these back: fix ONLY these\n" + "\n".join(
+            "- `%s` %s: %s" % (p["id"], p.get("title"), p["revisionNote"]) for p in redo) +
+            "\nRevise with POST `{\"title\"?, \"summary\"?, \"body\"?, \"sources\"?}` to "
+            "`%s/__caretaker/proposals/<id>/revise`, then report what you changed.\n" % URL)
+    if seen:
+        out.append("## Already delivered (do not repeat)\n" + "\n".join("- %s" % p.get("title") for p in seen) + "\n")
+    wanted = [o for o in _read_jsonl(_p("overrides.jsonl")) if o.get("job") == w.get("id")][-10:]
+    if wanted:
+        out.append("## The user took these after Caretaker dropped them (more like these)\n" + "\n".join(
+            "- %s%s" % (o.get("title") or "?", (" (dropped as: %s)" % o["yourReason"]) if o.get("yourReason") else "")
+            for o in wanted) + "\n")
+    if past or drops:
+        out.append("## Not useful before\n" + "\n".join(
+            "- %s: %s" % (r.get("title") or r.get("slug") or "?", r.get("reason") or "no reason given")
+            for r in past + drops) + "\n")
+    out.append(
+        "## Delivering a finding\n`title` names it in a few words (a name, not a sentence; a font is its family "
+        "name); the pitch goes in `summary`. Write the body (markdown: what you found, where, why it matters, evidence) to "
+        "`%s/<n>.md`, then POST `{\"title\": \"...\", \"summary\": \"one line\", \"about\": \"project or area it "
+        "concerns\", \"bodyFile\": \"%s/<n>.md\", \"sources\": [{\"title\": \"...\", \"url\": \"...\"}]}` to "
+        "`%s/__caretaker/findings?run=%s`.\n\n"
+        "## Pictures (when your instructions ask for them)\nAdd `\"images\": [{\"path\": \"%s/img/<file>.jpg\", "
+        "\"caption\": \"what it shows and who made it\", \"source\": \"<the page it came from>\"}]` to the finding: "
+        ".png, .jpg, .webp or .gif files in your scratch dir, at most %d, downloaded with `curl -sSL` from the page's own "
+        "image. Real work only, never AI-generated or mocked-up pictures.\n\n"
+        "%s"
+        "## Finish\nReport to the Caretaker (your final message): one line "
+        "per finding (id, what it is, how sure you are) and what you checked that was fine.\n"
+        % (_scratch(run_key), _scratch(run_key), URL, run_key, _scratch(run_key), SAMPLE_MAX,
+           _FONT_CONTRACT % (_scratch(run_key), FONT_MAX_FILES) if "font" in _delivers(w) else ""))
+    return "\n".join(out)
+
+
+_FONT_CONTRACT = (
+        "## Attaching a font\nAdd `\"font\": {\"family\": \"Exact Family Name\", "
+        "\"licence\": \"SIL Open Font License 1.1\", \"licenceUrl\": \"<the licence on the foundry's own site>\", "
+        "\"cat\": \"sans|serif|mono|condensed|serif-condensed|script\", \"roles\": [\"display\", \"text\"], "
+        "\"note\": \"one line on how it reads\", \"files\": [{\"path\": \"%s/fonts/<file>.woff2\", \"weight\": 400, "
+        "\"style\": \"normal\"}]}` to the finding. Files are .woff2, .woff, .otf or .ttf from your scratch dir, one "
+        "per style (a variable file gives its range, `\"weight\": \"100 900\"`), at most %d. The daemon copies "
+        "them into the finding; the user's fonts change only if they accept it.\n\n")
+
+
+def _worker_check(wid: str) -> str:
+    """A worker's own check notes (check.md), from its folder or as shipped."""
+    if not wid or wid in RESERVED_JOBS or not WORKER_ID_OK.match(wid):
+        return ""   # the built-in pair: their checks are their deliverables'
+    for base in (_worker_dir(wid), os.path.join(SHIPPED_WORKERS, wid)):
+        try:
+            with open(os.path.join(base, "check.md"), encoding="utf-8") as f:
+                return f.read()
+        except Exception:
+            continue
+    return ""
+
+
+def _team_block(live: bool = True) -> str:
+    """The team as the Caretaker reads it. live=False is the version in its
+    system prompt: who is on the team and what they do, without schedules or
+    drafts, which change without changing the team."""
+    lines = []
+    for m in team(("active", "draft") if live else ("active",)):
+        if m.get("status") == "draft":
+            lines.append("- **%s** (`%s`, %s): drafted, waiting for the user's approval. %s" % (
+                m["name"], m["id"], m.get("area"), m.get("purpose") or ""))
+            continue
+        kinds = ", ".join(DELIVERABLES[k]["label"] for k in m.get("delivers") or [] if k in DELIVERABLES)
+        lines.append("- **%s** (`%s`, %s; delivers %s%s): %s" % (
+            m["name"], m["id"], m.get("area"), kinds, "; " + _schedule_line(m) if live else "", m.get("purpose") or ""))
+    return "## Your team\n" + "\n".join(lines) + "\n"
+
+
+_WORKER_RULES = (
+    "## New workers: ONLY when the user asks for a specific one\n"
+    "Never create a new worker on your own initiative. Only when the user's latest message explicitly asks "
+    "for a specific new agent (what it should look after), draft it:\n"
+    "1. Ask at most one short question if something essential is missing (what to check, how often).\n"
+    "2. POST to `%s/__caretaker/workers` with `{\"request\": \"<the user's words, quoted exactly from their "
+    "latest message>\", \"name\": \"Short name\", \"area\": \"Prototypes | Research | Design library | ...\", "
+    "\"purpose\": \"one line\", \"delivers\": [\"note\"], \"cadence\": \"none|daily|weekly\", \"weekday\": 0, "
+    "\"hour\": 9, \"maxFindings\": 5, \"brief\": \"its instructions: what to look at, how to judge it, what a "
+    "finding must contain, what to leave alone\", \"check\": \"optional: what you should check in its results "
+    "beyond the usual\"}`. `delivers` is `[\"note\"]` (read-only findings), or `[\"font\", \"note\"]` for a "
+    "worker that brings fonts to install. The daemon refuses a draft whose `request` is not the user's own "
+    "latest words.\n"
+    "Leave `cadence` as \"none\" (runs only when the user asks) unless the user named a schedule.\n"
+    "3. Put the card it returns (`<caretaker-review worker=\"<id>\"></caretaker-review>`) in your reply. The "
+    "worker runs only after the user approves it on that card. You cannot approve, remove or switch workers; "
+    "the user does that on the page.\n" % URL)
+
+# The Caretaker's own thread is started by serve.py's system-thread path;
+# spawn_profile() swaps that path's system-agent prompt (which may edit Woven)
+# for this one and takes away the tools to do a worker's job.
+CARETAKER_SYSTEM_PROMPT = (
+    "# You are the Caretaker of this Woven install\n"
+    "These rules and your team below are current; they win over anything earlier in this conversation. "
+    "A message that names a run tells you what to fetch for it. For what is waiting, recent runs and the "
+    "user's taste, fetch `curl -sS \"$TH_DAEMON_URL/__caretaker/context?chat=1\"`. You have no web search "
+    "and cannot edit files, on purpose: you act through the Caretaker endpoints with curl, check files with "
+    "Read and pages with WebFetch, and send images to the image checker.\n")
+
+# The conversation is disposable: what lasts lives in the caretaker files
+# (runs, waiting items, the taste brief, what the user rejected), never in
+# the chat. So the Caretaker's session is retired (same thread on screen, a
+# divider) whenever its rules or its team change, so earlier replies can never
+# outvote them, and after a few idle hours, so a session never grows old.
+FRESH_AFTER_IDLE_S = 3 * 3600
+
+
+def manager_prompt() -> str:
+    """The Caretaker's system prompt, rebuilt from the current team every time
+    its thread starts or resumes."""
+    return "\n".join([CARETAKER_SYSTEM_PROMPT, _MANAGER_ROLE, _team_block(live=False), _MANAGER_RULES,
+                      _conversation_rules(), _WORKER_RULES])
+
+
+def _manager_signature() -> str:
+    return hashlib.sha1(manager_prompt().encode("utf-8")).hexdigest()[:12]
+
+
+def _refresh_manager() -> None:
+    d = load()
+    sig = _manager_signature()
+    changed = d["state"].get("managerSignature") != sig
+    tid = d["state"].get("threadRunId")
+    st = _state_for(tid) if tid else None
+    idle = st is not None and time.time() - float(getattr(st, "updated_at", 0) or 0) > FRESH_AFTER_IDLE_S
+    if not changed and not idle:
+        return
+    if st is not None:
+        if _thread_busy(st):
+            return   # next tick
+        try:
+            _fresh_session(st, "", "Caretaker updated" if changed else "New conversation")
+        except Exception as e:
+            print("[caretaker] could not start a fresh session: %s" % e, flush=True)
+            return
+    with _LOCK:
+        d = load()
+        d["state"]["managerSignature"] = sig
+        d["state"].pop("managerVersion", None)
+        # a cut-off conversation cannot be continued from a retired session
+        d["state"]["resumeQueue"] = [k for k in (d["state"].get("resumeQueue") or []) if k != "chat"]
+        save(d)
+
+
+def spawn_profile(section: str, spawn_args: list):
+    """serve.py calls this when it starts or resumes a system thread. Returns
+    the Caretaker's system prompt (and removes its research and file tools
+    from spawn_args) for the Caretaker's thread, None for any other thread."""
+    if section != "caretaker":
+        return None
+    _deny(spawn_args, ("WebSearch", "Write", "Edit", "MultiEdit", "NotebookEdit"))
+    return manager_prompt()
+
+
+# ── what is happening right now ────────────────────────────────────────────
+
+def _tool_line(d) -> str:
+    """One short line for a tool call the Caretaker is making."""
+    if not d:
+        return ""
+    name, inp = d.get("name") or "", d.get("input") or {}
+    if name == "WebSearch":
+        return "Searching: %s" % str(inp.get("query") or "")[:90]
+    if name == "WebFetch":
+        return "Reading %s" % (urllib.parse.urlparse(str(inp.get("url") or "")).netloc or "a page")
+    if name == "Read":
+        return "Reading %s" % os.path.basename(str(inp.get("file_path") or "a file"))
+    if name == "Bash":
+        cmd = str(inp.get("command") or "")
+        for needle, line in (("/__caretaker/worker", "Reading its brief"), ("/__caretaker/findings", "Saving a finding"),
+                             ("/__caretaker/runs/", "Sending drafts back"), ("/__caretaker/run", "Starting a worker"),
+                             ("/__caretaker/drafts", "Reading the review packet"),
+                             ("/review", "Recording a verdict"), ("/__caretaker/report", "Writing the run summary"),
+                             ("/__caretaker/image", "Drawing an image"), ("/__caretaker/proposals", "Saving a draft"),
+                             ("/__caretaker/context", "Reading its run context"),
+                             ("/__caretaker/brief", "Updating the taste brief")):
+            if needle in cmd:
+                return line
+        return "Running a command"
+    return name
+
+
+_RUN_KEY_RE = re.compile(r"\b(?:muse|backfill|work)-\d{8}-\d{4}-[0-9a-f]{4}\b")
+
+
+def _turn_run_key(events) -> str:
+    """The run the thread's latest turn is about: the last run key its message
+    or its commands name."""
+    start = max((i for i, ev in enumerate(events) if ev.get("type") == "user_message"), default=0)
+    key = None
+    for ev in events[start:]:
+        d = ev.get("data") if isinstance(ev.get("data"), dict) else {}
+        blob = d.get("text") if ev.get("type") == "user_message" else (
+            json.dumps(d.get("input")) if d.get("type") == "tool_use" else "")
+        for m in _RUN_KEY_RE.findall(blob or ""):
+            key = m
+    return key
+
+
+def _last_tool(st):
+    """The latest tool call of a thread's current turn (its own, not a subagent's)."""
+    if st is None:
+        return None
+    with st.lock:
+        events = list(st.events)
+    start = max((i for i, ev in enumerate(events) if ev.get("type") == "user_message"), default=0)
+    last = None
+    for ev in events[start:]:
+        d = ev.get("data") if isinstance(ev.get("data"), dict) else {}
+        if ev.get("type") == "agent" and d.get("type") == "tool_use" and not d.get("sidechain") \
+                and not d.get("parentToolUseId"):
+            last = d
+    return last
+
+
+def _thread_phase(st):
+    """What the Caretaker is doing this turn, from its live events."""
+    if st is None or not _thread_busy(st):
+        return None
+    with st.lock:
+        events = list(st.events)
+    start = max((i for i, ev in enumerate(events) if ev.get("type") == "user_message"), default=0)
+    checker = {}
+    for ev in events[start:]:
+        d = ev.get("data") if isinstance(ev.get("data"), dict) else {}
+        if ev.get("type") != "agent" or d.get("sidechain") or d.get("parentToolUseId"):
+            continue
+        if d.get("type") == "tool_use" and d.get("name") in ("Task", "Agent"):
+            checker[d.get("id")] = str((d.get("input") or {}).get("subagent_type") or "")
+        elif d.get("type") == "tool_result":
+            checker.pop(d.get("toolUseId"), None)
+    key = _turn_run_key(events)
+    if checker:
+        return {"phase": "Checking the images", "detail": "", "runKey": key}
+    return {"phase": "Caretaker is checking" if key else "Caretaker is working",
+            "detail": _tool_line(_last_tool(st)), "runKey": key}
+
+
+def _typical_minutes(job: str, runs: dict):
+    """How long this worker's own work usually takes (its last five runs),
+    never counting the wait for the Caretaker to check it."""
+    timed = sorted((r for r in runs.values() if r.get("job") == job and r.get("workSeconds")),
+                   key=lambda r: r.get("startedAt") or 0)[-5:]
+    spans = [r["workSeconds"] / 60.0 for r in timed if 0 < r["workSeconds"] < 4 * 3600]
+    return max(1, round(sum(spans) / len(spans))) if spans else None
+
+
+def live(d=None) -> dict:
+    """The page's "Now" panel: every open run (a worker at work, waiting to be
+    checked, being checked), how long, and how long that job usually takes;
+    plus a conversation the user is having with the Caretaker."""
+    d = d or load()
+    runs = d["state"]["runs"]
+    tid = d["state"].get("threadRunId")
+    st = _state_for(tid) if tid else None
+    phase = _thread_phase(st)
+    queue = d["state"].get("reviewQueue") or []
+    resuming = d["state"].get("resumeQueue") or []
+    open_runs = sorted((r for r in runs.values() if r.get("status") in ("running", "reviewing")),
+                       key=lambda r: r.get("startedAt") or 0, reverse=True)
+    now, held = [], set()
+    for r in open_runs:
+        name = job_label(r["job"])
+        item = {"key": r["key"], "job": r["job"], "title": name, "forUser": r.get("trigger") == "chat",
+                "since": r.get("wokenAt") or r.get("workerStartedAt") or r.get("startedAt"),
+                # the chat has something about a run only once Caretaker was handed it
+                "inChat": bool(r.get("wokenAt")), "status": r.get("status"), "startedAt": r.get("startedAt"),
+                # its worker's own chat, every round, for the user to look through
+                "workerRuns": r.get("workerRuns") or ([r["workerRunId"]] if r.get("workerRunId") else []),
+                "typical": _typical_minutes(r["job"], runs) if r.get("status") == "running" else None,
+                "counts": {k: r.get(k) or 0 for k in ("proposals", "approved", "dropped", "images", "planned")}}
+        if r["key"] in resuming:
+            item.update(phase="Resuming after a daemon restart", detail="")
+        elif r["job"] == "backfill" and r.get("status") == "running":
+            item.update(phase="Drawing images", detail="%d of %d" % (r.get("images") or 0, r.get("planned") or 0))
+        elif r.get("status") == "running" and r.get("workerRunId"):
+            with S.RUNS_LOCK:
+                wst = S.RUNS.get(r["workerRunId"])
+            alive = wst is not None and not getattr(wst, "done", False) and not getattr(wst, "turn_done", False)
+            item.update(phase="Fixing what Caretaker sent back" if int(r.get("round") or 1) >= 2 else "Working",
+                        detail=_tool_line(_last_tool(wst)) if alive else "", live=alive)
+        elif r.get("status") == "reviewing" and r["key"] in queue:
+            n = len([p for p in list_proposals("draft") if p.get("runKey") == r["key"]])
+            item.update(phase="Waiting for Caretaker to check it",
+                        detail="%d draft%s%s" % (n, "" if n == 1 else "s",
+                                                 ", after your conversation" if phase else ""))
+        elif r.get("status") == "reviewing" and r.get("wokenAt"):
+            held.add(r["key"])
+            mine = bool(phase) and phase.get("runKey") == r["key"]
+            item.update(phase=phase["phase"] if mine else "Caretaker is checking",
+                        detail=phase["detail"] if mine else "", live=mine)
+        else:
+            item.update(phase="Finishing up", detail="")
+        now.append(item)
+    if phase and phase.get("runKey") not in held:
+        now.insert(0, {"key": "", "job": "chat", "title": "Talking with you", "phase": phase["phase"],
+                       "detail": phase["detail"], "live": True, "inChat": True, "since": None, "typical": None,
+                       "counts": {}})
+    return {"now": now, "managerBusy": bool(phase)}
+
+
+# ── surviving a daemon restart ─────────────────────────────────────────────
+
+RESUME_LIMIT = 2
+
+
+def _turn_cut_off(st) -> bool:
+    """The thread's last turn started but never finished (a restart killed
+    it). A turn the user stopped, or one that ended, does not count."""
+    with st.lock:
+        events = list(st.events)
+    start = max((i for i, ev in enumerate(events) if ev.get("type") == "user_message"), default=-1)
+    if start < 0:
+        return False
+    for ev in events[start + 1:]:
+        d = ev.get("data") if isinstance(ev.get("data"), dict) else {}
+        if ev.get("type") == "agent" and d.get("type") == "status" and d.get("label") in ("done", "error") \
+                and not d.get("sidechain"):
+            return False
+        if ev.get("type") == "agent" and d.get("type") == "compact":
+            return False
+        if ev.get("type") == "end" and d.get("stopReason") in ("user-stop", "compacted", "parked"):
+            return False
+    return True
+
+
+def _boot_recover() -> None:
+    """Run once when the daemon starts: pick up whatever a restart cut off.
+    Backfill drawing restarts where it stopped (drawn images are kept); the
+    run the Caretaker was on, or a conversation turn it was answering, is
+    resumed in its thread as soon as the thread is free."""
+    d = load()
+    runs = d["state"]["runs"]
+    tid = d["state"].get("threadRunId")
+    st = _state_for(tid) if tid else None
+    # A turn still running (the user wrote right after the restart) is live, not cut off;
+    # the review the restart did cut off then resumes after it.
+    busy = st is not None and _thread_busy(st)
+    cut = st is not None and not busy and _turn_cut_off(st)
+    queue = set(d["state"].get("reviewQueue") or [])
+    resume, ended, respawn = [], [], []
+    named = None
+    if st is not None:
+        with st.lock:
+            named = _turn_run_key(list(st.events))
+    woken = sorted((r for r in runs.values() if r.get("status") in ("running", "reviewing")
+                    and r.get("wokenAt") and r["key"] not in queue), key=lambda r: r.get("wokenAt") or 0)
+    if busy and woken:
+        named = woken[-1]["key"]
+    for r in woken:
+        if (cut or busy) and r["key"] == named:
+            resume.append(r["key"])      # the run the Caretaker was working on
+        else:
+            ended.append(r["key"])       # one it had already left
+    for r in runs.values():
+        if r.get("status") != "running" or r.get("wokenAt"):
+            continue
+        if time.time() - (r.get("startedAt") or 0) > 7200:
+            ended.append(r["key"])       # too old to pick up again
+            continue
+        if r["job"] == "backfill":
+            per = max(1, int(r.get("planned") or 0) - int(r.get("images") or 0)) if r.get("planned") else \
+                max(1, int(d["config"]["backfill"].get("perRun") or 6))
+            _note(r["key"], "resumes")
+            _start_backfill_thread(r["key"], per)
+            print("[caretaker] restart: backfill %s continues" % r["key"], flush=True)
+        else:
+            respawn.append(r["key"])     # its worker was cut off: it picks up from what it saved
+    if cut and not any(k == named for k in resume):
+        resume.append("chat")            # it was answering the user
+    with _LOCK:
+        d = load()
+        d["state"]["resumeQueue"] = list(dict.fromkeys((d["state"].get("resumeQueue") or []) + resume))
+        save(d)
+    for k in ended:
+        _finish_run(k, "ended", "")
+    for k in respawn:
+        if _note(k, "resumes") > RESUME_LIMIT:
+            _finish_run(k, "failed", "Stopped: cut off by daemon restarts %d times." % RESUME_LIMIT)
+            continue
+        try:
+            _spawn_worker(k, "resume")
+            print("[caretaker] restart: %s picks up run %s" % (job_label(runs[k]["job"]), k), flush=True)
+        except Exception as e:
+            _finish_run(k, "failed", "Could not restart its worker: %s" % e)
+    if resume:
+        print("[caretaker] restart: will resume %s" % ", ".join(resume), flush=True)
+
+
+def _note(key: str, field: str) -> int:
+    with _LOCK:
+        d = load()
+        r = d["state"]["runs"].get(key)
+        if not r:
+            return 0
+        r[field] = int(r.get(field) or 0) + 1
+        save(d)
+        return r[field]
+
+
+_RESUME_TEXT = (
+    "The daemon restarted while you were working{what}, so your last turn was cut off. Continue "
+    "where you left off. Everything already saved survives the restart{packet}. Redo only what is "
+    "not done yet.")
+
+
+def _try_resumes() -> None:
+    d = load()
+    queue = list(d["state"].get("resumeQueue") or [])
+    if not queue or _manager_busy() or not availability()["muse"]["ok"]:
+        return
+    key = queue[0]
+    tid = d["state"].get("threadRunId")
+    run = d["state"]["runs"].get(key)
+    with _LOCK:
+        d2 = load()
+        d2["state"]["resumeQueue"] = [k for k in (d2["state"].get("resumeQueue") or []) if k != key]
+        save(d2)
+    if key != "chat" and not run:
+        return
+    if run and _note(key, "resumes") > RESUME_LIMIT:
+        _finish_run(key, "failed", "Stopped: cut off by daemon restarts %d times." % RESUME_LIMIT)
+        return
+    if run and not run.get("wokenAt"):   # never handed over: its worker picks it up again
+        if run.get("status") == "running" and run.get("job") != "backfill":
+            try:
+                _spawn_worker(key, "resume")
+            except Exception as e:
+                _finish_run(key, "failed", "Could not restart its worker: %s" % e)
+        return
+    what = (" on run `%s`" % key) if run else " on the user's request"
+    packet = (": `curl -sS \"$TH_DAEMON_URL/__caretaker/drafts?run=%s\"` shows the drafts and verdicts so far, "
+              "and a worker's brief lists what it already drafted" % key) if run else ""
+    text = _RESUME_TEXT.format(what=what, packet=packet)
+    if run:
+        with _LOCK:
+            d3 = load()
+            if d3["state"]["runs"].get(key):
+                d3["state"]["runs"][key]["wokenAt"] = time.time()
+                save(d3)
+    # Same session first, so the Caretaker keeps what it was thinking; a
+    # fresh session from the run context if that session cannot be resumed.
+    code, body = _self_post("/__run/%s/resume" % tid, {"text": text, "auto": "caretaker"}) if tid else (0, {})
+    if not (200 <= code < 300) and run:
+        _wake_manager(key, text + "\nFetch your run context first:\n`curl -sS \"$TH_DAEMON_URL/__caretaker/context?run=%s\"`" % key,
+                      "Resumed after a restart, %s" % _when(time.time()))
+    print("[caretaker] resumed %s (%s)" % (key, code), flush=True)
+
+
+# ── status for the UI ──────────────────────────────────────────────────────
+
+def status(lite: bool = False) -> dict:
+    d = load()
+    pending = list_proposals("pending")
+    out = {"ok": True, "pending": len(pending),
+           # per kind, for the places that show only theirs (Design library, Custom fonts)
+           "pendingByKind": {k: sum(1 for p in pending if p.get("deliverable") == k) for k in DELIVERABLES}}
+    if lite:
+        out["working"] = any(r.get("status") in ("running", "reviewing") for r in d["state"]["runs"].values()) \
+            or _manager_busy()
+        return out
+    now = datetime.datetime.now()
+    jobs = {}
+    for job, cfg in d["config"].items():
+        js = d["state"]["jobs"].get(job) or {}
+        running = next((r for r in d["state"]["runs"].values()
+                        if r.get("job") == job and r.get("status") == "running"), None)
+        # Shown "last run" counts every run of the job, including ones started
+        # from chat (the schedule's own lastRunAt deliberately does not).
+        last = max([float(js.get("lastRunAt") or 0)] + [float(r.get("startedAt") or 0)
+                    for r in d["state"]["runs"].values() if r.get("job") == job]) or None
+        jobs[job] = {**cfg, "label": JOB_LABELS[job], "lastRunAt": last,
+                     "lastStatus": js.get("lastStatus"),
+                     "nextRunAt": _next_slot(cfg, now).timestamp() if cfg.get("enabled") and _scheduled(cfg) else None,
+                     "running": running}
+    runs = sorted(d["state"]["runs"].values(), key=lambda r: r.get("startedAt") or 0, reverse=True)
+    runs = [r for r in runs if r.get("trigger") != "chat" or r.get("proposals")][:10]
+    out.update(live(d))
+    out.update({
+        "availability": availability(),
+        "jobs": jobs, "threadRunId": d["state"].get("threadRunId"), "brief": _brief(),
+        "recentRuns": runs, "missingImages": len(missing_images()),
+        "families": [{"id": k, "label": v["label"]} for k, v in FAMILIES.items()],
+        "pendingByJob": {j: sum(1 for p in pending if p.get("job") == j) for j in DEFAULT_CONFIG},
+        "workers": [dict(w, brief=_worker_brief(w["id"]),
+                         nextRunAt=_next_slot(w, now).timestamp() if w.get("status") == "active" and w.get("enabled")
+                         and _scheduled(w) else None,
+                         lastRunAt=max([float(w.get("lastRunAt") or 0)] + [float(r.get("startedAt") or 0)
+                                       for r in d["state"]["runs"].values() if r.get("job") == w["id"]]) or None,
+                         running=next((r for r in d["state"]["runs"].values() if r.get("job") == w["id"]
+                                       and r.get("status") in ("running", "reviewing")), None))
+                    for w in list_workers(("active", "draft"))],
+        "jobLabels": dict({r["job"]: job_label(r["job"]) for r in d["state"]["runs"].values()},
+                          **{m["id"]: m["name"] for m in team(("active", "draft"))}),
+        "team": [dict(m, delivering=[DELIVERABLES[k]["label"] for k in m.get("delivers") or [] if k in DELIVERABLES])
+                 for m in team(("active", "draft"))],
+    })
+    return out
+
+
+def set_config(body: dict) -> dict:
+    with _LOCK:
+        d = load()
+        for job, patch in (body.get("jobs") or {}).items():
+            if job not in DEFAULT_CONFIG or not isinstance(patch, dict):
+                continue
+            cur = d["config"][job]
+            if patch.get("cadence") in CADENCES and patch["cadence"] != cur.get("cadence"):
+                cur["cadence"] = patch["cadence"]
+                patch = dict(patch, enabled=_scheduled(cur))   # picking a schedule turns it on; "none" off
+            if "enabled" in patch:
+                on = bool(patch["enabled"])
+                if on and not _scheduled(cur):
+                    raise ValueError("Pick a schedule first (settings). With no schedule it runs only when you press Run now.")
+                if on and not cur.get("enabled"):
+                    av = availability(fresh=True)[job]
+                    if not av["ok"]:
+                        raise ValueError(av["reason"])
+                    cur["enabledAt"] = time.time()
+                cur["enabled"] = on
+            for k, lo, hi in (("weekday", 0, 6), ("hour", 0, 23), ("perRun", 1, 30), ("maxImages", 0, 60)):
+                if k in patch:
+                    try:
+                        cur[k] = max(lo, min(hi, int(patch[k])))
+                    except Exception:
+                        pass
+            if job == "muse" and isinstance(patch.get("families"), list):
+                fams = [f for f in patch["families"] if f in FAMILIES]
+                if fams:
+                    cur["families"] = fams
+        save(d)
+    return status()
+
+
+# ── loop ───────────────────────────────────────────────────────────────────
+
+def _tick() -> None:
+    d = load()
+    now = datetime.datetime.now()
+    _refresh_manager()
+    _reconcile_runs()
+    _check_workers()
+    _try_resumes()
+    _try_reviews()
+    for m in team():
+        jstate = (d["state"]["jobs"].get(m["id"]) or {}) if m.get("core") else {"lastRunAt": m.get("lastRunAt")}
+        if not _due(m, jstate, now):
+            continue
+        if _build_busy():
+            return   # a project thread is mid-turn: try again next tick
+        av = availability(fresh=True)["backfill" if m["id"] == "backfill" else "muse"]
+        if not av["ok"]:
+            key = _run_record(m["id"], "scheduled")
+            _finish_run(key, "skipped", av["reason"])
+            if not m.get("core"):
+                with _LOCK:
+                    w = load_worker(m["id"])
+                    if w:
+                        w["lastRunAt"] = time.time()
+                        _save_worker(w)
+            continue
+        res = start_job(m["id"], "scheduled")
+        print("[caretaker] scheduled %s: %s" % (m["id"], res.get("runKey") or res.get("error")), flush=True)
+
+
+def _loop() -> None:
+    time.sleep(20)
+    try:
+        seeded = seed_workers()
+        if seeded:
+            print("[caretaker] added shipped workers (off): %s" % ", ".join(seeded), flush=True)
+    except Exception as e:
+        print("[caretaker] seeding workers failed: %s" % e, flush=True)
+    try:
+        reinstall_accepted()
+    except Exception as e:
+        print("[caretaker] reinstall failed: %s" % e, flush=True)
+    try:
+        _boot_recover()
+    except Exception as e:
+        print("[caretaker] restart recovery failed: %s" % e, flush=True)
+    while True:
+        try:
+            _tick()
+        except Exception as e:
+            print("[caretaker] tick failed: %s" % e, flush=True)
+        time.sleep(60)
+
+
+def start() -> None:
+    # Before the daemon takes any message: new rules must never meet the old
+    # session (the loop's first tick is too late, the user can write first).
+    try:
+        _refresh_manager()
+    except Exception as e:
+        print("[caretaker] could not refresh the session at start: %s" % e, flush=True)
+    threading.Thread(target=_loop, daemon=True, name="caretaker").start()
+
+
+# ── HTTP ───────────────────────────────────────────────────────────────────
+
+def _body(h) -> dict:
+    try:
+        n = int(h.headers.get("Content-Length", "0") or 0)
+    except Exception:
+        n = 0
+    if n <= 0:
+        return {}
+    if n > 2 * 1024 * 1024:
+        raise ValueError("body too large")
+    return json.loads(h.rfile.read(n).decode("utf-8") or "{}")
+
+
+def _q(qs, k):
+    v = (qs or {}).get(k)
+    return (v[0] if isinstance(v, list) else v) or ""
+
+
+def _send(h, code, data: bytes, ctype: str) -> None:
+    h.send_response(code)
+    h.send_header("Content-Type", ctype)
+    h.send_header("Content-Length", str(len(data)))
+    h.send_header("Cache-Control", "no-store")
+    h.end_headers()
+    h.wfile.write(data)
+
+
+def handle_get(h, path: str, qs):
+    try:
+        if path == "/__caretaker":
+            return h._reply(200, status(lite=_q(qs, "lite") == "1"))
+        if path == "/__caretaker/proposals":
+            st = _q(qs, "status") or "pending"
+            rows = list_proposals(st, run=_q(qs, "run"))
+            if _q(qs, "run") and st == "all" and _q(qs, "audit") != "1":
+                rows = [r for r in rows if r.get("status") != "draft"]   # drafts only in a run's audit view
+            return h._reply(200, {"ok": True, "proposals": rows})
+        text = lambda t, code=200: _send(h, code, t.encode("utf-8"), "text/plain; charset=utf-8")
+        if path == "/__caretaker/context":
+            key = _q(qs, "run")
+            chat = _q(qs, "chat") == "1"
+            if _q(qs, "fresh") == "1":
+                return text("Runs are not done inside your reply any more. Start a worker with POST "
+                            "{\"job\": \"<id>\", \"focus\": \"...\"} to $TH_DAEMON_URL/__caretaker/run.\n", 400)
+            elif not chat and not load()["state"]["runs"].get(key):
+                return text("unknown run key; use ?fresh=1 for a new one\n", 404)
+            return text(context_text(key, chat=chat))
+        if path == "/__caretaker/worker":
+            key = _q(qs, "run")
+            if not load()["state"]["runs"].get(key):
+                return text("unknown run key: ask the Caretaker for the key it was given\n", 404)
+            return text(worker_text(key))
+        if path == "/__caretaker/workers":
+            return h._reply(200, {"ok": True, "workers": [dict(w, brief=_worker_brief(w["id"]))
+                                                          for w in list_workers(("active", "draft", "rejected"))]})
+        m = re.match(r"^/__caretaker/workers/([a-z0-9-]+)$", path)
+        if m:
+            w = load_worker(m.group(1))
+            if not w:
+                return h._reply(404, {"error": "no such worker"})
+            return h._reply(200, {"ok": True, "worker": dict(w, brief=_worker_brief(w["id"]))})
+        if path == "/__caretaker/drafts":
+            ids = [x for x in (_q(qs, "id") or "").split(",") if x]
+            return text(drafts_text(_q(qs, "run"), ids=ids or None, status=_q(qs, "status") or "draft",
+                                    limit=int(_q(qs, "limit") or 50)))
+        if path == "/__caretaker/image":
+            return h._reply(200, _image_wait(_q(qs, "job"), float(_q(qs, "wait") or 0)))
+        m = re.match(r"^/__caretaker/file/([a-z0-9-]+)/([^/]+)$", path)
+        if m:
+            name = urllib.parse.unquote(m.group(2))
+            if "/" in name or name.startswith(".") or not re.search(r"\.(png|md|woff2|woff|otf|ttf|jpe?g|webp|gif)$", name):
+                return h._reply(400, {"error": "bad file"})
+            fp = os.path.join(_prop_dir(m.group(1)), name)
+            if not os.path.isfile(fp):
+                return h._reply(404, {"error": "not found"})
+            with open(fp, "rb") as f:
+                data = f.read()
+            ext = os.path.splitext(name)[1]
+            return _send(h, 200, data, SAMPLE_TYPES.get(ext) or FONT_TYPES.get(ext)
+                         or "text/markdown; charset=utf-8")
+        return h._reply(404, {"error": "unknown caretaker endpoint"})
+    except ValueError as e:
+        return h._reply(400, {"error": str(e)})
+    except Exception as e:
+        return h._reply(500, {"error": "%s: %s" % (type(e).__name__, e)})
+
+
+def handle_post(h, path: str, qs):
+    try:
+        body = _body(h)
+        if path == "/__caretaker/config":
+            return h._reply(200, set_config(body))
+        if path == "/__caretaker/run":
+            # Run now on the page, or the Caretaker starting a worker for what the user asked.
+            job = _q(qs, "job") or body.get("job") or ""
+            if job != "backfill" and not _member(job):
+                return h._reply(400, {"error": "job must be one of the team: %s" % ", ".join(m["id"] for m in team())})
+            page = _from_page(h)
+            res = start_job(job, "manual" if page else "chat", "" if page else str(body.get("focus") or ""))
+            return h._reply(200 if res.get("ok") else 409, res)
+        m = re.match(r"^/__caretaker/runs/([a-z0-9-]+)/redo$", path)
+        if m:
+            return h._reply(200, redo_run(m.group(1)))
+        if path == "/__caretaker/chat":
+            rid, err = ensure_thread(intro=True)
+            return h._reply(200 if rid else 500, {"ok": bool(rid), "threadRunId": rid, "error": err})
+        if path == "/__caretaker/brief":
+            return h._reply(200, {"ok": True, "brief": _set_brief(body.get("text") or "")})
+        if path == "/__caretaker/proposals":
+            return h._reply(200, create_proposal(_q(qs, "run"), body))
+        if path == "/__caretaker/image":
+            return h._reply(200, request_image(_q(qs, "run"), body))
+        if path == "/__caretaker/workers":
+            return h._reply(200, draft_worker(body))
+        m = re.match(r"^/__caretaker/workers/([a-z0-9-]+)/(approve|reject|remove|config)$", path)
+        if m:
+            if not _from_page(h):
+                return h._reply(403, {"error": "only the user can approve, remove or change a worker, on the page"})
+            if m.group(2) == "config":
+                return h._reply(200, config_worker(m.group(1), body))
+            return h._reply(200, decide_worker(m.group(1), m.group(2)))
+        if path == "/__caretaker/findings":
+            return h._reply(200, create_finding(_q(qs, "run"), body))
+        if path == "/__caretaker/report":
+            key = _q(qs, "run")
+            if not load()["state"]["runs"].get(key):
+                return h._reply(400, {"error": "unknown run key"})
+            _finish_run(key, "done", body.get("summary") or "")
+            return h._reply(200, {"ok": True})
+        m = re.match(r"^/__caretaker/proposals/([a-z0-9-]+)/(take|again)$", path)
+        if m:
+            if not _from_page(h):
+                return h._reply(403, {"error": "only the user overrules Caretaker, on the page"})
+            if m.group(2) == "take":
+                return h._reply(200, take_anyway(m.group(1)))
+            return h._reply(200, ask_again(m.group(1), body.get("note") or ""))
+        m = re.match(r"^/__caretaker/proposals/([a-z0-9-]+)/(accept|reject|revise|review|rework)$", path)
+        if m:
+            pid, act = m.group(1), m.group(2)
+            if act == "rework":
+                return h._reply(200, rework_proposal(pid, body.get("note") or ""))
+            if act in ("accept", "reject") and not _from_page(h):
+                return h._reply(403, {"error": "only the user accepts or rejects, on the page"})
+            if act == "accept":
+                return h._reply(200, accept(pid))
+            if act == "reject":
+                return h._reply(200, reject(pid, body.get("reason") or ""))
+            if act == "review":
+                return h._reply(200, review_proposal(pid, body.get("verdict") or "", body.get("note") or ""))
+            return h._reply(200, revise_proposal(pid, body))
+        return h._reply(404, {"error": "unknown caretaker endpoint"})
+    except ValueError as e:
+        return h._reply(400, {"error": str(e)})
+    except Exception as e:
+        return h._reply(500, {"error": "%s: %s" % (type(e).__name__, e)})

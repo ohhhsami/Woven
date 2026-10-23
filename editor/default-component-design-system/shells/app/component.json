@@ -1,0 +1,40 @@
+{
+  "name": "app",
+  "title": "App shell",
+  "layer": "shell",
+  "oneLine": "Side-rail app layout: the rail, then a main column with a top bar and padded content.",
+  "useWhen": "Every signed-in app screen.",
+  "notForUseWhen": "Marketing pages (ds-site). Sign-in pages (ds-auth).",
+  "rootClass": "app",
+  "classRoots": [
+    "main",
+    "content"
+  ],
+  "props": {
+    "collapsed": {
+      "type": "boolean",
+      "desc": "Collapses the rail to icons."
+    }
+  },
+  "slots": {
+    "rail": {
+      "accepts": [
+        "sidebar"
+      ]
+    },
+    "topbar": {
+      "accepts": [
+        "topbar",
+        "topnav"
+      ]
+    },
+    "default": {
+      "accepts": "any"
+    }
+  },
+  "contains": [
+    "sidebar",
+    "topbar",
+    "topnav"
+  ]
+}

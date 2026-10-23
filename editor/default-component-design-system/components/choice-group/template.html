@@ -1,0 +1,1 @@
+<div class="choice-group{{#if direction == "vertical"}} choice-group--vertical{{/if}}" role="{{#if type == "radio"}}radiogroup{{else}}group{{/if}}">{{#each options as o}}<ds-choice type="{{type}}" name="{{name}}" label="{{o}}" value="{{o}}"{{#if o == value}} checked{{/if}}></ds-choice>{{/each}}</div>

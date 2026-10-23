@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Form screen</title>
+<link rel="stylesheet" href="../build/ds.css">
+<script src="../build/ds-runtime.js"></script>
+<style>
+  .form-stack{display:flex;flex-direction:column;gap:var(--space-m);}
+  .form-grid{display:grid;grid-template-columns:1fr 1fr;gap:var(--space-base) var(--space-m);}
+  .form-span{grid-column:1 / -1;}
+  @media(max-width:760px){.form-grid{grid-template-columns:1fr;}}
+</style>
+</head>
+<body>
+<ds-app>
+  <ds-sidebar slot="rail" brand="Brand" title="Workspace" user="Marcus Vale" items='[{"section":"Manage"},{"label":"Portfolios","icon":"list"},{"label":"Applications","icon":"file","active":true},{"label":"Schedules","icon":"clock"},{"label":"Reports","icon":"chart"},{"section":"Admin"},{"label":"Settings","icon":"settings"}]'></ds-sidebar>
+  <ds-topbar slot="topbar" title="Applications"><ds-avatar slot="actions" initials="MV"></ds-avatar></ds-topbar>
+
+  <ds-page-head title="Application APP-2041" sub="Grant request, submitted 02 Jul 2026">
+    <ds-back-link slot="crumbs" label="Back to applications"></ds-back-link>
+    <ds-button slot="actions" variant="outline" label="Save draft"></ds-button>
+    <ds-button slot="actions" label="Submit"></ds-button>
+  </ds-page-head>
+
+  <ds-lifecycle status="Pending review" tone="attention" callout="Your application is with the reviewer. You will hear back within 5 working days.">
+    <span slot="meta" class="text-s text-muted">Last updated 09 Jul 2026</span>
+  </ds-lifecycle>
+
+  <div class="form-stack">
+    <ds-section-card title="Applicant" desc="Pulled from your organisation profile." icon="building">
+      <ds-kv-grid cols="4">
+        <ds-kv label="Organisation" value="Sample organisation"></ds-kv>
+        <ds-kv label="Contact" value="Avery Lin"></ds-kv>
+        <ds-kv label="Email" value="avery@example.test" span="2"></ds-kv>
+        <ds-kv label="Country" value="Singapore"></ds-kv>
+        <ds-kv label="Phone" value="+65 6123 4567"></ds-kv>
+        <ds-kv label="Founded" value="2014"></ds-kv>
+        <ds-kv label="Company no." value="DEMO-0001"></ds-kv>
+      </ds-kv-grid>
+    </ds-section-card>
+
+    <ds-section-card title="Request details" desc="Tell us what the grant is for." icon="file">
+      <div class="form-grid">
+        <ds-field label="Category" required><ds-select placeholder="Select..." options="Equipment,Training,Research"></ds-select></ds-field>
+        <ds-field label="Amount" hint="Up to $10,000."><ds-input-affix prefix="$" value="4,200"></ds-input-affix></ds-field>
+        <ds-field label="Start date"><ds-input-icon icon="calendar" position="right" placeholder="DD-Mmm-YYYY"></ds-input-icon></ds-field>
+        <ds-field label="Recurring"><ds-switch value="No"></ds-switch></ds-field>
+        <ds-field label="Justification" counter="0 / 2000" class="form-span"><ds-textarea placeholder="Max. 2000 characters"></ds-textarea></ds-field>
+        <ds-field label="Supporting documents" class="form-span"><ds-upload hint="PDF, DOCX, max 3 MB"></ds-upload></ds-field>
+      </div>
+    </ds-section-card>
+
+    <ds-alert tone="info" title="Before you submit" text="Check the amount and dates. You can edit the application until a reviewer picks it up."></ds-alert>
+  </div>
+</ds-app>
+</body>
+</html>

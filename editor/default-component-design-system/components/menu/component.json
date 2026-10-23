@@ -1,0 +1,21 @@
+{
+  "name": "menu",
+  "title": "Menu",
+  "layer": "molecule",
+  "oneLine": "Floating list of actions or options.",
+  "useWhen": "Overflow menus, split-button menus, account menus.",
+  "notForUseWhen": "Choosing a form value (ds-select).",
+  "rootClass": "menu",
+  "props": {
+    "items": {
+      "type": "json",
+      "desc": "[{label, value?, icon?, danger?}] or {divider: true}."
+    }
+  },
+  "contains": [
+    "icon"
+  ],
+  "events": [
+    "ds:select"
+  ]
+}

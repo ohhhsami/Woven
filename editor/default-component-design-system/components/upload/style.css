@@ -1,0 +1,12 @@
+/* upload */
+.upload{border:1.5px dashed var(--neutral-300);border-radius:var(--radius-base);padding:20px;text-align:center;color:var(--fg-muted);background:var(--surface-default);}
+.upload__file{display:flex;align-items:center;gap:var(--space-xs);justify-content:space-between;padding:var(--space-xs) var(--space-s);border:1px solid var(--border-default);border-radius:var(--radius-base);background:var(--surface);}
+.dropzone{background:var(--surface-default);border-radius:var(--radius-base);padding:28px;text-align:center;color:var(--fg-muted);display:flex;flex-direction:column;align-items:center;gap:6px;}
+.dropzone svg{width:28px;height:28px;}
+
+/* added for the component markup */
+.upload{position:relative;display:flex;flex-direction:column;align-items:center;gap:var(--space-2xs);cursor:pointer;}
+.upload .icon{width:22px;height:22px;stroke-width:1.8;}
+.dropzone{position:relative;cursor:pointer;}
+.upload__input{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;}
+.upload.is-dragover,.dropzone.is-dragover{border-color:var(--primary-border);background:var(--primary-surface-subtle);}

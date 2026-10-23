@@ -1,0 +1,116 @@
+/* tokens - the template design system's :root vocabulary (same names, so the
+   customizer and the style overlays apply unchanged). Font loaded from Google Fonts. */
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap');
+
+:root {
+  /* ---- Primary ---- */
+  --primary-50:#ECF2FE; --primary-100:#D2E1FC; --primary-200:#A7C4F9; --primary-300:#6E9CF2;
+  --primary-400:#3A73E6; --primary-500:#074ECF; --primary-600:#0642AC; --primary-700:#06348A;
+  --primary-800:#082B6E; --primary-900:#07204F; --primary-950:#03112D;
+  /* ---- Secondary (brand red) ---- */
+  --secondary-50:#FDEBEB; --secondary-100:#FAC9C9; --secondary-200:#F49B9A; --secondary-300:#EE6C6B;
+  --secondary-400:#E83D3C; --secondary-500:#E20E10; --secondary-600:#BA0C0D; --secondary-700:#8E090A;
+  --secondary-800:#630708; --secondary-900:#3A0404; --secondary-950:#170101;
+  /* ---- Tertiary (cool slate) ---- */
+  --tertiary-50:#F4F6F9; --tertiary-100:#E6EAF0; --tertiary-200:#D8DEE7; --tertiary-300:#C2CAD7;
+  --tertiary-400:#A8B2C3; --tertiary-500:#8D98AC; --tertiary-600:#727E93; --tertiary-700:#596475;
+  --tertiary-800:#424B59; --tertiary-900:#2B313B; --tertiary-950:#14171D;
+  /* ---- Neutral ---- */
+  --neutral-50:#F7F7F7; --neutral-70:#EFEFEF; --neutral-80:#E8E8E8; --neutral-100:#DEDEDE;
+  --neutral-150:#D4D3D3; --neutral-200:#C9C8C7; --neutral-300:#B1B1B1; --neutral-400:#9A9A9B;
+  --neutral-500:#828486; --neutral-600:#6B6D70; --neutral-700:#53565A; --neutral-800:#3C3E41;
+  --neutral-900:#252628; --neutral-950:#131313; --white:#FFFFFF; --black:#000000;
+  /* ---- Error ---- */
+  --error-50:#FBE1DF; --error-100:#F6BBB7; --error-200:#F0958E; --error-300:#EB6E66;
+  --error-400:#E6483D; --error-500:#DA291C; --error-600:#B02117; --error-700:#871912;
+  --error-800:#5F120C; --error-900:#360A07; --error-950:#0E0302;
+  /* ---- Success ---- */
+  --success-50:#EAFAEE; --success-100:#C6F1D0; --success-200:#A1E8B1; --success-300:#7CDF93;
+  --success-400:#57D674; --success-500:#32CD56; --success-600:#28A745; --success-700:#208337;
+  --success-800:#175E28; --success-900:#0E3918; --success-950:#051509;
+  /* ---- Attention (orange) ---- */
+  --attention-50:#FFEDDB; --attention-100:#FFD6AD; --attention-200:#FFBF80; --attention-300:#FFA852;
+  --attention-400:#FF9124; --attention-500:#F57C00; --attention-600:#C76300; --attention-700:#994D00;
+  --attention-800:#6B3600; --attention-900:#3D1F00; --attention-950:#0F0800;
+  /* ---- Info (light blue) ---- */
+  --info-50:#E6F6F9; --info-100:#C1E9F1; --info-200:#9ADBE8; --info-300:#76CEE0;
+  --info-400:#50C1D7; --info-500:#2EB1CC; --info-600:#2691A6; --info-700:#1D7081;
+  --info-800:#15505B; --info-900:#0C2F36; --info-950:#040E11;
+
+  /* ---- Semantic roles ---- */
+  --surface:#FFFFFF; --surface-default:#F7F7F7; --surface-medium:#EFEFEF; --surface-strong:#E8E8E8;
+  --surface-inverse:#131313;
+  --fg-default:#252628; --fg-muted:#53565A; --fg-subtle:#828486; --fg-on-surface:#FFFFFF;
+  --border-default:#DEDEDE; --border-subtle:#DEDEDE;
+  --interactive-hover:#DEDEDE; --interactive-active:#D4D3D3;
+
+  --primary-surface:#074ECF; --primary-surface-muted:#D2E1FC; --primary-surface-subtle:#ECF2FE;
+  --primary-fg:#06348A; --primary-fg-emphasis:#074ECF; --primary-border:#0642AC;
+  --primary-hover:#3A73E6; --primary-active:#0642AC;
+
+  /* ---- on-colour text + filled surfaces + gradient anchors ----
+     One indirection so dark mode can flip text/fills per palette. In light
+     mode text on a brand fill is white and the gradient runs surface→700;
+     dark mode (and the bake) re-point these for contrast. */
+  --on-primary:#FFFFFF; --on-secondary:#FFFFFF; --on-tertiary:#FFFFFF;
+  --secondary-surface:var(--secondary-500); --tertiary-surface:var(--tertiary-700);
+  --primary-grad-from:var(--primary-surface); --primary-grad-to:var(--primary-700);
+  --chip-primary-fg:var(--primary-fg-emphasis); --chip-secondary-fg:var(--secondary-700); --chip-tertiary-fg:var(--tertiary-700);
+
+  /* tints / shades */
+  --tint-10:rgba(255,255,255,.1); --tint-20:rgba(255,255,255,.2); --tint-30:rgba(255,255,255,.3);
+  --tint-50:rgba(255,255,255,.5); --tint-80:rgba(255,255,255,.8);
+  --shade-5:rgba(0,0,0,.05); --shade-10:rgba(0,0,0,.1); --shade-15:rgba(0,0,0,.15); --shade-50:rgba(0,0,0,.5);
+
+  /* ---- Type ----
+     --font is the body face (base / s / xs and below). --font-heading is the
+     heading face (h6 / h5 and larger + the title-* roles); it defaults to
+     --font so a single-font design system needs no override. --font-mono backs
+     code / pre / kbd and the .mono utility. */
+  --font:'Plus Jakarta Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+  --font-heading:var(--font);
+  --font-mono:ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace;
+  --text-display:3.01rem; --text-h1:2.65rem; --text-h2:2.32rem; --text-h3:1.79rem;
+  --text-h4:1.48rem; --text-h5:1.14rem; --text-h6:0.77rem;
+  --text-base:1rem; --text-s:0.88rem; --text-xs:0.77rem;
+  --w-light:300; --w-regular:400; --w-medium:500; --w-semibold:600;
+  --lh-tight:1.2; --lh-relaxed:1.6;
+
+  /* ---- Space ---- */
+  --space-3xs:2px; --space-2xs:4px; --space-xs:8px; --space-s:12px; --space-base:16px;
+  --space-m:24px; --space-l:32px; --space-xl:40px; --space-2xl:48px; --space-3xl:56px;
+
+  /* ---- Radius ---- */
+  --radius-xs:2px; --radius-s:4px; --radius-base:8px; --radius-m:12px; --radius-l:16px;
+  --radius-xl:24px; --radius-2xl:32px; --radius-pill:100px;
+
+  /* ---- Shadow ---- */
+  --shadow-xs:0 1px 2px rgba(0,0,0,.1); --shadow-s:0 2px 4px 0 rgba(0,0,0,.1);
+  --shadow-base:0 4px 8px 0 rgba(0,0,0,.1); --shadow-m:0 4px 6px rgba(0,0,0,.1);
+  --shadow-l:0 6px 8px rgba(0,0,0,.1); --shadow-xl:0 8px 10px rgba(0,0,0,.1);
+  --shadow-hard:0 4px 8px 0 rgba(0,0,0,.3);
+
+  /* ---- Layout ---- */
+  --sidebar-w:216px; --header-h:56px; --max-content:1240px; --max-tight:880px;
+  --ease:.2s ease-in-out;
+
+  /* ---- added by the component split: values that were literals in block rules ---- */
+  --focus-ring:#ffd337; --tint-12:rgba(255,255,255,.12); --tint-18:rgba(255,255,255,.18); --shade-12:rgba(0,0,0,.12);
+  --login-grad-from:#082b6e; --login-grad-tint:#074ecf55; --login-glow:#7fb9ee55;
+  /* ink on the always-dark site footer; styles never re-point it */
+  --on-dark:#FFFFFF;
+  /* the logo's accent dot: the brand secondary, fixed so a style's palette never greys it */
+  --logo-dot:#E20E10;
+  /* the select's chevron, a token so dark mode and styles keep it */
+  --select-chevron:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2353565A' stroke-width='2'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  /* width / height of the logo; the customizer rewrites it for an uploaded logo */
+  --logo-aspect:1;
+  /* chart series - from the template's components/charts.css; styles re-skin them */
+  --series-1:var(--primary-surface);
+  --series-2:var(--success-600);
+  --series-3:var(--attention-500);
+  --series-4:var(--info-600);
+  --series-5:var(--secondary-500);
+  --chart-grid:var(--border-subtle);
+  --chart-axis:var(--fg-subtle);
+}

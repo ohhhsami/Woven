@@ -1,0 +1,13 @@
+/* site-footer */
+.site-footer{background:var(--neutral-800);color:var(--tint-80);padding:var(--space-l) var(--space-2xl);}
+.site-footer a{color:var(--tint-80);text-decoration:none;}
+.site-footer a:hover{text-decoration:underline;}
+.site-footer__top{display:flex;justify-content:space-between;gap:var(--space-m);flex-wrap:wrap;padding-bottom:20px;border-bottom:1px solid var(--tint-20);}
+.site-footer__bottom{display:flex;justify-content:space-between;gap:var(--space-m);flex-wrap:wrap;padding-top:var(--space-base);font-size:var(--text-xs);color:var(--tint-50);}
+
+/* added for the component markup */
+.site-footer__brand{font-size:var(--text-base);font-weight:var(--w-semibold);color:var(--on-dark);}
+.site-footer__blurb{margin:var(--space-2xs) 0 0;max-width:480px;font-size:var(--text-s);}
+.site-footer__links{display:flex;gap:var(--space-m);flex-wrap:wrap;font-size:var(--text-s);}
+/* styles that invert the grey ramp in dark would light the footer under white text */
+.ds-scheme-dark .site-footer{background:var(--surface-default);}

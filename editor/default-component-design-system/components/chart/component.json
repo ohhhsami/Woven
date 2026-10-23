@@ -1,0 +1,51 @@
+{
+  "name": "chart",
+  "title": "Chart",
+  "layer": "organism",
+  "oneLine": "Bar, line, area or donut chart drawn from numbers, in the chart series colours of the active style.",
+  "useWhen": "Trends and comparisons on dashboards; place it in ds-chart-card for a title and legend.",
+  "notForUseWhen": "A trend inside text or a table cell (ds-sparkline). Exact figures (ds-table, ds-kpi-strip).",
+  "rootClass": "chart",
+  "props": {
+    "type": {
+      "type": "enum",
+      "values": [
+        "bar",
+        "line",
+        "area",
+        "donut"
+      ],
+      "default": "bar"
+    },
+    "values": {
+      "type": "list",
+      "desc": "The numbers of one series (bars left to right, line points, donut slices)."
+    },
+    "series": {
+      "type": "json",
+      "desc": "Several series for bar (grouped), line or area: an array of number arrays. Overrides values."
+    },
+    "max": {
+      "type": "number",
+      "desc": "Top of the y scale (bar, line, area). Default: the largest value."
+    },
+    "colors": {
+      "type": "enum",
+      "values": [
+        "single",
+        "category"
+      ],
+      "default": "single",
+      "desc": "Bars: one series colour, or a colour per bar. Donut slices always take one colour each."
+    },
+    "center": {
+      "type": "string",
+      "desc": "Donut: the figure in the hole."
+    },
+    "label": {
+      "type": "string",
+      "default": "Chart",
+      "desc": "Accessible name: what the chart shows."
+    }
+  }
+}

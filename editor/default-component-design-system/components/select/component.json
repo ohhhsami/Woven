@@ -1,0 +1,43 @@
+{
+  "name": "select",
+  "title": "Select",
+  "layer": "atom",
+  "oneLine": "Native dropdown for one value from a short list.",
+  "useWhen": "Choosing one option from a list of up to about 15.",
+  "notForUseWhen": "Two to four options (ds-segmented or ds-choice-group). Filters over a table (ds-filter-chip).",
+  "replaces": [
+    "select"
+  ],
+  "rootClass": "select",
+  "props": {
+    "options": {
+      "type": "list",
+      "desc": "Option labels."
+    },
+    "value": {
+      "type": "string",
+      "desc": "The selected option."
+    },
+    "placeholder": {
+      "type": "string",
+      "desc": "An empty first option."
+    },
+    "name": {
+      "type": "string"
+    },
+    "disabled": {
+      "type": "boolean"
+    },
+    "state": {
+      "type": "enum",
+      "values": [
+        "none",
+        "error",
+        "valid",
+        "focus"
+      ],
+      "default": "none",
+      "desc": "Validation look. focus paints the focus ring statically, for documentation only."
+    }
+  }
+}

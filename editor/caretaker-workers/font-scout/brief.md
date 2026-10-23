@@ -1,0 +1,21 @@
+Find typefaces worth adding to the user's custom font collection: families newly released, newly made free, or newly open-licensed in the last three months. Bring the free ones with you, so the user can add them from the card in one click.
+
+Where to look: independent foundry release pages and newsletters (for example Future Fonts, Velvetyne, Collletttivo, Pangram Pangram, Displaay, Dinamo, Commercial Type, Production Type, Klim, OH no Type, Fontshare, Open Foundry, Google Fonts new additions) and type news (Fonts In Use, Typewolf, I Love Typography). Verify every claim on the foundry's own page.
+
+What the user already has: GET $TH_DAEMON_URL/__fonts?scope=global lists the collection (family, cat, roles, note). Skip anything already in it. Count the families per class (cat) first: classes with few or none are the gaps, and finds that fill them count for more. If the collection is empty, aim for a balanced start: a text sans, a text serif, a mono and a display face.
+
+A finding is ONE typeface and gives:
+- family and foundry;
+- release date, or the date it became free;
+- licence in plain words (OFL, free for commercial use, pay what you want, or paid with the price) and whether web use is allowed;
+- styles: weights, widths, italics, variable or not;
+- its class in the collection's words (sans, serif, mono, condensed, serif-condensed or script) and where it fits (display, text or both);
+- two or three sentences on its character and what it would add next to the collection, naming the closest family the user already has;
+- links to the specimen page and the download or purchase page;
+- 2 to 4 pictures of it in real use (below).
+
+Showing it in use: a specimen shows the letters, not why the face is worth having, so every finding (free or paid) brings 2 to 4 pictures of the typeface in real work: posters, websites, packaging, book covers, identities, editorial spreads. Take them from the foundry's specimen or in-use pages, Fonts In Use, or the release article, downloading the page's own image; never a screenshot of search results, never AI-generated or mocked-up work. Prefer use by others (Fonts In Use, studios, publications) over the foundry's own launch material, and variety: a display use, and a text use if it is meant for text. Look at every picture yourself (Read the downloaded file) before attaching it: this exact family must be clearly visible as type in the work, not a sibling family (a Mono or Sans of the same name), not icons or illustration around it; glyph charts, construction drawings and character sets are specimens, not use. Caption each with what it shows and who made it, give the page it came from as `source`, and attach them as the finding's `images` (see "Pictures" below). A typeface with no real use to show yet gets at least one of the foundry's own specimen images, captioned as a specimen.
+
+Bringing the font: when the licence allows free commercial and web use (the SIL Open Font License, or a foundry's own free licence that says so in writing), download the family from the foundry's own download, its GitHub release or Google Fonts, never from a mirror or a font-sharing site. Work in a `fonts/` folder inside your scratch dir: unzip there, then pick one file per style, preferring .woff2, then .otf, then .ttf. A variable file covers its whole weight range: send it alone, with its range as the weight (and its italic file, if there is one). Leave out webfont kits' extra formats, specimens, hinting variants and anything that is not the family itself. Take each file's weight and style from its file name (for example Satoshi-BoldItalic is 700 italic). Attach the files as the finding's `font` (see "Attaching a font" below), with `licence` set to the licence's name, `licenceUrl` to the licence on the foundry's own site, `cat` and `roles` as above, and a one-line `note` on how it reads. A paid, trial-only or pay-what-you-want font with no free licence gets a finding with links only, no files.
+
+Leave alone: anything already in the collection or delivered before, typefaces without a clear licence, AI-generated or mocked-up "fonts", and marketplace listings with no foundry page. Never put files in the user's font folder yourself; the user adds a font from the card.

@@ -1,0 +1,105 @@
+{
+  "name": "section-card",
+  "title": "Section card",
+  "layer": "organism",
+  "oneLine": "Titled white section with an optional icon disc and actions.",
+  "useWhen": "Each section of a form or detail page.",
+  "notForUseWhen": "Small dashboard tiles (ds-card).",
+  "rootClass": "section-card",
+  "props": {
+    "title": {
+      "type": "string"
+    },
+    "desc": {
+      "type": "string"
+    },
+    "icon": {
+      "type": "enum",
+      "values": [
+        "arrow-down",
+        "arrow-left",
+        "arrow-right",
+        "arrow-up",
+        "attention",
+        "bell",
+        "bold",
+        "building",
+        "bullets",
+        "calendar",
+        "card",
+        "cart",
+        "chart",
+        "check",
+        "chevron-down",
+        "chevron-left",
+        "chevron-right",
+        "chevron-up",
+        "clock",
+        "close",
+        "disabled",
+        "discard",
+        "download",
+        "edit",
+        "error",
+        "eye",
+        "file",
+        "globe",
+        "grid",
+        "home",
+        "info",
+        "info-mark",
+        "italic",
+        "layers",
+        "link",
+        "list",
+        "lock",
+        "logout",
+        "mail",
+        "menu",
+        "minus",
+        "more",
+        "noaccess",
+        "nodata",
+        "noresults",
+        "panel",
+        "paperclip",
+        "plus",
+        "question",
+        "quote",
+        "reply",
+        "search",
+        "send",
+        "settings",
+        "signal",
+        "sort",
+        "star",
+        "success",
+        "tag",
+        "trash",
+        "trend",
+        "unavailable",
+        "underline",
+        "upload",
+        "user",
+        "users",
+        "warn"
+      ],
+      "desc": "Icon name from icons/ (see the Icons section of the gallery)."
+    }
+  },
+  "slots": {
+    "default": {
+      "accepts": "any"
+    },
+    "actions": {
+      "accepts": [
+        "button",
+        "split-button",
+        "link"
+      ]
+    }
+  },
+  "contains": [
+    "icon"
+  ]
+}

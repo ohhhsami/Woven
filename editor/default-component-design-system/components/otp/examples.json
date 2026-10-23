@@ -1,0 +1,12 @@
+[
+  {
+    "title": "Four digits",
+    "props": {}
+  },
+  {
+    "title": "Six digits",
+    "props": {
+      "length": "6"
+    }
+  }
+]

@@ -1,0 +1,368 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  :root { color-scheme: light dark; }
+  body {
+    font: 12px/1.5 -apple-system, "Segoe UI", system-ui, sans-serif;
+    margin: 0; padding: 12px; color: #1a1a1a; background: #fff;
+  }
+  @media (prefers-color-scheme: dark) { body { color: #e8e8e8; background: #1e1e1e; } }
+  h1 { font-size: 13px; margin: 0 0 2px; letter-spacing: .2px; }
+  .sub { font-size: 11px; opacity: .65; margin: 0 0 12px; }
+  label { display: block; font-size: 11px; opacity: .8; margin: 8px 0 3px; }
+  input, select {
+    width: 100%; box-sizing: border-box; padding: 6px 8px; font: inherit;
+    border: 1px solid rgba(128,128,128,.4); border-radius: 6px;
+    background: transparent; color: inherit;
+  }
+  select { appearance: auto; }
+  a { color: #0d99ff; text-decoration: none; }
+  .row { display: flex; gap: 8px; align-items: center; margin-top: 12px; }
+  button {
+    font: inherit; font-weight: 600; padding: 7px 12px; border-radius: 6px;
+    border: 0; cursor: pointer; background: #0d99ff; color: #fff;
+  }
+  button.secondary { background: rgba(128,128,128,.18); color: inherit; }
+  button:disabled { opacity: .5; cursor: default; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #c33; display: inline-block; }
+  .dot.on { background: #2ca24c; }
+  .state { font-size: 11px; opacity: .8; }
+  #log {
+    margin-top: 12px; font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+    background: rgba(128,128,128,.1); border-radius: 6px; padding: 8px;
+    height: 150px; overflow: auto; white-space: pre-wrap; word-break: break-word;
+  }
+  .log-err { color: #e5484d; }
+  .log-ok { color: #2ca24c; }
+</style>
+</head>
+<body>
+  <h1>Woven Bridge</h1>
+  <p class="sub">Receives designs sent from the Woven editor and builds them here as editable layers.</p>
+
+  <label for="daemon">Woven daemon</label>
+  <div class="row" style="margin-top:3px;">
+    <select id="daemon" style="flex:1;"></select>
+    <button id="rescan" class="secondary" style="padding:6px 10px;">Rescan</button>
+  </div>
+  <label for="project">Project</label>
+  <select id="project"></select>
+
+  <div style="margin-top:8px;">
+    <a href="#" id="advToggle" style="font-size:11px; opacity:.75;">Advanced: enter a URL manually</a>
+    <div id="adv" style="display:none; margin-top:6px;">
+      <div class="row" style="margin-top:0;">
+        <input id="base" placeholder="http://127.0.0.1:5731" style="flex:1;" />
+        <button id="useUrl" class="secondary" style="padding:6px 10px;">Use</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="row">
+    <button id="toggle">Connect</button>
+    <span class="dot" id="dot"></span>
+    <span class="state" id="state">Disconnected</span>
+  </div>
+
+  <div id="components" style="display:none; margin-top:14px; border-top:1px solid rgba(128,128,128,.25); padding-top:10px;">
+    <div style="font-size:12px; font-weight:600;">Component mapping <span id="compDs" class="state"></span></div>
+    <p class="sub" style="margin:4px 0 8px;">For each Woven component below, select the matching component in your Figma library on the canvas, then Bind. Re-send from Woven to rebuild it as instances.</p>
+    <div id="compList"></div>
+  </div>
+
+  <div id="log"></div>
+
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var connected = false;
+  var busy = false;
+  var pendingResolve = null;
+  var currentDsRef = "default", currentComponents = [], bindingsMap = {};
+
+  var LS = { base: "wovenFigma.base", project: "wovenFigma.project" };
+  function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+
+  // Localhost ports a Woven daemon is likely on: default 5731, a few daemons
+  // running side by side, the Claude-preview range, and common dev ports.
+  var CANDIDATE_PORTS = [5731, 5732, 5733, 5734, 5735, 5747, 5748, 5749, 5750, 3000, 4000, 5173, 8000, 8080];
+  var daemons = [];   // [{ base, projects: [{id,label}] }]
+
+  function normUrl(raw) {
+    raw = (raw || "").trim().replace(/\/+$/, "");
+    if (raw && !/^https?:\/\//i.test(raw)) raw = "http://" + raw;
+    return raw;
+  }
+
+  // A daemon answers GET /__projects with { projects: [...] }; that JSON shape
+  // is our "this is Woven" signal AND the project list for the dropdown.
+  async function probe(base) {
+    try {
+      var ctrl = new AbortController();
+      var to = setTimeout(function () { ctrl.abort(); }, 700);
+      var r = await fetch(base + "/__projects", { signal: ctrl.signal });
+      clearTimeout(to);
+      if (!r.ok) return null;
+      var j = await r.json();
+      if (j && Array.isArray(j.projects)) return { base: base, projects: j.projects };
+    } catch (e) {}
+    return null;
+  }
+
+  function fillProjects(projects) {
+    var sel = $("project");
+    sel.innerHTML = "";
+    if (!projects || !projects.length) {
+      var o = document.createElement("option");
+      o.value = "default"; o.textContent = "(default)";
+      sel.appendChild(o);
+      return;
+    }
+    projects.forEach(function (p) {
+      var o = document.createElement("option");
+      o.value = p.id;
+      o.textContent = (p.label && p.label !== p.id) ? (p.label + "  (" + p.id + ")") : (p.label || p.id);
+      sel.appendChild(o);
+    });
+    var lastP = lsGet(LS.project);
+    if (lastP && projects.some(function (p) { return p.id === lastP; })) sel.value = lastP;
+  }
+
+  function currentDaemon() {
+    var b = $("daemon").value;
+    for (var i = 0; i < daemons.length; i++) if (daemons[i].base === b) return daemons[i];
+    return null;
+  }
+  function onDaemonChange() {
+    var d = currentDaemon();
+    fillProjects(d ? d.projects : []);
+  }
+
+  function fillDaemons() {
+    var sel = $("daemon");
+    sel.innerHTML = "";
+    if (!daemons.length) {
+      var o = document.createElement("option");
+      o.value = ""; o.textContent = "No Woven daemon found";
+      sel.appendChild(o);
+      $("toggle").disabled = true;
+      fillProjects([]);
+      return;
+    }
+    daemons.forEach(function (d) {
+      var o = document.createElement("option");
+      var n = d.projects.length;
+      o.value = d.base;
+      o.textContent = d.base.replace(/^https?:\/\//, "") + " · " + n + " project" + (n === 1 ? "" : "s");
+      sel.appendChild(o);
+    });
+    $("toggle").disabled = false;
+    var lastB = lsGet(LS.base);
+    if (lastB && daemons.some(function (d) { return d.base === lastB; })) sel.value = lastB;
+    onDaemonChange();
+  }
+
+  async function scan() {
+    if (connected) return;
+    $("rescan").disabled = true;
+    log("Scanning localhost for Woven daemons...");
+    var bases = CANDIDATE_PORTS.map(function (p) { return "http://127.0.0.1:" + p; });
+    var found = (await Promise.all(bases.map(probe))).filter(Boolean);
+    daemons = found;
+    fillDaemons();
+    $("rescan").disabled = false;
+    if (found.length) log("Found " + found.length + " daemon" + (found.length === 1 ? "" : "s") + ".", "log-ok");
+    else log("None found. Start Woven, then Rescan - or use Advanced.", "log-err");
+  }
+
+  function log(msg, cls) {
+    var el = document.createElement("div");
+    if (cls) el.className = cls;
+    var d = new Date();
+    var t = ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2) + ":" + ("0" + d.getSeconds()).slice(-2);
+    el.textContent = t + "  " + msg;
+    var box = $("log");
+    box.appendChild(el);
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function baseUrl() { return ($("daemon").value || "").trim(); }
+  function projectId() { return ($("project").value || "default").trim() || "default"; }
+  function apiUrl(path) { return baseUrl() + path + "?project=" + encodeURIComponent(projectId()); }
+
+  function setConnected(on) {
+    connected = on;
+    $("dot").className = on ? "dot on" : "dot";
+    $("state").textContent = on ? "Listening for designs" : "Disconnected";
+    $("toggle").textContent = on ? "Disconnect" : "Connect";
+    $("daemon").disabled = on;
+    $("project").disabled = on;
+    $("rescan").disabled = on;
+    $("base").disabled = on;
+    $("useUrl").disabled = on;
+  }
+
+  // Relay a status from the plugin sandbox back to the daemon (so the editor
+  // modal can show progress / completion).
+  function postStatus(jobId, state, message) {
+    if (!jobId) return;
+    fetch(apiUrl("/__figma_status"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jobId: jobId, state: state, message: message || "" })
+    }).catch(function () {});
+  }
+
+  // ---- component mapping panel ----
+  function send(type, extra) {
+    var msg = { type: type, dsRef: currentDsRef };
+    if (extra) for (var k in extra) msg[k] = extra[k];
+    parent.postMessage({ pluginMessage: msg }, "*");
+  }
+  function refreshComponents() { send("getComponents", { names: currentComponents }); }
+  function renderComponents() {
+    var box = $("compList");
+    box.innerHTML = "";
+    if (!currentComponents.length) { $("components").style.display = "none"; return; }
+    $("components").style.display = "block";
+    $("compDs").textContent = currentDsRef ? ("· " + currentDsRef) : "";
+    currentComponents.forEach(function (name) {
+      var b = bindingsMap[name];
+      var row = document.createElement("div");
+      row.style.cssText = "display:flex; align-items:center; gap:8px; margin-top:6px;";
+      var nm = document.createElement("span");
+      nm.textContent = name; nm.style.cssText = "flex:1; font-weight:600; word-break:break-word;";
+      var st = document.createElement("span");
+      st.style.cssText = "font-size:11px; " + (b ? "color:#2ca24c;" : "color:#c33;");
+      st.textContent = b ? ("→ " + (b.name || "bound")) : "not bound";
+      var bind = document.createElement("button");
+      bind.className = "secondary"; bind.style.cssText = "padding:4px 8px; font-size:11px;";
+      bind.textContent = b ? "Rebind" : "Bind";
+      bind.onclick = function () { send("bindComponent", { component: name }); };
+      row.appendChild(nm); row.appendChild(st); row.appendChild(bind);
+      if (b) {
+        var unb = document.createElement("button");
+        unb.className = "secondary"; unb.style.cssText = "padding:4px 8px; font-size:11px;";
+        unb.title = "Unbind"; unb.textContent = "×";
+        unb.onclick = function () { send("unbindComponent", { component: name }); };
+        row.appendChild(unb);
+      }
+      box.appendChild(row);
+    });
+  }
+
+  // Messages coming back from code.js (the plugin sandbox).
+  window.onmessage = function (e) {
+    var m = e.data && e.data.pluginMessage;
+    if (!m) return;
+    if (m.type === "componentsState") {
+      if (m.dsRef != null) currentDsRef = m.dsRef;
+      bindingsMap = m.bindings || {};
+      if ((!currentComponents || !currentComponents.length) && Array.isArray(m.names)) currentComponents = m.names;
+      renderComponents();
+      return;
+    }
+    if (m.type === "boundResult") {
+      if (m.ok) log("Bound " + m.component + " → " + (m.figmaName || ""), "log-ok");
+      else log(m.error || ("Bind failed: " + m.component), "log-err");
+      return;
+    }
+    if (m.type !== "status") return;
+    var cls = m.state === "error" ? "log-err" : m.state === "done" ? "log-ok" : "";
+    log(m.message || m.state, cls);
+    postStatus(m.jobId, m.state, m.message);
+    if (m.state === "done" || m.state === "error") {
+      busy = false;
+      if (pendingResolve) { var r = pendingResolve; pendingResolve = null; r(); }
+    }
+  };
+
+  function dispatchBuild(job) {
+    return new Promise(function (resolve) {
+      busy = true;
+      pendingResolve = resolve;
+      parent.postMessage({ pluginMessage: { type: "build", job: job } }, "*");
+      // Safety net: if the sandbox never reports back, release after 60s.
+      setTimeout(function () {
+        if (pendingResolve === resolve) { pendingResolve = null; busy = false; resolve(); }
+      }, 60000);
+    });
+  }
+
+  async function pollOnce() {
+    var r = await fetch(apiUrl("/__figma_poll"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}"
+    });
+    if (!r.ok) throw new Error("poll HTTP " + r.status);
+    var j = await r.json();
+    return j && j.job ? j.job : null;
+  }
+
+  async function loop() {
+    while (connected) {
+      try {
+        var job = await pollOnce();
+        if (!connected) break;
+        if (job) {
+          log("Received '" + (job.name || job.jobId) + "'");
+          var sc = job.scene || {};
+          if (Array.isArray(sc.components) && sc.components.length) {
+            currentDsRef = sc.dsRef || "default";
+            currentComponents = sc.components;
+            renderComponents();
+            refreshComponents();   // pull current bindings from the sandbox
+          }
+          await dispatchBuild(job);
+        }
+      } catch (err) {
+        if (!connected) break;
+        log("Daemon unreachable (" + (err.message || err) + "). Retrying...", "log-err");
+        await new Promise(function (res) { setTimeout(res, 2500); });
+      }
+    }
+  }
+
+  $("daemon").onchange = onDaemonChange;
+  $("rescan").onclick = function () { scan(); };
+  $("advToggle").onclick = function (e) {
+    e.preventDefault();
+    var a = $("adv");
+    a.style.display = a.style.display === "none" ? "block" : "none";
+  };
+  // Manual URL: probe it; if it's Woven, add it to the dropdown and select it.
+  $("useUrl").onclick = async function () {
+    var base = normUrl($("base").value);
+    if (!base) { log("Enter a URL first.", "log-err"); return; }
+    $("useUrl").disabled = true;
+    log("Checking " + base + " ...");
+    var d = await probe(base);
+    $("useUrl").disabled = false;
+    if (!d) { log("No Woven daemon at " + base + ".", "log-err"); return; }
+    if (!daemons.some(function (x) { return x.base === d.base; })) daemons.push(d);
+    fillDaemons();
+    $("daemon").value = d.base;
+    onDaemonChange();
+    log("Added " + d.base + " (" + d.projects.length + " projects).", "log-ok");
+  };
+
+  $("toggle").onclick = function () {
+    if (connected) { setConnected(false); return; }
+    if (!baseUrl()) { log("No daemon selected. Rescan or use Advanced.", "log-err"); return; }
+    lsSet(LS.base, baseUrl());
+    lsSet(LS.project, projectId());
+    setConnected(true);
+    log("Connecting to " + baseUrl() + " (project " + projectId() + ")");
+    loop();
+  };
+
+  scan();   // auto-discover on open
+})();
+</script>
+</body>
+</html>

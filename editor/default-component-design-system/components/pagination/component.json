@@ -1,0 +1,37 @@
+{
+  "name": "pagination",
+  "title": "Pagination",
+  "layer": "molecule",
+  "oneLine": "Record count and a numbered pager.",
+  "useWhen": "Under tables and long lists.",
+  "notForUseWhen": "Infinite feeds.",
+  "rootClass": "pagination-bar",
+  "classRoots": [
+    "pagination"
+  ],
+  "props": {
+    "page": {
+      "type": "number",
+      "default": 1,
+      "desc": "The current page."
+    },
+    "pages": {
+      "type": "number",
+      "desc": "Total pages."
+    },
+    "items": {
+      "type": "list",
+      "desc": "Page labels to show, with … for gaps. Filled from page / pages when left out."
+    },
+    "info": {
+      "type": "string",
+      "desc": "Record count line, e.g. 1 to 6 of 65 records."
+    }
+  },
+  "contains": [
+    "icon"
+  ],
+  "events": [
+    "ds:page"
+  ]
+}

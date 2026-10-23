@@ -1,0 +1,15 @@
+{
+  "name": "breadcrumbs",
+  "title": "Breadcrumbs",
+  "layer": "molecule",
+  "oneLine": "The path to the current page; the last item is the current page.",
+  "useWhen": "Pages two or more levels deep.",
+  "notForUseWhen": "A single level up (ds-back-link).",
+  "rootClass": "breadcrumbs",
+  "props": {
+    "items": {
+      "type": "json",
+      "desc": "[{label, href?}] from the top level to the current page; {more: true} for collapsed levels."
+    }
+  }
+}

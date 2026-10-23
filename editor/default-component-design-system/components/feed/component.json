@@ -1,0 +1,24 @@
+{
+  "name": "feed",
+  "title": "Feed",
+  "layer": "organism",
+  "oneLine": "Actionable rows: notifications or tasks with a title, description, status and time.",
+  "useWhen": "Inboxes, task lists, activity on a dashboard.",
+  "rootClass": "feed",
+  "props": {
+    "items": {
+      "type": "json",
+      "desc": "[{title, desc?, status?, tone?, meta?, unread?}]."
+    }
+  },
+  "slots": {
+    "default": {
+      "accepts": "any",
+      "ownClasses": true
+    }
+  },
+  "contains": [
+    "status",
+    "icon"
+  ]
+}

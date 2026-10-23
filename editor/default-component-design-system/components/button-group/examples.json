@@ -1,0 +1,24 @@
+[
+  {
+    "title": "Default",
+    "props": {
+      "options": [
+        "List",
+        "Board",
+        "Calendar"
+      ],
+      "value": "List"
+    }
+  },
+  {
+    "title": "Read-only",
+    "props": {
+      "options": [
+        "List",
+        "Board"
+      ],
+      "value": "Board",
+      "readonly": true
+    }
+  }
+]

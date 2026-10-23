@@ -1,0 +1,24 @@
+{
+  "name": "legend",
+  "title": "Legend",
+  "layer": "atom",
+  "oneLine": "Colour key for a chart or map: round dots or square series swatches.",
+  "useWhen": "Under or beside a chart (ds-chart-card renders one from its legend prop).",
+  "notForUseWhen": "Icon keys for table cells (ds-grid-legend).",
+  "rootClass": "legend",
+  "props": {
+    "items": {
+      "type": "json",
+      "desc": "[{label, series?, tone?}]: series 1 to 5 matches the colour of that ds-chart series; otherwise tone primary | secondary | tertiary | success | attention | error | info | neutral."
+    },
+    "marker": {
+      "type": "enum",
+      "values": [
+        "dot",
+        "swatch"
+      ],
+      "default": "dot",
+      "desc": "Round dot, or the square swatch charts use."
+    }
+  }
+}

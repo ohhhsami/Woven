@@ -1,0 +1,63 @@
+[
+  {
+    "title": "Hint and required",
+    "props": {
+      "label": "Email",
+      "required": true,
+      "hint": "We'll never share it."
+    },
+    "slots": {
+      "default": "<ds-input type=\"email\" placeholder=\"you@example.com\"></ds-input>"
+    }
+  },
+  {
+    "title": "Error",
+    "props": {
+      "label": "Email",
+      "error": "Enter a valid email."
+    },
+    "slots": {
+      "default": "<ds-input value=\"not-an-email\" state=\"error\"></ds-input>"
+    }
+  },
+  {
+    "title": "Validated",
+    "props": {
+      "label": "Email",
+      "ok": "Valid"
+    },
+    "slots": {
+      "default": "<ds-input value=\"you@example.com\" state=\"valid\"></ds-input>"
+    }
+  },
+  {
+    "title": "Read-only",
+    "props": {
+      "label": "Email",
+      "readonly": true
+    },
+    "slots": {
+      "default": "<ds-input value=\"you@example.com\" readonly></ds-input>"
+    }
+  },
+  {
+    "title": "Textarea with counter",
+    "props": {
+      "label": "Remarks",
+      "counter": "0 / 2000"
+    },
+    "slots": {
+      "default": "<ds-textarea placeholder=\"Max. 2000 characters\"></ds-textarea>"
+    }
+  },
+  {
+    "title": "Boxless (document register)",
+    "props": {
+      "label": "Owner",
+      "bare": true
+    },
+    "slots": {
+      "default": "<ds-input bare value=\"Elena Marsh\" placeholder=\"Unassigned\"></ds-input>"
+    }
+  }
+]

@@ -1,0 +1,21 @@
+[
+  {
+    "title": "Title and actions",
+    "props": {
+      "title": "Portfolios",
+      "sub": "12 active portfolios"
+    },
+    "slots": {
+      "actions": "<ds-button variant=\"outline\" label=\"Export\"></ds-button><ds-button icon=\"plus\" label=\"New portfolio\"></ds-button>"
+    }
+  },
+  {
+    "title": "With breadcrumbs",
+    "props": {
+      "title": "Marlow Portfolio"
+    },
+    "slots": {
+      "crumbs": "<ds-breadcrumbs items='[{\"label\":\"Portfolios\",\"href\":\"#\"},{\"label\":\"Marlow Portfolio\"}]'></ds-breadcrumbs>"
+    }
+  }
+]

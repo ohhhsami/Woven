@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dashboard</title>
+<link rel="stylesheet" href="../build/ds.css">
+<script src="../build/ds-runtime.js"></script>
+<style>
+  .dash-band{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr) minmax(0,1fr) 220px;gap:var(--space-l);align-items:stretch;margin-bottom:var(--space-l);}
+  .dash-strip{margin-bottom:var(--space-l);}
+  .dash-work{display:flex;gap:var(--space-l);align-items:flex-start;}
+  .dash-grow{flex:1;min-width:0;}
+  .dash-foot{margin-top:var(--space-s);}
+  @media(max-width:1180px){.dash-band{grid-template-columns:1fr 1fr;}}
+  @media(max-width:1100px){.dash-work{flex-direction:column;align-items:stretch;}}
+  @media(max-width:760px){.dash-band{grid-template-columns:1fr;}}
+</style>
+</head>
+<body>
+<ds-app>
+  <ds-sidebar slot="rail" brand="Brand" title="Workspace" user="Marcus Vale" items='[{"section":"Component manager"},{"label":"Dashboard","icon":"grid","active":true},{"label":"Portfolios","icon":"list"},{"label":"Notifications","icon":"bell"},{"label":"Reports","icon":"chart"},{"section":"Admin"},{"label":"Settings","icon":"settings"}]'></ds-sidebar>
+  <ds-topbar slot="topbar" title="Dashboard"><ds-avatar slot="actions" initials="MV"></ds-avatar></ds-topbar>
+
+  <div class="dash-band">
+    <ds-stat-hero label="Components published, last 30 days" value="12,847" delta="18.2% vs. prior period" trend="up" spark="3,6,5,11,9,14,12,18,15,20,22"></ds-stat-hero>
+    <ds-chart-card title="Submissions by category" legend='[{"label":"Icons","series":1},{"label":"Layouts","series":2},{"label":"Tokens","series":3},{"label":"Patterns","series":4}]'>
+      <ds-chart type="bar" colors="category" values="62,86,44,96" label="Submissions by category"></ds-chart>
+    </ds-chart-card>
+    <ds-chart-card title="Active reviewers, weekly" legend='[{"label":"Reviewers active per week","series":1}]'>
+      <ds-chart type="area" values="20,44,38,72,60,86" label="Active reviewers per week"></ds-chart>
+    </ds-chart-card>
+    <ds-chart-card title="Review outcomes" legend='[{"label":"Approved","series":1},{"label":"In review","series":2},{"label":"Rejected","series":3}]'>
+      <ds-chart type="donut" values="44,28,28" center="72%" label="Review outcome breakdown"></ds-chart>
+    </ds-chart-card>
+  </div>
+
+  <ds-kpi-strip class="dash-strip" items='[{"label":"Pending approval","value":"42","delta":"-6 vs. last week","trend":"down"},{"label":"Avg. review time","value":"3.4h","delta":"-22% faster","trend":"up"},{"label":"Contributors","value":"318","delta":"+14 this month","trend":"up"},{"label":"Approval rate","value":"91.2%","delta":"+1.8 pts","trend":"up"},{"label":"Open portfolios","value":"7","delta":"unchanged"}]'></ds-kpi-strip>
+
+  <div class="dash-work">
+    <ds-subnav active="Category 1" items='[{"label":"Category 1","count":12},{"label":"Category 2","count":99},{"label":"Category 3","count":8}]'></ds-subnav>
+    <ds-section-card class="dash-grow" title="My tasks" desc="Reviews and approvals waiting on you.">
+      <ds-split-button slot="actions" label="Upload"></ds-split-button>
+      <ds-feed items='[{"title":"Review the team licence renewal","desc":"Requested by Daniel Brooks, Basic plan","status":"Pending approval","tone":"attention","meta":"2h ago","unread":true},{"title":"Approve new component submission","desc":"Submitted by Elena Marsh","status":"In review","tone":"info","meta":"Yesterday"},{"title":"Asset bundle, set 1","desc":"Auto-approved by system","status":"Approved","tone":"success","meta":"2w ago"},{"title":"Budget increase request","desc":"Reason: insufficient budget","status":"Rejected","tone":"error","meta":"3w ago"}]'></ds-feed>
+      <ds-pagination class="dash-foot" info="1 to 4 of 65 records" page="1" pages="17"></ds-pagination>
+    </ds-section-card>
+  </div>
+</ds-app>
+</body>
+</html>

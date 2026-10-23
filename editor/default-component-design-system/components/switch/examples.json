@@ -1,0 +1,15 @@
+[
+  {
+    "title": "Default",
+    "props": {
+      "value": "Yes"
+    }
+  },
+  {
+    "title": "Read-only",
+    "props": {
+      "value": "No",
+      "readonly": true
+    }
+  }
+]

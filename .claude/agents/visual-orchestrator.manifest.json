@@ -1,0 +1,69 @@
+{
+  "id": "visual-orchestrator",
+  "label": "Visual",
+  "tagline": "Images, icons, illustrations, decorative ambient motion",
+  "version": "v3.5",
+  "defaultEnabled": true,
+  "directionImpact": "fills-slots",
+  "subagentName": "visual-orchestrator",
+  "playbookPath": ".claude/agents/visual-orchestrator.md",
+  "description": "Classifies every visual slot (img, background-image, canvas, declared shader/lottie/3d paths) by medium and dispatches one per-medium drawer per slot. Modes: HTML-enumeration (post source-write) and (chat-triggered ad-hoc image requests). Step 8 QA checks style coherence + composition + cutout + text contrast after assets land. v3.5: reads pe_photo_<slotId> and pe_illust_<slotId> enrichment nodes from photography-orchestrator / illustration-orchestrator (if they ran upstream) and uses their outputs.promptForRasterPhoto / outputs.promptForRasterForeground verbatim as the prompt for the corresponding raster-photo / raster-foreground slot. Slots without enrichments fall back to the default un-enriched prompt - photography + illustration are degrade-gracefully, visual never depends on them.",
+  "triggers": [
+    {
+      "mode": "chat",
+      "title": "build an app/page\" with visual slots",
+      "rule": "After source HTML is scaffolded (by /prototype skill or top-level Claude), dispatch visual-orchestrator against the source tree for HTML-enumeration. The orchestrator enumerates <img> / background-image / canvas / inline-svg slots and dispatches one per-medium drawer per slot.",
+      "ruleSource": "editor/kinds/capabilities.py - 'Image creation: dispatch visual-orchestrator FIRST, narrate after'"
+    }
+  ],
+  "dispatches": {
+    "drawers": [
+      "raster-foreground",
+      "raster-photo",
+      "vector-icon",
+      "vector-mark",
+      "shader",
+      "particle-2d",
+      "particle-gl",
+      "lottie",
+      "3d",
+      "video"
+    ],
+    "lenses": []
+  },
+  "skills": [
+    "generate-image",
+    "pose-subject",
+    "rembg",
+    "upscale",
+    "shader",
+    "viz",
+    "html-page",
+    "svg-gen",
+    "threejs",
+    "3d-gen",
+    "image-to-glb",
+    "image-to-ply",
+    "lottie-gen",
+    "video-gen",
+    "motion-gen",
+    "canvas-gen"
+  ],
+  "nodeKinds": {
+    "container": [],
+    "agent_overrides": [],
+    "scaffolds": [
+      "animated-sprite"
+    ],
+    "trios_scaffolded": [
+      "p_<assetId>",
+      "s_<assetId>",
+      "r_<assetId>",
+      "a_<assetId>"
+    ]
+  },
+  "documents": {
+    "designDoc": null,
+    "calibration": null
+  }
+}

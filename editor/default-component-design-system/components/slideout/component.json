@@ -1,0 +1,68 @@
+{
+  "name": "slideout",
+  "title": "Slideout",
+  "layer": "organism",
+  "oneLine": "Right-docked panel: simple (one column) or complex (main plus summary rail). Sizes 30 / 60 / 90 percent.",
+  "useWhen": "Long forms, record details and review screens over a list. Place it in ds-scrim side=right.",
+  "notForUseWhen": "Short confirmations (ds-modal).",
+  "rootClass": "slideout",
+  "classRoots": [
+    "slideout-field"
+  ],
+  "props": {
+    "size": {
+      "type": "enum",
+      "values": [
+        "sm",
+        "md",
+        "lg"
+      ],
+      "default": "md"
+    },
+    "title": {
+      "type": "string",
+      "required": true
+    },
+    "complex": {
+      "type": "boolean",
+      "desc": "Main column plus a summary rail on the right."
+    },
+    "summary-title": {
+      "type": "string",
+      "default": "Summary"
+    },
+    "summary": {
+      "type": "json",
+      "desc": "Complex layout: [{label, value}] rows in the summary rail."
+    },
+    "dismissible": {
+      "type": "boolean",
+      "default": true
+    }
+  },
+  "slots": {
+    "default": {
+      "accepts": "any"
+    },
+    "actions": {
+      "accepts": [
+        "button"
+      ]
+    }
+  },
+  "contains": [
+    "modal",
+    "icon",
+    "button",
+    "input",
+    "select",
+    "textarea"
+  ],
+  "parts": {
+    "close": "The close button: close:onclick.",
+    "title": "The title: title:id."
+  },
+  "events": [
+    "ds:close"
+  ]
+}

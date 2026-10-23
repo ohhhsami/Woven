@@ -1,0 +1,84 @@
+[
+  {
+    "title": "Default",
+    "props": {
+      "values": [
+        4,
+        10,
+        8,
+        16,
+        13,
+        21
+      ]
+    }
+  },
+  {
+    "title": "Up",
+    "props": {
+      "values": [
+        3,
+        6,
+        5,
+        11,
+        9,
+        14,
+        12,
+        18,
+        15,
+        20,
+        22
+      ],
+      "trend": "up"
+    }
+  },
+  {
+    "title": "Down",
+    "props": {
+      "values": [
+        18,
+        16,
+        17,
+        13,
+        11,
+        12,
+        8,
+        6,
+        3
+      ],
+      "trend": "down"
+    }
+  },
+  {
+    "title": "Area",
+    "props": {
+      "values": [
+        16,
+        24,
+        20,
+        38,
+        32,
+        50,
+        56
+      ],
+      "fill": true
+    }
+  },
+  {
+    "title": "Table cell",
+    "props": {
+      "values": [
+        4,
+        6,
+        5,
+        11,
+        10,
+        15,
+        13,
+        18,
+        20
+      ],
+      "look": "cell",
+      "trend": "up"
+    }
+  }
+]

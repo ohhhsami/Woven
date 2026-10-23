@@ -1,0 +1,26 @@
+{
+  "name": "toolbar",
+  "title": "Dense toolbar",
+  "layer": "organism",
+  "oneLine": "A compact flat bar of filters and actions with a hairline under it; controls inside shrink to its 28px rhythm.",
+  "useWhen": "Above flat and dense tables: search, segmented scope, filter chips, then actions pushed to the end.",
+  "notForUseWhen": "The searchable filter panel over a card table (ds-filter-bar).",
+  "rootClass": "toolbar",
+  "props": {},
+  "slots": {
+    "default": {
+      "accepts": "any"
+    },
+    "end": {
+      "accepts": "any"
+    }
+  },
+  "contains": [
+    "input",
+    "select",
+    "button",
+    "segmented",
+    "input-icon",
+    "filter-chip"
+  ]
+}

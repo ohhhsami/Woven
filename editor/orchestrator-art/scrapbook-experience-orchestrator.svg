@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120" fill="none" stroke="oklch(40% 0.15 140)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Scrapbook experience orchestrator - a taped-down instant photo character with a sticker star">
+  <!-- instant photo frame -->
+  <rect x="52" y="32" width="56" height="64" rx="4" fill="#fff"/>
+  <rect x="58" y="38" width="44" height="42" rx="2" fill="oklch(94% 0.05 140)"/>
+  <!-- washi tape corners -->
+  <g transform="rotate(-25 52 32)">
+    <rect x="40" y="27" width="24" height="10" rx="1" fill="oklch(90% 0.07 60)" opacity="0.85" stroke="none"/>
+  </g>
+  <g transform="rotate(25 108 32)">
+    <rect x="96" y="27" width="24" height="10" rx="1" fill="oklch(90% 0.07 60)" opacity="0.85" stroke="none"/>
+  </g>
+  <!-- face in the photo -->
+  <circle cx="72" cy="56" r="2.4" fill="oklch(40% 0.15 140)" stroke="none"/>
+  <circle cx="88" cy="56" r="2.4" fill="oklch(40% 0.15 140)" stroke="none"/>
+  <path d="M75 64q5 4 10 0"/>
+  <ellipse cx="65" cy="62" rx="3" ry="1.8" fill="oklch(88% 0.07 25)" stroke="none"/>
+  <ellipse cx="95" cy="62" rx="3" ry="1.8" fill="oklch(88% 0.07 25)" stroke="none"/>
+  <!-- handwritten caption -->
+  <path d="M62 88q6 -3 12 0t12 0" stroke-width="2.5"/>
+  <!-- sticker star -->
+  <path d="M44 82l2.2 5.8 5.8 2.2 -5.8 2.2 -2.2 5.8 -2.2 -5.8 -5.8 -2.2 5.8 -2.2z" fill="oklch(72% 0.13 60)" stroke="none"/>
+  <!-- legs -->
+  <path d="M68 96v8M68 104h6M92 96v8M92 104h6"/>
+</svg>

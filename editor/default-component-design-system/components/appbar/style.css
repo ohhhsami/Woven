@@ -1,0 +1,12 @@
+/* appbar */
+.appbar{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:var(--space-s);height:52px;padding:0 var(--space-xs);box-sizing:border-box;background:var(--surface);border-bottom:1px solid var(--border-default);}
+.appbar__icon-btn{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;border:0;border-radius:var(--radius-pill);background:transparent;color:var(--fg-default);cursor:pointer;}
+.appbar__icon-btn:hover{background:var(--interactive-hover);}
+.appbar__icon-btn svg{width:22px;height:22px;}
+.appbar__title{flex:1 1 auto;min-width:0;font-size:var(--text-h5);font-weight:var(--w-semibold);color:var(--fg-default);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.appbar__title--center{text-align:center;}
+.appbar__action{flex:0 0 auto;}
+
+/* added for the component markup */
+.appbar__title:first-child{padding-left:var(--space-s);}
+.appbar__icon-btn .icon{width:22px;height:22px;stroke-width:1.8;}

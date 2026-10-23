@@ -1,0 +1,37 @@
+[
+  {
+    "title": "Full",
+    "props": {
+      "items": [
+        {
+          "label": "Breadcrumb 1",
+          "href": "#"
+        },
+        {
+          "label": "Breadcrumb 2",
+          "href": "#"
+        },
+        {
+          "label": "Breadcrumb 3"
+        }
+      ]
+    }
+  },
+  {
+    "title": "Truncated",
+    "props": {
+      "items": [
+        {
+          "label": "Breadcrumb 1",
+          "href": "#"
+        },
+        {
+          "more": true
+        },
+        {
+          "label": "Breadcrumb 4"
+        }
+      ]
+    }
+  }
+]

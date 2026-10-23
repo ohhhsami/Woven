@@ -1,0 +1,37 @@
+{
+  "name": "chip",
+  "title": "Chip",
+  "layer": "atom",
+  "oneLine": "A removable token: an entered value, an attachment or a person.",
+  "useWhen": "Values typed into a multi-value field, attached files, selected people.",
+  "notForUseWhen": "Read-only categories (ds-tag). Filters over a table (ds-filter-chip).",
+  "rootClass": "chip",
+  "props": {
+    "label": {
+      "type": "string"
+    },
+    "kind": {
+      "type": "enum",
+      "values": [
+        "input",
+        "thumbnail",
+        "attachment"
+      ],
+      "default": "input"
+    },
+    "removable": {
+      "type": "boolean"
+    }
+  },
+  "slots": {
+    "default": {
+      "accepts": "text"
+    }
+  },
+  "contains": [
+    "icon"
+  ],
+  "events": [
+    "ds:remove"
+  ]
+}

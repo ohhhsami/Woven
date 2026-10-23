@@ -1,0 +1,21 @@
+{
+  "name": "filter-chip",
+  "title": "Filter chip",
+  "layer": "atom",
+  "oneLine": "A pill that opens one filter over a table or list.",
+  "useWhen": "Each filter in a filter bar (Status, Owner, Date).",
+  "notForUseWhen": "Form fields that submit a value (ds-select).",
+  "rootClass": "dg-chip",
+  "props": {
+    "label": {
+      "type": "string"
+    },
+    "more": {
+      "type": "boolean",
+      "desc": "The overflow chip that opens the rest of the filters."
+    }
+  },
+  "contains": [
+    "icon"
+  ]
+}

@@ -1,0 +1,105 @@
+[
+  {
+    "title": "Bars, one colour per category",
+    "props": {
+      "type": "bar",
+      "values": [
+        62,
+        86,
+        44,
+        96
+      ],
+      "colors": "category",
+      "label": "Submissions by category"
+    }
+  },
+  {
+    "title": "Bars, one series",
+    "props": {
+      "type": "bar",
+      "values": [
+        40,
+        55,
+        48,
+        70,
+        66,
+        82
+      ],
+      "label": "Weekly orders"
+    }
+  },
+  {
+    "title": "Grouped bars",
+    "props": {
+      "type": "bar",
+      "series": [
+        [
+          40,
+          62,
+          55,
+          80
+        ],
+        [
+          30,
+          44,
+          50,
+          61
+        ]
+      ],
+      "label": "This year and last"
+    }
+  },
+  {
+    "title": "Line, two series",
+    "props": {
+      "type": "line",
+      "series": [
+        [
+          18,
+          40,
+          32,
+          70,
+          58,
+          90
+        ],
+        [
+          6,
+          14,
+          26,
+          22,
+          46,
+          38
+        ]
+      ],
+      "label": "Signups and activations"
+    }
+  },
+  {
+    "title": "Area",
+    "props": {
+      "type": "area",
+      "values": [
+        20,
+        44,
+        38,
+        72,
+        60,
+        86
+      ],
+      "label": "Active reviewers per week"
+    }
+  },
+  {
+    "title": "Donut with centre figure",
+    "props": {
+      "type": "donut",
+      "values": [
+        44,
+        28,
+        28
+      ],
+      "center": "72%",
+      "label": "Review outcomes"
+    }
+  }
+]

@@ -1,0 +1,29 @@
+/* doc-block */
+.doc-h1,.doc-h2,.doc-h3{margin:0;padding:var(--space-2xs) 0;font-weight:var(--w-semibold);line-height:var(--lh-tight);color:var(--fg-default);caret-color:var(--primary-fg-emphasis);outline:none;}
+.doc-h1{font-size:var(--text-h3);}
+.doc-h2{font-size:var(--text-h4);}
+.doc-h3{font-size:var(--text-h5);}
+.doc-h1:empty::before,.doc-h2:empty::before,.doc-h3:empty::before{content:'Heading';color:var(--fg-subtle);pointer-events:none;}
+.doc-block{position:relative;padding:var(--space-3xs) 0;margin-left:var(--space-l);}
+.doc-block > .doc-h1,.doc-block > .doc-h2,.doc-block > .doc-h3,.doc-block > p{margin:0;}
+.doc-block__handle,.doc-block__add{position:absolute;top:50%;transform:translateY(-50%);display:inline-flex;align-items:center;justify-content:center;width:18px;height:24px;border-radius:var(--radius-s);color:var(--fg-subtle);cursor:grab;opacity:0;transition:opacity var(--ease),background var(--ease),color var(--ease);}
+.doc-block__add{left:calc(var(--space-l) * -1);cursor:pointer;}
+.doc-block__handle{left:calc(var(--space-base) * -1);}
+.doc-block:hover .doc-block__handle,.doc-block:hover .doc-block__add,.doc-block:focus-within .doc-block__handle,.doc-block:focus-within .doc-block__add{opacity:1;}
+.doc-block__handle:hover,.doc-block__add:hover{background:var(--surface-default);color:var(--fg-muted);}
+.doc-block__handle::before{content:'';width:8px;height:14px;background-image:radial-gradient(currentColor 38%,transparent 42%);background-size:4px 4px;background-position:0 0;opacity:.85;}
+.doc-block__add::before,.doc-block__add::after{content:'';position:absolute;background:currentColor;border-radius:1px;}
+.doc-block__add::before{width:11px;height:1.5px;}
+.doc-block__add::after{width:1.5px;height:11px;}
+.doc-placeholder{color:var(--fg-subtle);}
+.doc-placeholder:empty::before{content:attr(data-placeholder);color:var(--fg-subtle);pointer-events:none;}
+.slash-hint{display:none;color:var(--fg-subtle);font-size:var(--text-s);user-select:none;pointer-events:none;}
+.doc-block:focus-within .doc-placeholder:empty .slash-hint,.doc-placeholder:focus:empty .slash-hint{display:inline;}
+
+/* added for the component markup */
+.doc-block__list{margin:0;padding-left:var(--space-base);outline:none;}
+.doc-block > p{outline:none;caret-color:var(--primary-fg-emphasis);}
+.doc-block__quote{margin:0;padding:var(--space-s) var(--space-base);border-radius:var(--radius-base);font-size:var(--text-s);outline:none;}
+/* the empty line's hint shows while the block is hovered or focused */
+.doc-placeholder:empty::before{opacity:0;transition:opacity var(--ease);}
+.doc-block:hover .doc-placeholder:empty::before,.doc-placeholder:focus:empty::before{opacity:1;}

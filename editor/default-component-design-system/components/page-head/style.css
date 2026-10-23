@@ -1,0 +1,9 @@
+/* page-head */
+.page-head{display:flex;align-items:center;justify-content:space-between;gap:var(--space-base);margin-bottom:var(--space-m);flex-wrap:wrap;}
+
+/* added for the component markup */
+.page-head__text{display:flex;flex-direction:column;gap:var(--space-3xs);min-width:0;}
+.page-head__crumbs{margin-bottom:var(--space-2xs);}
+.page-head__title{margin:0;}
+.page-head__sub{margin:0;font-size:var(--text-s);color:var(--fg-muted);}
+.page-head__actions{display:flex;align-items:center;gap:var(--space-s);flex-wrap:wrap;}

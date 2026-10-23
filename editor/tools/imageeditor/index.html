@@ -1,0 +1,2672 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<!-- Theme sync FIRST + synchronous: sets data-theme on <html> from shared
+     editor localStorage before any chrome paints (chrome follows editor light/dark). -->
+<script src="/editor/tools/_shared/tool-theme.js"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Woven · Image Editor</title>
+<!-- Woven design system: shared theme tokens + detached floating-panel chrome. -->
+<link rel="stylesheet" href="/editor/tools/_shared/woven-theme.css">
+<link rel="stylesheet" href="/editor/tools/_shared/detached-panels.css">
+<script src="/editor/tools/_shared/tooltip.js" defer></script>
+<style>
+  /* ── Woven DS remap ──────────────────────────────────────────────────────
+     The tool's local palette vars are now thin aliases of the shared Woven
+     tokens (loaded via woven-theme.css). The CHROME (toolbar / panels / buttons
+     / inputs / layer rows) becomes light Woven; only the #stage checkerboard
+     (--chk1/--chk2) stays neutral, because that is image CONTENT, not chrome. */
+  :root{
+    --bg:var(--wv-bg);                 /* app background          */
+    --bg2:var(--wv-surface);           /* rail / right-col panels */
+    --panel:var(--wv-surface);         /* buttons, inputs         */
+    --panel2:var(--wv-surface-2);      /* hover / pressed surface */
+    --line:var(--wv-border);           /* hairline dividers       */
+    --line2:var(--wv-border);          /* control borders         */
+    --ink:var(--wv-text);              /* primary text            */
+    --ink2:var(--wv-text-muted);       /* secondary text          */
+    --ink3:var(--wv-text-faint, var(--wv-text-muted)); /* tertiary text */
+    --accent:var(--wv-accent);         /* green accent active     */
+    --accent2:var(--wv-accent-strong, var(--wv-accent)); /* accent hover */
+    --danger:var(--wv-danger, #d23b3b);
+    --good:var(--wv-success, #2faf6a);
+    /* Image content backgrounds - neutral viewport tokens, NOT chrome tokens. */
+    --chk1:var(--wv-viewport-2, #dcdfe4); --chk2:var(--wv-viewport, #eef0f3);
+    --radius:7px;
+  }
+  /* Default to the Woven sans/mono stacks for tool chrome. */
+  body{ font-family:var(--wv-font-sans, -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif); }
+  input,select,button,textarea{ font-family:inherit; }
+  code,kbd,.mono{ font-family:var(--wv-font-mono, ui-monospace,monospace); }
+  *{box-sizing:border-box; -webkit-user-select:none; user-select:none;}
+  html,body{margin:0; height:100%; overflow:hidden;}
+  body{
+    background:var(--bg); color:var(--ink);
+    font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    display:flex; flex-direction:column;
+  }
+  /* ── top bar ── */
+  #topbar{
+    display:flex; align-items:center; gap:10px; padding:8px 12px;
+    background:linear-gradient(180deg,var(--bg2),var(--bg)); border-bottom:1px solid var(--line);
+    flex:0 0 auto; z-index:30;
+  }
+  .brand{font-weight:700; letter-spacing:.3px; font-size:13px; color:var(--ink);}
+  .brand b{color:var(--accent2);}
+  .sep{width:1px; height:22px; background:var(--line); margin:0 2px;}
+  .spacer{flex:1;}
+  .doc-size{color:var(--ink3); font-size:11px; font-variant-numeric:tabular-nums;}
+  button.btn{
+    background:var(--panel); color:var(--ink); border:1px solid var(--line2);
+    border-radius:6px; padding:5px 10px; cursor:pointer; font-size:12px;
+  }
+  button.btn:hover{background:var(--panel2); border-color:var(--accent);}
+  button.btn:active{transform:translateY(1px);}
+  button.btn.primary{background:var(--accent); border-color:var(--accent); color:var(--wv-text-on-accent, #fff); font-weight:600;}
+  button.btn.primary:hover{background:var(--accent2);}
+  /* ── layout ── */
+  #main{flex:1; display:flex; min-height:0;}
+  /* tool rail */
+  #toolrail{
+    /* explicit width (not just flex-basis) so it still measures non-zero when
+       detached-panels.css floats it out of the #main flex row. */
+    flex:0 0 48px; width:48px; background:var(--bg2); border-right:1px solid var(--line);
+    display:flex; flex-direction:column; align-items:center; padding:8px 0; gap:4px; overflow-y:auto;
+  }
+  .tool{
+    width:36px; height:36px; padding:0; border-radius:7px;
+    display:flex; align-items:center; justify-content:center;
+    cursor:pointer; color:var(--ink2); background:none; border:1px solid transparent;
+    transition:background .12s, color .12s;
+  }
+  .tool:hover{background:var(--panel); color:var(--ink);}
+  .tool:focus-visible{outline:2px solid var(--accent); outline-offset:1px;}
+  .tool.active{background:var(--accent); color:var(--wv-text-on-accent, #fff); border-color:var(--accent);}
+  .tool svg{width:19px; height:19px; display:block;}
+  /* hairline between rail groups (paint / shape / select / retouch) */
+  .tool-sep{width:20px; height:1px; background:var(--line2); margin:4px 0; flex:0 0 auto;}
+  /* canvas stage */
+  /* #coreCanvas wraps #stage; it takes the central flex space so #stage can
+     keep filling it (it used to be a direct flex child of #main). */
+  #coreCanvas{flex:1; display:flex; min-width:0; min-height:0; position:relative;}
+  /* #stage is the image VIEWPORT - neutral content backdrop (not chrome). */
+  #stage{
+    flex:1; position:relative; overflow:hidden; min-width:0;
+    background:
+      linear-gradient(45deg,#c4c8cf 25%,transparent 25%,transparent 75%,#c4c8cf 75%),
+      linear-gradient(45deg,#c4c8cf 25%,#d6dadf 25%,#d6dadf 75%,#c4c8cf 75%);
+    background-size:22px 22px; background-position:0 0,11px 11px;
+    display:flex; align-items:center; justify-content:center;
+  }
+  #canvasWrap{position:relative; box-shadow:0 8px 40px rgba(0,0,0,.5);}
+  #viewCanvas{
+    display:block; image-rendering:auto;
+    background-image:
+      linear-gradient(45deg,var(--chk1) 25%,transparent 25%,transparent 75%,var(--chk1) 75%),
+      linear-gradient(45deg,var(--chk1) 25%,var(--chk2) 25%,var(--chk2) 75%,var(--chk1) 75%);
+    background-size:18px 18px; background-position:0 0,9px 9px; background-color:var(--chk2);
+  }
+  #overlay{position:absolute; left:0; top:0; pointer-events:none;}
+  #cursorRing{
+    position:absolute; border:1px solid #fff; border-radius:50%; pointer-events:none;
+    mix-blend-mode:difference; display:none; left:0; top:0; box-shadow:0 0 0 1px rgba(0,0,0,.4) inset;
+  }
+  #zoomHud{
+    position:absolute; left:10px; bottom:10px;
+    background:color-mix(in oklab,var(--wv-surface) 86%,transparent); backdrop-filter:blur(6px);
+    border:1px solid var(--line); border-radius:6px; padding:5px 8px; display:flex; gap:6px; align-items:center;
+    font-size:11px; color:var(--ink2); box-shadow:var(--wv-shadow-sm);
+  }
+  #zoomHud button{
+    background:none; border:none; color:var(--ink2); cursor:pointer; font-size:14px; padding:0 4px;
+    display:flex; align-items:center; justify-content:center;
+  }
+  #zoomHud button:hover{color:var(--ink);}
+  #zoomHud button svg{width:13px; height:13px; display:block;}
+  /* right panels */
+  #rightcol{
+    /* explicit width (not just flex-basis) so it still measures non-zero when
+       detached-panels.css floats it out of the #main flex row. */
+    flex:0 0 264px; width:264px; background:var(--bg2); border-left:1px solid var(--line);
+    display:flex; flex-direction:column; min-height:0;
+  }
+  .pane{border-bottom:1px solid var(--line); display:flex; flex-direction:column; min-height:0;}
+  .pane-h{
+    display:flex; align-items:center; justify-content:space-between; padding:7px 10px;
+    font-size:11px; text-transform:uppercase; letter-spacing:.6px; color:var(--ink2); font-weight:600;
+    background:var(--bg);
+  }
+  .pane-h .acts{display:flex; gap:4px;}
+  .iconbtn{
+    width:22px; height:22px; border-radius:5px; background:var(--panel); border:1px solid var(--line2);
+    color:var(--ink2); cursor:pointer; display:flex; align-items:center; justify-content:center; padding:0;
+  }
+  .iconbtn:hover{color:var(--ink); border-color:var(--accent); background:var(--panel2);}
+  .iconbtn svg{width:13px; height:13px;}
+  .iconbtn.danger:hover{color:var(--danger); border-color:var(--danger);}
+  /* tool options */
+  #opts{padding:10px; display:flex; flex-direction:column; gap:11px; overflow-y:auto; flex:0 0 auto; max-height:40%;}
+  .row{display:flex; align-items:center; gap:8px;}
+  .row label{flex:0 0 56px; color:var(--ink2); font-size:11px;}
+  .row .val{margin-left:auto; color:var(--ink3); font-size:11px; font-variant-numeric:tabular-nums; min-width:32px; text-align:right;}
+  input[type=range]{
+    -webkit-appearance:none; appearance:none; height:4px; border-radius:3px; background:var(--line2);
+    flex:1; outline:none; cursor:pointer;
+  }
+  input[type=range]::-webkit-slider-thumb{
+    -webkit-appearance:none; width:14px; height:14px; border-radius:50%; background:var(--accent2);
+    border:2px solid var(--bg2); cursor:pointer;
+  }
+  input[type=color]{
+    -webkit-appearance:none; appearance:none; width:30px; height:24px; border:1px solid var(--line2);
+    border-radius:5px; background:none; padding:0; cursor:pointer;
+  }
+  input[type=color]::-webkit-color-swatch-wrapper{padding:2px;}
+  input[type=color]::-webkit-color-swatch{border:none; border-radius:3px;}
+  select{
+    background:var(--panel); color:var(--ink); border:1px solid var(--line2); border-radius:5px;
+    padding:3px 6px; font-size:12px; cursor:pointer; flex:1;
+  }
+  .swatches{display:flex; flex-wrap:wrap; gap:5px;}
+  .sw{width:18px; height:18px; border-radius:4px; cursor:pointer; border:1px solid var(--line2);}
+  .sw:hover{transform:scale(1.12);}
+  .hint{color:var(--ink3); font-size:11px; line-height:1.5;}
+  /* layers list */
+  #layersWrap{flex:1; overflow-y:auto; min-height:80px;}
+  /* Detached: the right panel floats at the node's height, which turns the
+     40%-capped #opts into a cramped scroll sliver. Drop the nested scrolls and
+     let the WHOLE floated panel scroll as one column (#rightcol gets overflow
+     from detached-panels.css). */
+  body.detached-panels #opts{max-height:none; overflow:visible; flex:0 0 auto;}
+  body.detached-panels #layersWrap{flex:0 0 auto; overflow:visible; min-height:0;}
+  .layer{
+    display:flex; align-items:center; gap:7px; padding:6px 8px; border-bottom:1px solid var(--line);
+    cursor:pointer; position:relative;
+  }
+  .layer:hover{background:var(--panel);}
+  .layer.sel{background:var(--wv-accent-soft); box-shadow:inset 2px 0 0 var(--accent);}
+  .layer .vis{flex:0 0 auto; width:18px; height:18px; cursor:pointer; color:var(--ink2); display:flex; align-items:center; justify-content:center;}
+  .layer.hidden .vis{color:var(--ink3); opacity:.5;}
+  .layer .thumb{
+    flex:0 0 30px; width:30px; height:30px; border-radius:4px; border:1px solid var(--line2);
+    background-color:var(--chk2); background-image:
+      linear-gradient(45deg,var(--chk1) 25%,transparent 25%,transparent 75%,var(--chk1) 75%),
+      linear-gradient(45deg,var(--chk1) 25%,var(--chk2) 25%,var(--chk2) 75%,var(--chk1) 75%);
+    background-size:10px 10px; background-position:0 0,5px 5px;
+  }
+  .layer .thumb canvas{width:100%; height:100%; display:block; border-radius:3px;}
+  .layer .meta{flex:1; min-width:0;}
+  .layer .nm{font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .layer.hidden .nm{color:var(--ink3);}
+  .layer .badge{
+    font-size:9px; text-transform:uppercase; letter-spacing:.4px; color:var(--ink3);
+    background:var(--bg); border:1px solid var(--line); border-radius:3px; padding:1px 4px; margin-left:4px;
+  }
+  /* Category kind hues stay semantic; borders derive from the hue so they read
+     on both light and dark chrome (was dark-only hardcoded border colors). */
+  .layer .badge.mask{color:#7c4dff; border-color:color-mix(in oklab,#7c4dff 38%,var(--line));}
+  .layer .badge.grad{color:#c98a2a; border-color:color-mix(in oklab,#c98a2a 38%,var(--line));}
+  .layer .badge.asset{color:#1f9e78; border-color:color-mix(in oklab,#1f9e78 38%,var(--line));}
+  .layer .sub{font-size:10px; color:var(--ink3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .layer .reorder{display:flex; flex-direction:column; gap:1px; opacity:0;}
+  .layer:hover .reorder{opacity:1;}
+  .layer .reorder button{
+    width:16px; height:13px; padding:0; background:var(--panel2); border:1px solid var(--line2);
+    color:var(--ink2); border-radius:3px; cursor:pointer; display:flex; align-items:center; justify-content:center;
+  }
+  .layer .reorder button:hover{color:var(--ink); border-color:var(--accent);}
+  .layer .reorder svg{width:9px; height:9px;}
+  /* gradient editor */
+  #gradEditor{padding:10px; display:none; flex-direction:column; gap:9px; border-top:1px solid var(--line); background:var(--bg);}
+  #gradEditor.show{display:flex;}
+  #gradBar{
+    position:relative; height:26px; border-radius:5px; border:1px solid var(--line2); cursor:crosshair;
+    background:#000;
+  }
+  .gstop{
+    position:absolute; top:-5px; width:13px; height:36px; transform:translateX(-50%); cursor:grab;
+  }
+  .gstop .pin{
+    width:13px; height:13px; border-radius:50%; border:2px solid #fff; box-shadow:0 0 0 1px #000,0 1px 3px rgba(0,0,0,.6);
+    position:absolute; bottom:0; left:0;
+  }
+  .gstop.sel .pin{border-color:var(--accent2); box-shadow:0 0 0 2px var(--accent),0 1px 4px rgba(0,0,0,.7);}
+  .gstop .stem{position:absolute; top:0; left:50%; width:1px; height:8px; background:#fff; transform:translateX(-50%);}
+  .grad-ctrls{display:flex; align-items:center; gap:8px;}
+  .grad-ctrls .hint{flex:1;}
+  /* selection actions bar */
+  #selBar{
+    position:absolute; top:10px; left:50%; transform:translateX(-50%);
+    background:color-mix(in oklab,var(--wv-surface) 88%,transparent); backdrop-filter:blur(8px); border:1px solid var(--line);
+    border-radius:8px; padding:5px 7px; display:none; gap:6px; align-items:center; font-size:11px; color:var(--ink2);
+    box-shadow:var(--wv-shadow-md, var(--wv-shadow-sm));
+  }
+  #selBar.show{display:flex;}
+  /* toast */
+  #toast{
+    position:absolute; bottom:14px; left:50%; transform:translateX(-50%) translateY(20px);
+    background:var(--wv-text); color:var(--wv-bg); padding:7px 14px; border-radius:7px; font-size:12px;
+    opacity:0; transition:.25s; pointer-events:none; z-index:60; border:1px solid var(--line2);
+    box-shadow:var(--wv-shadow-md, var(--wv-shadow-sm));
+  }
+  #toast.show{opacity:.96; transform:translateX(-50%) translateY(0);}
+  /* standalone notice */
+  #standalone{
+    position:absolute; top:8px; right:8px;
+    background:color-mix(in oklab,var(--wv-surface) 85%,transparent); border:1px solid var(--line);
+    color:var(--ink3); font-size:10px; padding:3px 7px; border-radius:5px; z-index:40; box-shadow:var(--wv-shadow-sm);
+  }
+  .scroll-thin::-webkit-scrollbar{width:9px; height:9px;}
+  .scroll-thin::-webkit-scrollbar-thumb{background:var(--line2); border-radius:5px; border:2px solid var(--bg2);}
+  .scroll-thin::-webkit-scrollbar-track{background:transparent;}
+</style>
+</head>
+<body>
+
+<!-- data-float-panel="top" lets detached-panels.css float this full-width bar
+     across the top of the node when selected (hidden when deselected). -->
+<div id="topbar" data-float-panel="top">
+  <span class="brand">Woven <b>Image</b></span>
+  <span class="sep"></span>
+  <button class="btn" id="undoBtn" title="Undo (⌘Z)">Undo</button>
+  <button class="btn" id="redoBtn" title="Redo (⌘⇧Z)">Redo</button>
+  <span class="spacer"></span>
+  <span class="doc-size" id="docSize">1024 × 1024</span>
+  <span class="sep"></span>
+  <button class="btn" id="importLutBtn" title="Import a .cube LUT as a Color Lookup layer">Import LUT</button>
+  <button class="btn" id="exportLutBtn" title="Export the selected adjustment layer as a .cube LUT">Export LUT</button>
+  <input type="file" id="lutFile" accept=".cube,.CUBE" style="display:none">
+  <button class="btn" id="exportBtn">Export PNG</button>
+  <button class="btn primary" id="bakeBtn">Save to node</button>
+</div>
+
+<div id="main">
+  <!-- data-float-panel marks panels the detached-panels.css float-on-select layout
+       lifts out when body.detached-panels is set (see image:select handler). -->
+  <div id="toolrail" class="scroll-thin" data-float-panel="left"></div>
+
+  <!-- #coreCanvas wraps the image viewport so the detached layout has a stable
+       central element to anchor against; #stage keeps all its existing JS refs. -->
+  <div id="coreCanvas">
+  <div id="stage">
+    <div id="canvasWrap">
+      <canvas id="viewCanvas"></canvas>
+      <canvas id="overlay"></canvas>
+    </div>
+    <div id="cursorRing"></div>
+    <div id="selBar">
+      <span>Selection active</span>
+      <button class="btn" id="invertSel">Invert</button>
+      <button class="btn" id="clearSel">Clear</button>
+    </div>
+    <div id="zoomHud">
+      <button id="zoomOut" title="Zoom out">−</button>
+      <span id="zoomVal">100%</span>
+      <button id="zoomIn" title="Zoom in">+</button>
+      <button id="zoomFit" title="Fit the image to the view"></button>
+    </div>
+    <div id="standalone" style="display:none">standalone preview</div>
+    <div id="toast"></div>
+  </div>
+  </div><!-- /#coreCanvas -->
+
+  <div id="rightcol" data-float-panel="right">
+    <div class="pane">
+      <div class="pane-h"><span id="optTitle">Brush</span></div>
+      <div id="opts" class="scroll-thin"></div>
+    </div>
+    <div class="pane" style="flex:1;">
+      <div class="pane-h">
+        <span>Layers</span>
+        <div class="acts">
+          <button class="iconbtn" id="addRaster" title="Add raster layer"></button>
+          <button class="iconbtn" id="addMask" title="Add an alpha mask to the selected layer"></button>
+          <button class="iconbtn" id="addGrad" title="Add a gradient-map layer"></button>
+          <button class="iconbtn" id="addLevels" title="Add a Levels (RGB) adjustment"></button>
+          <button class="iconbtn" id="addHueSat" title="Add a Hue / Saturation adjustment"></button>
+          <button class="iconbtn" id="addCurves" title="Add a Curves adjustment"></button>
+          <button class="iconbtn danger" id="delLayer" title="Delete the selected layer"></button>
+        </div>
+      </div>
+      <div id="layersWrap" class="scroll-thin"></div>
+      <div id="gradEditor"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+/* ============================================================================
+   Woven Image Editor - single-file raster editor, driven-view of a parent node.
+   ========================================================================== */
+
+// ── Icon set (inline SVG, currentColor - no emoji icons) ───────────────────
+// Every glyph is drawn on the same 24-unit grid with the same stroke weight so
+// the rail reads as ONE set at 19px and the panel buttons at 13px. `sv()` keeps
+// the shared wrapper out of each entry.
+const sv = (body, sw) =>
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="' + (sw || 1.7) +
+  '" stroke-linecap="round" stroke-linejoin="round">' + body + '</svg>';
+const ICON = {
+  // paint
+  brush:sv('<path d="m9.1 11.9 8-8a2.85 2.85 0 1 1 4 4l-8 8.1"/><path d="M7.1 14.9a3 3 0 0 0-3 3c0 1.35-2.5 1.5-2 2 1.1 1.1 2.5 2 4 2a4 4 0 0 0 4-4 3 3 0 0 0-3-3Z"/>'),
+  eraser:sv('<path d="m7 20.5-3.8-3.8a2 2 0 0 1 0-2.8l9.6-9.6a2 2 0 0 1 2.8 0l4.5 4.5a2 2 0 0 1 0 2.8l-8.9 8.9"/><path d="M20.5 20.5H7"/><path d="m8.4 9.4 6.2 6.2"/>'),
+  bucket:sv('<path d="m18.5 11-7.5-7.5-8 8a1.8 1.8 0 0 0 0 2.6l4.9 4.9a1.8 1.8 0 0 0 2.6 0z"/><path d="m8 3 2.4 2.4"/><path d="M3.2 12.6h14.4"/><path d="M21.5 18.6a1.75 1.75 0 1 1-3.5 0c0-1.4 1.5-2.1 1.75-3.5.25 1.4 1.75 2.1 1.75 3.5Z"/>'),
+  // shape
+  rect:sv('<rect x="3.5" y="5.5" width="17" height="13" rx="2"/>'),
+  ellipse:sv('<ellipse cx="12" cy="12" rx="8.5" ry="6.5"/>'),
+  // select + sample
+  lasso:sv('<path d="M3.4 13.8A6.6 6.6 0 0 1 2.2 10c0-4.3 4.4-7.8 9.8-7.8s9.8 3.5 9.8 7.8-4.4 7.8-9.8 7.8c-.5 0-1-.03-1.5-.09"/><path d="M6.9 21.6a4.6 4.6 0 0 1-1.8-3.7"/><path d="M6.9 16.7c.9.4 1.9.7 2.9.85"/><circle cx="5.1" cy="15.9" r="1.9"/>'),
+  eyedrop:sv('<path d="m2.5 21.5 1-1h2.9l8.7-8.7"/><path d="M3.5 20.5v-2.9l8.7-8.7"/><path d="m15 6.1 3.2-3.2a2 2 0 1 1 2.9 2.9l-3.2 3.2.4.4a2 2 0 1 1-2.9 2.9l-3.6-3.6a2 2 0 1 1 2.9-2.9z"/>'),
+  // retouch
+  blur:sv('<path d="M12 2.9c3.4 3.1 6.3 6.2 6.3 9.7a6.3 6.3 0 0 1-12.6 0c0-3.5 2.9-6.6 6.3-9.7Z"/><path d="M9 13.2a3 3 0 0 0 3 3" opacity=".55"/>'),
+  smudge:sv('<path d="M20 6c-4.4 0-6.4 2.2-8.4 4.6C9.6 13 8.1 14.5 4.6 14.5"/><path d="M20 11.2c-3.2 0-4.7 1.6-6.2 3.4-1.5 1.8-2.7 3-5.2 3" opacity=".58"/><path d="M20 16c-2 0-3 1.1-4 2.3-1 1.2-1.8 1.9-3.3 1.9" opacity=".3"/>'),
+  dodge:sv('<circle cx="12" cy="12" r="4"/><path d="M12 2.6v2.2M12 19.2v2.2M2.6 12h2.2M19.2 12h2.2M5.4 5.4l1.6 1.6M17 17l1.6 1.6M18.6 5.4 17 7M7 17l-1.6 1.6"/>'),
+  burn:sv('<path d="M20.6 14.5A8.6 8.6 0 0 1 9.5 3.4 8.6 8.6 0 1 0 20.6 14.5Z"/>'),
+  patch:sv('<g transform="rotate(-45 12 12)"><rect x="2.6" y="7.6" width="18.8" height="8.8" rx="4.4"/><path d="M9.2 7.6v8.8M14.8 7.6v8.8"/></g>'),
+  // panel chrome
+  move:sv('<path d="M12 3v18M3 12h18M12 3 9 6M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/>', 1.8),
+  plus:sv('<path d="M12 5v14M5 12h14"/>', 2),
+  trash:sv('<path d="M3.6 6.4h16.8"/><path d="M9.6 6.4V4.8c0-.7.6-1.3 1.3-1.3h2.2c.7 0 1.3.6 1.3 1.3v1.6"/><path d="m6.6 6.4.9 12.5c.06.9.8 1.6 1.7 1.6h5.6c.9 0 1.64-.7 1.7-1.6l.9-12.5"/><path d="M10.4 10.2v6.4M13.6 10.2v6.4"/>'),
+  eye:sv('<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="2.6"/>'),
+  eyeoff:sv('<path d="M3 3l18 18"/><path d="M10.6 6.2A9.7 9.7 0 0 1 12 5c6.5 0 10 7 10 7a16 16 0 0 1-2.9 3.5M6.2 6.7C3.7 8.4 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 3.6-.7"/><path d="M9.5 9.6a2.6 2.6 0 0 0 3.8 3.6"/>'),
+  up:sv('<path d="m6 14 6-6 6 6"/>', 2.4),
+  down:sv('<path d="m6 10 6 6 6-6"/>', 2.4),
+  fit:sv('<path d="M3.5 8.6V5.4a1.9 1.9 0 0 1 1.9-1.9h3.2M15.4 3.5h3.2a1.9 1.9 0 0 1 1.9 1.9v3.2M20.5 15.4v3.2a1.9 1.9 0 0 1-1.9 1.9h-3.2M8.6 20.5H5.4a1.9 1.9 0 0 1-1.9-1.9v-3.2"/>'),
+  // layer kinds
+  mask:sv('<rect x="3.5" y="3.5" width="17" height="17" rx="2"/><circle cx="12" cy="12" r="4.6"/><path d="M12 7.4a4.6 4.6 0 0 0 0 9.2z" fill="currentColor" stroke="none"/>'),
+  grad:sv('<rect x="3.5" y="3.5" width="17" height="17" rx="2"/><g fill="currentColor" stroke="none"><rect x="5.4" y="16.2" width="13.2" height="2.4" opacity=".85"/><rect x="5.4" y="13.4" width="13.2" height="2.4" opacity=".55"/><rect x="5.4" y="10.6" width="13.2" height="2.4" opacity=".3"/><rect x="5.4" y="7.8" width="13.2" height="2.4" opacity=".13"/></g>'),
+  levels:sv('<path d="M4 16.4v-4.6M8 16.4V6M12 16.4V9.2M16 16.4V4.6M20 16.4V8"/><path d="M3 19.6h18"/>'),
+  huesat:sv('<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5V12l7.4 4.3M12 12l-7.4 4.3"/>'),
+  curves:sv('<path d="M4 20c3.2 0 4.1-4.6 6-8.4C11.9 7.8 15 4 20 4"/><path d="M4 20h16" opacity=".35"/><circle cx="10" cy="12" r="1.5"/>'),
+  lut:sv('<rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M3.5 9h17M3.5 14.5h17M9 3.5v17M14.5 3.5v17"/>'),
+};
+
+// ── Parent-node bridge state ───────────────────────────────────────────────
+const Q = new URLSearchParams(location.search);
+const NODE = Q.get('nodeId') || '';
+const PROJECT = Q.get('project') || '';
+const EMBEDDED = window.parent !== window;
+
+// ── DOM refs ───────────────────────────────────────────────────────────────
+const view = document.getElementById('viewCanvas');
+const vctx = view.getContext('2d');
+const overlay = document.getElementById('overlay');
+const octx = overlay.getContext('2d');
+const wrap = document.getElementById('canvasWrap');
+const stage = document.getElementById('stage');
+const cursorRing = document.getElementById('cursorRing');
+
+// ── Document model ─────────────────────────────────────────────────────────
+// Each raster/mask layer has: id, name, type, opacity, blend, visible, target,
+// canvas (offscreen pixel buffer), and (for asset layers) assetUrl/assetId.
+// Gradient-map layers have: stops [{t,color}], target.
+let DOC = { w:1024, h:1024, layers:[], selection:null };
+let activeId = null;
+let suppressEmit = false;      // guard so programmatic rebuilds don't echo upward
+let gotInit = false;
+let uidc = 1;
+const uid = (p)=> p + (Date.now().toString(36).slice(-4)) + (uidc++).toString(36);
+
+// ── Wired spec state (forwarded from the host node graph) ───────────────────
+// The host now forwards wired spec children to this iframe alongside the doc:
+//   effects   - [{type,intensity,params,glsl?}]  shader-lab post-process chain
+//   positions - [{mode,params}]                  arrangement hints (e.g. grid)
+//   layers    - [{id,spec:{name,z,opacity,blend,visible},children:[{type:'asset',url}]}]
+// These are EXTERNAL inputs: storing/applying them must NOT echo image:state.
+// Wired raster layers are a managed group tagged source:'wired' so user-painted
+// layers are never clobbered on reconcile.
+const WIRED = { effects:[], positions:[], layers:[] };
+
+// fx.js (shared GPU effect catalog) is loaded lazily; the chain is reused.
+// Graceful: if the import or WebGL2 setup fails, effects are skipped silently.
+let fxChain = null;          // { apply, applyToImageData, ... } | null
+let fxReady = false;         // import settled (success or failure)
+let fxLoading = null;        // in-flight import promise (dedupes)
+function loadFX(){
+  if(fxReady || fxLoading) return fxLoading || Promise.resolve();
+  fxLoading = import('../_shared/fx.js')
+    .then(mod=>{ try{ fxChain = mod.createFXChain(); }catch(e){ console.warn('[imageeditor] fx chain init failed; effects disabled',e); fxChain=null; } })
+    .catch(e=>{ console.warn('[imageeditor] fx.js import failed; effects disabled',e); fxChain=null; })
+    .finally(()=>{ fxReady=true; fxLoading=null; });
+  return fxLoading;
+}
+
+function newCanvas(w,h){ const c=document.createElement('canvas'); c.width=w; c.height=h; return c; }
+function layerById(id){ return DOC.layers.find(l=>l.id===id); }
+function activeLayer(){ return layerById(activeId); }
+function rasterLayers(){ return DOC.layers.filter(l=>l.type==='raster'); }
+
+// ── Tools ──────────────────────────────────────────────────────────────────
+// group: rail sections (a hairline separator is drawn between them).
+// key: single-key shortcut, mirrored by the keydown map below and shown in the tip.
+// hint: second tooltip line - what the tool actually does.
+const TOOLS = [
+  {id:'brush',   group:'paint',    key:'b', name:'Brush',       hint:'Paint with the current colour and tip'},
+  {id:'eraser',  group:'paint',    key:'e', name:'Eraser',      hint:'Erase to transparent'},
+  {id:'bucket',  group:'paint',    key:'g', name:'Bucket fill', hint:'Flood-fill a colour region'},
+  {id:'rect',    group:'shape',    key:'u', name:'Rectangle',   hint:'Drag a filled or stroked rectangle'},
+  {id:'ellipse', group:'shape',    key:'o', name:'Ellipse',     hint:'Drag a filled or stroked ellipse'},
+  {id:'lasso',   group:'select',   key:'l', name:'Lasso select', hint:'Draw a freehand selection'},
+  {id:'eyedrop', group:'select',   key:'i', name:'Eyedropper',  hint:'Sample a colour from the canvas'},
+  {id:'blur',    group:'retouch',  key:'r', name:'Blur',        hint:'Soften detail under the brush'},
+  {id:'smudge',  group:'retouch',  key:'s', name:'Smudge',      hint:'Drag pixels along the stroke'},
+  {id:'dodge',   group:'retouch',  key:'d', name:'Dodge',       hint:'Lighten under the brush'},
+  {id:'burn',    group:'retouch',  key:'k', name:'Burn',        hint:'Darken under the brush'},
+  {id:'patch',   group:'retouch',  key:'j', name:'Patch',       hint:'Drag a lasso selection onto a source area to blend'},
+];
+for(const t of TOOLS) t.icon = ICON[t.id];   // every tool id is also its ICON key
+let tool = 'brush';
+const opt = { size:32, color:'#5b8cff', opacity:1, fill:true, tolerance:32,
+  strength:0.5, range:'mid',
+  // custom brush tip: 'round' (default) | shape id | 'image'
+  tip:'round', spacing:0.22, tintImage:true, followAngle:false };
+
+// ── View transform ─────────────────────────────────────────────────────────
+let zoom = 1;
+
+function buildDocCanvases(){
+  view.width = DOC.w; view.height = DOC.h;
+  overlay.width = DOC.w; overlay.height = DOC.h;
+}
+function fitZoom(){
+  const pad = 40;
+  const aw = stage.clientWidth - pad, ah = stage.clientHeight - pad;
+  zoom = Math.max(0.05, Math.min(aw/DOC.w, ah/DOC.h, 4));
+  applyZoom();
+}
+function applyZoom(){
+  const w = DOC.w*zoom, h = DOC.h*zoom;
+  view.style.width = w+'px'; view.style.height = h+'px';
+  overlay.style.width = w+'px'; overlay.style.height = h+'px';
+  document.getElementById('zoomVal').textContent = Math.round(zoom*100)+'%';
+}
+
+// ── Selection (lasso polygon) ──────────────────────────────────────────────
+// selectionPath: cached Path2D for clipping; selPoints stored in DOC.selection.
+let selPath = null;
+function buildSelPath(){
+  selPath = null;
+  const s = DOC.selection;
+  if(!s || s.type!=='lasso' || !s.points || s.points.length<3) return;
+  const p = new Path2D();
+  p.moveTo(s.points[0][0], s.points[0][1]);
+  for(let i=1;i<s.points.length;i++) p.lineTo(s.points[i][0], s.points[i][1]);
+  p.closePath();
+  selPath = p;
+  if(s.invert){ /* handled by clip-then-paint-outside via even-odd full-rect */ }
+}
+function applySelClip(ctx){
+  if(!selPath) return false;
+  const s = DOC.selection;
+  if(s && s.invert){
+    const p = new Path2D();
+    p.rect(0,0,DOC.w,DOC.h);
+    p.addPath(selPath);
+    ctx.clip(p,'evenodd');
+  } else {
+    ctx.clip(selPath);
+  }
+  return true;
+}
+
+// ============================================================================
+// COMPOSITING - flatten visible layers (masks + gradient maps + blend) → view
+// ============================================================================
+// Returns a flattened canvas of the whole doc. Used both for screen + bake.
+const _tmp = newCanvas(1,1);
+function compose(targetCanvas){
+  const out = targetCanvas || view;
+  const ctx = out.getContext('2d');
+  ctx.clearRect(0,0,DOC.w,DOC.h);
+
+  // Adjustment/effect layer types that transform their `target` layer's pixels.
+  const ADJ = new Set(['gradient-map','levels-rgb','hue-sat','curves','color-lookup']);
+
+  // Pre-build per-target lookups. `adj[target]` keeps DOC order so adjustments
+  // stack predictably; alpha-masks are applied last (after all adjustments).
+  const masks = {}, adj = {};
+  for(const l of DOC.layers){
+    if(l.visible===false) continue;
+    if(l.type==='alpha-mask') (masks[l.target]=masks[l.target]||[]).push(l);
+    else if(ADJ.has(l.type)) (adj[l.target]=adj[l.target]||[]).push(l);
+  }
+
+  for(const l of DOC.layers){
+    if(l.type!=='raster') continue;
+    if(l.visible===false) continue;
+
+    // Start from the raster pixels.
+    if(_tmp.width!==DOC.w || _tmp.height!==DOC.h){ _tmp.width=DOC.w; _tmp.height=DOC.h; }
+    const tctx = _tmp.getContext('2d');
+    tctx.clearRect(0,0,DOC.w,DOC.h);
+    tctx.drawImage(l.canvas,0,0);
+
+    // 1) Adjustment layers (gradient-map / levels / hue-sat / curves) transform
+    //    the target's pixels, in DOC order, preserving alpha.
+    const as = adj[l.id];
+    if(as && as.length){ for(const a of as) applyAdjustment(_tmp, a); }
+
+    // 2) Masks - multiply alpha. Dedicated paintable alpha-masks AND any layer
+    //    assigned as this layer's mask (maskBy → luminance of another layer).
+    const ms = masks[l.id];
+    if(ms && ms.length){ for(const m of ms) applyMask(_tmp, m.canvas, m.srcChannel, m.dstChannel); }
+    if(l.maskBy){
+      const src = layerById(l.maskBy);
+      if(src && src.canvas && src.visible!==false) applyMask(_tmp, src.canvas, l.maskSrcChannel, l.maskDstChannel);
+    }
+    if(l.source==='wired' && l.wiredEffects && l.wiredEffects.length){
+      applyEffectStack(_tmp, l.wiredEffects);
+    }
+
+    ctx.save();
+    ctx.globalAlpha = (l.opacity==null?1:l.opacity);
+    ctx.globalCompositeOperation = (l.blend && l.blend!=='normal') ? l.blend : 'source-over';
+    ctx.drawImage(_tmp,0,0);
+    ctx.restore();
+  }
+
+  // FINAL post-process: apply the wired effects chain over the flattened image.
+  // Shows in the live preview AND in the baked PNG (both go through compose()).
+  applyWiredEffects(out);
+  return out;
+}
+
+// Run the wired shader-lab effect chain over an already-flattened canvas, in
+// place. intensity 0 / empty list / missing fx are exact passthroughs.
+function applyEffectStack(canvas, fx){
+  if(!fx || !fx.length || !fxChain) return;
+  try{
+    const result = fxChain.apply(canvas, fx);   // -> a detached HTMLCanvasElement
+    if(result && (result.width|0)>0){
+      const ctx = canvas.getContext('2d');
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      ctx.drawImage(result,0,0,canvas.width,canvas.height);
+    }
+  }catch(e){ console.warn('[imageeditor] effect chain failed; skipped',e); }
+}
+function applyWiredEffects(canvas){
+  applyEffectStack(canvas, WIRED.effects);
+}
+
+// Dispatch an adjustment layer onto the working canvas.
+function applyAdjustment(canvas, a){
+  if(a.type==='gradient-map') applyGradientMap(canvas, a);
+  else if(a.type==='levels-rgb') applyLevels(canvas, a);
+  else if(a.type==='hue-sat') applyHueSat(canvas, a);
+  else if(a.type==='curves') applyCurves(canvas, a);
+  else if(a.type==='color-lookup') applyColorLookup(canvas, a);
+}
+
+// Multiply a channel of `canvas` by a channel read from `maskCanvas`.
+// Used both by dedicated alpha-masks and by any layer assigned as another's mask.
+//   srcChannel - what to READ off the mask: 'lum' (default, luminance × own
+//     alpha), 'alpha', 'r', 'g', 'b'.
+//   dstChannel - what to DRIVE on the target: 'alpha' (default, cutout),
+//     'rgb' (darken all colour channels), 'r', 'g', 'b'.
+// Defaults ('lum' → 'alpha') reproduce the original luminance-to-alpha mask.
+function applyMask(canvas, maskCanvas, srcChannel, dstChannel){
+  srcChannel=srcChannel||'lum'; dstChannel=dstChannel||'alpha';
+  const w=DOC.w,h=DOC.h;
+  const cx = canvas.getContext('2d');
+  const base = cx.getImageData(0,0,w,h);
+  const mctx = maskCanvas.getContext('2d');
+  const md = mctx.getImageData(0,0,w,h);
+  const bd=base.data, mdd=md.data;
+  for(let i=0;i<bd.length;i+=4){
+    // mask value in 0..1 from the chosen source channel
+    let mv;
+    switch(srcChannel){
+      case 'alpha': mv = mdd[i+3]/255; break;
+      case 'r': mv = mdd[i]/255; break;
+      case 'g': mv = mdd[i+1]/255; break;
+      case 'b': mv = mdd[i+2]/255; break;
+      default: { // 'lum' - luminance weighted by the mask pixel's own alpha
+        const ma = mdd[i+3]/255;
+        mv = ((0.2126*mdd[i] + 0.7152*mdd[i+1] + 0.0722*mdd[i+2])/255) * ma;
+      }
+    }
+    // drive the chosen destination channel
+    switch(dstChannel){
+      case 'r': bd[i] = bd[i]*mv; break;
+      case 'g': bd[i+1] = bd[i+1]*mv; break;
+      case 'b': bd[i+2] = bd[i+2]*mv; break;
+      case 'rgb': bd[i]=bd[i]*mv; bd[i+1]=bd[i+1]*mv; bd[i+2]=bd[i+2]*mv; break;
+      default: bd[i+3] = bd[i+3]*mv; // 'alpha'
+    }
+  }
+  cx.putImageData(base,0,0);
+}
+
+function applyGradientMap(canvas, grad){
+  const w=canvas.width,h=canvas.height;
+  const cx = canvas.getContext('2d');
+  const img = cx.getImageData(0,0,w,h);
+  const d = img.data;
+  const lut = gradientLUT(grad.stops);
+  for(let i=0;i<d.length;i+=4){
+    if(d[i+3]===0) continue;
+    const lum = (0.2126*d[i] + 0.7152*d[i+1] + 0.0722*d[i+2])|0;
+    const c = lut[lum];
+    d[i]=c[0]; d[i+1]=c[1]; d[i+2]=c[2];
+  }
+  cx.putImageData(img,0,0);
+}
+
+// ── Levels (per-channel + master input→output remap) ───────────────────────
+// params: { master:{inLo,inHi,gamma,outLo,outHi}, r:{...}, g:{...}, b:{...} }
+function levelsChannelLUT(p){
+  const lut=new Uint8ClampedArray(256);
+  const inLo=(p&&p.inLo!=null?p.inLo:0), inHi=(p&&p.inHi!=null?p.inHi:255);
+  const gamma=(p&&p.gamma!=null?p.gamma:1)||1;
+  const outLo=(p&&p.outLo!=null?p.outLo:0), outHi=(p&&p.outHi!=null?p.outHi:255);
+  const span=Math.max(1,inHi-inLo);
+  for(let i=0;i<256;i++){
+    let t=(i-inLo)/span; t=t<0?0:t>1?1:t;
+    t=Math.pow(t,1/gamma);
+    lut[i]=outLo+t*(outHi-outLo);
+  }
+  return lut;
+}
+function applyLevels(canvas, a){
+  const w=canvas.width,h=canvas.height; const cx=canvas.getContext('2d');
+  const img=cx.getImageData(0,0,w,h); const d=img.data;
+  const m=levelsChannelLUT(a.master||{});
+  const lr=levelsChannelLUT(a.r||{}), lg=levelsChannelLUT(a.g||{}), lb=levelsChannelLUT(a.b||{});
+  for(let i=0;i<d.length;i+=4){
+    if(d[i+3]===0) continue;
+    d[i]  = m[ lr[d[i]]   ];
+    d[i+1]= m[ lg[d[i+1]] ];
+    d[i+2]= m[ lb[d[i+2]] ];
+  }
+  cx.putImageData(img,0,0);
+}
+
+// ── Hue / Saturation / Lightness ───────────────────────────────────────────
+// params: { hue:-180..180, sat:-100..100, light:-100..100 }
+function rgbToHsl(r,g,b){
+  r/=255;g/=255;b/=255;
+  const mx=Math.max(r,g,b),mn=Math.min(r,g,b); let h=0,s=0,l=(mx+mn)/2;
+  if(mx!==mn){ const dd=mx-mn; s=l>0.5?dd/(2-mx-mn):dd/(mx+mn);
+    if(mx===r) h=(g-b)/dd+(g<b?6:0); else if(mx===g) h=(b-r)/dd+2; else h=(r-g)/dd+4; h/=6; }
+  return [h,s,l];
+}
+function hue2rgb(p,q,t){ if(t<0)t+=1; if(t>1)t-=1;
+  if(t<1/6) return p+(q-p)*6*t; if(t<1/2) return q; if(t<2/3) return p+(q-p)*(2/3-t)*6; return p; }
+function hslToRgb(h,s,l){
+  let r,g,b;
+  if(s===0){ r=g=b=l; } else {
+    const q=l<0.5?l*(1+s):l+s-l*s; const p=2*l-q;
+    r=hue2rgb(p,q,h+1/3); g=hue2rgb(p,q,h); b=hue2rgb(p,q,h-1/3);
+  }
+  return [r*255,g*255,b*255];
+}
+// Six adjustable colour bands. Each range is [outerLow, innerLow, innerHigh,
+// outerHigh] in degrees, kept MONOTONIC INCREASING (reds wrap past 360 so the band
+// stays contiguous - bandWeight tests both h and h+360). innerLow..innerHigh gets
+// full effect; the outer ramps fall to zero. Uses standard colour ranges
+// (centres 0/60/120/180/240/300, ±15° full, ±45° falloff).
+const HUESAT_BAND_KEYS=['reds','yellows','greens','cyans','blues','magentas'];
+function defaultHueSatBands(){
+  return {
+    reds:    {hue:0,sat:0,light:0, range:[315,345,375,405]},
+    yellows: {hue:0,sat:0,light:0, range:[15,45,75,105]},
+    greens:  {hue:0,sat:0,light:0, range:[75,105,135,165]},
+    cyans:   {hue:0,sat:0,light:0, range:[135,165,195,225]},
+    blues:   {hue:0,sat:0,light:0, range:[195,225,255,285]},
+    magentas:{hue:0,sat:0,light:0, range:[255,285,315,345]},
+  };
+}
+// Falloff weight (0..1) for hue `h` (deg, 0..360) against a monotonic range.
+function bandWeight(h, r){
+  for(let k=0;k<2;k++){
+    const hh = h + k*360;
+    if(hh<r[0] || hh>r[3]) continue;
+    if(hh>=r[1] && hh<=r[2]) return 1;
+    if(hh<r[1]) return (hh-r[0])/((r[1]-r[0])||1);
+    return (r[3]-hh)/((r[3]-r[2])||1);
+  }
+  return 0;
+}
+function applyHueSat(canvas, a){
+  const w=canvas.width,h=canvas.height; const cx=canvas.getContext('2d');
+  const img=cx.getImageData(0,0,w,h); const d=img.data;
+  const mHue=(a.hue||0), mSat=(a.sat||0), mLight=(a.light||0);
+  // Pre-collect only the bands that actually do something.
+  const bands=[];
+  if(a.bands){
+    for(const k of HUESAT_BAND_KEYS){ const b=a.bands[k];
+      if(b && (b.hue||b.sat||b.light)) bands.push(b); }
+  }
+  const noBands=bands.length===0;
+  for(let i=0;i<d.length;i+=4){
+    if(d[i+3]===0) continue;
+    let [hh,ss,ll]=rgbToHsl(d[i],d[i+1],d[i+2]);
+    let dHue=mHue, dSat=mSat, dLight=mLight;
+    if(!noBands){
+      const hd=hh*360;
+      for(let bi=0;bi<bands.length;bi++){ const b=bands[bi];
+        const wt=bandWeight(hd,b.range);
+        if(wt>0){ dHue+=wt*b.hue; dSat+=wt*b.sat; dLight+=wt*b.light; }
+      }
+    }
+    hh=(hh+dHue/360)%1; if(hh<0) hh+=1;
+    ss=Math.max(0,Math.min(1,ss*(1+dSat/100)));
+    ll=Math.max(0,Math.min(1,ll+dLight/100));
+    const [r,g,b]=hslToRgb(hh,ss,ll);
+    d[i]=r; d[i+1]=g; d[i+2]=b;
+  }
+  cx.putImageData(img,0,0);
+}
+
+// ── Curves (per-channel LUT from draggable points; master ∘ channel) ────────
+// params: { master:[[x,y],...], r:[...], g:[...], b:[...] } points in 0..255.
+function curveLUT(points){
+  const lut=new Uint8ClampedArray(256);
+  let pts=(points&&points.length>=2?points.slice():[[0,0],[255,255]]).sort((p,q)=>p[0]-q[0]);
+  // monotone linear interpolation between control points
+  let k=0;
+  for(let x=0;x<256;x++){
+    while(k<pts.length-2 && x>pts[k+1][0]) k++;
+    const a=pts[k], b=pts[k+1]||pts[k];
+    const span=(b[0]-a[0])||1;
+    let t=(x-a[0])/span; t=t<0?0:t>1?1:t;
+    lut[x]=a[1]+t*(b[1]-a[1]);
+  }
+  return lut;
+}
+function applyCurves(canvas, a){
+  const w=canvas.width,h=canvas.height; const cx=canvas.getContext('2d');
+  const img=cx.getImageData(0,0,w,h); const d=img.data;
+  const def=[[0,0],[255,255]];
+  const m=curveLUT(a.master&&a.master.length?a.master:def);
+  const cr=curveLUT(a.r&&a.r.length?a.r:def), cg=curveLUT(a.g&&a.g.length?a.g:def), cb=curveLUT(a.b&&a.b.length?a.b:def);
+  for(let i=0;i<d.length;i+=4){
+    if(d[i+3]===0) continue;
+    d[i]  = m[ cr[d[i]]   ];
+    d[i+1]= m[ cg[d[i+1]] ];
+    d[i+2]= m[ cb[d[i+2]] ];
+  }
+  cx.putImageData(img,0,0);
+}
+
+// 256-entry LUT from sorted color stops.
+function gradientLUT(stops){
+  const s = (stops&&stops.length?stops:[{t:0,color:'#000'},{t:1,color:'#fff'}])
+    .slice().sort((a,b)=>a.t-b.t).map(x=>({t:x.t, c:hexToRgb(x.color)}));
+  const lut = new Array(256);
+  for(let i=0;i<256;i++){
+    const t=i/255;
+    if(t<=s[0].t){ lut[i]=s[0].c.slice(); continue; }
+    if(t>=s[s.length-1].t){ lut[i]=s[s.length-1].c.slice(); continue; }
+    let a=s[0],b=s[s.length-1];
+    for(let k=0;k<s.length-1;k++){ if(t>=s[k].t && t<=s[k+1].t){ a=s[k]; b=s[k+1]; break; } }
+    const f = b.t===a.t?0:(t-a.t)/(b.t-a.t);
+    lut[i]=[Math.round(a.c[0]+(b.c[0]-a.c[0])*f),
+            Math.round(a.c[1]+(b.c[1]-a.c[1])*f),
+            Math.round(a.c[2]+(b.c[2]-a.c[2])*f)];
+  }
+  return lut;
+}
+function hexToRgb(h){
+  h=(h||'#000').replace('#','');
+  if(h.length===3) h=h.split('').map(c=>c+c).join('');
+  const n=parseInt(h,16);
+  return [(n>>16)&255,(n>>8)&255,n&255];
+}
+function rgbToHex(r,g,b){ return '#'+[r,g,b].map(v=>('0'+(v|0).toString(16)).slice(-2)).join(''); }
+
+// ── Color Lookup (.cube 3D/1D LUT) ─────────────────────────────────────────
+// layer params: { type:'color-lookup', name, size, dim(1|3), lut:Float32Array|[],
+//                 domainMin:[0,0,0], domainMax:[1,1,1], amount:0..1 }
+// Parse a .cube text file into a LUT descriptor (3D preferred, 1D supported).
+function parseCube(text){
+  const lines=text.split(/\r?\n/);
+  let size3=0, size1=0, title='LUT';
+  let dmin=[0,0,0], dmax=[1,1,1];
+  const data=[];
+  for(let raw of lines){
+    const line=raw.trim();
+    if(!line || line[0]==='#') continue;
+    const up=line.toUpperCase();
+    if(up.startsWith('TITLE')){ const m=line.match(/"([^"]*)"/); if(m) title=m[1]; continue; }
+    if(up.startsWith('LUT_3D_SIZE')){ size3=parseInt(line.split(/\s+/)[1],10)||0; continue; }
+    if(up.startsWith('LUT_1D_SIZE')){ size1=parseInt(line.split(/\s+/)[1],10)||0; continue; }
+    if(up.startsWith('DOMAIN_MIN')){ const p=line.split(/\s+/); dmin=[+p[1],+p[2],+p[3]]; continue; }
+    if(up.startsWith('DOMAIN_MAX')){ const p=line.split(/\s+/); dmax=[+p[1],+p[2],+p[3]]; continue; }
+    const p=line.split(/\s+/);
+    if(p.length>=3){ const r=parseFloat(p[0]), g=parseFloat(p[1]), b=parseFloat(p[2]);
+      if(!isNaN(r)&&!isNaN(g)&&!isNaN(b)) data.push(r,g,b); }
+  }
+  const dim=size3?3:(size1?1:0), size=size3||size1;
+  if(!dim || data.length<size*(dim===3?size*size:1)*3) throw new Error('Unrecognised or incomplete .cube file');
+  return { dim, size, lut:Float32Array.from(data), domainMin:dmin, domainMax:dmax, title };
+}
+// Sample a 3D LUT (r,g,b in 0..1) with trilinear interpolation. out[] reused.
+function sampleLUT3D(lut,n,r,g,b,out){
+  const fr=r*(n-1), fg=g*(n-1), fb=b*(n-1);
+  const r0=Math.min(n-1,Math.floor(fr)), g0=Math.min(n-1,Math.floor(fg)), b0=Math.min(n-1,Math.floor(fb));
+  const r1=Math.min(n-1,r0+1), g1=Math.min(n-1,g0+1), b1=Math.min(n-1,b0+1);
+  const dr=fr-r0, dg=fg-g0, db=fb-b0;
+  const idx=(ri,gi,bi)=>(ri + gi*n + bi*n*n)*3;   // r fastest, per .cube spec
+  for(let c=0;c<3;c++){
+    const c000=lut[idx(r0,g0,b0)+c], c100=lut[idx(r1,g0,b0)+c];
+    const c010=lut[idx(r0,g1,b0)+c], c110=lut[idx(r1,g1,b0)+c];
+    const c001=lut[idx(r0,g0,b1)+c], c101=lut[idx(r1,g0,b1)+c];
+    const c011=lut[idx(r0,g1,b1)+c], c111=lut[idx(r1,g1,b1)+c];
+    const c00=c000+(c100-c000)*dr, c10=c010+(c110-c010)*dr;
+    const c01=c001+(c101-c001)*dr, c11=c011+(c111-c011)*dr;
+    const c0=c00+(c10-c00)*dg, c1=c01+(c11-c01)*dg;
+    out[c]=c0+(c1-c0)*db;
+  }
+  return out;
+}
+function applyColorLookup(canvas, a){
+  if(!a.lut || !a.size) return;
+  const w=canvas.width,h=canvas.height; const cx=canvas.getContext('2d');
+  const img=cx.getImageData(0,0,w,h); const d=img.data;
+  const n=a.size, lut=a.lut, amt=(a.amount==null?1:a.amount);
+  const dmin=a.domainMin||[0,0,0], dmax=a.domainMax||[1,1,1];
+  const sr=1/((dmax[0]-dmin[0])||1), sg=1/((dmax[1]-dmin[1])||1), sb=1/((dmax[2]-dmin[2])||1);
+  const out=[0,0,0];
+  for(let i=0;i<d.length;i+=4){
+    if(d[i+3]===0) continue;
+    let r=(d[i]/255-dmin[0])*sr, g=(d[i+1]/255-dmin[1])*sg, b=(d[i+2]/255-dmin[2])*sb;
+    r=r<0?0:r>1?1:r; g=g<0?0:g>1?1:g; b=b<0?0:b>1?1:b;
+    if(a.dim===1){
+      out[0]=lut[Math.round(r*(n-1))*3]; out[1]=lut[Math.round(g*(n-1))*3+1]; out[2]=lut[Math.round(b*(n-1))*3+2];
+    } else {
+      sampleLUT3D(lut,n,r,g,b,out);
+    }
+    d[i]  = d[i]   + (out[0]*255 - d[i])  *amt;
+    d[i+1]= d[i+1] + (out[1]*255 - d[i+1])*amt;
+    d[i+2]= d[i+2] + (out[2]*255 - d[i+2])*amt;
+  }
+  cx.putImageData(img,0,0);
+}
+// Bake ONE adjustment layer into a 3D-LUT lattice + serialise as .cube text.
+function bakeLayerToCube(layer, size, title){
+  size=size||33;
+  const cv=newCanvas(size*size,size); const cx=cv.getContext('2d');
+  const img=cx.createImageData(size*size,size); const d=img.data;
+  const q=255/(size-1);
+  // lattice order: r fastest, then g, then b → laid out so index = r + g*size + b*size*size
+  for(let b=0;b<size;b++) for(let g=0;g<size;g++) for(let r=0;r<size;r++){
+    const i=(r + g*size + b*size*size)*4;
+    d[i]=Math.round(r*q); d[i+1]=Math.round(g*q); d[i+2]=Math.round(b*q); d[i+3]=255;
+  }
+  cx.putImageData(img,0,0);
+  applyAdjustment(cv, layer);           // run the real pipeline on the identity lattice
+  const od=cx.getImageData(0,0,size*size,size).data;
+  let out='# Generated by Woven Image\nTITLE "'+(title||'Woven LUT').replace(/"/g,'')+'"\nLUT_3D_SIZE '+size+'\n';
+  const f=(v)=>(v/255).toFixed(6);
+  for(let b=0;b<size;b++) for(let g=0;g<size;g++) for(let r=0;r<size;r++){
+    const i=(r + g*size + b*size*size)*4;
+    out+=f(od[i])+' '+f(od[i+1])+' '+f(od[i+2])+'\n';
+  }
+  return out;
+}
+
+let composeRAF = 0;
+function render(){
+  if(composeRAF) return;
+  composeRAF = requestAnimationFrame(()=>{ composeRAF=0; compose(view); drawOverlay(); });
+}
+
+// ── Overlay: marching ants + in-progress lasso + shape preview ─────────────
+let antsOffset = 0, antsRAF = 0, livePoints = null, shapePreview = null;
+function drawOverlay(){
+  octx.clearRect(0,0,DOC.w,DOC.h);
+  const lw = Math.max(1, 1.5/zoom);
+  // committed selection
+  const s = DOC.selection;
+  if(s && s.points && s.points.length>1){
+    octx.save();
+    octx.lineWidth=lw; octx.setLineDash([6/zoom,5/zoom]); octx.lineDashOffset=-antsOffset/zoom;
+    octx.beginPath();
+    octx.moveTo(s.points[0][0],s.points[0][1]);
+    for(let i=1;i<s.points.length;i++) octx.lineTo(s.points[i][0],s.points[i][1]);
+    octx.closePath();
+    octx.strokeStyle='#000'; octx.stroke();
+    octx.lineDashOffset=(-antsOffset+6)/zoom; octx.strokeStyle='#fff'; octx.stroke();
+    octx.restore();
+  }
+  // live lasso
+  if(livePoints && livePoints.length>1){
+    octx.save();
+    octx.lineWidth=lw; octx.setLineDash([5/zoom,4/zoom]);
+    octx.beginPath();
+    octx.moveTo(livePoints[0][0],livePoints[0][1]);
+    for(let i=1;i<livePoints.length;i++) octx.lineTo(livePoints[i][0],livePoints[i][1]);
+    octx.strokeStyle='#fff'; octx.stroke();
+    octx.restore();
+  }
+  // shape preview (rect/ellipse)
+  if(shapePreview){
+    const {x0,y0,x1,y1,kind}=shapePreview;
+    octx.save();
+    octx.lineWidth=lw; octx.setLineDash([4/zoom,3/zoom]); octx.strokeStyle='#fff';
+    if(kind==='rect'){ octx.strokeRect(Math.min(x0,x1),Math.min(y0,y1),Math.abs(x1-x0),Math.abs(y1-y0)); }
+    else { octx.beginPath(); octx.ellipse((x0+x1)/2,(y0+y1)/2,Math.abs(x1-x0)/2,Math.abs(y1-y0)/2,0,0,7); octx.stroke(); }
+    octx.restore();
+  }
+}
+function startAnts(){
+  if(antsRAF) return;
+  const loop=()=>{ antsOffset=(antsOffset+0.6)%11; drawOverlay(); antsRAF=requestAnimationFrame(loop); };
+  antsRAF=requestAnimationFrame(loop);
+}
+function stopAntsIfIdle(){
+  if(!DOC.selection && !livePoints){ if(antsRAF){ cancelAnimationFrame(antsRAF); antsRAF=0; } drawOverlay(); }
+}
+
+// ============================================================================
+// PAINTING - operates on the active layer's offscreen canvas, clipped to sel.
+// ============================================================================
+let painting=false, lastP=null, shapeStart=null;
+
+function paintableLayer(){
+  const l = activeLayer();
+  if(!l) return null;
+  if(l.type==='raster' || l.type==='alpha-mask') return l;
+  return null; // gradient-map has no pixels to paint
+}
+
+function strokeDot(l, x, y){
+  const ctx=l.canvas.getContext('2d');
+  ctx.save();
+  applySelClip(ctx);
+  ctx.globalAlpha = opt.opacity;
+  if(tool==='eraser'){ ctx.globalCompositeOperation='destination-out'; ctx.fillStyle='#000'; }
+  else {
+    ctx.globalCompositeOperation='source-over';
+    // mask layers paint grayscale; use color's luminance as gray for clarity but
+    // honour chosen color so users can paint white/black masks directly.
+    ctx.fillStyle = (l.type==='alpha-mask') ? opt.color : opt.color;
+  }
+  ctx.beginPath(); ctx.arc(x,y,opt.size/2,0,7); ctx.fill();
+  ctx.restore();
+}
+function strokeSeg(l,a,b){
+  const ctx=l.canvas.getContext('2d');
+  ctx.save();
+  applySelClip(ctx);
+  ctx.globalAlpha=opt.opacity;
+  ctx.lineCap='round'; ctx.lineJoin='round'; ctx.lineWidth=opt.size;
+  if(tool==='eraser'){ ctx.globalCompositeOperation='destination-out'; ctx.strokeStyle='#000'; }
+  else { ctx.globalCompositeOperation='source-over'; ctx.strokeStyle=opt.color; }
+  ctx.beginPath(); ctx.moveTo(a[0],a[1]); ctx.lineTo(b[0],b[1]); ctx.stroke();
+  ctx.restore();
+}
+
+// ── Custom brush tips (stamp brushes) ───────────────────────────────────────
+//    A stamp brush builds a small tinted/loaded "tip" canvas and repeatedly
+//    stamps it along the stroke path at `spacing` intervals. Shapes inherit the
+//    current brush colour; images optionally keep their own colours.
+const STAMP_TIPS = [
+  {id:'round',    name:'Round (default)'},
+  {id:'star',     name:'Star'},
+  {id:'sparkle',  name:'Sparkle'},
+  {id:'heart',    name:'Heart'},
+  {id:'square',   name:'Square'},
+  {id:'triangle', name:'Triangle'},
+  {id:'splatter', name:'Splatter'},
+  {id:'image',    name:'Custom image…'},
+];
+let stampImg=null;                       // loaded HTMLImageElement/canvas (untinted source)
+let stampCache={ key:'', canvas:null };  // memoised tip render
+let stampAccum=0;                        // distance carried between segments
+
+function drawShapeTip(cx,id,S){
+  const c=S/2, r=S/2*0.94;
+  cx.beginPath();
+  if(id==='square'){ cx.rect(S*0.08,S*0.08,S*0.84,S*0.84); }
+  else if(id==='triangle'){ cx.moveTo(c,S*0.06); cx.lineTo(S*0.94,S*0.9); cx.lineTo(S*0.06,S*0.9); cx.closePath(); }
+  else if(id==='heart'){
+    cx.moveTo(c,S*0.86);
+    cx.bezierCurveTo(S*0.04,S*0.54, S*0.14,S*0.1, c,S*0.32);
+    cx.bezierCurveTo(S*0.86,S*0.1, S*0.96,S*0.54, c,S*0.86);
+  }
+  else { // star / sparkle
+    const pts=id==='sparkle'?4:5, inner=id==='sparkle'?r*0.3:r*0.42;
+    for(let i=0;i<pts*2;i++){
+      const ang=-Math.PI/2 + i*Math.PI/pts, rad=(i%2)?inner:r;
+      const x=c+Math.cos(ang)*rad, y=c+Math.sin(ang)*rad;
+      i?cx.lineTo(x,y):cx.moveTo(x,y);
+    }
+    cx.closePath();
+  }
+  cx.fill();
+}
+
+// Build (or reuse) the tip stamp at the current size/colour. Returns a canvas.
+function buildStamp(){
+  const S=Math.max(4, Math.round(opt.size));
+  const key=[opt.tip,S,opt.color,opt.tintImage?1:0].join('|');
+  if(stampCache.key===key && stampCache.canvas) return stampCache.canvas;
+  const cv=newCanvas(S,S), cx=cv.getContext('2d');
+  cx.clearRect(0,0,S,S);
+  if(opt.tip==='image'){
+    if(stampImg && stampImg.width){
+      const iw=stampImg.width, ih=stampImg.height, sc=Math.min(S/iw,S/ih);
+      const dw=iw*sc, dh=ih*sc;
+      cx.drawImage(stampImg,(S-dw)/2,(S-dh)/2,dw,dh);
+      if(opt.tintImage){ // keep image alpha, replace colour with brush colour
+        cx.globalCompositeOperation='source-in';
+        cx.fillStyle=opt.color; cx.fillRect(0,0,S,S);
+        cx.globalCompositeOperation='source-over';
+      }
+    }
+  } else if(opt.tip==='splatter'){
+    cx.fillStyle=opt.color;
+    // deterministic cluster of dots so the stamp is stable across dabs
+    const blobs=[[.5,.5,.34],[.24,.32,.12],[.74,.28,.1],[.7,.72,.14],[.28,.74,.09],[.86,.56,.06],[.14,.56,.07]];
+    for(const [bx,by,br] of blobs){ cx.beginPath(); cx.arc(bx*S,by*S,br*S,0,7); cx.fill(); }
+  } else {
+    cx.fillStyle=opt.color;
+    drawShapeTip(cx,opt.tip,S);
+  }
+  stampCache={ key, canvas:cv };
+  return cv;
+}
+
+// Stamp the tip once, centred at (x,y), rotated to `ang` when followAngle is on.
+function stampDab(l,x,y,ang){
+  const cv=buildStamp(), S=cv.width;
+  const ctx=l.canvas.getContext('2d');
+  ctx.save();
+  applySelClip(ctx);
+  ctx.globalAlpha=opt.opacity;
+  if(tool==='eraser') ctx.globalCompositeOperation='destination-out';
+  ctx.translate(x,y);
+  if(opt.followAngle) ctx.rotate(ang||0);
+  ctx.drawImage(cv,-S/2,-S/2);
+  ctx.restore();
+}
+
+function stampSpacingPx(){ return Math.max(1, opt.size*Math.max(0.02,opt.spacing)); }
+
+// Walk a segment, dropping stamps every `spacing`, carrying leftover distance.
+function stampSeg(l,a,b){
+  const dx=b[0]-a[0], dy=b[1]-a[1], len=Math.hypot(dx,dy);
+  if(len<1e-4) return;
+  const ang=Math.atan2(dy,dx), sp=stampSpacingPx();
+  let t=0;
+  while(true){
+    const need=sp-stampAccum;
+    if(t+need>len){ stampAccum+=(len-t); break; }
+    t+=need; stampAccum=0;
+    stampDab(l, a[0]+dx*(t/len), a[1]+dy*(t/len), ang);
+  }
+}
+const usesStampTip=()=> tool==='brush' && opt.tip!=='round';
+
+function drawShape(l, x0,y0,x1,y1,kind){
+  const ctx=l.canvas.getContext('2d');
+  ctx.save();
+  applySelClip(ctx);
+  ctx.globalAlpha=opt.opacity;
+  ctx.globalCompositeOperation='source-over';
+  ctx.beginPath();
+  if(kind==='rect') ctx.rect(Math.min(x0,x1),Math.min(y0,y1),Math.abs(x1-x0),Math.abs(y1-y0));
+  else ctx.ellipse((x0+x1)/2,(y0+y1)/2,Math.abs(x1-x0)/2,Math.abs(y1-y0)/2,0,0,7);
+  if(opt.fill){ ctx.fillStyle=opt.color; ctx.fill(); }
+  else { ctx.lineWidth=opt.size; ctx.strokeStyle=opt.color; ctx.stroke(); }
+  ctx.restore();
+}
+
+// ── Brush footprint helper: returns a {x0,y0,w,h, mask:Float32Array} for the
+//    circular brush at (cx,cy), softness from feather; clipped to the active
+//    lasso selection. mask values are 0..1 coverage per pixel. ───────────────
+function brushFootprint(cx,cy,radius){
+  const W=DOC.w,H=DOC.h;
+  const r=Math.max(1,radius);
+  let x0=Math.floor(cx-r), y0=Math.floor(cy-r);
+  let x1=Math.ceil(cx+r),  y1=Math.ceil(cy+r);
+  x0=Math.max(0,x0); y0=Math.max(0,y0); x1=Math.min(W,x1); y1=Math.min(H,y1);
+  const w=x1-x0, h=y1-y0;
+  if(w<=0||h<=0) return null;
+  const mask=new Float32Array(w*h);
+  const soft=r*0.85; // feathered edge
+  for(let y=0;y<h;y++){
+    for(let x=0;x<w;x++){
+      const dx=(x0+x)+0.5-cx, dy=(y0+y)+0.5-cy;
+      const dist=Math.hypot(dx,dy);
+      let cov = dist<=soft?1 : dist>=r?0 : 1-(dist-soft)/(r-soft);
+      mask[y*w+x]=cov;
+    }
+  }
+  // clip to lasso selection if any
+  if(selPath && DOC.selection){
+    const mc=newCanvas(w,h); const mx=mc.getContext('2d');
+    mx.save(); mx.translate(-x0,-y0);
+    if(DOC.selection.invert){ const p=new Path2D(); p.rect(0,0,W,H); p.addPath(selPath); mx.clip(p,'evenodd'); }
+    else mx.clip(selPath);
+    mx.fillStyle='#fff'; mx.fillRect(x0,y0,w,h); mx.restore();
+    const sd=mx.getImageData(0,0,w,h).data;
+    for(let i=0;i<mask.length;i++){ if(sd[i*4+3]===0) mask[i]=0; }
+  }
+  return {x0,y0,w,h,mask};
+}
+
+// Box blur a single ImageData region in place (separable, radius px).
+function boxBlurRegion(src, w, h, radius){
+  const out=new Uint8ClampedArray(src.length);
+  const r=Math.max(1,radius|0);
+  // horizontal
+  for(let y=0;y<h;y++){
+    for(let c=0;c<4;c++){
+      let sum=0,cnt=0;
+      for(let x=-r;x<=r;x++){ const xx=Math.max(0,Math.min(w-1,x)); sum+=src[(y*w+xx)*4+c]; cnt++; }
+      for(let x=0;x<w;x++){
+        out[(y*w+x)*4+c]=sum/cnt;
+        const xo=Math.max(0,Math.min(w-1,x-r)), xn=Math.max(0,Math.min(w-1,x+r+1));
+        sum+=src[(y*w+xn)*4+c]-src[(y*w+xo)*4+c];
+      }
+    }
+  }
+  const out2=new Uint8ClampedArray(out.length);
+  // vertical
+  for(let x=0;x<w;x++){
+    for(let c=0;c<4;c++){
+      let sum=0,cnt=0;
+      for(let y=-r;y<=r;y++){ const yy=Math.max(0,Math.min(h-1,y)); sum+=out[(yy*w+x)*4+c]; cnt++; }
+      for(let y=0;y<h;y++){
+        out2[(y*w+x)*4+c]=sum/cnt;
+        const yo=Math.max(0,Math.min(h-1,y-r)), yn=Math.max(0,Math.min(h-1,y+r+1));
+        sum+=out[(yn*w+x)*4+c]-out[(yo*w+x)*4+c];
+      }
+    }
+  }
+  return out2;
+}
+
+// Blur brush - blend a blurred copy of the footprint into the layer by coverage.
+function blurDab(l,cx,cy){
+  const fp=brushFootprint(cx,cy,opt.size/2); if(!fp) return;
+  const ctx=l.canvas.getContext('2d');
+  const img=ctx.getImageData(fp.x0,fp.y0,fp.w,fp.h);
+  const blurred=boxBlurRegion(img.data,fp.w,fp.h,Math.max(1,Math.round(opt.size*0.12)));
+  const d=img.data, m=fp.mask, s=opt.strength;
+  for(let i=0;i<m.length;i++){
+    const a=m[i]*s; if(a<=0) continue; const o=i*4;
+    d[o]  =d[o]  +(blurred[o]  -d[o])*a;
+    d[o+1]=d[o+1]+(blurred[o+1]-d[o+1])*a;
+    d[o+2]=d[o+2]+(blurred[o+2]-d[o+2])*a;
+    d[o+3]=d[o+3]+(blurred[o+3]-d[o+3])*a;
+  }
+  ctx.putImageData(img,fp.x0,fp.y0);
+}
+
+// Dodge (lighten) / Burn (darken) with shadows/mid/highlights range weighting.
+function dodgeBurnDab(l,cx,cy,mode){
+  const fp=brushFootprint(cx,cy,opt.size/2); if(!fp) return;
+  const ctx=l.canvas.getContext('2d');
+  const img=ctx.getImageData(fp.x0,fp.y0,fp.w,fp.h);
+  const d=img.data, m=fp.mask, s=opt.strength*0.5;
+  const range=opt.range;
+  const rangeW=(v)=>{ // tonal weight 0..1 by luminance bucket
+    if(range==='shadows') return 1-Math.min(1,v/0.5);
+    if(range==='high') return Math.max(0,(v-0.5)/0.5);
+    // mid: bell around 0.5
+    return 1-Math.abs(v-0.5)*2*0.8;
+  };
+  for(let i=0;i<m.length;i++){
+    const cov=m[i]; if(cov<=0) continue; const o=i*4; if(d[o+3]===0) continue;
+    const lum=(0.2126*d[o]+0.7152*d[o+1]+0.0722*d[o+2])/255;
+    const amt=cov*s*Math.max(0,rangeW(lum));
+    for(let c=0;c<3;c++){
+      let v=d[o+c]/255;
+      if(mode==='dodge') v=v+(1-v)*amt;     // screen-ish lighten
+      else v=v*(1-amt);                      // multiply-ish darken
+      d[o+c]=Math.max(0,Math.min(255,v*255));
+    }
+  }
+  ctx.putImageData(img,fp.x0,fp.y0);
+}
+
+// Smudge - carry a sampled buffer along the drag, smearing it forward.
+let smudgeBuf=null; // {data,w,h}
+function smudgeSample(l,cx,cy){
+  const fp=brushFootprint(cx,cy,opt.size/2); if(!fp){ smudgeBuf=null; return; }
+  const ctx=l.canvas.getContext('2d');
+  smudgeBuf={ img:ctx.getImageData(fp.x0,fp.y0,fp.w,fp.h), w:fp.w, h:fp.h, x0:fp.x0, y0:fp.y0 };
+}
+function smudgeDab(l,cx,cy){
+  if(!smudgeBuf){ smudgeSample(l,cx,cy); return; }
+  const fp=brushFootprint(cx,cy,opt.size/2); if(!fp){ return; }
+  const ctx=l.canvas.getContext('2d');
+  const dst=ctx.getImageData(fp.x0,fp.y0,fp.w,fp.h);
+  const dd=dst.data, m=fp.mask, s=opt.strength;
+  const sb=smudgeBuf.img.data, sw=smudgeBuf.w, sh=smudgeBuf.h;
+  const offx=smudgeBuf.x0-fp.x0, offy=smudgeBuf.y0-fp.y0;
+  for(let y=0;y<fp.h;y++){
+    for(let x=0;x<fp.w;x++){
+      const mi=y*fp.w+x; const cov=m[mi]; if(cov<=0) continue;
+      const sx=x-offx, sy=y-offy;
+      if(sx<0||sy<0||sx>=sw||sy>=sh) continue;
+      const so=(sy*sw+sx)*4, o=mi*4;
+      const a=cov*s;
+      dd[o]  =dd[o]  +(sb[so]  -dd[o])*a;
+      dd[o+1]=dd[o+1]+(sb[so+1]-dd[o+1])*a;
+      dd[o+2]=dd[o+2]+(sb[so+2]-dd[o+2])*a;
+      dd[o+3]=dd[o+3]+(sb[so+3]-dd[o+3])*a;
+    }
+  }
+  ctx.putImageData(dst,fp.x0,fp.y0);
+  // re-sample around the new position (blend old+new so colour persists & drags)
+  const ns=ctx.getImageData(fp.x0,fp.y0,fp.w,fp.h);
+  const nd=ns.data, nb=new Uint8ClampedArray(sb.length);
+  // shift sample buffer to the new footprint origin
+  for(let y=0;y<fp.h;y++) for(let x=0;x<fp.w;x++){
+    const o=(y*fp.w+x)*4; const mi=y*fp.w+x; const cov=m[mi];
+    nb[o]  =nd[o]; nb[o+1]=nd[o+1]; nb[o+2]=nd[o+2]; nb[o+3]=nd[o+3];
+  }
+  smudgeBuf={ img:new ImageData(nb,fp.w,fp.h), w:fp.w, h:fp.h, x0:fp.x0, y0:fp.y0 };
+}
+
+// ── Patch tool - lasso a region (uses active selection), then drag to a source
+//    area; the sampled source is feathered-blended into the original region. ──
+let patchState=null; // {points,bbox,srcCanvas}
+function patchBegin(){
+  const s=DOC.selection;
+  if(!s || !s.points || s.points.length<3){ toast('Patch: make a lasso selection first'); return false; }
+  const xs=s.points.map(p=>p[0]), ys=s.points.map(p=>p[1]);
+  const bbox={ minX:Math.min(...xs), minY:Math.min(...ys), maxX:Math.max(...xs), maxY:Math.max(...ys) };
+  patchState={ points:s.points.slice(), bbox };
+  return true;
+}
+function patchCommit(l, dx, dy){
+  if(!patchState) return;
+  const W=DOC.w,H=DOC.h; const {points}=patchState;
+  const ctx=l.canvas.getContext('2d');
+  const full=ctx.getImageData(0,0,W,H); const fd=full.data;
+  // build a feathered coverage mask of the destination region
+  const mc=newCanvas(W,H); const mx=mc.getContext('2d');
+  mx.fillStyle='#fff'; mx.beginPath();
+  mx.moveTo(points[0][0],points[0][1]);
+  for(let i=1;i<points.length;i++) mx.lineTo(points[i][0],points[i][1]);
+  mx.closePath(); mx.fill();
+  mx.filter='blur('+Math.max(2,opt.size*0.15)+'px)'; mx.drawImage(mc,0,0); mx.filter='none';
+  const md=mx.getImageData(0,0,W,H).data;
+  // source pixels sampled from (x+dx, y+dy)
+  for(let y=0;y<H;y++){
+    for(let x=0;x<W;x++){
+      const o=(y*W+x)*4; const cov=md[o+3]/255; if(cov<=0) continue;
+      const sx=Math.max(0,Math.min(W-1,x+dx|0)), sy=Math.max(0,Math.min(H-1,y+dy|0));
+      const so=(sy*W+sx)*4;
+      for(let c=0;c<4;c++) fd[o+c]=fd[o+c]+(fd[so+c]-fd[o+c])*cov;
+    }
+  }
+  ctx.putImageData(full,0,0);
+  patchState=null;
+}
+
+// Flood fill (4-connected, tolerance) on active raster, clipped to selection.
+function bucketFill(l, sx, sy){
+  const w=DOC.w,h=DOC.h;
+  const ctx=l.canvas.getContext('2d');
+  const img=ctx.getImageData(0,0,w,h);
+  const d=img.data;
+  sx|=0; sy|=0;
+  if(sx<0||sy<0||sx>=w||sy>=h) return;
+  const idx=(sy*w+sx)*4;
+  const tr=d[idx],tg=d[idx+1],tb=d[idx+2],ta=d[idx+3];
+  const fc=hexToRgb(opt.color);
+  const fa=Math.round(opt.opacity*255);
+  const tol=opt.tolerance;
+  const match=(i)=> Math.abs(d[i]-tr)<=tol && Math.abs(d[i+1]-tg)<=tol &&
+                     Math.abs(d[i+2]-tb)<=tol && Math.abs(d[i+3]-ta)<=tol;
+  if(d[idx]===fc[0]&&d[idx+1]===fc[1]&&d[idx+2]===fc[2]&&ta===fa) return;
+  // selection mask for clipping
+  let selMask=null;
+  if(selPath){
+    const mc=newCanvas(w,h); const mx=mc.getContext('2d');
+    mx.fillStyle='#fff'; mx.beginPath();
+    // re-derive path on the mask canvas
+    if(DOC.selection.invert){ mx.rect(0,0,w,h); mx.fill('evenodd'); }
+    mx.save(); applySelClip(mx); mx.fillStyle='#fff'; mx.fillRect(0,0,w,h); mx.restore();
+    selMask=mx.getImageData(0,0,w,h).data;
+  }
+  const stack=[sx,sy];
+  const seen=new Uint8Array(w*h);
+  while(stack.length){
+    const y=stack.pop(), x=stack.pop();
+    if(x<0||y<0||x>=w||y>=h) continue;
+    const p=y*w+x;
+    if(seen[p]) continue;
+    const i=p*4;
+    if(!match(i)) continue;
+    if(selMask && selMask[i+3]===0) continue;
+    seen[p]=1;
+    d[i]=fc[0]; d[i+1]=fc[1]; d[i+2]=fc[2]; d[i+3]=fa;
+    stack.push(x+1,y,x-1,y,x,y+1,x,y-1);
+  }
+  ctx.putImageData(img,0,0);
+}
+
+function pickColor(x,y){
+  // sample the flattened composite for a true eyedropper
+  const tmp=newCanvas(DOC.w,DOC.h); compose(tmp);
+  const d=tmp.getContext('2d').getImageData(x|0,y|0,1,1).data;
+  if(d[3]===0) return;
+  opt.color=rgbToHex(d[0],d[1],d[2]);
+  buildOpts();
+}
+
+// ── Pointer → doc coordinates ──────────────────────────────────────────────
+function toDoc(e){
+  const r=view.getBoundingClientRect();
+  return [ (e.clientX-r.left)/zoom, (e.clientY-r.top)/zoom ];
+}
+
+view.parentElement.addEventListener('pointerdown', onDown);
+window.addEventListener('pointermove', onMove);
+window.addEventListener('pointerup', onUp);
+
+function onDown(e){
+  if(e.button!==0) return;
+  const [x,y]=toDoc(e);
+  if(tool==='lasso'){ livePoints=[[x,y]]; painting=true; startAnts(); view.setPointerCapture&&view.setPointerCapture(e.pointerId); return; }
+  if(tool==='eyedrop'){ pickColor(x,y); return; }
+
+  const l=paintableLayer();
+  if(!l){ toast(activeLayer()? 'This layer has no pixels to paint' : 'Add or select a layer'); return; }
+
+  pushHistory();
+  if(tool==='bucket'){ bucketFill(l,x,y); afterEdit(); return; }
+  if(tool==='rect'||tool==='ellipse'){ shapeStart=[x,y]; shapePreview={x0:x,y0:y,x1:x,y1:y,kind:tool}; painting=true; render(); return; }
+  if(tool==='patch'){
+    if(!patchBegin()){ HIST.pop(); return; }
+    painting=true; lastP=[x,y]; patchState.press=[x,y]; return;
+  }
+  if(tool==='blur'){ painting=true; lastP=[x,y]; blurDab(l,x,y); render(); return; }
+  if(tool==='dodge'||tool==='burn'){ painting=true; lastP=[x,y]; dodgeBurnDab(l,x,y,tool); render(); return; }
+  if(tool==='smudge'){ painting=true; lastP=[x,y]; smudgeSample(l,x,y); return; }
+  // brush / eraser
+  painting=true; lastP=[x,y];
+  if(usesStampTip()){ stampAccum=0; stampDab(l,x,y,0); }
+  else strokeDot(l,x,y);
+  render();
+}
+function onMove(e){
+  // cursor ring for brush/eraser
+  updateCursorRing(e);
+  if(!painting) return;
+  const [x,y]=toDoc(e);
+  if(tool==='lasso'){ const p=livePoints[livePoints.length-1]; if(!p||Math.hypot(x-p[0],y-p[1])>2/zoom){ livePoints.push([x,y]); drawOverlay(); } return; }
+  if(tool==='rect'||tool==='ellipse'){ shapePreview={x0:shapeStart[0],y0:shapeStart[1],x1:x,y1:y,kind:tool}; drawOverlay(); return; }
+  if(tool==='patch'){ // preview the drag offset as a moved selection ghost
+    shapePreview=null; lastP=[x,y]; drawOverlay(); return;
+  }
+  const l=paintableLayer(); if(!l) return;
+  if(tool==='blur'||tool==='dodge'||tool==='burn'||tool==='smudge'){
+    // step along the segment so fast drags stay continuous
+    const ax=lastP[0],ay=lastP[1]; const dist=Math.hypot(x-ax,y-ay);
+    const step=Math.max(1,opt.size*0.25); const n=Math.max(1,Math.ceil(dist/step));
+    for(let k=1;k<=n;k++){
+      const px=ax+(x-ax)*k/n, py=ay+(y-ay)*k/n;
+      if(tool==='blur') blurDab(l,px,py);
+      else if(tool==='smudge') smudgeDab(l,px,py);
+      else dodgeBurnDab(l,px,py,tool);
+    }
+    lastP=[x,y]; render(); return;
+  }
+  if(usesStampTip()){ stampSeg(l,lastP,[x,y]); }
+  else { strokeSeg(l,lastP,[x,y]); strokeDot(l,x,y); }
+  lastP=[x,y]; render();
+}
+function onUp(e){
+  if(!painting) return;
+  painting=false;
+  if(tool==='lasso'){
+    if(livePoints && livePoints.length>=3){
+      DOC.selection={ type:'lasso', points:livePoints.map(p=>[Math.round(p[0]),Math.round(p[1])]) };
+      buildSelPath(); updateSelBar(); startAnts();
+      emitUserEdit();
+    }
+    livePoints=null; drawOverlay(); return;
+  }
+  if(tool==='rect'||tool==='ellipse'){
+    const l=paintableLayer();
+    if(l && shapeStart){ const [x,y]=toDoc(e); drawShape(l,shapeStart[0],shapeStart[1],x,y,tool); }
+    shapeStart=null; shapePreview=null; afterEdit(); return;
+  }
+  if(tool==='patch'){
+    const l=paintableLayer();
+    if(l && patchState && patchState.press){
+      const [x,y]=toDoc(e);
+      // source offset = drag vector (release − press): the destination region
+      // is replaced by pixels sampled this far away.
+      patchCommit(l, x-patchState.press[0], y-patchState.press[1]);
+    }
+    lastP=null; patchState=null; afterEdit(); return;
+  }
+  if(tool==='smudge'){ smudgeBuf=null; }
+  lastP=null; afterEdit();
+}
+
+function updateCursorRing(e){
+  if(['brush','eraser','blur','smudge','dodge','burn'].includes(tool) && e && stage.contains(e.target)){
+    const d=opt.size*zoom;
+    cursorRing.style.display='block';
+    cursorRing.style.width=d+'px'; cursorRing.style.height=d+'px';
+    cursorRing.style.left=(e.clientX - stage.getBoundingClientRect().left - d/2)+'px';
+    cursorRing.style.top=(e.clientY - stage.getBoundingClientRect().top - d/2)+'px';
+  } else cursorRing.style.display='none';
+}
+stage.addEventListener('pointerleave',()=>cursorRing.style.display='none');
+
+// After any pixel edit: refresh view, thumb, mark dirty, debounce emit.
+function afterEdit(){ render(); refreshThumb(activeId); emitUserEdit(); }
+
+// ============================================================================
+// HISTORY (snapshot of layer pixels + meta + selection)
+// ============================================================================
+const HIST=[], REDO=[]; const HMAX=30;
+function snapshot(){
+  return {
+    selection: DOC.selection?JSON.parse(JSON.stringify(DOC.selection)):null,
+    active: activeId,
+    layers: DOC.layers.map(l=>({
+      ...stripCanvas(l),
+      data: l.canvas ? l.canvas.getContext('2d').getImageData(0,0,DOC.w,DOC.h) : null
+    }))
+  };
+}
+function stripCanvas(l){ const {canvas,lut,...rest}=l; const o=JSON.parse(JSON.stringify(rest)); if(lut) o.lut=lut; return o; }
+function pushHistory(){
+  try{ HIST.push(snapshot()); if(HIST.length>HMAX) HIST.shift(); REDO.length=0; updateUndo(); }catch(e){}
+}
+function restoreSnap(s){
+  DOC.selection=s.selection; activeId=s.active;
+  DOC.layers = s.layers.map(ls=>{
+    const {data,...meta}=ls; const l={...meta};
+    if(data){ l.canvas=newCanvas(DOC.w,DOC.h); l.canvas.getContext('2d').putImageData(data,0,0); }
+    return l;
+  });
+  buildSelPath(); buildLayers(); buildGradEditor(); updateSelBar();
+  if(DOC.selection) startAnts(); else stopAntsIfIdle();
+  render();
+}
+function undo(){ if(!HIST.length) return; REDO.push(snapshot()); restoreSnap(HIST.pop()); updateUndo(); emitUserEdit(); }
+function redo(){ if(!REDO.length) return; HIST.push(snapshot()); restoreSnap(REDO.pop()); updateUndo(); emitUserEdit(); }
+function updateUndo(){
+  document.getElementById('undoBtn').disabled=!HIST.length;
+  document.getElementById('redoBtn').disabled=!REDO.length;
+  document.getElementById('undoBtn').style.opacity=HIST.length?1:.4;
+  document.getElementById('redoBtn').style.opacity=REDO.length?1:.4;
+}
+
+// ============================================================================
+// LAYER OPERATIONS
+// ============================================================================
+function addRasterLayer(name){
+  pushHistory();
+  const l={ id:uid('l'), name:name||('Layer '+(rasterLayers().length+1)), type:'raster',
+            opacity:1, blend:'normal', visible:true, canvas:newCanvas(DOC.w,DOC.h) };
+  DOC.layers.push(l); activeId=l.id;
+  buildLayers(); render(); emitUserEdit();
+  return l;
+}
+function addMaskLayer(){
+  const t=activeLayer();
+  if(!t || t.type!=='raster'){ toast('Select a raster layer to mask'); return; }
+  if(DOC.layers.some(l=>l.type==='alpha-mask'&&l.target===t.id)){ toast('That layer already has a mask'); return; }
+  pushHistory();
+  const c=newCanvas(DOC.w,DOC.h);
+  const cx=c.getContext('2d'); cx.fillStyle='#fff'; cx.fillRect(0,0,DOC.w,DOC.h); // white = fully visible
+  const l={ id:uid('m'), name:'Mask · '+t.name, type:'alpha-mask', target:t.id, visible:true, canvas:c };
+  // insert right after target for sane ordering
+  const ti=DOC.layers.indexOf(t); DOC.layers.splice(ti+1,0,l);
+  activeId=l.id;
+  buildLayers(); render(); emitUserEdit();
+  toast('Mask added - paint black to hide, white to reveal');
+}
+function addGradLayer(){
+  const t=activeLayer();
+  if(!t || t.type!=='raster'){ toast('Select a raster layer to grade'); return; }
+  pushHistory();
+  const l={ id:uid('g'), name:'Grade · '+t.name, type:'gradient-map', target:t.id, visible:true,
+            stops:[{t:0,color:'#1a1d4e'},{t:0.5,color:'#c84e89'},{t:1,color:'#ffd479'}] };
+  const ti=DOC.layers.indexOf(t); DOC.layers.splice(ti+1,0,l);
+  activeId=l.id;
+  buildLayers(); buildGradEditor(); render(); emitUserEdit();
+}
+function addAdjLayer(kind){
+  const t=activeLayer();
+  if(!t || t.type!=='raster'){ toast('Select a raster layer to adjust'); return; }
+  pushHistory();
+  let l;
+  if(kind==='levels-rgb'){
+    l={ id:uid('lv'), name:'Levels · '+t.name, type:'levels-rgb', target:t.id, visible:true,
+        master:{inLo:0,inHi:255,gamma:1,outLo:0,outHi:255},
+        r:{inLo:0,inHi:255,gamma:1,outLo:0,outHi:255},
+        g:{inLo:0,inHi:255,gamma:1,outLo:0,outHi:255},
+        b:{inLo:0,inHi:255,gamma:1,outLo:0,outHi:255} };
+  } else if(kind==='hue-sat'){
+    l={ id:uid('hs'), name:'Hue/Sat · '+t.name, type:'hue-sat', target:t.id, visible:true,
+        hue:0, sat:0, light:0, bands:defaultHueSatBands() };
+  } else { // curves
+    l={ id:uid('cv'), name:'Curves · '+t.name, type:'curves', target:t.id, visible:true,
+        master:[[0,0],[255,255]], r:[[0,0],[255,255]], g:[[0,0],[255,255]], b:[[0,0],[255,255]] };
+  }
+  const ti=DOC.layers.indexOf(t); DOC.layers.splice(ti+1,0,l);
+  activeId=l.id;
+  buildLayers(); buildGradEditor(); render(); emitUserEdit();
+}
+function deleteLayer(id){
+  const l=layerById(id); if(!l) return;
+  if(l.type==='raster' && rasterLayers().length<=1 && !DOC.layers.some(x=>x.type!=='raster')){
+    toast('Need at least one layer'); return;
+  }
+  pushHistory();
+  // also drop dependent masks/adjustments if a raster is removed
+  DOC.layers = DOC.layers.filter(x=> x.id!==id && !(x.target===id));
+  // clear any layer-as-mask references to the removed layer
+  for(const x of DOC.layers){ if(x.maskBy===id) x.maskBy=null; }
+  if(!DOC.layers.length) addRasterLayer('paint');
+  activeId = (DOC.layers[DOC.layers.length-1]||{}).id;
+  buildLayers(); buildGradEditor(); render(); emitUserEdit();
+}
+function moveLayer(id,dir){
+  const i=DOC.layers.findIndex(l=>l.id===id); if(i<0) return;
+  const j=i+dir; if(j<0||j>=DOC.layers.length) return;
+  pushHistory();
+  const [l]=DOC.layers.splice(i,1); DOC.layers.splice(j,0,l);
+  buildLayers(); render(); emitUserEdit();
+}
+
+// ── Load wired asset layers (from content {id,url,kind,label}) ─────────────
+function loadAssetLayer(asset){
+  return new Promise((resolve)=>{
+    const img=new Image();
+    img.crossOrigin='anonymous';
+    img.onload=()=>{
+      try{
+        const c=newCanvas(DOC.w,DOC.h);
+        const cx=c.getContext('2d');
+        // fit-contain into the doc
+        const s=Math.min(DOC.w/img.width, DOC.h/img.height);
+        const dw=img.width*s, dh=img.height*s;
+        cx.drawImage(img,(DOC.w-dw)/2,(DOC.h-dh)/2,dw,dh);
+        const l={ id:'asset-'+asset.id, name:asset.label||asset.kind||'Asset', type:'raster',
+                  opacity:1, blend:'normal', visible:true, canvas:c,
+                  asset:true, assetId:asset.id, assetUrl:asset.url, assetKind:asset.kind };
+        resolve(l);
+      }catch(err){ console.warn('asset draw failed',err); resolve(null); }
+    };
+    img.onerror=(err)=>{ console.warn('asset load failed',asset.url,err); resolve(null); };
+    try{ img.src=asset.url; }catch(err){ resolve(null); }
+  });
+}
+async function reconcileAssets(content){
+  const list=Array.isArray(content)?content:[];
+  const wanted=new Set(list.map(a=>'asset-'+a.id));
+  // remove asset layers no longer wired
+  DOC.layers=DOC.layers.filter(l=> !l.asset || wanted.has(l.id));
+  // add/refresh
+  for(const a of list){
+    const existing=layerById('asset-'+a.id);
+    if(existing){ if(existing.assetUrl!==a.url){ const nl=await loadAssetLayer(a); if(nl){ Object.assign(existing,{canvas:nl.canvas,assetUrl:a.url,name:a.label||existing.name}); } } continue; }
+    const nl=await loadAssetLayer(a);
+    if(nl){ DOC.layers.unshift(nl); } // assets at the bottom of the stack
+  }
+  if(!activeId && DOC.layers.length) activeId=DOC.layers[DOC.layers.length-1].id;
+  buildLayers(); render();
+}
+
+// ── Wired Layer nodes (from the `layers` spec array) ───────────────────────
+// Each wired Layer is {id, spec:{name,z,opacity,blend,visible}, children:[...]}.
+// We materialize the layer's `asset` child (the content image url) as a raster
+// layer tagged source:'wired', honoring the spec's opacity/blend/visible/z.
+// These form a managed group: reconcile adds/refreshes/drops wired layers only,
+// never touching user-painted or content-asset layers.
+function wiredAssetUrl(node){
+  const kids = (node && Array.isArray(node.children)) ? node.children : [];
+  for(const c of kids){
+    if(!c) continue;
+    if(c.type==='asset'){ return c.url || c.src || (c.asset && (c.asset.url||c.asset.src)) || null; }
+  }
+  // tolerate a flatter shape: {url} directly on the node
+  return node && (node.url||node.src) || null;
+}
+function wiredChildSpec(k){
+  return (k && k.spec && typeof k.spec === 'object') ? k.spec : (k || {});
+}
+function wiredLayerPosition(node){
+  const kids = (node && Array.isArray(node.children)) ? node.children : [];
+  const child = kids.find(c=>c && c.type==='position');
+  return child ? wiredChildSpec(child) : null;
+}
+function wiredLayerEffects(node){
+  const kids = (node && Array.isArray(node.children)) ? node.children : [];
+  return kids.filter(c=>c && c.type==='effect').map(wiredChildSpec).filter(Boolean);
+}
+function hasAnyWiredEffects(){
+  if(WIRED.effects && WIRED.effects.length) return true;
+  return (WIRED.layers||[]).some(n=>wiredLayerEffects(n).length);
+}
+function loadWiredLayer(node){
+  const spec = (node && node.spec) || {};
+  const url = wiredAssetUrl(node);
+  const lid = 'wired-'+(node&&node.id!=null?node.id:uid('w'));
+  const wiredPosition = wiredLayerPosition(node);
+  const wiredEffects = wiredLayerEffects(node);
+  return new Promise((resolve)=>{
+    const finish=(canvas)=>resolve({
+      id:lid, name:spec.name||'Wired layer', type:'raster',
+      opacity:(spec.opacity==null?1:spec.opacity),
+      blend:spec.blend||'normal',
+      visible:spec.visible!==false,
+      canvas, srcCanvas:canvas, source:'wired', wiredId:(node&&node.id),
+      wiredZ:(spec.z==null?0:spec.z), assetUrl:url, wiredPosition, wiredEffects,
+    });
+    if(!url){ finish(newCanvas(DOC.w,DOC.h)); return; }   // empty layer, still managed
+    const img=new Image(); img.crossOrigin='anonymous';
+    img.onload=()=>{ const c=newCanvas(DOC.w,DOC.h); try{
+        const cx=c.getContext('2d');
+        const s=Math.min(DOC.w/img.width, DOC.h/img.height);
+        const dw=img.width*s, dh=img.height*s;
+        cx.drawImage(img,(DOC.w-dw)/2,(DOC.h-dh)/2,dw,dh);
+      }catch(e){ console.warn('[imageeditor] wired layer draw failed',e); } finish(c); };
+    img.onerror=(e)=>{ console.warn('[imageeditor] wired layer load failed',url,e); finish(newCanvas(DOC.w,DOC.h)); };
+    try{ img.src=url; }catch(e){ finish(newCanvas(DOC.w,DOC.h)); }
+  });
+}
+async function reconcileWiredLayers(list){
+  const nodes = Array.isArray(list) ? list.filter(n=>n && (n.id!=null)) : [];
+  WIRED.layers = nodes;
+  const wantById = new Map(nodes.map(n=>['wired-'+n.id, n]));
+  // drop wired layers no longer present (user/content layers untouched)
+  DOC.layers = DOC.layers.filter(l => l.source!=='wired' || wantById.has(l.id));
+  // add new / refresh changed
+  for(const node of nodes){
+    const id='wired-'+node.id;
+    const existing=DOC.layers.find(l=>l.id===id && l.source==='wired');
+    const url=wiredAssetUrl(node);
+    const spec=node.spec||{};
+    if(existing){
+      // refresh pixels only if the asset url changed
+      if(existing.assetUrl!==url){
+        const nl=await loadWiredLayer(node);
+        if(nl){ existing.canvas=nl.canvas; existing.srcCanvas=nl.srcCanvas; existing.assetUrl=url; }
+      }
+      existing.name=spec.name||existing.name;
+      existing.opacity=(spec.opacity==null?1:spec.opacity);
+      existing.blend=spec.blend||'normal';
+      existing.visible=spec.visible!==false;
+      existing.wiredZ=(spec.z==null?0:spec.z);
+      existing.wiredPosition=wiredLayerPosition(node);
+      existing.wiredEffects=wiredLayerEffects(node);
+      continue;
+    }
+    const nl=await loadWiredLayer(node);
+    if(nl) DOC.layers.push(nl);
+  }
+  // honor z: order wired layers among themselves by spec.z (low z = bottom).
+  orderWiredByZ();
+  applyWiredPositions();
+  if(!activeId && DOC.layers.length) activeId=DOC.layers[DOC.layers.length-1].id;
+  buildLayers(); render();
+}
+// Keep the wired group internally sorted by z, anchored where the first wired
+// layer currently sits, without disturbing user/content layer ordering.
+function orderWiredByZ(){
+  const idxs = DOC.layers.map((l,i)=>l.source==='wired'?i:-1).filter(i=>i>=0);
+  if(idxs.length<2) return;
+  const wired = idxs.map(i=>DOC.layers[i]).sort((a,b)=>(a.wiredZ||0)-(b.wiredZ||0));
+  idxs.forEach((slot,k)=>{ DOC.layers[slot]=wired[k]; });
+}
+
+// ── Wired positions (light): arrange wired layers into a grid of cells ──────
+// Supports {mode:'grid', params:{cols,rows,gap}}. Other modes are skipped
+// gracefully. Re-runs on every reconcile so it tracks layer add/remove.
+function applyWiredPositions(){
+  const wired = DOC.layers.filter(l=>l.source==='wired');
+  if(!wired.length) return;
+  const globalPos = (WIRED.positions||[]).find(p=>p && p.mode==='grid');
+  wired.forEach((l,i)=>{
+    const pos = l.wiredPosition || globalPos;
+    if(!pos || pos.mode!=='grid'){
+      if(l._gridded && l.srcCanvas){ l.canvas=l.srcCanvas; l._gridded=false; }
+      return;
+    }
+    const p = pos.params||{};
+    const cols = (p.cols|0)>0 ? (p.cols|0) : Math.ceil(Math.sqrt(wired.length));
+    const rows = (p.rows|0)>0 ? (p.rows|0) : Math.ceil(wired.length/cols);
+    const gap = Math.max(0, num(p.gap,0));
+    const cellW = (DOC.w - gap*(cols+1))/cols;
+    const cellH = (DOC.h - gap*(rows+1))/rows;
+    if(cellW<=0 || cellH<=0) return;
+    const col=i%cols, row=Math.floor(i/cols)%rows;
+    const dx=gap + col*(cellW+gap), dy=gap + row*(cellH+gap);
+    // Always derive from the pristine pixels so re-gridding stays idempotent.
+    const src=l.srcCanvas || l.canvas;
+    const dst=newCanvas(DOC.w,DOC.h); const g=dst.getContext('2d');
+    const s=Math.min(cellW/src.width, cellH/src.height);
+    const dw=src.width*s, dh=src.height*s;
+    g.drawImage(src,0,0,src.width,src.height, dx+(cellW-dw)/2, dy+(cellH-dh)/2, dw, dh);
+    l.canvas=dst; l._gridded=true;
+  });
+}
+function num(v,d){ const n=Number(v); return Number.isFinite(n)?n:d; }
+
+// ============================================================================
+// STATE (serialize / deserialize per the canonical schema)
+// ============================================================================
+function serializeState(){
+  // Wired layers are external inputs (rematerialized from WIRED.layers on each
+  // message), so they're excluded from user state - only user edits persist.
+  const layers=DOC.layers.filter(l=>l.source!=='wired').map(l=>{
+    if(l.type==='raster'){
+      const o={ id:l.id, name:l.name, type:'raster',
+        src:'image-'+(NODE||'doc')+'/'+l.id+'.png',
+        opacity:(l.opacity==null?1:l.opacity), blend:l.blend||'normal', visible:l.visible!==false };
+      // EMBED pixels (v1: tool is source of truth for pixels). Asset layers
+      // keep their wired URL too so the node can re-resolve them.
+      try{ o.dataUrl = l.canvas.toDataURL('image/png'); }catch(e){}
+      if(l.asset){ o.asset=true; o.assetId=l.assetId; o.assetUrl=l.assetUrl; o.assetKind=l.assetKind; }
+      if(l.maskBy){ o.maskBy=l.maskBy;   // layer-as-mask assignment
+        o.maskSrcChannel=l.maskSrcChannel||'lum'; o.maskDstChannel=l.maskDstChannel||'alpha'; }
+      return o;
+    }
+    if(l.type==='alpha-mask'){
+      const o={ id:l.id, name:l.name, type:'alpha-mask', target:l.target,
+        src:'image-'+(NODE||'doc')+'/'+l.id+'.png', visible:l.visible!==false,
+        srcChannel:l.srcChannel||'lum', dstChannel:l.dstChannel||'alpha' };
+      try{ o.dataUrl=l.canvas.toDataURL('image/png'); }catch(e){}
+      return o;
+    }
+    if(l.type==='gradient-map'){
+      return { id:l.id, name:l.name, type:'gradient-map', target:l.target,
+               visible:l.visible!==false, stops:l.stops.map(s=>({t:s.t,color:s.color})) };
+    }
+    if(l.type==='levels-rgb'){
+      return { id:l.id, name:l.name, type:'levels-rgb', target:l.target, visible:l.visible!==false,
+               master:{...l.master}, r:{...l.r}, g:{...l.g}, b:{...l.b} };
+    }
+    if(l.type==='hue-sat'){
+      const bands={}; const src=l.bands||{};
+      for(const k of HUESAT_BAND_KEYS){ const b=src[k]; if(b) bands[k]={hue:b.hue||0,sat:b.sat||0,light:b.light||0,range:(b.range||[]).slice()}; }
+      return { id:l.id, name:l.name, type:'hue-sat', target:l.target, visible:l.visible!==false,
+               hue:l.hue||0, sat:l.sat||0, light:l.light||0, bands };
+    }
+    if(l.type==='color-lookup'){
+      return { id:l.id, name:l.name, type:'color-lookup', target:l.target, visible:l.visible!==false,
+               size:l.size, dim:l.dim, amount:(l.amount==null?1:l.amount),
+               domainMin:(l.domainMin||[0,0,0]).slice(), domainMax:(l.domainMax||[1,1,1]).slice(),
+               lut:Array.from(l.lut||[]) };
+    }
+    if(l.type==='curves'){
+      const cp=(a)=> (a||[[0,0],[255,255]]).map(p=>[p[0],p[1]]);
+      return { id:l.id, name:l.name, type:'curves', target:l.target, visible:l.visible!==false,
+               master:cp(l.master), r:cp(l.r), g:cp(l.g), b:cp(l.b) };
+    }
+    return { id:l.id, name:l.name, type:l.type, target:l.target, visible:l.visible!==false };
+  });
+  const st={ v:1, w:DOC.w, h:DOC.h, layers };
+  if(DOC.selection) st.selection=DOC.selection;
+  return st;
+}
+
+function blankDoc(w,h){
+  DOC={ w:w||1024, h:h||1024, layers:[], selection:null };
+  buildDocCanvases();
+  const l={ id:uid('l'), name:'paint', type:'raster', opacity:1, blend:'normal', visible:true, canvas:newCanvas(DOC.w,DOC.h) };
+  DOC.layers.push(l); activeId=l.id;
+}
+
+function loadFromState(state){
+  if(!state){ blankDoc(1024,1024); finalizeLoad(); return Promise.resolve(); }
+  DOC={ w:state.w||1024, h:state.h||1024, layers:[], selection:state.selection||null };
+  buildDocCanvases();
+  const jobs=[];
+  for(const ls of (state.layers||[])){
+    if(ls.type==='gradient-map'){
+      DOC.layers.push({ id:ls.id, name:ls.name, type:'gradient-map', target:ls.target,
+        visible:ls.visible!==false, stops:(ls.stops&&ls.stops.length?ls.stops:[{t:0,color:'#000'},{t:1,color:'#fff'}]).map(s=>({t:s.t,color:s.color})) });
+      continue;
+    }
+    if(ls.type==='levels-rgb'){
+      const dc={inLo:0,inHi:255,gamma:1,outLo:0,outHi:255};
+      DOC.layers.push({ id:ls.id, name:ls.name, type:'levels-rgb', target:ls.target, visible:ls.visible!==false,
+        master:{...dc,...(ls.master||{})}, r:{...dc,...(ls.r||{})}, g:{...dc,...(ls.g||{})}, b:{...dc,...(ls.b||{})} });
+      continue;
+    }
+    if(ls.type==='hue-sat'){
+      const bands=defaultHueSatBands();
+      if(ls.bands){ for(const k of HUESAT_BAND_KEYS){ const b=ls.bands[k]; if(b){
+        bands[k]={hue:b.hue||0,sat:b.sat||0,light:b.light||0,
+          range:(b.range&&b.range.length===4?b.range.slice():bands[k].range)}; } } }
+      DOC.layers.push({ id:ls.id, name:ls.name, type:'hue-sat', target:ls.target, visible:ls.visible!==false,
+        hue:ls.hue||0, sat:ls.sat||0, light:ls.light||0, bands });
+      continue;
+    }
+    if(ls.type==='color-lookup'){
+      DOC.layers.push({ id:ls.id, name:ls.name, type:'color-lookup', target:ls.target, visible:ls.visible!==false,
+        size:ls.size, dim:ls.dim||3, amount:(ls.amount==null?1:ls.amount),
+        domainMin:(ls.domainMin||[0,0,0]).slice(), domainMax:(ls.domainMax||[1,1,1]).slice(),
+        lut:Float32Array.from(ls.lut||[]) });
+      continue;
+    }
+    if(ls.type==='curves'){
+      const cp=(a)=> (a&&a.length?a:[[0,0],[255,255]]).map(p=>[p[0],p[1]]);
+      DOC.layers.push({ id:ls.id, name:ls.name, type:'curves', target:ls.target, visible:ls.visible!==false,
+        master:cp(ls.master), r:cp(ls.r), g:cp(ls.g), b:cp(ls.b) });
+      continue;
+    }
+    // raster or alpha-mask: rehydrate pixels from embedded dataUrl (preferred)
+    const l={ id:ls.id, name:ls.name, type:ls.type, target:ls.target,
+              opacity:(ls.opacity==null?1:ls.opacity), blend:ls.blend||'normal',
+              visible:ls.visible!==false, canvas:newCanvas(DOC.w,DOC.h) };
+    if(ls.maskBy){ l.maskBy=ls.maskBy; l.maskSrcChannel=ls.maskSrcChannel||'lum'; l.maskDstChannel=ls.maskDstChannel||'alpha'; }
+    if(ls.type==='alpha-mask'){ l.srcChannel=ls.srcChannel||'lum'; l.dstChannel=ls.dstChannel||'alpha'; }
+    if(ls.asset){ l.asset=true; l.assetId=ls.assetId; l.assetUrl=ls.assetUrl; l.assetKind=ls.assetKind; }
+    DOC.layers.push(l);
+    const url = ls.dataUrl || ls.assetUrl;
+    if(url){
+      jobs.push(new Promise(res=>{
+        const img=new Image(); img.crossOrigin='anonymous';
+        img.onload=()=>{ try{ l.canvas.getContext('2d').drawImage(img,0,0,DOC.w,DOC.h); }catch(e){} res(); };
+        img.onerror=()=>res();
+        try{ img.src=url; }catch(e){ res(); }
+      }));
+    } else if(l.type==='alpha-mask'){
+      const cx=l.canvas.getContext('2d'); cx.fillStyle='#fff'; cx.fillRect(0,0,DOC.w,DOC.h);
+    }
+  }
+  if(!DOC.layers.length){ const l={ id:uid('l'), name:'paint', type:'raster', opacity:1, blend:'normal', visible:true, canvas:newCanvas(DOC.w,DOC.h) }; DOC.layers.push(l); }
+  activeId = (DOC.layers.find(l=>l.type==='raster')||DOC.layers[DOC.layers.length-1]).id;
+  return Promise.all(jobs).then(finalizeLoad);
+}
+function finalizeLoad(){
+  buildSelPath(); fitZoom(); buildLayers(); buildGradEditor(); buildOpts(); updateSelBar();
+  if(DOC.selection) startAnts();
+  document.getElementById('docSize').textContent=DOC.w+' × '+DOC.h;
+  render();
+}
+
+// ============================================================================
+// PARENT BRIDGE - driven view protocol
+// ============================================================================
+let emitTimer=0;
+function emitUserEdit(){
+  if(!EMBEDDED || suppressEmit) return;
+  clearTimeout(emitTimer);
+  emitTimer=setTimeout(()=>{
+    let baked=null;
+    try{ const flat=newCanvas(DOC.w,DOC.h); compose(flat); baked={dataUrl:flat.toDataURL('image/png')}; }catch(e){}
+    try{ parent.postMessage({ type:'image:state', nodeId:NODE, state:serializeState(), baked }, '*'); }catch(e){}
+  },600);
+}
+function withSuppressed(fn){
+  suppressEmit=true;
+  Promise.resolve(fn()).finally(()=>{ setTimeout(()=>{ suppressEmit=false; },0); });
+}
+
+// Capture wired spec arrays off an incoming message (only when present, so a
+// content refresh that omits a field doesn't wipe the prior value).
+function storeWired(d){
+  if(Array.isArray(d.effects))   WIRED.effects   = d.effects;
+  if(Array.isArray(d.positions)) WIRED.positions = d.positions;
+  if(Array.isArray(d.layers))    WIRED.layers    = d.layers;
+}
+// Kick the fx import (if effects are wired) and re-render once it settles so the
+// post-process shows even though import resolves after the first paint.
+function ensureFXThenRender(){
+  if(hasAnyWiredEffects() && !fxReady){
+    return loadFX().then(()=>{ render(); });
+  }
+  render();
+  return Promise.resolve();
+}
+
+if(EMBEDDED){
+  window.addEventListener('message',(ev)=>{
+    const d=ev&&ev.data;
+    if(!d||typeof d!=='object') return;
+    if(d.nodeId && d.nodeId!==NODE) return;   // ignore other nodes
+    if(d.type==='image:init'){
+      gotInit=true;
+      suppressEmit=true;
+      // Store wired spec arrays up front so the first compose() already reflects
+      // them. fx.js loads in parallel; effects re-render once it settles.
+      storeWired(d);
+      const p = loadFromState(d.state||null);
+      p.then(()=> reconcileAssets(d.content||[]))
+       .then(()=> reconcileWiredLayers(WIRED.layers))
+       .then(()=> ensureFXThenRender())
+       .finally(()=>{ HIST.length=0; REDO.length=0; updateUndo(); setTimeout(()=>{suppressEmit=false;},0); });
+    } else if(d.type==='image:set-state'){
+      gotInit=true; suppressEmit=true;
+      loadFromState(d.state||null).finally(()=>{ HIST.length=0; REDO.length=0; updateUndo(); setTimeout(()=>{suppressEmit=false;},0); });
+    } else if(d.type==='image:content'){
+      suppressEmit=true;
+      // image:content may carry refreshed wired effects/positions/layers too.
+      storeWired(d);
+      reconcileAssets(d.content||[])
+        .then(()=> reconcileWiredLayers(WIRED.layers))
+        .then(()=> ensureFXThenRender())
+        .finally(()=>{ setTimeout(()=>{suppressEmit=false;},0); });
+    } else if(d.type==='image:select'){
+      // Host selected/deselected this node. Toggle the floating-panel layout,
+      // then report panel extents + layer geometry once layout has settled.
+      document.body.classList.toggle('detached-panels', !!d.selected);
+      requestAnimationFrame(()=>{ reportPanels(); reportLayerGeom(); });
+    }
+  });
+
+  // Detached mode: a click on the transparent iframe backdrop (outside the
+  // floating panels + core canvas) means "click outside the node" → ask the host
+  // to deselect/collapse this node. Capture phase so it runs before tool handlers.
+  window.addEventListener('mousedown', (e) => {
+    if (!document.body.classList.contains('detached-panels')) return;
+    const t = e.target;
+    if (t && t.closest && (t.closest('#coreCanvas') || t.closest('[data-float-panel]'))) return;
+    // backdrop click → forward deselect (this tool posts inline with nodeId:NODE)
+    if (EMBEDDED) { try{ parent.postMessage({ type:'image:deselect', nodeId:NODE }, '*'); }catch(e){} }
+  }, true);
+}
+
+// ── Floating-panel geometry reporting (detached-panels contract) ────────────
+// reportPanels: measure each side panel's own size (+8px gap), publish as body
+//   CSS vars --panel-l/-r/-t/-b, and echo the four numbers to the host so it can
+//   size + inset the iframe so #coreCanvas lands on the node's core rect.
+function reportPanels(){
+  const rail=document.getElementById('toolrail');
+  const rcol=document.getElementById('rightcol');
+  const panelL=(rail?rail.offsetWidth:0)+8;
+  const panelR=(rcol?rcol.offsetWidth:0)+8;
+  // Float the full-width #topbar across the top: reserve its own height (+8px gap)
+  // so the floated bar clears the node's core rect.
+  const tb = document.querySelector('#topbar');
+  const panelT = tb ? tb.offsetHeight + 8 + 30 : 0; /* +30 = node title-bar height, so the floated bar sits ABOVE it, not over it */
+  const panelB=0;   // this tool has no floating bottom panel
+  const b=document.body.style;
+  b.setProperty('--panel-l',panelL+'px');
+  b.setProperty('--panel-r',panelR+'px');
+  b.setProperty('--panel-t',panelT+'px');
+  b.setProperty('--panel-b',panelB+'px');
+  if(EMBEDDED){ try{ parent.postMessage({ type:'image:panels', nodeId:NODE, panelL, panelR, panelT, panelB }, '*'); }catch(e){} }
+}
+
+// reportLayerGeom: report the floating right panel rect + each layer row's rect
+//   to the host (iframe-local px - getBoundingClientRect is already iframe-local,
+//   which is exactly what the host's edge-drop hit-testing wants). Only meaningful
+//   when detached; the host ignores it otherwise. EVENT-DRIVEN ONLY - never call
+//   this in a rAF/per-frame loop (layout thrash is a hard project rule).
+function reportLayerGeom(){
+  if(!EMBEDDED) return;
+  if(!document.body.classList.contains('detached-panels')) return;
+  const rcol=document.getElementById('rightcol');
+  if(!rcol) return;
+  const pr=rcol.getBoundingClientRect();
+  const panel={ side:'right', left:pr.left, right:pr.right, top:pr.top, bottom:pr.bottom };
+  const rows=[];
+  const rowEls=document.querySelectorAll('#layersWrap .layer');
+  for(const el of rowEls){
+    const r=el.getBoundingClientRect();
+    rows.push({ layerId: el.getAttribute('data-port-layer'), side:'right', top:r.top, height:r.height, visible:true });
+  }
+  try{ parent.postMessage({ type:'image:layers-geometry', nodeId:NODE, panel, rows }, '*'); }catch(e){}
+}
+
+// ============================================================================
+// UI BUILDERS
+// ============================================================================
+function buildToolrail(){
+  const rail=document.getElementById('toolrail'); rail.innerHTML='';
+  let lastGroup=null;
+  for(const t of TOOLS){
+    if(lastGroup && t.group!==lastGroup){
+      const sep=document.createElement('div'); sep.className='tool-sep'; rail.appendChild(sep);
+    }
+    lastGroup=t.group;
+    const el=document.createElement('button');
+    el.type='button';
+    el.className='tool'+(t.id===tool?' active':'');
+    el.innerHTML=t.icon;
+    // A `title` (NOT an in-rail <span>) so _shared/tooltip.js adopts it into the
+    // body-level fixed tip - an absolutely-positioned span is clipped by this
+    // rail's overflow-y:auto and never actually shows.
+    el.title=t.name+(t.key?' ('+t.key.toUpperCase()+')':'')+(t.hint?' - '+t.hint:'');
+    el.setAttribute('aria-pressed', t.id===tool ? 'true' : 'false');
+    el.onclick=()=>{ tool=t.id; buildToolrail(); buildOpts(); };
+    rail.appendChild(el);
+  }
+}
+
+const PALETTE=['#000000','#ffffff','#ff5252','#ff9800','#ffd54f','#66bb6a','#26c6da','#5b8cff','#7e57c2','#ec407a','#8d6e63','#9e9e9e'];
+function buildOpts(){
+  const box=document.getElementById('opts');
+  const title=document.getElementById('optTitle');
+  const t=TOOLS.find(x=>x.id===tool);
+  title.textContent=t?t.name:'Tool';
+  box.innerHTML='';
+  const add=(html)=>{ const w=document.createElement('div'); w.innerHTML=html; box.appendChild(w.firstElementChild); };
+
+  const usesColor = ['brush','bucket','rect','ellipse','eyedrop'].includes(tool);
+  const usesSize  = ['brush','eraser','rect','ellipse','blur','smudge','dodge','burn','patch'].includes(tool);
+  const usesOpac  = ['brush','eraser','bucket','rect','ellipse'].includes(tool);
+  const usesStrength = ['blur','smudge','dodge','burn'].includes(tool);
+  const usesRange = ['dodge','burn'].includes(tool);
+
+  if(usesColor){
+    add('<div class="row"><label>Color</label><input type="color" id="optColor" value="'+opt.color+'"><span class="val" id="optColorHex">'+opt.color+'</span></div>');
+    add('<div class="row"><div class="swatches" id="sw"></div></div>');
+  }
+  if(usesSize){
+    add('<div class="row"><label>Size</label><input type="range" id="optSize" min="1" max="200" value="'+opt.size+'"><span class="val" id="optSizeV">'+opt.size+'</span></div>');
+  }
+  if(usesOpac){
+    add('<div class="row"><label>Opacity</label><input type="range" id="optOpac" min="0" max="100" value="'+Math.round(opt.opacity*100)+'"><span class="val" id="optOpacV">'+Math.round(opt.opacity*100)+'%</span></div>');
+  }
+  if(tool==='brush'){
+    add('<div class="row"><label>Tip</label><select id="optTip">'+
+      STAMP_TIPS.map(t=>'<option value="'+t.id+'"'+(opt.tip===t.id?' selected':'')+'>'+t.name+'</option>').join('')+
+    '</select></div>');
+    if(opt.tip!=='round'){
+      add('<div class="row"><label>Spacing</label><input type="range" id="optSpace" min="2" max="120" value="'+Math.round(opt.spacing*100)+'"><span class="val" id="optSpaceV">'+Math.round(opt.spacing*100)+'%</span></div>');
+      add('<div class="row"><label>Follow path</label><input type="checkbox" id="optFollow"'+(opt.followAngle?' checked':'')+'></div>');
+    }
+    if(opt.tip==='image'){
+      add('<div class="row"><label>Image</label><button class="btn" id="optStampLoad">'+(stampImg?'Replace…':'Load…')+'</button></div>');
+      add('<div class="row"><label>Tint w/ color</label><input type="checkbox" id="optTint"'+(opt.tintImage?' checked':'')+'></div>');
+      if(!stampImg) add('<div class="hint">Load a PNG (transparent background works best) to stamp it along the stroke.</div>');
+    }
+  }
+  if(tool==='bucket'){
+    add('<div class="row"><label>Tolerance</label><input type="range" id="optTol" min="0" max="128" value="'+opt.tolerance+'"><span class="val" id="optTolV">'+opt.tolerance+'</span></div>');
+  }
+  if(tool==='rect'||tool==='ellipse'){
+    add('<div class="row"><label>Style</label><select id="optFill"><option value="1"'+(opt.fill?' selected':'')+'>Filled</option><option value="0"'+(!opt.fill?' selected':'')+'>Stroke</option></select></div>');
+  }
+  if(usesStrength){
+    add('<div class="row"><label>Strength</label><input type="range" id="optStr" min="1" max="100" value="'+Math.round(opt.strength*100)+'"><span class="val" id="optStrV">'+Math.round(opt.strength*100)+'%</span></div>');
+  }
+  if(usesRange){
+    add('<div class="row"><label>Range</label><select id="optRange">'+
+      [['shadows','Shadows'],['mid','Midtones'],['high','Highlights']].map(r=>'<option value="'+r[0]+'"'+(opt.range===r[0]?' selected':'')+'>'+r[1]+'</option>').join('')+
+    '</select></div>');
+  }
+  if(tool==='lasso'){
+    add('<div class="hint">Click-drag a freeform loop, then release to close it. Paint/erase is clipped to the selection. Use the bar above the canvas to invert or clear.</div>');
+  }
+  if(tool==='eyedrop'){
+    add('<div class="hint">Click the canvas to sample a color from the flattened image.</div>');
+  }
+  if(tool==='blur'){ add('<div class="hint">Drag to soften pixels under the brush. Clipped to the active selection.</div>'); }
+  if(tool==='smudge'){ add('<div class="hint">Drag to push pixels along the stroke direction.</div>'); }
+  if(tool==='dodge'){ add('<div class="hint">Drag to lighten. Range targets shadows / midtones / highlights.</div>'); }
+  if(tool==='burn'){ add('<div class="hint">Drag to darken. Range targets shadows / midtones / highlights.</div>'); }
+  if(tool==='patch'){ add('<div class="hint">Make a lasso selection first, then drag the region onto a source area to blend the source into it.</div>'); }
+
+  // wire
+  const $=(id)=>document.getElementById(id);
+  if($('optColor')){
+    $('optColor').oninput=e=>{ opt.color=e.target.value; $('optColorHex').textContent=opt.color; };
+    const sw=$('sw');
+    PALETTE.forEach(c=>{ const s=document.createElement('div'); s.className='sw'; s.style.background=c; s.title=c;
+      s.onclick=()=>{ opt.color=c; $('optColor').value=c; $('optColorHex').textContent=c; }; sw.appendChild(s); });
+  }
+  if($('optSize')) $('optSize').oninput=e=>{ opt.size=+e.target.value; $('optSizeV').textContent=opt.size; };
+  if($('optOpac')) $('optOpac').oninput=e=>{ opt.opacity=(+e.target.value)/100; $('optOpacV').textContent=e.target.value+'%'; };
+  if($('optTol')) $('optTol').oninput=e=>{ opt.tolerance=+e.target.value; $('optTolV').textContent=opt.tolerance; };
+  if($('optFill')) $('optFill').onchange=e=>{ opt.fill=e.target.value==='1'; };
+  if($('optStr')) $('optStr').oninput=e=>{ opt.strength=(+e.target.value)/100; $('optStrV').textContent=e.target.value+'%'; };
+  if($('optRange')) $('optRange').onchange=e=>{ opt.range=e.target.value; };
+  if($('optTip')) $('optTip').onchange=e=>{ opt.tip=e.target.value; if(opt.tip==='image'&&!stampImg) loadStampImage(); else buildOpts(); };
+  if($('optSpace')) $('optSpace').oninput=e=>{ opt.spacing=(+e.target.value)/100; $('optSpaceV').textContent=e.target.value+'%'; };
+  if($('optFollow')) $('optFollow').onchange=e=>{ opt.followAngle=e.target.checked; };
+  if($('optTint')) $('optTint').onchange=e=>{ opt.tintImage=e.target.checked; stampCache.key=''; };
+  if($('optStampLoad')) $('optStampLoad').onclick=()=>loadStampImage();
+}
+
+// Prompt for a brush image, load it as the stamp source, refresh the panel.
+function loadStampImage(){
+  const inp=document.createElement('input');
+  inp.type='file'; inp.accept='image/*';
+  inp.onchange=()=>{
+    const f=inp.files&&inp.files[0]; if(!f) return;
+    const url=URL.createObjectURL(f), img=new Image();
+    img.onload=()=>{ stampImg=img; opt.tip='image'; stampCache.key=''; buildOpts(); URL.revokeObjectURL(url); };
+    img.onerror=()=>{ toast('Could not load that image'); URL.revokeObjectURL(url); };
+    img.src=url;
+  };
+  inp.click();
+}
+
+function buildLayers(){
+  const box=document.getElementById('layersWrap'); box.innerHTML='';
+  // top of list = top of stack → iterate reversed
+  for(let i=DOC.layers.length-1;i>=0;i--){
+    const l=DOC.layers[i];
+    const el=document.createElement('div');
+    el.className='layer'+(l.id===activeId?' sel':'')+(l.visible===false?' hidden':'');
+    // Connector hit-target attrs: the Woven host peeks into this same-origin
+    // iframe's contentDocument during an edge drag and reads these to bind an
+    // edge to this specific layer ("layerin:<layerId>" input port).
+    el.setAttribute('data-port-node', NODE);
+    el.setAttribute('data-port-layer', l.id);
+    el.setAttribute('data-port-side', 'layerin:'+l.id);
+    el.onclick=(e)=>{ if(e.target.closest('.vis')||e.target.closest('.reorder')) return; activeId=l.id; buildLayers(); buildGradEditor(); };
+
+    // visibility
+    const vis=document.createElement('div'); vis.className='vis';
+    vis.innerHTML = l.visible===false?ICON.eyeoff:ICON.eye;
+    vis.onclick=(e)=>{ e.stopPropagation(); pushHistory(); l.visible=!(l.visible!==false); buildLayers(); render(); emitUserEdit(); };
+    el.appendChild(vis);
+
+    // thumb
+    const th=document.createElement('div'); th.className='thumb';
+    if(l.canvas){ const tc=newCanvas(30,30); const tx=tc.getContext('2d'); tx.drawImage(l.canvas,0,0,30,30); th.appendChild(tc); }
+    else if(l.type==='gradient-map'){ const tc=newCanvas(30,30); paintGradThumb(tc,l.stops); th.appendChild(tc); }
+    else { th.innerHTML=adjGlyph(l.type); th.style.display='flex'; th.style.alignItems='center'; th.style.justifyContent='center'; th.style.color='var(--ink2)'; }
+    el.appendChild(th);
+
+    // meta
+    const meta=document.createElement('div'); meta.className='meta';
+    const nm=document.createElement('div'); nm.className='nm';
+    nm.textContent=l.name;
+    if(l.asset){ const b=document.createElement('span'); b.className='badge asset'; b.textContent='wired'; nm.appendChild(b); }
+    if(l.source==='wired'){ const b=document.createElement('span'); b.className='badge asset'; b.textContent='wired'; nm.appendChild(b); }
+    if(l.type==='alpha-mask'){ const b=document.createElement('span'); b.className='badge mask'; b.textContent='mask'; nm.appendChild(b); }
+    if(l.type==='gradient-map'){ const b=document.createElement('span'); b.className='badge grad'; b.textContent='grade'; nm.appendChild(b); }
+    if(l.type==='levels-rgb'){ const b=document.createElement('span'); b.className='badge grad'; b.textContent='levels'; nm.appendChild(b); }
+    if(l.type==='hue-sat'){ const b=document.createElement('span'); b.className='badge grad'; b.textContent='hue/sat'; nm.appendChild(b); }
+    if(l.type==='curves'){ const b=document.createElement('span'); b.className='badge grad'; b.textContent='curves'; nm.appendChild(b); }
+    if(l.type==='color-lookup'){ const b=document.createElement('span'); b.className='badge grad'; b.textContent='lut'; nm.appendChild(b); }
+    if(l.type==='raster' && l.maskBy){ const b=document.createElement('span'); b.className='badge mask'; b.textContent='masked'; nm.appendChild(b); }
+    meta.appendChild(nm);
+    const sub=document.createElement('div'); sub.className='sub';
+    if(l.type==='raster'){
+      let s=Math.round((l.opacity==null?1:l.opacity)*100)+'% · '+(l.blend||'normal');
+      if(l.maskBy){ const mb=layerById(l.maskBy); s+=' · mask: '+(mb?mb.name:'?'); }
+      sub.textContent=s;
+    }
+    else { const tgt=layerById(l.target); sub.textContent='→ '+(tgt?tgt.name:'(none)'); }
+    meta.appendChild(sub);
+    el.appendChild(meta);
+
+    // reorder
+    const re=document.createElement('div'); re.className='reorder';
+    const upb=document.createElement('button'); upb.innerHTML=ICON.up; upb.title='Move up';
+    upb.onclick=(e)=>{ e.stopPropagation(); moveLayer(l.id,1); };
+    const dnb=document.createElement('button'); dnb.innerHTML=ICON.down; dnb.title='Move down';
+    dnb.onclick=(e)=>{ e.stopPropagation(); moveLayer(l.id,-1); };
+    re.appendChild(upb); re.appendChild(dnb);
+    el.appendChild(re);
+
+    box.appendChild(el);
+  }
+  buildLayerProps();
+  // Layers list changed → re-measure connector-target geometry (no-op unless
+  // detached). Event-driven, NOT per-frame.
+  reportLayerGeom();
+}
+function refreshThumb(id){ /* cheap: rebuild list thumbs */ buildLayers(); }
+
+function adjGlyph(type){
+  if(type==='levels-rgb') return '<span style="width:13px;height:13px;display:block">'+ICON.levels+'</span>';
+  if(type==='hue-sat') return '<span style="width:13px;height:13px;display:block">'+ICON.huesat+'</span>';
+  if(type==='curves') return '<span style="width:13px;height:13px;display:block">'+ICON.curves+'</span>';
+  if(type==='color-lookup') return '<span style="width:13px;height:13px;display:block">'+ICON.lut+'</span>';
+  if(type==='alpha-mask') return '<span style="width:13px;height:13px;display:block">'+ICON.mask+'</span>';
+  return '';
+}
+function paintGradThumb(c,stops){
+  const x=c.getContext('2d'); const g=x.createLinearGradient(0,0,c.width,0);
+  (stops||[]).slice().sort((a,b)=>a.t-b.t).forEach(s=>{ try{ g.addColorStop(Math.max(0,Math.min(1,s.t)),s.color); }catch(e){} });
+  x.fillStyle=g; x.fillRect(0,0,c.width,c.height);
+}
+
+// Active-layer property controls (opacity / blend) injected under the layers head.
+function buildLayerProps(){
+  let host=document.getElementById('layerProps');
+  if(!host){ host=document.createElement('div'); host.id='layerProps'; host.style.cssText='padding:8px 10px; border-top:1px solid var(--line); background:var(--bg); display:flex; flex-direction:column; gap:7px;'; document.getElementById('layersWrap').after(host); }
+  const l=activeLayer();
+  // Adjustment-layer params editors get their own host (built in buildGradEditor area).
+  if(l && (l.type==='levels-rgb'||l.type==='hue-sat'||l.type==='curves'||l.type==='color-lookup')){ host.style.display='none'; return; }
+  // Mask source/destination channels (shared by maskBy + dedicated alpha-masks).
+  const SRC_OPTS=[['lum','Luminance'],['alpha','Alpha'],['r','Red'],['g','Green'],['b','Blue']];
+  const DST_OPTS=[['alpha','Alpha (cutout)'],['rgb','Color (RGB)'],['r','Red'],['g','Green'],['b','Blue']];
+  const chanSel=(id,opts,cur)=>'<select id="'+id+'">'+opts.map(o=>'<option value="'+o[0]+'"'+((cur||opts[0][0])===o[0]?' selected':'')+'>'+o[1]+'</option>').join('')+'</select>';
+  // Dedicated alpha-mask layer: expose its read/apply channels.
+  if(l && l.type==='alpha-mask'){
+    host.style.display='flex';
+    const tgt=layerById(l.target);
+    host.innerHTML=
+      '<div class="row"><label>Masks</label><span class="val">'+(tgt?tgt.name.replace(/</g,'&lt;'):'(none)')+'</span></div>'+
+      '<div class="row"><label>Read</label>'+chanSel('lpMSrc',SRC_OPTS,l.srcChannel)+'</div>'+
+      '<div class="row"><label>Apply to</label>'+chanSel('lpMDst',DST_OPTS,l.dstChannel)+'</div>'+
+      '<div class="hint" style="font-size:10px">Multiplies the target\'s <b>Apply to</b> channel by the mask\'s <b>Read</b> channel.</div>';
+    document.getElementById('lpMSrc').onchange=e=>{ pushHistory(); l.srcChannel=e.target.value; render(); emitUserEdit(); };
+    document.getElementById('lpMDst').onchange=e=>{ pushHistory(); l.dstChannel=e.target.value; render(); emitUserEdit(); };
+    return;
+  }
+  if(!l || l.type!=='raster'){ host.style.display='none'; return; }
+  host.style.display='flex';
+  // candidate mask layers: any other layer that has pixels (raster or alpha-mask)
+  const maskCands=DOC.layers.filter(x=>x.id!==l.id && x.canvas);
+  const maskOpts='<option value="">none</option>'+maskCands.map(x=>'<option value="'+x.id+'"'+(l.maskBy===x.id?' selected':'')+'>'+x.name.replace(/</g,'&lt;')+'</option>').join('');
+  host.innerHTML=
+    '<div class="row"><label>Opacity</label><input type="range" id="lpOpac" min="0" max="100" value="'+Math.round((l.opacity==null?1:l.opacity)*100)+'"><span class="val" id="lpOpacV">'+Math.round((l.opacity==null?1:l.opacity)*100)+'%</span></div>'+
+    '<div class="row"><label>Blend</label><select id="lpBlend">'+
+      ['normal','multiply','screen','overlay'].map(b=>'<option value="'+b+'"'+((l.blend||'normal')===b?' selected':'')+'>'+b+'</option>').join('')+
+    '</select></div>'+
+    '<div class="row"><label>Masked by</label><select id="lpMaskBy">'+maskOpts+'</select></div>'+
+    (l.maskBy?
+      '<div class="row"><label>Read</label>'+chanSel('lpMaskSrc',SRC_OPTS,l.maskSrcChannel)+'</div>'+
+      '<div class="row"><label>Apply to</label>'+chanSel('lpMaskDst',DST_OPTS,l.maskDstChannel)+'</div>'+
+      '<div class="hint" style="font-size:10px">Multiplies this layer\'s <b>Apply to</b> channel by the mask layer\'s <b>Read</b> channel.</div>'
+      :
+      '<div class="hint" style="font-size:10px">"Masked by" multiplies this layer by another layer\'s channel - pick the channels once a mask is set.</div>');
+  document.getElementById('lpOpac').oninput=e=>{ l.opacity=(+e.target.value)/100; document.getElementById('lpOpacV').textContent=e.target.value+'%'; render(); scheduleMetaEmit(); };
+  document.getElementById('lpBlend').onchange=e=>{ pushHistory(); l.blend=e.target.value; render(); buildLayers(); emitUserEdit(); };
+  document.getElementById('lpMaskBy').onchange=e=>{ pushHistory(); l.maskBy=e.target.value||null;
+    if(l.maskBy){ l.maskSrcChannel=l.maskSrcChannel||'lum'; l.maskDstChannel=l.maskDstChannel||'alpha'; }
+    render(); buildLayers(); emitUserEdit(); };
+  if(l.maskBy){
+    document.getElementById('lpMaskSrc').onchange=e=>{ pushHistory(); l.maskSrcChannel=e.target.value; render(); emitUserEdit(); };
+    document.getElementById('lpMaskDst').onchange=e=>{ pushHistory(); l.maskDstChannel=e.target.value; render(); emitUserEdit(); };
+  }
+}
+let metaEmitT=0;
+function scheduleMetaEmit(){ clearTimeout(metaEmitT); metaEmitT=setTimeout(()=>{ buildLayers(); emitUserEdit(); },200); }
+
+// ── Gradient editor (for selected gradient-map layer) ──────────────────────
+let gradSel=0;
+function buildGradEditor(){
+  const ed=document.getElementById('gradEditor');
+  const l=activeLayer();
+  if(l && l.type==='levels-rgb'){ buildLevelsEditor(ed,l); return; }
+  if(l && l.type==='hue-sat'){ buildHueSatEditor(ed,l); return; }
+  if(l && l.type==='curves'){ buildCurvesEditor(ed,l); return; }
+  if(l && l.type==='color-lookup'){ buildColorLookupEditor(ed,l); return; }
+  if(!l || l.type!=='gradient-map'){ ed.className=''; ed.innerHTML=''; return; }
+  ed.className='show';
+  ed.innerHTML=
+    '<div class="pane-h" style="padding:0 0 2px; background:none;">Gradient map</div>'+
+    '<div id="gradBar"></div>'+
+    '<div class="grad-ctrls">'+
+      '<input type="color" id="gradColor" value="'+(l.stops[gradSel]?l.stops[gradSel].color:'#ffffff')+'">'+
+      '<span class="hint">Click bar to add · drag pins · double-click pin to remove</span>'+
+      '<button class="iconbtn danger" id="gradDel" title="Remove stop">'+ICON.trash+'</button>'+
+    '</div>';
+  const bar=document.getElementById('gradBar');
+  // preview fill
+  const css=l.stops.slice().sort((a,b)=>a.t-b.t).map(s=>s.color+' '+Math.round(s.t*100)+'%').join(',');
+  bar.style.background='linear-gradient(90deg,'+css+')';
+
+  l.stops.forEach((s,i)=>{
+    const st=document.createElement('div'); st.className='gstop'+(i===gradSel?' sel':'');
+    st.style.left=(s.t*100)+'%';
+    st.innerHTML='<div class="stem"></div><div class="pin" style="background:'+s.color+'"></div>';
+    st.onpointerdown=(e)=>{ e.stopPropagation(); gradSel=i; buildGradEditor(); startStopDrag(e,l,i); };
+    st.ondblclick=(e)=>{ e.stopPropagation(); removeStop(l,i); };
+    bar.appendChild(st);
+  });
+  bar.onpointerdown=(e)=>{ if(e.target!==bar) return; addStop(l, e); };
+  document.getElementById('gradColor').oninput=(e)=>{ if(l.stops[gradSel]){ pushHistory(); l.stops[gradSel].color=e.target.value; buildGradEditor(); render(); scheduleMetaEmit(); } };
+  document.getElementById('gradDel').onclick=()=> removeStop(l,gradSel);
+}
+function addStop(l,e){
+  const r=e.currentTarget.getBoundingClientRect();
+  const t=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width));
+  pushHistory();
+  // sample current gradient color at t
+  const lut=gradientLUT(l.stops); const c=lut[Math.round(t*255)];
+  l.stops.push({t, color:rgbToHex(c[0],c[1],c[2])});
+  l.stops.sort((a,b)=>a.t-b.t);
+  gradSel=l.stops.findIndex(s=>s.t===t);
+  buildGradEditor(); buildLayers(); render(); emitUserEdit();
+}
+function removeStop(l,i){
+  if(l.stops.length<=2){ toast('A gradient needs at least 2 stops'); return; }
+  pushHistory();
+  l.stops.splice(i,1);
+  gradSel=Math.max(0,Math.min(gradSel,l.stops.length-1));
+  buildGradEditor(); buildLayers(); render(); emitUserEdit();
+}
+function startStopDrag(e,l,i){
+  const bar=document.getElementById('gradBar');
+  const r=bar.getBoundingClientRect();
+  pushHistory();
+  let moved=false;
+  const mv=(ev)=>{ moved=true; const t=Math.max(0,Math.min(1,(ev.clientX-r.left)/r.width)); l.stops[i].t=t; buildGradEditor(); render(); };
+  const up=()=>{ window.removeEventListener('pointermove',mv); window.removeEventListener('pointerup',up);
+    l.stops.sort((a,b)=>a.t-b.t); gradSel=l.stops.indexOf(l.stops.find(s=>s===l.stops[i])); buildGradEditor(); buildLayers(); if(moved) emitUserEdit(); };
+  window.addEventListener('pointermove',mv); window.addEventListener('pointerup',up);
+}
+
+// ── Levels editor ──────────────────────────────────────────────────────────
+let levelsChan='master';
+function buildLevelsEditor(ed,l){
+  ed.className='show';
+  const p=l[levelsChan]||(l[levelsChan]={inLo:0,inHi:255,gamma:1,outLo:0,outHi:255});
+  const chanBtns=['master','r','g','b'].map(c=>
+    '<button class="btn" data-ch="'+c+'" style="padding:3px 8px;'+(levelsChan===c?'background:var(--accent);color:#0a0e18;border-color:var(--accent)':'')+'">'+c.toUpperCase()+'</button>').join('');
+  const sl=(id,label,min,max,v)=>'<div class="row"><label>'+label+'</label><input type="range" id="'+id+'" min="'+min+'" max="'+max+'" step="'+(id==='lvGamma'?'0.01':'1')+'" value="'+v+'"><span class="val" id="'+id+'V">'+v+'</span></div>';
+  ed.innerHTML=
+    '<div class="pane-h" style="padding:0 0 2px; background:none;">Levels - '+(layerById(l.target)||{name:''}).name+'</div>'+
+    '<div class="row" style="gap:5px">'+chanBtns+'</div>'+
+    sl('lvInLo','In low',0,255,p.inLo)+
+    sl('lvInHi','In high',0,255,p.inHi)+
+    sl('lvGamma','Gamma',0.1,3,p.gamma)+
+    sl('lvOutLo','Out low',0,255,p.outLo)+
+    sl('lvOutHi','Out high',0,255,p.outHi);
+  ed.querySelectorAll('[data-ch]').forEach(b=>b.onclick=()=>{ levelsChan=b.dataset.ch; buildLevelsEditor(ed,l); });
+  const bind=(id,key,scale)=>{ const el=document.getElementById(id); if(!el) return;
+    el.oninput=e=>{ const raw=+e.target.value; p[key]=raw; document.getElementById(id+'V').textContent=(scale?raw.toFixed(2):raw); render(); scheduleMetaEmit(); }; };
+  bind('lvInLo','inLo'); bind('lvInHi','inHi'); bind('lvGamma','gamma',1); bind('lvOutLo','outLo'); bind('lvOutHi','outHi');
+}
+
+// ── Hue/Saturation editor (master + 6 adjustable colour bands) ──────────
+let hsChan='master';
+const HS_CHANS=[['master','Master'],['reds','Reds'],['yellows','Yellows'],['greens','Greens'],['cyans','Cyans'],['blues','Blues'],['magentas','Magentas']];
+function buildHueSatEditor(ed,l){
+  ed.className='show';
+  if(!l.bands) l.bands=defaultHueSatBands();
+  const tgt = hsChan==='master' ? l : l.bands[hsChan];
+  const chanBtns=HS_CHANS.map(([k,lab])=>
+    '<button class="btn" data-ch="'+k+'" style="padding:3px 7px;'+(hsChan===k?'background:var(--accent);color:#0a0e18;border-color:var(--accent)':'')+'">'+lab+'</button>').join('');
+  const sl=(id,label,min,max,v,suf)=>'<div class="row"><label>'+label+'</label><input type="range" id="'+id+'" min="'+min+'" max="'+max+'" value="'+v+'"><span class="val" id="'+id+'V">'+v+(suf||'')+'</span></div>';
+  ed.innerHTML=
+    '<div class="pane-h" style="padding:0 0 2px; background:none;">Hue / Saturation - '+(layerById(l.target)||{name:''}).name+'</div>'+
+    '<div class="row" style="gap:4px;flex-wrap:wrap">'+chanBtns+'</div>'+
+    sl('hsHue','Hue',-180,180,tgt.hue||0,'°')+
+    sl('hsSat','Saturation',-100,100,tgt.sat||0)+
+    sl('hsLight','Lightness',-100,100,tgt.light||0)+
+    (hsChan==='master'
+      ? '<div class="hint" style="font-size:10px">Master affects every pixel. Pick a colour band to bound the adjustment to a hue range.</div>'
+      : '<canvas id="hsRangeCv" width="220" height="34" style="width:100%;background:#14161b;border:1px solid var(--line2);border-radius:5px;cursor:ew-resize;display:block;margin-top:2px"></canvas>'+
+        '<div class="hint" style="font-size:10px">Drag inner handles (full effect) and outer handles (falloff) to set the affected hue range.</div>');
+  ed.querySelectorAll('[data-ch]').forEach(b=>b.onclick=()=>{ hsChan=b.dataset.ch; buildHueSatEditor(ed,l); });
+  const bind=(id,key,suf)=>{ const el=document.getElementById(id); if(!el) return;
+    el.oninput=e=>{ tgt[key]=+e.target.value; document.getElementById(id+'V').textContent=e.target.value+(suf||''); render(); scheduleMetaEmit(); }; };
+  bind('hsHue','hue','°'); bind('hsSat','sat'); bind('hsLight','light');
+  if(hsChan!=='master'){ drawHueRange(tgt); wireHueRange(ed,tgt); }
+}
+function drawHueRange(band){
+  const cv=document.getElementById('hsRangeCv'); if(!cv) return;
+  const x=cv.getContext('2d'); const w=cv.width,h=cv.height; const r=band.range;
+  x.clearRect(0,0,w,h);
+  // hue spectrum, dimmed outside the band by its falloff weight
+  for(let px=0;px<w;px++){
+    const hueDeg=px/w*360; const wt=bandWeight(hueDeg,r);
+    const [rr,gg,bb]=hslToRgb(hueDeg/360,0.85,0.5);
+    x.fillStyle='rgb('+(rr|0)+','+(gg|0)+','+(bb|0)+')';
+    x.fillRect(px,0,1,h);
+    if(wt<1){ x.fillStyle='rgba(10,12,18,'+(0.72*(1-wt))+')'; x.fillRect(px,0,1,h); }
+  }
+  // handles (outer = falloff edges, inner = full-effect edges)
+  for(let k=0;k<4;k++){
+    const hx=((r[k]%360+360)%360)/360*w;
+    const inner=(k===1||k===2);
+    x.strokeStyle=inner?'#e8ecf3':'#8a93a6'; x.lineWidth=inner?2:1.4;
+    x.beginPath(); x.moveTo(hx,0); x.lineTo(hx,h); x.stroke();
+    x.fillStyle=inner?'#e8ecf3':'#8a93a6';
+    x.beginPath(); x.moveTo(hx,inner?0:h); x.lineTo(hx-3.5,inner?5:h-5); x.lineTo(hx+3.5,inner?5:h-5); x.closePath(); x.fill();
+  }
+}
+function wireHueRange(ed,band){
+  const cv=document.getElementById('hsRangeCv'); if(!cv) return;
+  const r=band.range;
+  cv.onpointerdown=(e)=>{
+    const rect=cv.getBoundingClientRect();
+    const deg=(e.clientX-rect.left)/rect.width*360;
+    // pick nearest handle by wrapped screen distance
+    let bi=0,bd=1e9; for(let k=0;k<4;k++){ const hd=((r[k]%360+360)%360);
+      let dd=Math.abs(hd-deg); dd=Math.min(dd,360-dd); if(dd<bd){bd=dd;bi=k;} }
+    pushHistory();
+    cv.setPointerCapture&&cv.setPointerCapture(e.pointerId);
+    const mv=(ev)=>{
+      const x=(ev.clientX-rect.left)/rect.width*360;
+      // choose the unwrapped value nearest the handle's current position, then clamp to neighbours
+      let v=x, cur=r[bi];
+      while(v-cur>180) v-=360; while(cur-v>180) v+=360;
+      const lo=(bi>0?r[bi-1]:-1e9)+0.5, hi=(bi<3?r[bi+1]:1e9)-0.5;
+      r[bi]=Math.max(lo,Math.min(hi,v));
+      drawHueRange(band); render();
+    };
+    const up=()=>{ window.removeEventListener('pointermove',mv); window.removeEventListener('pointerup',up); scheduleMetaEmit(); };
+    window.addEventListener('pointermove',mv); window.addEventListener('pointerup',up);
+  };
+}
+
+// ── Color Lookup editor (imported .cube LUT) ────────────────────────────────
+function buildColorLookupEditor(ed,l){
+  ed.className='show';
+  const amt=Math.round((l.amount==null?1:l.amount)*100);
+  ed.innerHTML=
+    '<div class="pane-h" style="padding:0 0 2px; background:none;">Color Lookup - '+(layerById(l.target)||{name:''}).name+'</div>'+
+    '<div class="hint" style="font-size:10px">'+(l.dim===1?'1D':'3D')+' LUT · '+l.size+'³ grid · '+((l.lutName||'imported').replace(/</g,'&lt;'))+'</div>'+
+    '<div class="row"><label>Intensity</label><input type="range" id="clAmt" min="0" max="100" value="'+amt+'"><span class="val" id="clAmtV">'+amt+'%</span></div>'+
+    '<div class="grad-ctrls"><button class="btn" id="clReplace" style="padding:3px 8px">Replace .cube…</button></div>';
+  document.getElementById('clAmt').oninput=e=>{ l.amount=(+e.target.value)/100; document.getElementById('clAmtV').textContent=e.target.value+'%'; render(); scheduleMetaEmit(); };
+  document.getElementById('clReplace').onclick=()=>{ lutReplaceTarget=l.id; document.getElementById('lutFile').click(); };
+}
+
+// ── Curves editor (draggable points → per-channel LUT) ──────────────────────
+let curvesChan='master';
+function buildCurvesEditor(ed,l){
+  ed.className='show';
+  if(!l[curvesChan]) l[curvesChan]=[[0,0],[255,255]];
+  const chanBtns=['master','r','g','b'].map(c=>
+    '<button class="btn" data-ch="'+c+'" style="padding:3px 8px;'+(curvesChan===c?'background:var(--accent);color:#0a0e18;border-color:var(--accent)':'')+'">'+c.toUpperCase()+'</button>').join('');
+  ed.innerHTML=
+    '<div class="pane-h" style="padding:0 0 2px; background:none;">Curves - '+(layerById(l.target)||{name:''}).name+'</div>'+
+    '<div class="row" style="gap:5px">'+chanBtns+'</div>'+
+    '<canvas id="curveCv" width="220" height="160" style="width:100%;background:#14161b;border:1px solid var(--line2);border-radius:5px;cursor:crosshair;display:block"></canvas>'+
+    '<div class="grad-ctrls"><span class="hint">Click to add a point · drag to move · double-click to remove</span>'+
+      '<button class="iconbtn" id="curveReset" title="Reset channel">'+ICON.trash+'</button></div>';
+  ed.querySelectorAll('[data-ch]').forEach(b=>b.onclick=()=>{ curvesChan=b.dataset.ch; buildCurvesEditor(ed,l); });
+  document.getElementById('curveReset').onclick=()=>{ pushHistory(); l[curvesChan]=[[0,0],[255,255]]; buildCurvesEditor(ed,l); render(); emitUserEdit(); };
+  drawCurve(l);
+  wireCurve(ed,l);
+}
+function curveCanvasMetrics(cv){ return { w:cv.width, h:cv.height }; }
+function drawCurve(l){
+  const cv=document.getElementById('curveCv'); if(!cv) return;
+  const x=cv.getContext('2d'); const {w,h}=curveCanvasMetrics(cv);
+  x.clearRect(0,0,w,h);
+  // grid
+  x.strokeStyle='rgba(255,255,255,.07)'; x.lineWidth=1;
+  for(let i=1;i<4;i++){ x.beginPath(); x.moveTo(w*i/4,0); x.lineTo(w*i/4,h); x.stroke(); x.beginPath(); x.moveTo(0,h*i/4); x.lineTo(w,h*i/4); x.stroke(); }
+  // LUT curve
+  const lut=curveLUT(l[curvesChan]);
+  x.strokeStyle=curvesChan==='r'?'#ff6b6b':curvesChan==='g'?'#4fd190':curvesChan==='b'?'#5b8cff':'#e8ecf3';
+  x.lineWidth=1.6; x.beginPath();
+  for(let i=0;i<256;i++){ const px=i/255*w, py=h-lut[i]/255*h; if(i===0) x.moveTo(px,py); else x.lineTo(px,py); }
+  x.stroke();
+  // points
+  const pts=l[curvesChan].slice().sort((a,b)=>a[0]-b[0]);
+  for(const p of pts){ const px=p[0]/255*w, py=h-p[1]/255*h;
+    x.fillStyle='#fff'; x.strokeStyle='#000'; x.beginPath(); x.arc(px,py,4,0,7); x.fill(); x.stroke(); }
+}
+function wireCurve(ed,l){
+  const cv=document.getElementById('curveCv'); if(!cv) return;
+  const toPt=(e)=>{ const r=cv.getBoundingClientRect();
+    const x=Math.max(0,Math.min(255,Math.round((e.clientX-r.left)/r.width*255)));
+    const y=Math.max(0,Math.min(255,Math.round((1-(e.clientY-r.top)/r.height)*255))); return [x,y]; };
+  const nearest=(pt)=>{ let bi=-1,bd=1e9; l[curvesChan].forEach((p,i)=>{ const r=cv.getBoundingClientRect();
+    const d=Math.hypot((p[0]-pt[0])/255*r.width,(p[1]-pt[1])/255*r.height); if(d<bd){bd=d;bi=i;} }); return bd<12?bi:-1; };
+  cv.onpointerdown=(e)=>{
+    const pt=toPt(e); let i=nearest(pt);
+    if(i<0){ pushHistory(); l[curvesChan].push(pt); l[curvesChan].sort((a,b)=>a[0]-b[0]); i=l[curvesChan].findIndex(p=>p[0]===pt[0]&&p[1]===pt[1]); }
+    else pushHistory();
+    cv.setPointerCapture&&cv.setPointerCapture(e.pointerId);
+    const isEnd=(idx)=>idx===0||idx===l[curvesChan].length-1;
+    const mv=(ev)=>{ const np=toPt(ev); const arr=l[curvesChan];
+      // sort-stable identity: track by reference
+      const cur=arr[i]; cur[1]=np[1]; if(!isEnd(i)) cur[0]=np[0];
+      arr.sort((a,b)=>a[0]-b[0]); i=arr.indexOf(cur);
+      drawCurve(l); render(); };
+    const up=()=>{ window.removeEventListener('pointermove',mv); window.removeEventListener('pointerup',up); scheduleMetaEmit(); };
+    window.addEventListener('pointermove',mv); window.addEventListener('pointerup',up);
+  };
+  cv.ondblclick=(e)=>{ const i=nearest(toPt(e)); if(i>0 && i<l[curvesChan].length-1){ pushHistory(); l[curvesChan].splice(i,1); drawCurve(l); render(); emitUserEdit(); } };
+}
+
+// ── Selection bar ──────────────────────────────────────────────────────────
+function updateSelBar(){ const b=document.getElementById('selBar'); if(DOC.selection) b.classList.add('show'); else b.classList.remove('show'); }
+function clearSelection(){ DOC.selection=null; selPath=null; updateSelBar(); stopAntsIfIdle(); drawOverlay(); emitUserEdit(); }
+function invertSelection(){ if(!DOC.selection) return; DOC.selection.invert=!DOC.selection.invert; buildSelPath(); drawOverlay(); emitUserEdit(); }
+
+// ============================================================================
+// WIRE TOP BAR + GLOBAL CONTROLS
+// ============================================================================
+document.getElementById('addRaster').innerHTML=ICON.plus;
+document.getElementById('delLayer').innerHTML=ICON.trash;
+document.getElementById('addMask').innerHTML=ICON.mask;
+document.getElementById('addGrad').innerHTML=ICON.grad;
+document.getElementById('addLevels').innerHTML=ICON.levels;
+document.getElementById('addHueSat').innerHTML=ICON.huesat;
+document.getElementById('addCurves').innerHTML=ICON.curves;
+document.getElementById('addRaster').onclick=()=>addRasterLayer();
+document.getElementById('addMask').onclick=addMaskLayer;
+document.getElementById('addGrad').onclick=addGradLayer;
+document.getElementById('addLevels').onclick=()=>addAdjLayer('levels-rgb');
+document.getElementById('addHueSat').onclick=()=>addAdjLayer('hue-sat');
+document.getElementById('addCurves').onclick=()=>addAdjLayer('curves');
+document.getElementById('delLayer').onclick=()=>deleteLayer(activeId);
+
+document.getElementById('undoBtn').onclick=undo;
+document.getElementById('redoBtn').onclick=redo;
+document.getElementById('clearSel').onclick=clearSelection;
+document.getElementById('invertSel').onclick=invertSelection;
+
+document.getElementById('zoomIn').onclick=()=>{ zoom=Math.min(zoom*1.25,8); applyZoom(); render(); };
+document.getElementById('zoomOut').onclick=()=>{ zoom=Math.max(zoom/1.25,0.05); applyZoom(); render(); };
+document.getElementById('zoomFit').innerHTML=ICON.fit;
+document.getElementById('zoomFit').onclick=()=>{ fitZoom(); render(); };
+
+document.getElementById('exportBtn').onclick=()=>{
+  try{ const flat=newCanvas(DOC.w,DOC.h); compose(flat);
+    const a=document.createElement('a'); a.href=flat.toDataURL('image/png'); a.download='image.png'; a.click();
+    toast('Exported PNG');
+  }catch(e){ toast('Export failed'); }
+};
+
+// ── LUT import / export ─────────────────────────────────────────────────────
+let lutReplaceTarget=null;   // layer id when "Replace .cube…" is used, else null
+document.getElementById('importLutBtn').onclick=()=>{ lutReplaceTarget=null; document.getElementById('lutFile').click(); };
+document.getElementById('lutFile').onchange=(e)=>{
+  const file=e.target.files&&e.target.files[0]; e.target.value='';
+  if(!file) return;
+  const fr=new FileReader();
+  fr.onload=()=>{
+    let p; try{ p=parseCube(String(fr.result)); }catch(err){ toast('LUT parse failed: '+err.message); return; }
+    const name=file.name.replace(/\.[^.]+$/,'');
+    if(lutReplaceTarget){
+      const l=layerById(lutReplaceTarget); lutReplaceTarget=null;
+      if(!l){ toast('Layer gone'); return; }
+      pushHistory();
+      l.size=p.size; l.dim=p.dim; l.lut=p.lut; l.domainMin=p.domainMin; l.domainMax=p.domainMax; l.lutName=name;
+      buildGradEditor(); render(); emitUserEdit(); toast('LUT replaced');
+    } else {
+      addColorLookupLayer(p,name);
+    }
+  };
+  fr.readAsText(file);
+};
+function addColorLookupLayer(p,name){
+  const t=activeLayer();
+  const host=(t&&t.type==='raster')?t:rasterLayers()[rasterLayers().length-1];
+  if(!host){ toast('Need a raster layer'); return; }
+  pushHistory();
+  const l={ id:uid('cl'), name:'Color Lookup · '+(name||host.name), type:'color-lookup', target:host.id, visible:true,
+            size:p.size, dim:p.dim, lut:p.lut, domainMin:p.domainMin, domainMax:p.domainMax, amount:1, lutName:name };
+  const ti=DOC.layers.indexOf(host); DOC.layers.splice(ti+1,0,l);
+  activeId=l.id;
+  buildLayers(); buildGradEditor(); render(); emitUserEdit();
+  toast('LUT imported as Color Lookup layer');
+}
+document.getElementById('exportLutBtn').onclick=()=>{
+  const l=activeLayer();
+  const ADJ=new Set(['gradient-map','levels-rgb','hue-sat','curves','color-lookup']);
+  if(!l || !ADJ.has(l.type)){ toast('Select an adjustment layer to export'); return; }
+  try{
+    const cube=bakeLayerToCube(l,33,l.name);
+    const blob=new Blob([cube],{type:'text/plain'});
+    const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
+    a.download=(l.name||'grade').replace(/[^\w.-]+/g,'_')+'.cube'; a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+    toast('Exported .cube LUT');
+  }catch(err){ toast('LUT export failed'); }
+};
+function doBake(){
+  let baked=null; try{ const flat=newCanvas(DOC.w,DOC.h); compose(flat); baked={dataUrl:flat.toDataURL('image/png')}; }catch(e){}
+  try{ parent.postMessage({ type:'image:state', nodeId:NODE, state:serializeState(), baked }, '*'); }catch(e){}
+  toast('Saved into node ✓');
+}
+document.getElementById('bakeBtn').onclick=()=>{
+  if(EMBEDDED){ clearTimeout(emitTimer);
+    // Ensure the wired effect chain is loaded so the baked PNG includes it.
+    if(WIRED.effects && WIRED.effects.length && !fxReady){ loadFX().finally(doBake); }
+    else doBake();
+  } else { document.getElementById('exportBtn').click(); }
+};
+
+// keyboard
+window.addEventListener('keydown',(e)=>{
+  if(e.target.tagName==='INPUT'||e.target.tagName==='SELECT') return;
+  const meta=e.metaKey||e.ctrlKey;
+  if(meta && e.key.toLowerCase()==='z'){ e.preventDefault(); if(e.shiftKey) redo(); else undo(); return; }
+  if(meta && e.key.toLowerCase()==='y'){ e.preventDefault(); redo(); return; }
+  if(e.key==='Escape'){ if(DOC.selection){ clearSelection(); } return; }
+  // Tool shortcuts come straight off TOOLS[].key, so the rail tooltips can never
+  // drift from what the keyboard actually does.
+  const hit=TOOLS.find(t=>t.key===e.key.toLowerCase());
+  if(!meta && hit){ tool=hit.id; buildToolrail(); buildOpts(); }
+  if(e.key==='['){ opt.size=Math.max(1,opt.size-2); buildOpts(); }
+  if(e.key===']'){ opt.size=Math.min(200,opt.size+2); buildOpts(); }
+});
+
+// zoom with wheel (ctrl/meta) + pan with wheel
+stage.addEventListener('wheel',(e)=>{
+  if(e.ctrlKey||e.metaKey){ e.preventDefault();
+    const f=e.deltaY<0?1.1:1/1.1; zoom=Math.max(0.05,Math.min(8,zoom*f)); applyZoom(); render();
+  }
+},{passive:false});
+
+window.addEventListener('resize',()=>{
+  /* keep zoom; just refresh ring math */
+  // Iframe/window resized → panel sizes & row positions may shift. Event-driven.
+  if(document.body.classList.contains('detached-panels')){ reportPanels(); reportLayerGeom(); }
+});
+
+// Panel SCROLL → row top positions change. Passive, event-driven (NOT per-frame).
+(function wireGeomScroll(){
+  const lw=document.getElementById('layersWrap');
+  const rc=document.getElementById('rightcol');
+  const onScroll=()=>{ if(document.body.classList.contains('detached-panels')) reportLayerGeom(); };
+  if(lw) lw.addEventListener('scroll', onScroll, {passive:true});
+  if(rc) rc.addEventListener('scroll', onScroll, {passive:true});
+})();
+
+// toast
+let toastT=0;
+function toast(msg){ const t=document.getElementById('toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(toastT); toastT=setTimeout(()=>t.classList.remove('show'),1800); }
+
+// ============================================================================
+// BOOT
+// ============================================================================
+buildToolrail(); buildOpts(); updateUndo();
+
+if(EMBEDDED){
+  // Announce ready; the host node pushes image:init. Fall back to a blank doc
+  // if no init ever arrives (stale host / protocol mismatch) so it's never dead.
+  const announce=()=>{ try{ parent.postMessage({ type:'image:ready', nodeId:NODE }, '*'); }catch(e){} };
+  announce();
+  setTimeout(()=>{ if(!gotInit) announce(); }, 600);
+  setTimeout(()=>{ if(!gotInit){ withSuppressed(()=>{ blankDoc(1024,1024); finalizeLoad(); }); } }, 2200);
+} else {
+  document.getElementById('standalone').style.display='block';
+  blankDoc(1024,1024); finalizeLoad();
+}
+</script>
+</body>
+</html>

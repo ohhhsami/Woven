@@ -1,0 +1,7 @@
+/* split-button */
+.btn-split{display:inline-flex;}
+.btn-split .btn{border-top-right-radius:0;border-bottom-right-radius:0;}
+.btn-split .btn-split__caret{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border-top-right-radius:var(--radius-xl);border-bottom-right-radius:var(--radius-xl);background:var(--primary-active);color:var(--on-primary);border:0;cursor:pointer;}
+.btn-split .btn-split__caret svg{width:16px;height:16px;}
+.btn-split--outline .btn-split__caret{background:var(--surface);color:var(--primary-fg);border:1px solid var(--primary-border);border-left:0;}
+.btn-split--outline .btn-split__caret svg{color:var(--primary-fg-emphasis);}

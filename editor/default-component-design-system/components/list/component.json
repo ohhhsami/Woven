@@ -1,0 +1,33 @@
+{
+  "name": "list",
+  "title": "List",
+  "layer": "organism",
+  "oneLine": "Stacked rows: a label with a meta line, a count or a link.",
+  "useWhen": "Short lists of items with one or two attributes.",
+  "notForUseWhen": "Records with many attributes (ds-table).",
+  "rootClass": "list",
+  "props": {
+    "items": {
+      "type": "json",
+      "desc": "[{label, meta? | badge? | href? (+ action label)}]."
+    },
+    "look": {
+      "type": "enum",
+      "values": [
+        "card",
+        "simple"
+      ],
+      "default": "card"
+    }
+  },
+  "slots": {
+    "default": {
+      "accepts": "any",
+      "ownClasses": true
+    }
+  },
+  "contains": [
+    "badge",
+    "link"
+  ]
+}

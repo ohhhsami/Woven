@@ -1,0 +1,16 @@
+[
+  {
+    "title": "Search",
+    "props": {
+      "placeholder": "Search"
+    }
+  },
+  {
+    "title": "Date, icon right",
+    "props": {
+      "icon": "calendar",
+      "position": "right",
+      "placeholder": "DD-Mmm-YYYY"
+    }
+  }
+]

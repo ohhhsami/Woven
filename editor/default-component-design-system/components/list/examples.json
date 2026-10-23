@@ -1,0 +1,37 @@
+[
+  {
+    "title": "Card list",
+    "props": {
+      "items": [
+        {
+          "label": "Portfolios",
+          "meta": "12 items"
+        },
+        {
+          "label": "Requests",
+          "badge": "3"
+        },
+        {
+          "label": "Schedules",
+          "href": "#"
+        }
+      ]
+    }
+  },
+  {
+    "title": "Simple",
+    "props": {
+      "look": "simple",
+      "items": [
+        {
+          "label": "Owner",
+          "meta": "Avery Lin"
+        },
+        {
+          "label": "Due",
+          "meta": "12 Aug"
+        }
+      ]
+    }
+  }
+]

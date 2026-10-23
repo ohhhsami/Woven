@@ -1,0 +1,768 @@
+{
+  "id": "default",
+  "label": "Template Design System",
+  "schemes": ["light", "dark"],
+  "defaultScheme": "light",
+  "genre": "restrained institutional product UI (neutral product, Plus Jakarta Sans, pill controls)",
+  "font": "Plus Jakarta Sans (Google Fonts CDN)",
+  "builtFrom": {
+    "method": "clean hand-authored CSS; self-contained single source of truth in this folder"
+  },
+  "files": {
+    "styles": "styles.css",
+    "bundle": "all.css",
+    "gallery": "gallery.html",
+    "designMd": "DESIGN.md"
+  },
+  "styles": [
+    { "id": "default", "label": "Default", "attr": "", "desc": "The base light style - restrained institutional product UI." },
+    { "id": "dark", "label": "Dark", "attr": "data-theme=\"dark\"", "desc": "Dark scheme - remapped surfaces/text/brand roles." },
+    { "id": "minimal", "label": "Minimal", "attr": "data-theme=\"minimal\"", "file": "themes/minimal.css", "desc": "Light/white nav, primary-only palette, flat hairline elevation." },
+    { "id": "pastel", "label": "Pastel", "attr": "data-theme=\"pastel\"", "file": "themes/pastel.css", "desc": "Soft pastel palette, pastel nav, no bold fills, no gradients." },
+    { "id": "glassmorphism", "label": "Glassmorphism", "attr": "data-theme=\"glassmorphism\"", "file": "themes/glassmorphism.css", "desc": "Refractive glass: translucent backdrop-blur surfaces + dispersion-prism edge accent." },
+    { "id": "claymorphism", "label": "Claymorphism", "attr": "data-theme=\"claymorphism\"", "file": "themes/claymorphism.css", "desc": "Soft-UI foam: chunky radii, puffy dual drop+inset clay shadows." },
+    { "id": "neumorphism", "label": "Neumorphism", "attr": "data-theme=\"neumorphism\"", "file": "themes/neumorphism.css", "desc": "Soft UI: single base colour, extruded dual shadow raised/pressed, monochrome." },
+    { "id": "techminimalism", "label": "Tech-minimalism", "attr": "data-theme=\"techminimalism\"", "file": "themes/techminimalism.css", "desc": "Industrial hardware: concrete grey, single safety-orange, mono micro-labels, hairlines." },
+    { "id": "neobrutalism", "label": "Neobrutalism", "attr": "data-theme=\"neobrutalism\"", "file": "themes/neobrutalism.css", "desc": "Monochrome editorial: cream paper, ink borders, zero radius, zero-blur offset shadow." },
+    { "id": "analog", "label": "Analog", "attr": "data-theme=\"analog\"", "file": "themes/analog.css", "desc": "Ink-on-paper halftone: light surfaces with a live per-element halftone gradient (analog.js) on nav, filled cards and buttons." },
+    { "id": "rams", "label": "Rams", "attr": "data-theme=\"rams\"", "file": "themes/rams.css", "desc": "Elegant Dieter Rams skeuomorphism: warm-grey device face, subtle top-down gradients + hairline bevels, recessed-well + raised-key controls that depress on press." }
+  ],
+  "assets": [
+    "assets/sidebar-grid.svg",
+    "assets/logo.svg"
+  ],
+  "componentCount": 61,
+  "components": [
+    {
+      "name": "Button",
+      "layer": "atom",
+      "variants": [
+        "primary",
+        "outline",
+        "light",
+        "outline-mono",
+        "outline-mono-shadow",
+        "well",
+        "text",
+        "tertiary",
+        "tertiary-mono",
+        "l",
+        "s",
+        "xs",
+        "icon",
+        "split"
+      ],
+      "classHint": "btn btn--primary"
+    },
+    {
+      "name": "Button group",
+      "layer": "atom",
+      "variants": [
+        "default",
+        "active",
+        "readonly"
+      ],
+      "classHint": "btn-group"
+    },
+    {
+      "name": "Link",
+      "layer": "atom",
+      "variants": [
+        "default",
+        "mono",
+        "disabled"
+      ],
+      "classHint": "link"
+    },
+    {
+      "name": "Tag",
+      "layer": "atom",
+      "variants": [
+        "primary",
+        "light",
+        "outline",
+        "secondary",
+        "tertiary",
+        "mono",
+        "sm",
+        "xs"
+      ],
+      "classHint": "tag"
+    },
+    {
+      "name": "Badge",
+      "layer": "atom",
+      "variants": [
+        "default",
+        "light",
+        "outline",
+        "secondary",
+        "tertiary",
+        "mono",
+        "positive",
+        "attention",
+        "negative",
+        "dot",
+        "text",
+        "sm",
+        "xs"
+      ],
+      "classHint": "badge"
+    },
+    {
+      "name": "Status",
+      "layer": "atom",
+      "variants": [
+        "success",
+        "attention",
+        "error",
+        "info",
+        "disabled",
+        "box",
+        "icon-text",
+        "icon-only",
+        "sm",
+        "xs"
+      ],
+      "classHint": "status status--success"
+    },
+    {
+      "name": "Avatar",
+      "layer": "atom",
+      "variants": [
+        "lg",
+        "base",
+        "sm",
+        "stack"
+      ],
+      "classHint": "avatar avatar--lg"
+    },
+    {
+      "name": "Input",
+      "layer": "atom",
+      "variants": [
+        "default",
+        "focus",
+        "filled",
+        "validated",
+        "error",
+        "disabled",
+        "pill"
+      ],
+      "classHint": "input"
+    },
+    {
+      "name": "Select",
+      "layer": "atom",
+      "variants": [
+        "default",
+        "focus",
+        "error",
+        "disabled"
+      ],
+      "classHint": "select"
+    },
+    {
+      "name": "Textarea",
+      "layer": "atom",
+      "variants": [
+        "default",
+        "counter"
+      ],
+      "classHint": "textarea"
+    },
+    {
+      "name": "Input affix",
+      "layer": "atom",
+      "variants": [
+        "search",
+        "date",
+        "phone",
+        "unit",
+        "stepper",
+        "password",
+        "otp"
+      ],
+      "classHint": "input-icon"
+    },
+    {
+      "name": "Checkbox",
+      "layer": "atom",
+      "variants": [
+        "checked",
+        "off",
+        "disabled",
+        "error",
+        "circle"
+      ],
+      "classHint": "checkbox"
+    },
+    {
+      "name": "Radio",
+      "layer": "atom",
+      "variants": [
+        "on",
+        "off",
+        "dot"
+      ],
+      "classHint": "radio"
+    },
+    {
+      "name": "Check button",
+      "layer": "atom",
+      "variants": [
+        "active",
+        "default"
+      ],
+      "classHint": "check-btn is-active"
+    },
+    {
+      "name": "Switch",
+      "layer": "atom",
+      "variants": [
+        "default",
+        "readonly"
+      ],
+      "classHint": "switch"
+    },
+    {
+      "name": "Progress",
+      "layer": "atom",
+      "variants": [
+        "default",
+        "pending",
+        "error",
+        "success"
+      ],
+      "classHint": "progress"
+    },
+    {
+      "name": "Chip",
+      "layer": "atom",
+      "variants": [
+        "default"
+      ],
+      "classHint": "chip"
+    },
+    {
+      "name": "Tooltip",
+      "layer": "atom",
+      "variants": [
+        "default"
+      ],
+      "classHint": "tooltip__bubble"
+    },
+    {
+      "name": "Separator",
+      "layer": "atom",
+      "variants": [
+        "default",
+        "label",
+        "thick",
+        "vertical"
+      ],
+      "classHint": "separator"
+    },
+    {
+      "name": "Field",
+      "layer": "molecule",
+      "variants": [
+        "default",
+        "error",
+        "validated",
+        "readonly"
+      ],
+      "classHint": "field"
+    },
+    {
+      "name": "Segmented",
+      "layer": "molecule",
+      "variants": [
+        "filled",
+        "outline",
+        "yesno"
+      ],
+      "classHint": "segmented"
+    },
+    {
+      "name": "Tabs",
+      "layer": "molecule",
+      "variants": [
+        "underline",
+        "cards",
+        "buttons",
+        "count",
+        "stacked"
+      ],
+      "classHint": "tabs tabs--underline"
+    },
+    {
+      "name": "Breadcrumbs",
+      "layer": "molecule",
+      "variants": [
+        "full",
+        "truncated",
+        "back"
+      ],
+      "classHint": "breadcrumbs"
+    },
+    {
+      "name": "Alert",
+      "layer": "molecule",
+      "variants": [
+        "success",
+        "attention",
+        "error",
+        "info"
+      ],
+      "classHint": "alert alert--success"
+    },
+    {
+      "name": "Toast",
+      "layer": "molecule",
+      "variants": [
+        "success",
+        "error",
+        "info",
+        "attention",
+        "long"
+      ],
+      "classHint": "toast toast--success"
+    },
+    {
+      "name": "Menu",
+      "layer": "molecule",
+      "variants": [
+        "default"
+      ],
+      "classHint": "menu"
+    },
+    {
+      "name": "Pagination",
+      "layer": "molecule",
+      "variants": [
+        "default"
+      ],
+      "classHint": "row"
+    },
+    {
+      "name": "Table",
+      "layer": "organism",
+      "variants": [
+        "default",
+        "selected-row",
+        "disabled-row",
+        "sortable-header"
+      ],
+      "classHint": "table"
+    },
+    {
+      "name": "DataGrid filters",
+      "layer": "organism",
+      "variants": [
+        "default"
+      ],
+      "classHint": "dg-filters"
+    },
+    {
+      "name": "DataGrid bulk action",
+      "layer": "organism",
+      "variants": [
+        "default"
+      ],
+      "classHint": "dg-bulk"
+    },
+    {
+      "name": "DataGrid legend",
+      "layer": "organism",
+      "variants": [
+        "default"
+      ],
+      "classHint": "dg-legend"
+    },
+    {
+      "name": "DataGrid cell",
+      "layer": "organism",
+      "variants": [
+        "nav-to",
+        "reorder",
+        "range",
+        "chips",
+        "avatars",
+        "badge",
+        "title-sub"
+      ],
+      "classHint": "cell-navto"
+    },
+    {
+      "name": "Card",
+      "layer": "organism",
+      "variants": [
+        "default",
+        "plain",
+        "filled"
+      ],
+      "classHint": "card"
+    },
+    {
+      "name": "Section card",
+      "layer": "organism",
+      "variants": [
+        "default"
+      ],
+      "classHint": "section-card"
+    },
+    {
+      "name": "List",
+      "layer": "organism",
+      "variants": [
+        "card",
+        "simple"
+      ],
+      "classHint": "list list--card"
+    },
+    {
+      "name": "Feed",
+      "layer": "organism",
+      "variants": [
+        "default"
+      ],
+      "classHint": "feed"
+    },
+    {
+      "name": "Timeline",
+      "layer": "organism",
+      "variants": [
+        "current-pending",
+        "future-pending",
+        "success",
+        "unsuccessful",
+        "cancelled"
+      ],
+      "classHint": "timeline__item timeline--current-pending"
+    },
+    {
+      "name": "Wizard",
+      "layer": "organism",
+      "variants": [
+        "horizontal",
+        "vertical"
+      ],
+      "classHint": "steps"
+    },
+    {
+      "name": "Empty state",
+      "layer": "organism",
+      "variants": [
+        "no-data",
+        "no-results",
+        "no-access"
+      ],
+      "classHint": "blank-slate blank-slate--nodata"
+    },
+    {
+      "name": "Lifecycle bar",
+      "layer": "organism",
+      "variants": [
+        "default"
+      ],
+      "classHint": "lifecycle"
+    },
+    {
+      "name": "Modal",
+      "layer": "organism",
+      "variants": [
+        "confirmation",
+        "action",
+        "discard",
+        "delete",
+        "stop",
+        "no-access",
+        "info",
+        "success",
+        "loading",
+        "form",
+        "list"
+      ],
+      "classHint": "scrim"
+    },
+    {
+      "name": "Slideout",
+      "layer": "organism",
+      "variants": [
+        "simple",
+        "complex",
+        "sm",
+        "md",
+        "lg"
+      ],
+      "classHint": "scrim"
+    },
+    {
+      "name": "Sidebar nav",
+      "layer": "organism",
+      "variants": [
+        "rail",
+        "sub-item"
+      ],
+      "classHint": "sidebar__nav"
+    },
+    {
+      "name": "Sub nav",
+      "layer": "organism",
+      "variants": [
+        "default"
+      ],
+      "classHint": "subnav"
+    },
+    {
+      "name": "Top bar",
+      "layer": "organism",
+      "variants": [
+        "default"
+      ],
+      "classHint": "topbar"
+    },
+    {
+      "name": "Top menu",
+      "layer": "organism",
+      "variants": [
+        "default",
+        "mobile"
+      ],
+      "classHint": "topnav"
+    },
+    {
+      "name": "App shell",
+      "layer": "template",
+      "variants": [
+        "side-menu"
+      ],
+      "classHint": "app"
+    },
+    {
+      "name": "Flat / dense table",
+      "layer": "organism",
+      "variants": ["flat", "dense", "num-cell", "delta", "selected-row", "active-row"],
+      "classHint": "table--flat",
+      "source": "components/data-dense.css"
+    },
+    {
+      "name": "KPI strip",
+      "layer": "organism",
+      "variants": ["default", "delta-up", "delta-down"],
+      "classHint": "kpi-strip",
+      "source": "components/data-dense.css"
+    },
+    {
+      "name": "Sparkline",
+      "layer": "atom",
+      "variants": ["up", "down"],
+      "classHint": "spark",
+      "source": "components/data-dense.css"
+    },
+    {
+      "name": "Dense toolbar",
+      "layer": "molecule",
+      "variants": ["default"],
+      "classHint": "toolbar--dense",
+      "source": "components/data-dense.css"
+    },
+    {
+      "name": "Boxless input",
+      "layer": "atom",
+      "variants": ["bare", "field-bare", "textarea-bare"],
+      "classHint": "input--bare",
+      "source": "components/doc.css"
+    },
+    {
+      "name": "Document block",
+      "layer": "organism",
+      "variants": ["block", "handle", "add", "title", "headings", "placeholder", "slash-hint"],
+      "classHint": "doc-block",
+      "source": "components/doc.css"
+    },
+    {
+      "name": "Document canvas",
+      "layer": "template",
+      "variants": ["doc", "doc-rail", "doc-toolbar"],
+      "classHint": "doc",
+      "source": "components/doc.css"
+    },
+    {
+      "name": "Chart",
+      "layer": "organism",
+      "variants": ["bar", "line", "area", "donut"],
+      "classHint": "chart",
+      "source": "components/charts.css"
+    },
+    {
+      "name": "Stat hero card",
+      "layer": "organism",
+      "variants": ["default", "delta-up", "delta-down"],
+      "classHint": "stat-hero",
+      "source": "components/charts.css"
+    },
+    {
+      "name": "Metric tile",
+      "layer": "molecule",
+      "variants": ["default", "trend-up", "trend-down"],
+      "classHint": "metric-tile",
+      "source": "components/charts.css"
+    },
+    {
+      "name": "Chart legend",
+      "layer": "atom",
+      "variants": ["default"],
+      "classHint": "legend",
+      "source": "components/charts.css"
+    },
+    {
+      "name": "Mobile tab bar",
+      "layer": "molecule",
+      "variants": ["default", "active-item"],
+      "classHint": "tabbar",
+      "source": "shells/mobile-shell.css"
+    },
+    {
+      "name": "Mobile app bar",
+      "layer": "molecule",
+      "variants": ["title", "back", "action"],
+      "classHint": "appbar",
+      "source": "shells/mobile-shell.css"
+    },
+    {
+      "name": "Mobile list",
+      "layer": "organism",
+      "variants": ["row", "avatar", "chevron", "large-touch"],
+      "classHint": "list-mobile",
+      "source": "shells/mobile-shell.css"
+    }
+  ],
+  "shells": [
+    {
+      "id": "app-shell",
+      "label": "Side-menu app shell (.app › .sidebar + .main)",
+      "css": "shells/app-shell.css",
+      "html": "shells/app-shell.html"
+    },
+    {
+      "id": "mobile-shell",
+      "label": "Mobile phone shell (.phone › status + screen + tabbar)",
+      "css": "shells/mobile-shell.css",
+      "html": "shells/mobile-shell.html"
+    },
+    {
+      "id": "marketing-shell",
+      "label": "Marketing site shell (.topbar.topbar--marketing masthead + .footer.footer--marketing)",
+      "css": "shells/marketing-shell.css",
+      "html": "shells/marketing-shell.html"
+    },
+    {
+      "id": "storefront-shell",
+      "label": "Storefront shell (.topbar.topbar--store top bar + cart + .footer.footer--store)",
+      "css": "shells/storefront-shell.css",
+      "html": "shells/storefront-shell.html"
+    }
+  ],
+  "templates": [
+    {
+      "id": "basic-form",
+      "label": "Basic Page & Form",
+      "desc": "App shell · lifecycle status bar + section card + form grid",
+      "file": "templates/basic-form.html",
+      "usesShell": true
+    },
+    {
+      "id": "dashboard",
+      "label": "Dashboard · Tasks",
+      "desc": "App shell · secondary side-nav + task feed + pagination",
+      "file": "templates/dashboard.html",
+      "usesShell": true
+    },
+    {
+      "id": "exception",
+      "label": "Exception Handling",
+      "desc": "404 / 403 / 400 / session-timeout / maintenance cards",
+      "file": "templates/exception.html",
+      "usesShell": false
+    },
+    {
+      "id": "login",
+      "label": "Login Entry",
+      "desc": "Full-bleed auth + NovaID SSO + brand masthead + marketing footer",
+      "file": "templates/login.html",
+      "usesShell": false
+    },
+    {
+      "id": "technical-logs",
+      "label": "Technical Logs",
+      "desc": "App shell · filters bar + sortable log table + pagination",
+      "file": "templates/technical-logs.html",
+      "usesShell": true
+    },
+    {
+      "id": "user-profile",
+      "label": "User Profile",
+      "desc": "App shell · two-pane profile card + details",
+      "file": "templates/user-profile.html",
+      "usesShell": true
+    },
+    {
+      "id": "landing",
+      "label": "Landing Page",
+      "desc": "Marketing site · nav + hero + features + metrics + CTA band + footer",
+      "file": "templates/landing.html",
+      "usesShell": false
+    },
+    {
+      "id": "ecommerce",
+      "label": "Storefront",
+      "desc": "Interactive shop · product grid → cart slideout → checkout → payment → confirmation",
+      "file": "templates/ecommerce.html",
+      "usesShell": false
+    },
+    {
+      "id": "density",
+      "label": "Ultra-dense · Markets",
+      "desc": "App shell · Markets table - KPI strip + flat dense tables + sparklines + mini charts",
+      "file": "templates/density.html",
+      "usesShell": true
+    },
+    {
+      "id": "document",
+      "label": "Document · Boxless editor",
+      "desc": "App shell · Document editing - click-to-edit boxless title/blocks/fields + comments rail",
+      "file": "templates/document.html",
+      "usesShell": true
+    },
+    {
+      "id": "tables",
+      "label": "Table samples",
+      "desc": "App shell · five table variations - standard, flat-dense, selectable+bulk, rich-cell datagrid, grouped",
+      "file": "templates/tables.html",
+      "usesShell": true
+    },
+    {
+      "id": "mobile-home",
+      "label": "Mobile · Home",
+      "desc": "Mobile phone shell · home/feed - hero stat card + quick actions + activity list + tab bar",
+      "file": "templates/mobile-home.html",
+      "usesShell": "mobile-shell"
+    },
+    {
+      "id": "mobile-profile",
+      "label": "Mobile · Profile",
+      "desc": "Mobile phone shell · profile header + stats + settings list + switch + sign-out",
+      "file": "templates/mobile-profile.html",
+      "usesShell": "mobile-shell"
+    },
+    {
+      "id": "mobile-list",
+      "label": "Mobile · List",
+      "desc": "Mobile phone shell · searchable grouped list rows with avatars + trailing meta + tab bar",
+      "file": "templates/mobile-list.html",
+      "usesShell": "mobile-shell"
+    }
+  ]
+}

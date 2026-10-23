@@ -1,0 +1,19 @@
+[
+  {
+    "title": "On",
+    "props": {
+      "checked": true
+    }
+  },
+  {
+    "title": "Off",
+    "props": {}
+  },
+  {
+    "title": "Simple dot",
+    "props": {
+      "checked": true,
+      "shape": "dot"
+    }
+  }
+]

@@ -1,0 +1,1 @@
+<div class="segmented{{#if look == "outline"}} segmented--outline{{/if}}{{#if block}} segmented--mobile{{/if}}{{#if readonly}} is-readonly{{/if}}{{#if disabled}} is-disabled{{/if}}" role="group">{{#each options as o}}<button type="button"{{#if o == value}} class="is-active" aria-pressed="true"{{else}} aria-pressed="false"{{/if}}>{{o}}</button>{{/each}}</div>

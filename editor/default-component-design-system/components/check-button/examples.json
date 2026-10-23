@@ -1,0 +1,15 @@
+[
+  {
+    "title": "Selected",
+    "props": {
+      "label": "Selected",
+      "active": true
+    }
+  },
+  {
+    "title": "Unselected",
+    "props": {
+      "label": "Unselected"
+    }
+  }
+]

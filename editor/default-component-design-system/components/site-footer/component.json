@@ -1,0 +1,27 @@
+{
+  "name": "site-footer",
+  "title": "Site footer",
+  "layer": "organism",
+  "oneLine": "Dark footer with links and a legal line, for login and public utility pages.",
+  "useWhen": "Login, exception and other public pages in the auth shell.",
+  "notForUseWhen": "Marketing sites (ds-footer).",
+  "rootClass": "site-footer",
+  "props": {
+    "brand": {
+      "type": "string",
+      "default": "Brand"
+    },
+    "blurb": {
+      "type": "string"
+    },
+    "links": {
+      "type": "list"
+    },
+    "legal": {
+      "type": "string"
+    },
+    "note": {
+      "type": "string"
+    }
+  }
+}

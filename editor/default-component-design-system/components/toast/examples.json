@@ -1,0 +1,31 @@
+[
+  {
+    "title": "Success",
+    "props": {
+      "tone": "success",
+      "text": "You have successfully submitted the form."
+    }
+  },
+  {
+    "title": "Error",
+    "props": {
+      "tone": "error",
+      "text": "There is 1 or more errors."
+    }
+  },
+  {
+    "title": "Long message",
+    "props": {
+      "tone": "attention",
+      "title": "Your session is expiring soon",
+      "text": "You'll be logged out in 5 minutes due to inactivity."
+    }
+  },
+  {
+    "title": "Info",
+    "props": {
+      "tone": "info",
+      "text": "Lorem ipsum"
+    }
+  }
+]

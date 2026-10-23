@@ -1,0 +1,1486 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<!-- Sets data-theme on <html> from shared localStorage (live, mirrors the editor
+     chrome). MUST load first + synchronous so the theme is set before paint. -->
+<script src="/editor/tools/_shared/tool-theme.js"></script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pixel Editor</title>
+<!-- Woven shared design system + floating-panels (detached) mode -->
+<link rel="stylesheet" href="/editor/tools/_shared/woven-theme.css">
+<link rel="stylesheet" href="/editor/tools/_shared/detached-panels.css">
+<script src="/editor/tools/_shared/tooltip.js" defer></script>
+<style>
+  /* Remap the tool's local dark vars onto the canonical Woven tokens so the
+     chrome (top bar, tool strip, side panel, buttons, inputs) reads as the
+     light Woven DS - hairline borders, green accent. The #stage canvas keeps
+     its own dark checkerboard *content* background below. */
+  :root {
+    --bg: var(--wv-bg);
+    --panel: var(--wv-surface);
+    --panel-2: var(--wv-surface-2);
+    --line: var(--wv-border);
+    --line-2: var(--wv-border-strong);
+    --txt: var(--wv-text);
+    --txt-dim: var(--wv-text-muted);
+    --txt-faint: var(--wv-text-faint);
+    --accent: var(--wv-accent);
+    --accent-dim: var(--wv-accent-soft);   /* "on" states → soft green wash */
+    --danger: var(--wv-danger);
+    --ok: var(--wv-success);
+    --radius: var(--wv-radius);
+    --mono: var(--wv-font-mono);
+    --sans: var(--wv-font-sans);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--txt);
+    font-family: var(--sans); font-size: 13px;
+    -webkit-font-smoothing: antialiased;
+  }
+  #app { display: flex; flex-direction: column; height: 100%; }
+
+  /* ===== Top bar ===== */
+  .topbar {
+    display: flex; align-items: center; gap: 8px;
+    padding: 7px 10px; background: var(--panel);
+    border-bottom: 1px solid var(--line); flex: 0 0 auto;
+    flex-wrap: wrap;
+  }
+  .brand { font-weight: 600; letter-spacing: .3px; margin-right: 6px; display: flex; align-items: center; gap: 6px; }
+  .brand .dot { width: 10px; height: 10px; border-radius: 2px;
+    /* Woven green accent mark (was a blue/purple gradient) */
+    background: var(--wv-accent); }
+  .sep { width: 1px; align-self: stretch; background: var(--line); margin: 2px 4px; }
+  .spacer { flex: 1; }
+
+  .seg { display: inline-flex; background: var(--panel-2); border: 1px solid var(--line);
+    border-radius: var(--radius); overflow: hidden; }
+  .seg button { border: 0; background: transparent; color: var(--txt-dim);
+    padding: 5px 11px; cursor: pointer; font-size: 12px; font-family: var(--sans); }
+  .seg button:hover { color: var(--txt); }
+  /* "on" → soft green wash with accent text/border (light Woven chrome) */
+  .seg button.on { background: var(--accent-dim); color: var(--wv-accent-text); }
+
+  .field { display: inline-flex; align-items: center; gap: 5px; color: var(--txt-dim); font-size: 12px; }
+  .field input[type=number] {
+    width: 50px; background: var(--panel-2); border: 1px solid var(--line);
+    color: var(--txt); border-radius: 4px; padding: 4px 5px; font-family: var(--mono); font-size: 12px;
+  }
+  .field input[type=number]:focus { outline: none; border-color: var(--accent); }
+
+  button.btn, label.btn {
+    border: 1px solid var(--line); background: var(--panel-2); color: var(--txt);
+    padding: 5px 10px; border-radius: var(--radius); cursor: pointer; font-size: 12px;
+    font-family: var(--sans); display: inline-flex; align-items: center; gap: 5px;
+  }
+  button.btn:hover, label.btn:hover { border-color: var(--line-2); background: var(--wv-surface-3); }
+  button.btn.primary { background: var(--wv-accent); border-color: var(--wv-accent); color: var(--wv-text-on-accent); }
+  button.btn.primary:hover { background: var(--wv-accent-strong); border-color: var(--wv-accent-strong); }
+  button.btn.danger:hover { border-color: var(--danger); color: var(--danger); }
+
+  /* ===== Main ===== */
+  .main { flex: 1; display: flex; min-height: 0; }
+
+  /* Left toolbar */
+  .tools {
+    flex: 0 0 auto; width: 52px; background: var(--panel);
+    border-right: 1px solid var(--line); display: flex; flex-direction: column;
+    align-items: center; gap: 4px; padding: 8px 0;
+  }
+  .tool {
+    width: 38px; height: 38px; border: 1px solid transparent; background: transparent;
+    color: var(--txt-dim); border-radius: var(--radius); cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .tool:hover { background: var(--panel-2); color: var(--txt); }
+  .tool.on { background: var(--accent-dim); color: var(--wv-accent-text); border-color: var(--wv-accent); }
+  .tool svg { width: 18px; height: 18px; }
+  .tool-sep { width: 28px; height: 1px; background: var(--line); margin: 3px 0; }
+
+  /* Canvas area - #coreCanvas is the flex child; .stage fills it. In default
+     (non-selected) layout this is transparent and behaves exactly like the old
+     flex:1 .stage. In detached mode, detached-panels.css absolutely positions
+     #coreCanvas onto the node's core rect. */
+  #coreCanvas { flex: 1; position: relative; min-width: 0; display: flex; }
+  /* The canvas WELL/backdrop is chrome (not content): map it onto the Woven
+     viewport token so it follows the editor theme. The checkerboard tiles use
+     viewport-2 as a subtle second tone. The pixel artwork drawn into #canvas is
+     untouched content. */
+  .stage {
+    flex: 1; position: relative; min-width: 0; overflow: hidden;
+    background:
+      linear-gradient(45deg, var(--wv-viewport-2) 25%, transparent 25%),
+      linear-gradient(-45deg, var(--wv-viewport-2) 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, var(--wv-viewport-2) 75%),
+      linear-gradient(-45deg, transparent 75%, var(--wv-viewport-2) 75%);
+    background-size: 20px 20px;
+    background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+    background-color: var(--wv-viewport);
+  }
+  #canvas { position: absolute; image-rendering: pixelated; cursor: crosshair;
+    box-shadow: 0 0 0 1px var(--line), var(--wv-shadow-lg); }
+  .stage-hud {
+    position: absolute; bottom: 8px; left: 10px; font-family: var(--mono);
+    font-size: 11px; color: var(--txt-faint); pointer-events: none;
+    background: var(--wv-viewport); padding: 3px 7px; border-radius: 4px;
+  }
+  .zoomctl {
+    position: absolute; top: 12px; right: 14px; display: flex; gap: 4px; z-index: 10;
+  }
+  .zoomctl button { width: 26px; height: 26px; padding: 0; }
+
+  /* Right panel */
+  .side {
+    flex: 0 0 auto; width: 270px; background: var(--panel);
+    border-left: 1px solid var(--line); display: flex; flex-direction: column;
+    overflow-y: auto;
+  }
+  .side section { border-bottom: 1px solid var(--line); padding: 12px; }
+  .side h3 { margin: 0 0 9px; font-size: 11px; text-transform: uppercase;
+    letter-spacing: .6px; color: var(--txt-faint); font-weight: 600;
+    display: flex; align-items: center; justify-content: space-between; }
+  .side h3 .act { color: var(--accent); cursor: pointer; font-weight: 600; text-transform: none; letter-spacing: 0; }
+
+  /* Palette */
+  .palette { display: flex; flex-wrap: wrap; gap: 6px; }
+  .swatch {
+    position: relative; width: 30px; height: 30px; border-radius: 5px;
+    border: 1px solid var(--line-2); cursor: pointer; overflow: hidden;
+    display: flex; align-items: center; justify-content: center;
+    font-family: var(--mono); font-size: 14px; color: #fff; user-select: none;
+  }
+  .swatch.sel { box-shadow: 0 0 0 2px var(--accent); border-color: var(--accent); }
+  .swatch .idx { position: absolute; top: 1px; left: 3px; font-size: 8px;
+    color: #fff9; mix-blend-mode: difference; }
+  .swatch.transparent {
+    background-image:
+      linear-gradient(45deg, #555 25%, transparent 25%),
+      linear-gradient(-45deg, #555 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, #555 75%),
+      linear-gradient(-45deg, transparent 75%, #555 75%);
+    background-size: 10px 10px;
+    background-position: 0 0, 0 5px, 5px -5px, -5px 0;
+    background-color: #2a2a2a;
+  }
+  .swatch-add {
+    width: 30px; height: 30px; border-radius: 5px; border: 1px dashed var(--line-2);
+    background: transparent; color: var(--txt-dim); cursor: pointer; font-size: 18px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .swatch-add:hover { border-color: var(--accent); color: var(--accent); }
+
+  .swatch-editor { margin-top: 10px; display: none; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .swatch-editor.show { display: flex; }
+  .swatch-editor input[type=color] { width: 34px; height: 30px; border: 1px solid var(--line);
+    background: var(--panel-2); border-radius: 4px; padding: 2px; cursor: pointer; }
+  .swatch-editor input[type=text] {
+    flex: 1; min-width: 70px; background: var(--panel-2); border: 1px solid var(--line);
+    color: var(--txt); border-radius: 4px; padding: 5px 7px; font-family: var(--mono); font-size: 12px;
+  }
+  .swatch-editor input:focus { outline: none; border-color: var(--accent); }
+
+  /* Code panel */
+  .code-wrap { display: flex; flex-direction: column; gap: 8px; }
+  textarea#code {
+    width: 100%; min-height: 120px; resize: vertical;
+    /* Lightened to the Woven light DS (was dark #0b0d11 / #cfe3ff): subtle inset
+       surface, hairline border, normal text, mono font kept. */
+    background: var(--wv-surface-2); border: 1px solid var(--wv-border); color: var(--wv-text);
+    border-radius: var(--radius); padding: 9px; font-family: var(--wv-font-mono);
+    font-size: 12px; line-height: 1.5; tab-size: 2;
+  }
+  textarea#code:focus { outline: none; border-color: var(--accent); }
+  .code-status { font-family: var(--mono); font-size: 11px; min-height: 14px; }
+  .code-status.ok { color: var(--ok); }
+  .code-status.err { color: var(--danger); }
+  .presets { display: flex; flex-wrap: wrap; gap: 5px; }
+  .presets button { font-size: 11px; padding: 3px 7px; }
+
+  .hint { color: var(--txt-faint); font-size: 11px; line-height: 1.5; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; }
+  .row > * { flex: 1; }
+
+  /* JSON / export */
+  textarea#json {
+    width: 100%; min-height: 90px; resize: vertical;
+    /* Lightened to the Woven light DS (was dark #0b0d11): subtle inset surface,
+       hairline border, muted-but-readable text, mono font kept. */
+    background: var(--wv-surface-2); border: 1px solid var(--wv-border); color: var(--wv-text-muted);
+    border-radius: var(--radius); padding: 8px; font-family: var(--wv-font-mono);
+    font-size: 10.5px; line-height: 1.45;
+  }
+  textarea#json:focus { outline: none; border-color: var(--accent); color: var(--wv-text); }
+
+  .check { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; color: var(--txt-dim); }
+  .check input { accent-color: var(--accent); }
+
+  .toast {
+    position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+    background: var(--panel-2); border: 1px solid var(--line-2); color: var(--txt);
+    padding: 8px 14px; border-radius: var(--radius); font-size: 12px;
+    box-shadow: var(--wv-shadow-lg); opacity: 0; pointer-events: none;
+    transition: opacity .2s, transform .2s; z-index: 50;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(-4px); }
+
+  ::-webkit-scrollbar { width: 9px; height: 9px; }
+  ::-webkit-scrollbar-thumb { background: var(--wv-border-strong); border-radius: 5px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+</style>
+</head>
+<body>
+<div id="app">
+  <!-- data-float-panel="top" lets the shared detached-panels.css float this full-
+       width bar across the top (it keeps its own height) when the node is selected,
+       and hide it when deselected. reportPanels() measures its height into --panel-t. -->
+  <div class="topbar" data-float-panel="top">
+    <div class="brand"><span class="dot"></span>Pixel Editor</div>
+    <div class="sep"></div>
+    <div class="seg" id="modeSeg">
+      <button data-mode="draw" class="on">Draw</button>
+      <button data-mode="code">Code</button>
+    </div>
+    <label class="check" title="Treat palette as ASCII glyphs"><input type="checkbox" id="asciiToggle"> ASCII</label>
+    <div class="sep"></div>
+    <div class="field">W <input type="number" id="w" min="1" max="256" value="32"></div>
+    <div class="field">H <input type="number" id="h" min="1" max="256" value="32"></div>
+    <div class="field">Scale <input type="number" id="scale" min="1" max="64" value="12"></div>
+    <div class="spacer"></div>
+    <button class="btn" id="btnPng">Export PNG</button>
+    <button class="btn" id="btnTxt" style="display:none">Export TXT</button>
+  </div>
+
+  <div class="main">
+    <!-- data-float-panel tags let the panels float OUTSIDE the canvas when the
+         node is selected (body.detached-panels). Default layout is unaffected. -->
+    <div class="tools" id="tools" data-float-panel="left">
+      <button class="tool on" data-tool="pencil" title="Pencil (B)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/><path d="M2 2l7.586 7.586"/><circle cx="11" cy="11" r="2"/></svg>
+      </button>
+      <button class="tool" data-tool="line" title="Line (L)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="5" y1="19" x2="19" y2="5"/><circle cx="5" cy="19" r="1.6" fill="currentColor"/><circle cx="19" cy="5" r="1.6" fill="currentColor"/></svg>
+      </button>
+      <button class="tool" data-tool="rect" title="Rectangle (R)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="6" width="16" height="12" rx="1"/></svg>
+      </button>
+      <button class="tool" data-tool="fill" title="Fill (G)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 11l-8-8-8 8 6 6a3 3 0 004 0z"/><path d="M5 13h12"/><path d="M21 16s2 2.5 2 4a2 2 0 11-4 0c0-1.5 2-4 2-4z"/></svg>
+      </button>
+      <button class="tool" data-tool="eyedropper" title="Eyedropper (I)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 3a2.8 2.8 0 014 4l-9 9-4 1 1-4 9-9z"/><path d="M10 13l-7 7"/></svg>
+      </button>
+      <button class="tool" data-tool="erase" title="Erase (E)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14l7-7 8 8-5 5H8z"/><path d="M9 19h11"/></svg>
+      </button>
+      <div class="tool-sep"></div>
+      <button class="tool" data-act="clear" title="Clear all">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14h10l1-14"/></svg>
+      </button>
+      <button class="tool" data-act="grid" title="Toggle grid lines">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="18" height="18" rx="1"/><line x1="9" y1="3" x2="9" y2="21"/><line x1="15" y1="3" x2="15" y2="21"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/></svg>
+      </button>
+    </div>
+
+    <!-- #coreCanvas is the central viewport wrapper detached-panels.css pins to
+         the node's core rect when selected. #stage fills it, so all existing
+         #stage JS refs (clientWidth/Height etc.) keep working unchanged. -->
+    <div id="coreCanvas">
+      <div class="stage" id="stage">
+        <canvas id="canvas"></canvas>
+        <div class="zoomctl">
+          <button class="btn" data-zoom="out">−</button>
+          <button class="btn" data-zoom="fit">Fit</button>
+          <button class="btn" data-zoom="in">+</button>
+        </div>
+        <div class="stage-hud" id="hud">32 × 32 · 100%</div>
+      </div>
+    </div>
+
+    <div class="side" data-float-panel="right">
+      <details class="wv-acc" id="imgSection" open style="display:none">
+        <summary>From Image</summary>
+        <div class="wv-acc-body">
+        <div class="code-wrap">
+          <div class="row" style="justify-content:flex-end">
+            <span class="act" id="imgResync" style="display:none; flex:0 0 auto">Re-sync</span>
+          </div>
+          <div class="field" style="width:100%">Source
+            <select id="imgSource" style="flex:1; background:var(--panel-2); border:1px solid var(--line); color:var(--txt); border-radius:4px; padding:4px 5px; font-family:var(--mono); font-size:12px; min-width:0;"></select>
+          </div>
+          <div class="row">
+            <label class="check" title="Build a palette from the image automatically"><input type="checkbox" id="imgAutoPal"> Auto-palette</label>
+            <div class="field">Colors <input type="number" id="imgPalN" min="2" max="64" value="16"></div>
+          </div>
+          <div class="row">
+            <button class="btn primary" id="imgApply" style="flex:2">From image</button>
+            <label class="check" style="flex:1" title="Re-run downsample whenever the wired image changes"><input type="checkbox" id="imgAutoSync"> Auto-sync</label>
+          </div>
+          <div class="code-status" id="imgStatus"></div>
+          <div class="hint" id="imgHint">Wire an image asset to downsample it into the current <span id="imgDims"></span> grid. In ASCII mode it maps brightness to the glyph ramp.</div>
+        </div>
+        </div>
+      </details>
+
+      <details class="wv-acc" open>
+        <summary>Palette <span class="act" id="palHint" style="margin-left:auto; pointer-events:none"></span></summary>
+        <div class="wv-acc-body">
+        <div class="palette" id="palette"></div>
+        <div class="swatch-editor" id="swatchEditor">
+          <input type="color" id="swColor" value="#ffffff">
+          <input type="text" id="swText" placeholder="#rrggbb / #rrggbbaa / glyph">
+          <button class="btn danger" id="swDelete" title="Remove color">Remove</button>
+        </div>
+        </div>
+      </details>
+
+      <details class="wv-acc" id="codeSection" open style="display:none">
+        <summary>Code</summary>
+        <div class="wv-acc-body">
+        <div class="code-wrap">
+          <div class="row" style="justify-content:flex-end">
+            <span class="act" id="runCode" style="flex:0 0 auto">Run ▸</span>
+          </div>
+          <textarea id="code" spellcheck="false">(x,y)=>((x^y)&7)</textarea>
+          <div class="code-status" id="codeStatus"></div>
+          <div class="presets" id="presets"></div>
+          <div class="hint">Arrow fn <code>(x,y)=&gt;index</code>. Available: <code>x y w h palette</code> (palette = entry count). Result is clamped to a valid index. Runs sandboxed with a timeout.</div>
+        </div>
+        </div>
+      </details>
+
+      <details class="wv-acc">
+        <summary>Canonical JSON</summary>
+        <div class="wv-acc-body">
+        <div class="row" style="justify-content:flex-end">
+          <span class="act" id="copyJson" style="flex:0 0 auto">Copy</span>
+        </div>
+        <textarea id="json" spellcheck="false" readonly></textarea>
+        <div class="row" style="margin-top:8px">
+          <button class="btn" id="btnLoadJson">Load JSON</button>
+          <button class="btn" id="btnCopyCode">Copy code()</button>
+        </div>
+        </div>
+      </details>
+
+      <details class="wv-acc">
+        <summary>About</summary>
+        <div class="wv-acc-body">
+        <div class="hint">
+          Index <b>0</b> = transparent / empty. In ASCII mode palette entries are single
+          glyphs and the canvas renders as monospace text.<br>
+          <span id="embedNote"></span>
+        </div>
+        </div>
+      </details>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+(function(){
+  // ---------------- Driven-view protocol setup ----------------
+  const params = new URLSearchParams(location.search);
+  const PROJECT = params.get("project");
+  const NODE_ID = params.get("nodeId");
+  const EMBEDDED = window.parent !== window;
+  let applyingExternal = false;   // guard against echo while applying parent state
+
+  // ---------------- Default / model ----------------
+  const DEFAULT_PALETTE = ["#00000000","#1a1c2c","#5d275d","#b13e53","#ef7d57","#ffcd75","#a7f070","#38b764","#257179","#29366f","#3b5dc9","#41a6f6","#73eff7","#f4f4f4","#94b0c2","#566c86"];
+  const DEFAULT_ASCII = [" ",".",":","-","=","+","*","#","%","@"];
+
+  const M = {
+    v: 1, w: 32, h: 32, mode: "draw", scale: 12,
+    palette: DEFAULT_PALETTE.slice(),
+    pixels: null,        // Int array length w*h
+    code: "(x,y)=>((x^y)&7)",
+    ascii: false,
+  };
+
+  // ---------------- DOM ----------------
+  const $ = s => document.querySelector(s);
+  const canvas = $("#canvas"), ctx = canvas.getContext("2d");
+  const stage = $("#stage");
+  const palEl = $("#palette");
+  const hud = $("#hud");
+  const toastEl = $("#toast");
+
+  let curColor = 1;        // selected palette index
+  let editingSwatch = -1;  // index being edited in swatch editor
+  let tool = "pencil";
+  let showGrid = true;
+  let zoom = 16;           // px per cell on screen
+  let panX = 0, panY = 0;
+
+  // wired content (images, etc.) forwarded by the host
+  let CONTENT = [];        // array of {id,url,kind,label}
+  let imgAutoSync = false; // re-run downsample on content change
+  let lastSyncedUrl = null;// guard so auto-sync only fires on real url changes
+
+  // wired spec nodes forwarded by the host (shader-lab taxonomy + position specs)
+  let EFFECTS = [];        // array of {type,intensity,params,glsl?}
+  let POSITIONS = [];      // array of {mode,params}
+
+  // ---------------- Wired FX (post-process over the upscaled render) ----------------
+  let fxChain = null;      // lazily-imported chain; null = unavailable / not yet loaded
+  let fxReady = false;     // import attempted
+  async function ensureFX(){
+    if(fxReady) return fxChain;
+    fxReady = true;
+    try {
+      const fx = await import("../_shared/fx.js");
+      fxChain = fx.createFXChain();
+    } catch(e){
+      console.warn("[pixeleditor] fx.js unavailable; effects skipped.", e);
+      fxChain = null;
+    }
+    return fxChain;
+  }
+  function hasEffects(){ return Array.isArray(EFFECTS) && EFFECTS.length > 0; }
+
+  // Resolve a wired `grid` position spec -> {cols,rows} for tiling, else null.
+  function gridTiling(){
+    if(!Array.isArray(POSITIONS)) return null;
+    for(const p of POSITIONS){
+      if(!p || typeof p!=="object") continue;
+      if(p.mode !== "grid") continue;            // other modes: skip gracefully
+      const pr = p.params || {};
+      const cols = Math.max(1, Math.min(16, parseInt(pr.cols ?? pr.columns ?? 1, 10) || 1));
+      const rows = Math.max(1, Math.min(16, parseInt(pr.rows ?? 1, 10) || 1));
+      if(cols>1 || rows>1) return {cols, rows};
+    }
+    return null;
+  }
+
+  // ---------------- Pixel buffer helpers ----------------
+  function freshPixels(){ return new Array(M.w * M.h).fill(0); }
+  function ensurePixels(){
+    if(!Array.isArray(M.pixels) || M.pixels.length !== M.w*M.h){
+      const old = Array.isArray(M.pixels) ? M.pixels : [];
+      const np = freshPixels();
+      // best-effort preserve top-left region on resize
+      const ow = M._pw||M.w, oh = M._ph||M.h;
+      if(old.length === ow*oh){
+        for(let y=0;y<Math.min(oh,M.h);y++)
+          for(let x=0;x<Math.min(ow,M.w);x++)
+            np[y*M.w+x] = old[y*ow+x]||0;
+      }
+      M.pixels = np;
+    }
+    M._pw = M.w; M._ph = M.h;
+  }
+  function clampIdx(i){ i = i|0; if(i<0) return 0; if(i>=M.palette.length) return M.palette.length-1; return i; }
+  function getPx(x,y){ return M.pixels[y*M.w+x]||0; }
+  function setPx(x,y,v){ if(x<0||y<0||x>=M.w||y>=M.h) return; M.pixels[y*M.w+x]=clampIdx(v); }
+
+  // ---------------- Run-length encode / decode ----------------
+  function rleEncode(arr){
+    let out = [], n = arr.length;
+    if(!n) return "";
+    let run = 1, prev = arr[0]|0;
+    for(let i=1;i<n;i++){
+      const v = arr[i]|0;
+      if(v===prev){ run++; }
+      else { out.push(run+":"+prev); run=1; prev=v; }
+    }
+    out.push(run+":"+prev);
+    return out.join(",");
+  }
+  function rleDecode(str, len){
+    const out = new Array(len).fill(0);
+    let p = 0;
+    String(str).split(",").forEach(tok=>{
+      if(!tok) return;
+      const parts = tok.split(":");
+      let count, idx;
+      if(parts.length===2){ count = parseInt(parts[0],10); idx = parseInt(parts[1],10); }
+      else { count = 1; idx = parseInt(parts[0],10); }
+      if(isNaN(count)||isNaN(idx)) return;
+      for(let i=0;i<count && p<len;i++) out[p++] = idx;
+    });
+    return out;
+  }
+  // Choose compact encoding: RLE string for large grids, array for small
+  function encodePixels(){
+    const arr = M.pixels;
+    if(arr.length > 256){
+      return rleEncode(arr);
+    }
+    return arr.slice();
+  }
+  function decodePixels(px, len){
+    if(Array.isArray(px)){
+      const out = new Array(len).fill(0);
+      for(let i=0;i<len;i++) out[i] = (px[i]|0)||0;
+      return out;
+    }
+    if(typeof px === "string" && px.length){ return rleDecode(px, len); }
+    return new Array(len).fill(0);
+  }
+
+  // ---------------- Color / glyph rendering ----------------
+  function parseColor(c){
+    // returns {r,g,b,a} 0..255 ; supports #rgb #rrggbb #rrggbbaa
+    if(typeof c !== "string") return {r:0,g:0,b:0,a:0};
+    let s = c.trim();
+    if(s[0] !== "#") return {r:0,g:0,b:0,a:255};
+    s = s.slice(1);
+    if(s.length===3) s = s.split("").map(ch=>ch+ch).join("");
+    if(s.length===4) s = s.split("").map(ch=>ch+ch).join("");
+    const r=parseInt(s.slice(0,2),16)||0, g=parseInt(s.slice(2,4),16)||0, b=parseInt(s.slice(4,6),16)||0;
+    const a = s.length>=8 ? (parseInt(s.slice(6,8),16)) : 255;
+    return {r,g,b,a};
+  }
+  function isTransparent(idx){
+    if(M.ascii) return idx===0;
+    const c = M.palette[idx];
+    if(idx===0) return true;
+    return parseColor(c).a === 0;
+  }
+
+  // ---------------- Drawing the editor canvas ----------------
+  function fit(){
+    const pad = 40;
+    const aw = stage.clientWidth - pad, ah = stage.clientHeight - pad;
+    zoom = Math.max(1, Math.floor(Math.min(aw/M.w, ah/M.h)));
+    panX = Math.round((stage.clientWidth - M.w*zoom)/2);
+    panY = Math.round((stage.clientHeight - M.h*zoom)/2);
+    render();
+  }
+  // Draw a single upscaled sprite (the w×h grid at cell size `s`) into `o`,
+  // offset by (ox,oy). Shared by live render, tiled compositor, and bake.
+  function drawSprite(o, s, ox, oy){
+    ox = ox||0; oy = oy||0;
+    if(M.ascii){
+      o.fillStyle = "#dfe6f0";
+      o.font = Math.floor(s*0.82)+"px "+getComputedStyle(document.body).getPropertyValue("--mono");
+      o.textAlign = "center"; o.textBaseline = "middle";
+      for(let y=0;y<M.h;y++) for(let x=0;x<M.w;x++){
+        const idx = getPx(x,y);
+        const g = M.palette[idx];
+        if(idx===0 || g===" " || g===undefined) continue;
+        o.fillText(String(g)[0]||"?", ox+x*s+s/2, oy+y*s+s/2+0.5);
+      }
+    } else {
+      for(let y=0;y<M.h;y++) for(let x=0;x<M.w;x++){
+        const idx = getPx(x,y);
+        if(isTransparent(idx)) continue;
+        const c = parseColor(M.palette[idx]);
+        o.fillStyle = "rgba("+c.r+","+c.g+","+c.b+","+(c.a/255)+")";
+        o.fillRect(ox+x*s, oy+y*s, s, s);
+      }
+    }
+  }
+
+  // Build an offscreen canvas of the full upscaled artwork (tiled if a `grid`
+  // position is wired) at cell size `s`. Returns {canvas,cols,rows}.
+  function renderArtwork(s){
+    const tile = gridTiling();
+    const cols = tile ? tile.cols : 1, rows = tile ? tile.rows : 1;
+    const off = document.createElement("canvas");
+    off.width = M.w*s*cols; off.height = M.h*s*rows;
+    const o = off.getContext("2d");
+    o.imageSmoothingEnabled = false;
+    if(M.ascii){ o.fillStyle = "#0b0d11"; o.fillRect(0,0,off.width,off.height); }
+    for(let r=0;r<rows;r++) for(let c=0;c<cols;c++){
+      drawSprite(o, s, c*M.w*s, r*M.h*s);
+    }
+    return {canvas:off, cols, rows};
+  }
+
+  // Apply the wired effects chain over an upscaled artwork canvas. Async because
+  // fx.js is dynamically imported. Returns a canvas (post-FX, or input on miss).
+  async function applyFX(srcCanvas){
+    if(!hasEffects()) return srcCanvas;
+    const chain = await ensureFX();
+    if(!chain) return srcCanvas;
+    try {
+      const out = chain.apply(srcCanvas, EFFECTS);
+      return out || srcCanvas;
+    } catch(e){
+      console.warn("[pixeleditor] effects apply failed; passthrough.", e);
+      return srcCanvas;
+    }
+  }
+
+  function render(){
+    const cw = M.w*zoom, ch = M.h*zoom;
+    canvas.width = cw; canvas.height = ch;
+    canvas.style.left = panX+"px"; canvas.style.top = panY+"px";
+    ctx.clearRect(0,0,cw,ch);
+    ctx.imageSmoothingEnabled = false;
+
+    const tile = gridTiling();
+    if(tile || hasEffects()){
+      // Post-process / tiled path: render the upscaled artwork offscreen, run the
+      // wired FX chain over it, then fit the result onto the display canvas.
+      const art = renderArtwork(zoom);
+      const seq = ++renderSeq;
+      // Draw the pre-FX artwork immediately so the canvas isn't blank while the
+      // async FX import resolves; FX result swaps in when ready.
+      ctx.drawImage(art.canvas, 0, 0, cw, ch);
+      drawGridAndPreview(cw, ch);
+      applyFX(art.canvas).then(out=>{
+        if(seq !== renderSeq) return;            // a newer render superseded us
+        ctx.clearRect(0,0,cw,ch);
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(out, 0, 0, cw, ch);
+        drawGridAndPreview(cw, ch);
+      });
+      hud.textContent = M.w+" × "+M.h+" · "+Math.round(zoom/16*100)+"%";
+      return;
+    }
+
+    if(M.ascii){
+      // background dark for legibility
+      ctx.fillStyle = "#0b0d11"; ctx.fillRect(0,0,cw,ch);
+    }
+    drawSprite(ctx, zoom, 0, 0);
+    drawGridAndPreview(cw, ch);
+    hud.textContent = M.w+" × "+M.h+" · "+Math.round(zoom/16*100)+"%";
+  }
+  let renderSeq = 0;       // monotonic guard so stale async FX results are dropped
+
+  function drawGridAndPreview(cw, ch){
+    if(showGrid && zoom>=6){
+      ctx.strokeStyle = "rgba(255,255,255,0.07)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for(let x=0;x<=M.w;x++){ ctx.moveTo(x*zoom+0.5,0); ctx.lineTo(x*zoom+0.5,ch); }
+      for(let y=0;y<=M.h;y++){ ctx.moveTo(0,y*zoom+0.5); ctx.lineTo(cw,y*zoom+0.5); }
+      ctx.stroke();
+    }
+    // preview overlay for line/rect drag
+    if(preview){ drawPreview(); }
+  }
+
+  let preview = null; // {tool,x0,y0,x1,y1}
+  function drawPreview(){
+    const cells = computeShape(preview.tool, preview.x0, preview.y0, preview.x1, preview.y1);
+    ctx.save();
+    const c = M.ascii ? {r:120,g:200,b:255,a:160} : parseColor(M.palette[curColor]);
+    ctx.fillStyle = "rgba("+c.r+","+c.g+","+c.b+","+(M.ascii?0.6:0.55)+")";
+    cells.forEach(([x,y])=>{ if(x>=0&&y>=0&&x<M.w&&y<M.h) ctx.fillRect(x*zoom,y*zoom,zoom,zoom); });
+    ctx.restore();
+  }
+
+  // ---------------- Shape computations ----------------
+  function lineCells(x0,y0,x1,y1){
+    const cells=[]; let dx=Math.abs(x1-x0), dy=Math.abs(y1-y0);
+    let sx=x0<x1?1:-1, sy=y0<y1?1:-1, err=dx-dy;
+    while(true){ cells.push([x0,y0]); if(x0===x1&&y0===y1) break;
+      const e2=2*err; if(e2>-dy){err-=dy;x0+=sx;} if(e2<dx){err+=dx;y0+=sy;} }
+    return cells;
+  }
+  function rectCells(x0,y0,x1,y1){
+    const cells=[]; const ax=Math.min(x0,x1),bx=Math.max(x0,x1),ay=Math.min(y0,y1),by=Math.max(y0,y1);
+    for(let x=ax;x<=bx;x++){ cells.push([x,ay]); cells.push([x,by]); }
+    for(let y=ay;y<=by;y++){ cells.push([ax,y]); cells.push([bx,y]); }
+    return cells;
+  }
+  function computeShape(t,x0,y0,x1,y1){
+    if(t==="line") return lineCells(x0,y0,x1,y1);
+    if(t==="rect") return rectCells(x0,y0,x1,y1);
+    return [[x1,y1]];
+  }
+  function floodFill(x,y,target){
+    const want = getPx(x,y);
+    if(want===target) return;
+    const stack=[[x,y]];
+    while(stack.length){
+      const [cx,cy]=stack.pop();
+      if(cx<0||cy<0||cx>=M.w||cy>=M.h) continue;
+      if(getPx(cx,cy)!==want) continue;
+      setPx(cx,cy,target);
+      stack.push([cx+1,cy],[cx-1,cy],[cx,cy+1],[cx,cy-1]);
+    }
+  }
+
+  // ---------------- Pointer interaction ----------------
+  let dragging=false, dragStart=null, dragMode=null;
+  function cellFromEvent(e){
+    const r = canvas.getBoundingClientRect();
+    const x = Math.floor((e.clientX - r.left)/zoom);
+    const y = Math.floor((e.clientY - r.top)/zoom);
+    return [x,y];
+  }
+  canvas.addEventListener("pointerdown", e=>{
+    if(e.button===1 || e.button===2 || e.altKey){ // pan
+      dragMode="pan"; dragStart=[e.clientX,e.clientY,panX,panY];
+      canvas.setPointerCapture(e.pointerId); return;
+    }
+    const [x,y]=cellFromEvent(e);
+    dragMode="draw"; dragging=true; dragStart=[x,y];
+    canvas.setPointerCapture(e.pointerId);
+    if(tool==="pencil"||tool==="erase"){ applyCell(x,y); render(); switchToDraw(); }
+    else if(tool==="fill"){ switchToDraw(); floodFill(x,y,curColor); render(); commitEdit(); }
+    else if(tool==="eyedropper"){ const i=getPx(x,y); curColor=i; selectSwatch(i); }
+    else if(tool==="line"||tool==="rect"){ preview={tool,x0:x,y0:y,x1:x,y1:y}; render(); }
+  });
+  canvas.addEventListener("pointermove", e=>{
+    if(dragMode==="pan" && dragStart){
+      panX = dragStart[2] + (e.clientX-dragStart[0]);
+      panY = dragStart[3] + (e.clientY-dragStart[1]);
+      canvas.style.left=panX+"px"; canvas.style.top=panY+"px"; return;
+    }
+    if(!dragging) return;
+    const [x,y]=cellFromEvent(e);
+    if(tool==="pencil"||tool==="erase"){
+      // interpolate between last and current for fast strokes
+      lineCells(dragStart[0],dragStart[1],x,y).forEach(([cx,cy])=>applyCell(cx,cy));
+      dragStart=[x,y]; render();
+    } else if(tool==="line"||tool==="rect"){
+      if(preview){ preview.x1=x; preview.y1=y; render(); }
+    }
+  });
+  function endDrag(e){
+    if(dragMode==="draw"){
+      if((tool==="line"||tool==="rect") && preview){
+        switchToDraw();
+        computeShape(preview.tool,preview.x0,preview.y0,preview.x1,preview.y1)
+          .forEach(([x,y])=>setPx(x,y,curColor));
+        preview=null; render(); commitEdit();
+      } else if(tool==="pencil"||tool==="erase"){
+        commitEdit();
+      }
+    }
+    dragging=false; dragMode=null; dragStart=null;
+  }
+  canvas.addEventListener("pointerup", endDrag);
+  canvas.addEventListener("pointercancel", endDrag);
+  canvas.addEventListener("contextmenu", e=>e.preventDefault());
+  canvas.addEventListener("wheel", e=>{
+    e.preventDefault();
+    const r = canvas.getBoundingClientRect();
+    const cx = (e.clientX - r.left)/zoom, cy=(e.clientY-r.top)/zoom;
+    const old = zoom;
+    zoom = Math.max(2, Math.min(64, zoom * (e.deltaY<0?1.15:0.87)));
+    zoom = Math.round(zoom);
+    // keep cursor anchored
+    panX -= (cx*zoom - cx*old);
+    panY -= (cy*zoom - cy*old);
+    render();
+  }, {passive:false});
+
+  function applyCell(x,y){
+    if(tool==="erase") setPx(x,y,0);
+    else setPx(x,y,curColor);
+  }
+
+  // ---------------- Mode handling ----------------
+  function switchToDraw(){
+    if(M.mode!=="draw"){ M.mode="draw"; syncModeUI(); }
+  }
+  function syncModeUI(){
+    document.querySelectorAll("#modeSeg button").forEach(b=>b.classList.toggle("on", b.dataset.mode===M.mode));
+    $("#codeSection").style.display = M.mode==="code" ? "" : "none";
+  }
+
+  // ---------------- Code eval (sandboxed with timeout) ----------------
+  let codeWorker = null;
+  function makeWorker(){
+    const src = `
+      self.onmessage = function(ev){
+        const {code,w,h,plen} = ev.data;
+        // expose dimensions + palette size as globals so user code may reference w,h,palette
+        self.w = w; self.h = h; self.palette = plen;
+        let fn;
+        try { fn = (0, eval)("(" + code + ")"); }
+        catch(e){ self.postMessage({err: "Parse error: " + e.message}); return; }
+        if(typeof fn !== "function"){ self.postMessage({err:"Not a function"}); return; }
+        const out = new Array(w*h);
+        const start = Date.now();
+        try {
+          for(let y=0;y<h;y++){
+            for(let x=0;x<w;x++){
+              let v = fn(x,y,w,h);
+              v = (v|0); if(v<0) v=0; if(v>=plen) v=plen-1;
+              out[y*w+x] = v;
+            }
+            if(Date.now()-start > 1500){ self.postMessage({err:"Timeout (>1.5s)"}); return; }
+          }
+        } catch(e){ self.postMessage({err:"Runtime error: "+e.message}); return; }
+        self.postMessage({pixels: out});
+      };
+    `;
+    const blob = new Blob([src], {type:"application/javascript"});
+    return new Worker(URL.createObjectURL(blob));
+  }
+  let workerTimer = null;
+  function runCode(silent){
+    const code = $("#code").value.trim();
+    M.code = code;
+    const status = $("#codeStatus");
+    // fallback path if Workers unavailable
+    if(typeof Worker === "undefined"){ runCodeFallback(code, status, silent); return; }
+    try { if(!codeWorker) codeWorker = makeWorker(); } catch(e){ runCodeFallback(code,status,silent); return; }
+    clearTimeout(workerTimer);
+    let done=false;
+    codeWorker.onmessage = ev=>{
+      done=true; clearTimeout(workerTimer);
+      if(ev.data.err){ status.textContent = ev.data.err; status.className="code-status err"; return; }
+      M.pixels = ev.data.pixels; M._pw=M.w; M._ph=M.h;
+      status.textContent = "OK · filled "+M.w+"×"+M.h; status.className="code-status ok";
+      render(); emitState();
+    };
+    workerTimer = setTimeout(()=>{
+      if(done) return;
+      try{ codeWorker.terminate(); }catch(e){}
+      codeWorker = null;
+      status.textContent = "Timeout - code terminated"; status.className="code-status err";
+    }, 2200);
+    codeWorker.postMessage({code, w:M.w, h:M.h, plen:M.palette.length});
+  }
+  function runCodeFallback(code, status, silent){
+    // new Function with a simple op-count timeout guard
+    let fn; const plen=M.palette.length;
+    // bind w,h,palette as locals so user code can reference them
+    try { fn = new Function("w","h","palette","return ("+code+")")(M.w,M.h,plen); }
+    catch(e){ status.textContent="Parse error: "+e.message; status.className="code-status err"; return; }
+    if(typeof fn!=="function"){ status.textContent="Not a function"; status.className="code-status err"; return; }
+    const out = new Array(M.w*M.h); const start=Date.now();
+    try{
+      for(let y=0;y<M.h;y++){
+        for(let x=0;x<M.w;x++){
+          let v=fn(x,y,M.w,M.h); v=v|0; if(v<0)v=0; if(v>=plen)v=plen-1; out[y*M.w+x]=v;
+        }
+        if(Date.now()-start>1500){ status.textContent="Timeout (>1.5s)"; status.className="code-status err"; return; }
+      }
+    }catch(e){ status.textContent="Runtime error: "+e.message; status.className="code-status err"; return; }
+    M.pixels=out; M._pw=M.w; M._ph=M.h;
+    status.textContent="OK · filled "+M.w+"×"+M.h; status.className="code-status ok";
+    render(); emitState();
+  }
+
+  // ---------------- Image input → downsample ----------------
+  function imageContent(){
+    return (CONTENT||[]).filter(c=>{
+      if(!c || !c.url) return false;
+      if(c.kind && /image/i.test(c.kind)) return true;
+      // fall back to extension sniff when kind missing
+      return /\.(png|jpe?g|gif|webp|bmp|svg)(\?|#|$)/i.test(c.url);
+    });
+  }
+  function renderContentUI(){
+    const imgs = imageContent();
+    const sec = $("#imgSection");
+    sec.style.display = imgs.length ? "" : "none";
+    const sel = $("#imgSource");
+    const prev = sel.value;
+    sel.innerHTML = "";
+    imgs.forEach(c=>{
+      const o=document.createElement("option");
+      o.value=c.id || c.url;
+      o.textContent = c.label || c.id || c.url.split("/").pop();
+      sel.appendChild(o);
+    });
+    // keep selection if still present, else default to first
+    if(imgs.some(c=>(c.id||c.url)===prev)) sel.value = prev;
+    $("#imgResync").style.display = imgAutoSync ? "" : "none";
+    $("#imgDims").textContent = M.w+"×"+M.h;
+  }
+  function selectedImage(){
+    const imgs = imageContent();
+    if(!imgs.length) return null;
+    const v = $("#imgSource").value;
+    return imgs.find(c=>(c.id||c.url)===v) || imgs[0];
+  }
+  function loadImage(url){
+    return new Promise((resolve,reject)=>{
+      const im = new Image();
+      try { im.crossOrigin = "anonymous"; } catch(e){}
+      im.onload = ()=>resolve(im);
+      im.onerror = ()=>reject(new Error("load failed"));
+      im.src = url;
+    });
+  }
+  // average each grid cell of the image into {r,g,b,a} samples (length w*h)
+  function sampleCells(img){
+    const off = document.createElement("canvas");
+    off.width = M.w; off.height = M.h;
+    const o = off.getContext("2d");
+    o.imageSmoothingEnabled = true;
+    // draw the source scaled down to the grid; the browser averages for us
+    o.clearRect(0,0,M.w,M.h);
+    o.drawImage(img, 0, 0, M.w, M.h);
+    const data = o.getImageData(0,0,M.w,M.h).data; // may throw if tainted
+    const cells = new Array(M.w*M.h);
+    for(let i=0;i<M.w*M.h;i++){
+      const p=i*4;
+      cells[i] = {r:data[p],g:data[p+1],b:data[p+2],a:data[p+3]};
+    }
+    return cells;
+  }
+  function lum(c){ return 0.2126*c.r + 0.7152*c.g + 0.0722*c.b; }
+  function colorDist(a,b){
+    const dr=a.r-b.r, dg=a.g-b.g, db=a.b-b.b;
+    return dr*dr + dg*dg + db*db;
+  }
+  // nearest opaque palette index for a sampled color (skips index 0 / transparent)
+  function nearestPaletteIdx(c, pcols){
+    let best=1, bd=Infinity;
+    for(let i=1;i<pcols.length;i++){
+      const pc=pcols[i];
+      if(!pc) continue;
+      const d=colorDist(c,pc);
+      if(d<bd){ bd=d; best=i; }
+    }
+    return best;
+  }
+  // median-cut: reduce sampled opaque colors to n buckets -> [{r,g,b}]
+  function medianCut(samples, n){
+    let pts = samples.filter(c=>c.a>8).map(c=>({r:c.r,g:c.g,b:c.b}));
+    if(!pts.length) return [{r:0,g:0,b:0}];
+    let boxes = [pts];
+    while(boxes.length < n){
+      // pick box with largest channel spread
+      let bi=-1, bspread=-1;
+      for(let i=0;i<boxes.length;i++){
+        const box=boxes[i];
+        if(box.length<2) continue;
+        let mn=[255,255,255], mx=[0,0,0];
+        for(const p of box){
+          mn[0]=Math.min(mn[0],p.r); mx[0]=Math.max(mx[0],p.r);
+          mn[1]=Math.min(mn[1],p.g); mx[1]=Math.max(mx[1],p.g);
+          mn[2]=Math.min(mn[2],p.b); mx[2]=Math.max(mx[2],p.b);
+        }
+        const spread=Math.max(mx[0]-mn[0],mx[1]-mn[1],mx[2]-mn[2]);
+        if(spread>bspread){ bspread=spread; bi=i; }
+      }
+      if(bi<0) break; // nothing left to split
+      const box=boxes[bi];
+      // find channel of greatest spread, sort, split at median
+      let mn=[255,255,255], mx=[0,0,0];
+      for(const p of box){
+        mn[0]=Math.min(mn[0],p.r); mx[0]=Math.max(mx[0],p.r);
+        mn[1]=Math.min(mn[1],p.g); mx[1]=Math.max(mx[1],p.g);
+        mn[2]=Math.min(mn[2],p.b); mx[2]=Math.max(mx[2],p.b);
+      }
+      const ch = (mx[0]-mn[0])>=(mx[1]-mn[1]) && (mx[0]-mn[0])>=(mx[2]-mn[2]) ? "r"
+               : (mx[1]-mn[1])>=(mx[2]-mn[2]) ? "g" : "b";
+      box.sort((a,b)=>a[ch]-b[ch]);
+      const mid = box.length>>1;
+      boxes.splice(bi,1, box.slice(0,mid), box.slice(mid));
+    }
+    // average each box -> representative color
+    return boxes.map(box=>{
+      let r=0,g=0,b=0; for(const p of box){ r+=p.r; g+=p.g; b+=p.b; }
+      const k=box.length||1;
+      return {r:Math.round(r/k),g:Math.round(g/k),b:Math.round(b/k)};
+    });
+  }
+  function hex2(n){ return (n&255).toString(16).padStart(2,"0"); }
+  function rgb2hex(c){ return "#"+hex2(c.r)+hex2(c.g)+hex2(c.b); }
+
+  async function downsampleFromImage(auto){
+    const status = $("#imgStatus");
+    const item = selectedImage();
+    if(!item){ status.textContent="No image wired"; status.className="code-status err"; return; }
+    status.textContent="Sampling…"; status.className="code-status";
+    let img, cells;
+    try {
+      img = await loadImage(item.url);
+      cells = sampleCells(img); // may throw on taint / decode
+    } catch(e){
+      status.textContent = "Couldn't read image ("+(e.message||"error")+")";
+      status.className="code-status err";
+      return;
+    }
+
+    M.mode = "draw"; syncModeUI();
+
+    if(M.ascii){
+      // map luminance -> glyph ramp (palette index)
+      const ramp = M.palette; // glyphs, index 0 = blank
+      const n = Math.max(1, ramp.length);
+      const out = new Array(M.w*M.h).fill(0);
+      for(let i=0;i<cells.length;i++){
+        const c=cells[i];
+        if(c.a < 8){ out[i]=0; continue; }
+        const t = lum(c)/255;          // 0 dark .. 1 bright
+        // brighter -> later (denser) glyphs; clamp to range
+        let gi = Math.round(t*(n-1));
+        if(gi<0) gi=0; if(gi>=n) gi=n-1;
+        out[i]=gi;
+      }
+      M.pixels = out; M._pw=M.w; M._ph=M.h;
+      status.textContent = "Mapped "+M.w+"×"+M.h+" → glyph ramp";
+      status.className="code-status ok";
+    } else {
+      const wantAuto = $("#imgAutoPal").checked;
+      if(wantAuto){
+        const n = Math.max(2, Math.min(64, parseInt($("#imgPalN").value,10)||16));
+        const reps = medianCut(cells, n);
+        // rebuild palette: index 0 stays transparent, then the built colors
+        M.palette = ["#00000000"].concat(reps.map(rgb2hex));
+      }
+      // snap each cell to nearest opaque palette color
+      const pcols = M.palette.map(parseColor);
+      const out = new Array(M.w*M.h).fill(0);
+      for(let i=0;i<cells.length;i++){
+        const c=cells[i];
+        if(c.a < 8){ out[i]=0; continue; } // transparent source -> empty
+        out[i]=nearestPaletteIdx(c, pcols);
+      }
+      M.pixels = out; M._pw=M.w; M._ph=M.h;
+      curColor = Math.min(Math.max(1,curColor), M.palette.length-1);
+      status.textContent = "Downsampled "+M.w+"×"+M.h+(wantAuto?" · auto-palette":" · snapped");
+      status.className="code-status ok";
+    }
+
+    lastSyncedUrl = item.url;
+    renderPalette(); render(); commitEdit();
+    if(!auto) toast("Image downsampled");
+  }
+
+  $("#imgApply").addEventListener("click", ()=>downsampleFromImage(false));
+  $("#imgResync").addEventListener("click", ()=>downsampleFromImage(false));
+  $("#imgSource").addEventListener("change", ()=>{ lastSyncedUrl=null; });
+  $("#imgAutoSync").addEventListener("change", e=>{
+    imgAutoSync = e.target.checked;
+    $("#imgResync").style.display = imgAutoSync ? "" : "none";
+    if(imgAutoSync) downsampleFromImage(true);
+  });
+
+  // host pushes/updates wired content; re-run if auto-sync is on and the image changed
+  function setContent(arr){
+    CONTENT = Array.isArray(arr) ? arr : [];
+    renderContentUI();
+    if(imgAutoSync){
+      const item = selectedImage();
+      if(item && item.url !== lastSyncedUrl){ downsampleFromImage(true); }
+    }
+  }
+
+  // ---------------- Wired spec nodes (effects + positions) ----------------
+  // The host forwards top-level `effects` / `positions` arrays on pixel:init and
+  // pixel:content. We store them and re-render the preview; we never echo a
+  // pixel:state back for these external-input changes.
+  function setWiredSpecs(data, rerender){
+    let changed = false;
+    if("effects" in data){
+      const next = Array.isArray(data.effects) ? data.effects : [];
+      if(JSON.stringify(next) !== JSON.stringify(EFFECTS)){ EFFECTS = next; changed = true; }
+    }
+    if("positions" in data){
+      const next = Array.isArray(data.positions) ? data.positions : [];
+      if(JSON.stringify(next) !== JSON.stringify(POSITIONS)){ POSITIONS = next; changed = true; }
+    }
+    if(changed && rerender){ render(); }   // re-render only; no emitState() echo
+  }
+
+  // ---------------- Palette UI ----------------
+  function renderPalette(){
+    palEl.innerHTML="";
+    M.palette.forEach((c,i)=>{
+      const sw = document.createElement("div");
+      sw.className = "swatch" + (i===curColor?" sel":"");
+      if(M.ascii){
+        sw.style.background = i===0 ? "" : "#20242e";
+        if(i===0) sw.classList.add("transparent");
+        sw.textContent = i===0 ? "" : (String(c)[0]||"?");
+      } else {
+        const col = parseColor(c);
+        if(col.a===0){ sw.classList.add("transparent"); }
+        else sw.style.background = c;
+      }
+      const idx = document.createElement("span"); idx.className="idx"; idx.textContent=i; sw.appendChild(idx);
+      sw.title = "Index "+i+(M.ascii?" · '"+c+"'":" · "+c)+"  (click select, dbl-click edit)";
+      sw.addEventListener("click", ()=>{ curColor=i; selectSwatch(i); });
+      sw.addEventListener("dblclick", ()=>{ openSwatchEditor(i); });
+      palEl.appendChild(sw);
+    });
+    const add = document.createElement("button");
+    add.className="swatch-add"; add.textContent="+"; add.title="Add color/glyph";
+    add.addEventListener("click", addSwatch);
+    palEl.appendChild(add);
+    $("#palHint").textContent = M.palette.length+" entries";
+  }
+  function selectSwatch(i){
+    document.querySelectorAll(".swatch").forEach((el,idx)=>el.classList.toggle("sel", idx===i));
+  }
+  function openSwatchEditor(i){
+    editingSwatch = i;
+    const ed = $("#swatchEditor"); ed.classList.add("show");
+    const c = M.palette[i];
+    if(M.ascii){
+      $("#swColor").style.display="none";
+      $("#swText").value = c; $("#swText").placeholder="single glyph";
+    } else {
+      $("#swColor").style.display="";
+      const col = parseColor(c);
+      $("#swColor").value = "#"+[col.r,col.g,col.b].map(n=>n.toString(16).padStart(2,"0")).join("");
+      $("#swText").value = c; $("#swText").placeholder="#rrggbb / #rrggbbaa";
+    }
+    $("#swDelete").style.display = M.palette.length>1 ? "" : "none";
+  }
+  function addSwatch(){
+    if(M.ascii){ M.palette.push("?"); }
+    else { M.palette.push("#ffffff"); }
+    curColor = M.palette.length-1;
+    renderPalette(); openSwatchEditor(curColor); refreshJson();
+  }
+
+  $("#swColor").addEventListener("input", e=>{
+    if(editingSwatch<0 || M.ascii) return;
+    // preserve existing alpha if present
+    const prev = parseColor(M.palette[editingSwatch]);
+    let hex = e.target.value;
+    if(prev.a<255) hex = hex + prev.a.toString(16).padStart(2,"0");
+    M.palette[editingSwatch]=hex; $("#swText").value=hex;
+    renderPalette(); render(); refreshJson(); emitState();
+  });
+  $("#swText").addEventListener("input", e=>{
+    if(editingSwatch<0) return;
+    let v = e.target.value;
+    if(M.ascii){ v = (v||" ").slice(0,1); M.palette[editingSwatch]=v; }
+    else { M.palette[editingSwatch]=v; const col=parseColor(v);
+      $("#swColor").value="#"+[col.r,col.g,col.b].map(n=>n.toString(16).padStart(2,"0")).join(""); }
+    renderPalette(); render(); refreshJson(); emitState();
+  });
+  $("#swDelete").addEventListener("click", ()=>{
+    if(editingSwatch<0 || M.palette.length<=1) return;
+    const del = editingSwatch;
+    M.palette.splice(del,1);
+    // remap pixels: deleted->0, shift indices above down
+    for(let i=0;i<M.pixels.length;i++){
+      let p=M.pixels[i];
+      if(p===del) p=0; else if(p>del) p--;
+      M.pixels[i]=clampIdx(p);
+    }
+    if(curColor>=M.palette.length) curColor=M.palette.length-1;
+    editingSwatch=-1; $("#swatchEditor").classList.remove("show");
+    renderPalette(); render(); refreshJson(); emitState();
+  });
+
+  // ---------------- ASCII toggle ----------------
+  $("#asciiToggle").addEventListener("change", e=>{
+    M.ascii = e.target.checked;
+    if(M.ascii){
+      // convert palette to glyphs if currently colors
+      if(M.palette[0] && M.palette[0][0]==="#" || M.palette.length===0){
+        M.palette = DEFAULT_ASCII.slice();
+      }
+    } else {
+      if(M.palette[0] && M.palette[0][0] !== "#"){
+        M.palette = DEFAULT_PALETTE.slice();
+      }
+    }
+    curColor = Math.min(curColor, M.palette.length-1);
+    $("#btnTxt").style.display = M.ascii ? "" : "none";
+    renderPalette(); render(); refreshJson(); emitState();
+  });
+
+  // ---------------- Toolbar ----------------
+  document.querySelectorAll("#tools .tool").forEach(b=>{
+    b.addEventListener("click", ()=>{
+      if(b.dataset.tool){
+        tool = b.dataset.tool;
+        document.querySelectorAll("#tools .tool[data-tool]").forEach(x=>x.classList.toggle("on", x===b));
+      } else if(b.dataset.act==="clear"){
+        pxConfirm("Clear the whole grid?").then(yes=>{ if(yes){ M.pixels=freshPixels(); switchToDraw(); render(); commitEdit(); } });
+      } else if(b.dataset.act==="grid"){
+        showGrid=!showGrid; b.classList.toggle("on", showGrid); render();
+      }
+    });
+  });
+  $("[data-act='grid']").classList.toggle("on", showGrid);
+
+  // ---------------- Mode segment ----------------
+  document.querySelectorAll("#modeSeg button").forEach(b=>{
+    b.addEventListener("click", ()=>{
+      M.mode = b.dataset.mode; syncModeUI();
+      if(M.mode==="code"){ runCode(true); }   // re-render grid from code
+      refreshJson();
+    });
+  });
+
+  // ---------------- Dimensions / scale ----------------
+  function onDim(){
+    let w = clampDim($("#w").value), h = clampDim($("#h").value);
+    M.w=w; M.h=h; ensurePixels(); fit(); refreshJson(); emitState();
+    $("#imgDims").textContent = M.w+"×"+M.h;
+  }
+  function clampDim(v){ v=parseInt(v,10)||1; return Math.max(1,Math.min(256,v)); }
+  $("#w").addEventListener("change", onDim);
+  $("#h").addEventListener("change", onDim);
+  $("#scale").addEventListener("change", ()=>{ M.scale=Math.max(1,Math.min(64,parseInt($("#scale").value,10)||12)); refreshJson(); emitState(); });
+
+  // ---------------- Zoom controls ----------------
+  document.querySelectorAll("[data-zoom]").forEach(b=>{
+    b.addEventListener("click", ()=>{
+      const z=b.dataset.zoom;
+      if(z==="fit"){ fit(); return; }
+      const old=zoom;
+      zoom = z==="in" ? Math.min(64, zoom+2) : Math.max(2, zoom-2);
+      // keep center
+      const ccx=(stage.clientWidth/2 - panX)/old, ccy=(stage.clientHeight/2 - panY)/old;
+      panX -= (ccx*zoom - ccx*old); panY -= (ccy*zoom - ccy*old);
+      render();
+    });
+  });
+
+  // ---------------- Presets (code mode) ----------------
+  const PRESETS = [
+    ["XOR", "(x,y)=>((x^y)&7)"],
+    ["Checker", "(x,y)=>((x+y)&1)?1:0"],
+    ["Rings", "(x,y)=>{let d=Math.hypot(x-w/2,y-h/2);return (d|0)%palette}"],
+    ["Stripes", "(x,y)=>(x>>2)%6+1"],
+    ["Gradient", "(x,y)=>1+((x/w*(palette-1))|0)"],
+    ["Noise", "(x,y)=>1+((Math.sin(x*12.9+y*78.2)*43758.5)%1*5|0+5)%5"],
+    ["Sierpinski", "(x,y)=>((x&y)?0:1)"],
+  ];
+  function renderPresets(){
+    const wrap=$("#presets"); wrap.innerHTML="";
+    PRESETS.forEach(([name,code])=>{
+      const b=document.createElement("button"); b.className="btn"; b.textContent=name;
+      b.addEventListener("click", ()=>{ $("#code").value=code; runCode(); refreshJson(); });
+      wrap.appendChild(b);
+    });
+  }
+  $("#runCode").addEventListener("click", ()=>{ runCode(); refreshJson(); });
+  let codeDeb=null;
+  $("#code").addEventListener("input", ()=>{ clearTimeout(codeDeb); codeDeb=setTimeout(()=>{ runCode(); refreshJson(); }, 400); });
+
+  // ---------------- Bake to PNG (nearest-neighbor) ----------------
+  // Nearest-neighbor upscale + grid tiling. Shares renderArtwork() with the live
+  // view so bake and preview stay identical.
+  function bakeCanvas(scaleOverride){
+    const s = scaleOverride || M.scale || 12;
+    return renderArtwork(s).canvas;
+  }
+  // Bake including wired post-process effects over the upscaled render.
+  async function bakeCanvasFX(scaleOverride){
+    return applyFX(bakeCanvas(scaleOverride));
+  }
+  async function bakedDataUrl(){
+    try{ const c = await bakeCanvasFX(); return c.toDataURL("image/png"); }
+    catch(e){ console.warn("[pixeleditor] bake failed.", e); return null; }
+  }
+
+  $("#btnPng").addEventListener("click", async ()=>{
+    const c = await bakeCanvasFX();
+    let url; try{ url = c.toDataURL("image/png"); }catch(e){ toast("Export failed"); return; }
+    const a=document.createElement("a"); a.href=url; a.download="pixelart.png"; a.click();
+    toast("PNG exported");
+  });
+  $("#btnTxt").addEventListener("click", ()=>{
+    let lines=[];
+    for(let y=0;y<M.h;y++){ let row="";
+      for(let x=0;x<M.w;x++){ const g=M.palette[getPx(x,y)]; row += (g===undefined?" ":String(g)[0]); }
+      lines.push(row); }
+    const blob=new Blob([lines.join("\n")],{type:"text/plain"});
+    const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download="asciiart.txt"; a.click();
+    toast("TXT exported");
+  });
+
+  // ---------------- Canonical JSON ----------------
+  function buildState(){
+    return {
+      v:1, w:M.w, h:M.h, mode:M.mode, scale:M.scale,
+      palette: M.palette.slice(),
+      pixels: encodePixels(),
+      code: M.code,
+      // ascii is encoded implicitly by palette glyphs, but we keep a hint flag too
+      ascii: M.ascii
+    };
+  }
+  function refreshJson(){
+    $("#json").value = JSON.stringify(buildState());
+  }
+  $("#copyJson").addEventListener("click", ()=>{
+    refreshJson(); copyText($("#json").value); toast("JSON copied");
+  });
+  $("#btnCopyCode").addEventListener("click", ()=>{ copyText(M.code); toast("code() copied"); });
+  $("#btnLoadJson").addEventListener("click", async ()=>{
+    const raw = await pxPrompt("Paste canonical JSON:");
+    if(!raw) return;
+    try{ const st=JSON.parse(raw); applyState(st); toast("Loaded"); emitState(); }
+    catch(e){ toast("Invalid JSON"); }
+  });
+
+  // ---------------- Apply external/loaded state ----------------
+  function applyState(st){
+    if(!st || typeof st!=="object") st={};
+    applyingExternal = true;
+    M.w = clampDim(st.w ?? 32);
+    M.h = clampDim(st.h ?? 32);
+    M.mode = (st.mode==="code")?"code":"draw";
+    M.scale = Math.max(1,Math.min(64, (st.scale|0)||12));
+    M.code = typeof st.code==="string" ? st.code : "(x,y)=>0";
+    // ascii detection: explicit flag, or palette of non-# strings
+    let pal = Array.isArray(st.palette)&&st.palette.length ? st.palette.slice() : DEFAULT_PALETTE.slice();
+    let asciiFlag = st.ascii===true;
+    if(!("ascii" in st)){
+      asciiFlag = pal.length>0 && typeof pal[0]==="string" && pal[0][0] !== "#" && pal[0].length<=2;
+    }
+    M.ascii = asciiFlag;
+    M.palette = pal;
+    M.pixels = decodePixels(st.pixels, M.w*M.h);
+    M._pw=M.w; M._ph=M.h;
+    curColor = Math.min(Math.max(1, curColor), M.palette.length-1);
+
+    // sync UI
+    $("#w").value=M.w; $("#h").value=M.h; $("#scale").value=M.scale;
+    $("#code").value=M.code; $("#asciiToggle").checked=M.ascii;
+    $("#btnTxt").style.display=M.ascii?"":"none";
+    syncModeUI(); renderPalette();
+    if(M.mode==="code" && (!st.pixels || (Array.isArray(st.pixels)&&!st.pixels.length))){
+      runCode(true);
+    }
+    fit(); refreshJson();
+    applyingExternal = false;
+  }
+
+  // ---------------- Edit commit + emit (debounced) ----------------
+  function commitEdit(){ refreshJson(); emitState(); }
+  let emitTimer=null;
+  function emitState(){
+    refreshJson();
+    if(!EMBEDDED || applyingExternal) return;
+    clearTimeout(emitTimer);
+    emitTimer = setTimeout(async ()=>{
+      const state = buildState();
+      const dataUrl = await bakedDataUrl();
+      parent.postMessage({ type:"pixel:state", nodeId:NODE_ID, state, baked:{dataUrl} }, "*");
+    }, 500);
+  }
+
+  // ---------------- Parent message protocol ----------------
+  window.addEventListener("message", ev=>{
+    const data = ev.data;
+    if(!data || typeof data!=="object") return;
+    if(data.nodeId !== NODE_ID) return;   // ignore other nodes
+    if(data.type==="pixel:init"){
+      setWiredSpecs(data, false);          // store first so the initial render picks up FX/tiling
+      if(data.state) applyState(data.state); else applyState(null);
+      if("content" in data) setContent(data.content);
+    } else if(data.type==="pixel:set-state"){
+      setWiredSpecs(data, false);
+      applyState(data.state||null);        // rebuild (render via fit), no echo
+      if("content" in data) setContent(data.content);
+    } else if(data.type==="pixel:content"){
+      setContent(data.content);            // wired assets changed
+      setWiredSpecs(data, true);           // effects/positions may ride along; re-render if changed
+    } else if(data.type==="pixel:select"){
+      // Node (de)selected on the canvas → toggle floating-panels mode, then
+      // report our panel extents so the host can size the iframe around the
+      // core rect. rAF so widths are read AFTER the class flips layout.
+      document.body.classList.toggle("detached-panels", !!data.selected);
+      requestAnimationFrame(()=>{ reportPanels(); requestAnimationFrame(fit); });
+    }
+  });
+
+  // Detached mode: a click on the transparent iframe backdrop (outside the
+  // floating panels + core canvas) means "click outside the node" → ask the host
+  // to deselect/collapse this node. Capture phase so it runs before tool handlers.
+  window.addEventListener("mousedown", (e) => {
+    if (!document.body.classList.contains("detached-panels")) return;
+    const t = e.target;
+    if (t && t.closest && (t.closest("#coreCanvas") || t.closest("[data-float-panel]"))) return;
+    // backdrop click → forward deselect (this tool posts inline with nodeId:NODE_ID)
+    if (EMBEDDED) { parent.postMessage({ type:"pixel:deselect", nodeId:NODE_ID }, "*"); }
+  }, true);
+
+  // ---------------- Floating panels (detached mode) ----------------
+  // Report the left/right/top/bottom panel extents (incl. an 8px gap) both as
+  // CSS vars on <body> (so detached-panels.css can lay the panels out) and back
+  // to the host (so it sizes the iframe to leave the core rect on the node).
+  function reportPanels(){
+    const tools = $("#tools"), side = $(".side");
+    const panelL = (tools ? tools.offsetWidth : 0) + 8;
+    const panelR = (side ? side.offsetWidth : 0) + 8;
+    // The top bar now floats (data-float-panel="top"); measure its height (+8px gap)
+    // so the host leaves room above the core rect and the bar isn't covered by the canvas.
+    const tb = document.querySelector('.topbar'); const panelT = tb ? tb.offsetHeight + 8 + 30 : 0; /* +30 = node title-bar height, so the floated bar sits ABOVE it, not over it */
+    const panelB = 0;
+    document.body.style.setProperty("--panel-l", panelL + "px");
+    document.body.style.setProperty("--panel-r", panelR + "px");
+    document.body.style.setProperty("--panel-t", panelT + "px");
+    document.body.style.setProperty("--panel-b", panelB + "px");
+    if(EMBEDDED){
+      parent.postMessage({ type:"pixel:panels", nodeId:NODE_ID, panelL, panelR, panelT, panelB }, "*");
+    }
+  }
+
+  // ---------------- Keyboard shortcuts ----------------
+  window.addEventListener("keydown", e=>{
+    if(/input|textarea/i.test(document.activeElement.tagName)) return;
+    const map={b:"pencil",l:"line",r:"rect",g:"fill",i:"eyedropper",e:"erase"};
+    if(map[e.key.toLowerCase()]){
+      tool=map[e.key.toLowerCase()];
+      document.querySelectorAll("#tools .tool[data-tool]").forEach(x=>x.classList.toggle("on", x.dataset.tool===tool));
+    } else if(e.key==="f"){ fit(); }
+    else if(e.key==="["){ curColor=Math.max(0,curColor-1); selectSwatch(curColor); }
+    else if(e.key==="]"){ curColor=Math.min(M.palette.length-1,curColor+1); selectSwatch(curColor); }
+  });
+
+  // ---------------- Utils ----------------
+  function copyText(t){
+    if(navigator.clipboard && navigator.clipboard.writeText){ navigator.clipboard.writeText(t).catch(()=>fallbackCopy(t)); }
+    else fallbackCopy(t);
+  }
+  function fallbackCopy(t){ const ta=document.createElement("textarea"); ta.value=t; document.body.appendChild(ta); ta.select(); try{document.execCommand("copy");}catch(e){} ta.remove(); }
+  let toastTimer=null;
+  function toast(msg){ toastEl.textContent=msg; toastEl.classList.add("show"); clearTimeout(toastTimer); toastTimer=setTimeout(()=>toastEl.classList.remove("show"),1600); }
+
+  // ---------------- In-app dialogs (no native confirm/prompt) ----------------
+  // Native confirm/prompt trip Chrome's "prevent additional dialogs" checkbox
+  // which then silently suppresses every later one. These Promise-based modals
+  // render inline instead. pxConfirm → bool, pxPrompt → string|null.
+  function pxDialog({message, prompt: isPrompt, def, ok="OK", cancel="Cancel"}){
+    return new Promise((resolve)=>{
+      const scrim=document.createElement("div");
+      scrim.style.cssText="position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.45)";
+      const box=document.createElement("div");
+      box.style.cssText="min-width:240px;max-width:380px;background:var(--wv-surface);color:var(--wv-text);border:1px solid var(--wv-border);border-radius:10px;padding:16px 16px 12px;font:13px/1.5 system-ui,-apple-system,sans-serif;box-shadow:var(--wv-shadow-lg)";
+      const msg=document.createElement("div"); msg.textContent=message; msg.style.cssText="white-space:pre-line;margin-bottom:12px";
+      box.appendChild(msg);
+      let input=null;
+      if(isPrompt){ input=document.createElement("input"); input.type="text"; input.value=def||""; input.style.cssText="width:100%;box-sizing:border-box;background:var(--wv-surface-2);color:var(--wv-text);border:1px solid var(--wv-border);border-radius:6px;padding:7px 9px;margin-bottom:12px;font:13px system-ui"; box.appendChild(input); }
+      const row=document.createElement("div"); row.style.cssText="display:flex;gap:8px;justify-content:flex-end";
+      const bcancel=document.createElement("button"); bcancel.textContent=cancel;
+      const bok=document.createElement("button"); bok.textContent=ok;
+      for(const b of [bcancel,bok]) b.style.cssText="padding:6px 13px;border-radius:6px;border:1px solid var(--wv-border);background:var(--wv-surface-2);color:var(--wv-text);cursor:pointer;font:13px system-ui";
+      bok.style.background="var(--wv-accent)"; bok.style.borderColor="var(--wv-accent)"; bok.style.color="var(--wv-text-on-accent)";
+      row.appendChild(bcancel); row.appendChild(bok); box.appendChild(row); scrim.appendChild(box); document.body.appendChild(scrim);
+      const done=(v)=>{ scrim.remove(); resolve(v); };
+      bok.addEventListener("click",()=>done(isPrompt?(input?input.value:""):true));
+      bcancel.addEventListener("click",()=>done(isPrompt?null:false));
+      scrim.addEventListener("mousedown",(e)=>{ if(e.target===scrim) done(isPrompt?null:false); });
+      box.addEventListener("keydown",(e)=>{ if(e.key==="Escape"){e.preventDefault();done(isPrompt?null:false);} else if(e.key==="Enter"){e.preventDefault();done(isPrompt?(input?input.value:""):true);} });
+      if(input){ input.focus(); input.select(); } else bok.focus();
+    });
+  }
+  const pxConfirm=(message)=>pxDialog({message});
+  const pxPrompt=(message,def)=>pxDialog({message,prompt:true,def});
+
+  // ---------------- Resize ----------------
+  let rsz=null;
+  window.addEventListener("resize", ()=>{ clearTimeout(rsz); rsz=setTimeout(fit,120); });
+
+  // ---------------- Boot ----------------
+  function boot(){
+    renderPresets();
+    ensurePixels();
+    renderPalette();
+    renderContentUI();
+    syncModeUI();
+    $("#embedNote").textContent = EMBEDDED
+      ? "Embedded - changes sync to the parent node (id: "+(NODE_ID||"?")+")."
+      : "Standalone mode.";
+    if(M.mode==="code") runCode(true);
+    fit(); refreshJson();
+    if(EMBEDDED){ parent.postMessage({type:"pixel:ready", nodeId:NODE_ID}, "*"); }
+  }
+  boot();
+
+})();
+</script>
+</body>
+</html>

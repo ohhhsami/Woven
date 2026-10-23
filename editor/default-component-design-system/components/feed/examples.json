@@ -1,0 +1,24 @@
+[
+  {
+    "title": "Tasks",
+    "props": {
+      "items": [
+        {
+          "title": "Review the Q3 budget",
+          "desc": "Finance asked for sign-off by Friday.",
+          "status": "Pending",
+          "tone": "attention",
+          "meta": "2h ago",
+          "unread": true
+        },
+        {
+          "title": "Onboard Marcus",
+          "desc": "Accounts and laptop are ready.",
+          "status": "Done",
+          "tone": "success",
+          "meta": "Yesterday"
+        }
+      ]
+    }
+  }
+]

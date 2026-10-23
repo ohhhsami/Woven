@@ -1,0 +1,13 @@
+{
+  "name": "Font scout",
+  "area": "Research",
+  "purpose": "Finds newly released or newly free typefaces and brings the free ones, ready to add to your custom fonts",
+  "delivers": [
+    "font",
+    "note"
+  ],
+  "cadence": "none",
+  "weekday": 4,
+  "hour": 10,
+  "maxFindings": 4
+}

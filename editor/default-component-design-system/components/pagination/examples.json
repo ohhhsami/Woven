@@ -1,0 +1,33 @@
+[
+  {
+    "title": "Info and pager",
+    "props": {
+      "info": "1 to 6 of 65 records",
+      "page": 1,
+      "pages": 10,
+      "items": [
+        "1",
+        "2",
+        "3",
+        "…",
+        "10"
+      ]
+    }
+  },
+  {
+    "title": "Pager only, middle page",
+    "props": {
+      "page": 5,
+      "pages": 10,
+      "items": [
+        "1",
+        "…",
+        "4",
+        "5",
+        "6",
+        "…",
+        "10"
+      ]
+    }
+  }
+]

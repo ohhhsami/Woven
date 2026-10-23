@@ -1,0 +1,43 @@
+[
+  {
+    "title": "Pending with callout",
+    "props": {
+      "status": "Pending review",
+      "tone": "attention",
+      "callout": "Your application is with the reviewer. You will hear back within 5 working days."
+    },
+    "slots": {
+      "meta": "<span class=\"text-s text-muted\">Submitted 02 Jul 2026</span>"
+    }
+  },
+  {
+    "title": "Approved",
+    "props": {
+      "status": "Approved",
+      "tone": "success"
+    }
+  },
+  {
+    "title": "Draft",
+    "props": {
+      "status": "Draft",
+      "tone": "info"
+    }
+  },
+  {
+    "title": "Rejected with callout",
+    "props": {
+      "status": "Rejected",
+      "tone": "error",
+      "callout": "Two documents were missing. Resubmit to continue.",
+      "callout-tone": "error"
+    }
+  },
+  {
+    "title": "Withdrawn",
+    "props": {
+      "status": "Withdrawn",
+      "tone": "disabled"
+    }
+  }
+]

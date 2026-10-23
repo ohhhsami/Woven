@@ -1,0 +1,18 @@
+/* legend */
+.legend{display:inline-flex;align-items:center;gap:var(--space-base);font-size:var(--text-s);color:var(--fg-muted);}
+.legend__item{display:inline-flex;align-items:center;gap:6px;}
+.legend__item .dot{width:10px;height:10px;border-radius:50%;}
+.legend{display:flex;flex-wrap:wrap;gap:var(--space-s) var(--space-base);margin:0;padding:0;list-style:none;}
+.legend__item{display:inline-flex;align-items:center;gap:var(--space-2xs);font-size:var(--text-s);color:var(--fg-muted);}
+.legend__swatch{width:12px;height:12px;border-radius:var(--radius-xs);flex:none;background:var(--series-1);}
+.legend__swatch--1{background:var(--series-1);}
+.legend__swatch--2{background:var(--series-2);}
+.legend__swatch--3{background:var(--series-3);}
+.legend__swatch--4{background:var(--series-4);}
+.legend__swatch--5{background:var(--series-5);}
+
+/* added for the component markup */
+.legend__dot--primary{background:var(--primary-surface);} .legend__dot--secondary{background:var(--secondary-500);}
+.legend__dot--tertiary{background:var(--tertiary-500);} .legend__dot--success{background:var(--success-500);}
+.legend__dot--attention{background:var(--attention-500);} .legend__dot--error{background:var(--error-500);}
+.legend__dot--info{background:var(--info-500);} .legend__dot--neutral{background:var(--neutral-400);}

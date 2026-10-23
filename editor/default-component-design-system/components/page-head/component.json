@@ -1,0 +1,40 @@
+{
+  "name": "page-head",
+  "title": "Page head",
+  "layer": "layout",
+  "oneLine": "Page title row: optional breadcrumbs, title, subtitle and right-aligned actions.",
+  "useWhen": "The top of every app screen, inside the app shell content.",
+  "notForUseWhen": "Section headings inside a page (ds-section-card has its own title).",
+  "rootClass": "page-head",
+  "props": {
+    "title": {
+      "type": "string",
+      "required": true
+    },
+    "sub": {
+      "type": "string",
+      "desc": "Short line under the title."
+    }
+  },
+  "slots": {
+    "crumbs": {
+      "accepts": [
+        "breadcrumbs",
+        "back-link"
+      ]
+    },
+    "actions": {
+      "accepts": [
+        "button",
+        "split-button",
+        "link",
+        "segmented"
+      ]
+    }
+  },
+  "copy": {
+    "title": {
+      "maxWords": 6
+    }
+  }
+}

@@ -1,0 +1,5 @@
+/* doc-toolbar */
+.doc-toolbar{display:inline-flex;align-items:center;gap:var(--space-3xs);padding:var(--space-3xs);background:var(--surface);border:1px solid var(--border-default);border-radius:var(--radius-base);box-shadow:var(--shadow-s);}
+.doc-toolbar .btn--icon{width:28px;height:28px;color:var(--fg-muted);}
+.doc-toolbar .btn--icon:hover{background:var(--surface-default);color:var(--fg-default);}
+.doc-toolbar .separator-v{margin:0 var(--space-3xs);}

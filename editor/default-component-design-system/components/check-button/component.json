@@ -1,0 +1,27 @@
+{
+  "name": "check-button",
+  "title": "Check button",
+  "layer": "atom",
+  "oneLine": "A pill that toggles on and off, with a tick when on.",
+  "useWhen": "Multi-select chips in a form (interests, days of the week).",
+  "notForUseWhen": "Filters over a table (ds-filter-chip). One-of choices (ds-segmented).",
+  "rootClass": "check-btn",
+  "props": {
+    "label": {
+      "type": "string",
+      "required": true
+    },
+    "active": {
+      "type": "boolean"
+    }
+  },
+  "contains": [
+    "icon"
+  ],
+  "events": [
+    "ds:change"
+  ],
+  "states": [
+    "is-active"
+  ]
+}

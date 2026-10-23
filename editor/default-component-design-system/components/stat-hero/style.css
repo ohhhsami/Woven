@@ -1,0 +1,13 @@
+/* stat-hero */
+.stat-hero{display:flex;flex-direction:column;gap:var(--space-s);background:var(--surface);border:1px solid var(--border-default);border-radius:var(--radius-l);box-shadow:var(--shadow-base);padding:var(--space-l);}
+.stat-hero__label{font-size:var(--text-s);font-weight:var(--w-medium);color:var(--fg-muted);letter-spacing:.01em;margin:0;}
+.stat-hero__value{font-size:var(--text-display);white-space:nowrap;font-weight:var(--w-semibold);line-height:var(--lh-tight);color:var(--fg-default);font-variant-numeric:tabular-nums;margin:0;}
+.stat-hero__delta{display:inline-flex;align-items:center;gap:var(--space-2xs);align-self:flex-start;font-size:var(--text-s);font-weight:var(--w-semibold);font-variant-numeric:tabular-nums;padding:var(--space-3xs) var(--space-xs);border-radius:var(--radius-pill);color:var(--fg-muted);background:var(--surface-default);}
+.stat-hero__delta.is-up{color:var(--success-700);background:var(--success-50);}
+.stat-hero__delta.is-down{color:var(--error-700);background:var(--error-50);}
+.stat-hero__delta svg{width:14px;height:14px;}
+.stat-hero__spark{display:block;width:100%;height:64px;margin-top:var(--space-2xs);}
+.stat-hero__spark svg{display:block;width:100%;height:100%;overflow:visible;}
+
+/* added for the component markup */
+.stat-hero__spark .sparkline__line{stroke-width:2;} .stat-hero__spark .sparkline__dot{stroke-width:7;}

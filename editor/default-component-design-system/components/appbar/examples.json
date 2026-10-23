@@ -1,0 +1,45 @@
+[
+  {
+    "title": "Title and an action",
+    "props": {
+      "title": "Aster",
+      "actions": [
+        {
+          "icon": "bell",
+          "label": "Notifications"
+        }
+      ]
+    }
+  },
+  {
+    "title": "Back, centred title",
+    "props": {
+      "title": "Profile",
+      "lead": "back",
+      "center": true,
+      "actions": [
+        {
+          "icon": "settings",
+          "label": "Settings"
+        }
+      ]
+    }
+  },
+  {
+    "title": "Menu",
+    "props": {
+      "title": "Activity",
+      "lead": "menu",
+      "actions": [
+        {
+          "icon": "search",
+          "label": "Search"
+        },
+        {
+          "icon": "more",
+          "label": "More"
+        }
+      ]
+    }
+  }
+]

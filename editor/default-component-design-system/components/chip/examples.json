@@ -1,0 +1,24 @@
+[
+  {
+    "title": "Input",
+    "props": {
+      "label": "Input",
+      "removable": true
+    }
+  },
+  {
+    "title": "Thumbnail",
+    "props": {
+      "label": "Thumbnail",
+      "kind": "thumbnail"
+    }
+  },
+  {
+    "title": "Attachment",
+    "props": {
+      "label": "file.pdf",
+      "kind": "attachment",
+      "removable": true
+    }
+  }
+]

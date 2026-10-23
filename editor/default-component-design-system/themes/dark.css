@@ -1,0 +1,32 @@
+/* Dark scheme - <html data-theme="dark">. Remaps surfaces, text, borders and brand roles. */
+:root[data-theme="dark"]{
+  /* surfaces - a comfortable dark grey, deliberately LIGHTER than the primary
+     gradient (which anchors below them), so the content reads as the canvas
+     and the brand sidebar/hero recedes as a darker tinted rail. */
+  --surface:#222428; --surface-default:#2B2E33; --surface-medium:#34383F; --surface-strong:#40444C;
+  --surface-inverse:#F2F4F7;
+  /* text */
+  --fg-default:#E8EBEF; --fg-muted:#A6ADB8; --fg-subtle:#79808B; --fg-on-surface:#222428;
+  /* lines + interaction */
+  --border-default:#484D56; --border-subtle:#34383F;
+  --interactive-hover:#34383F; --interactive-active:#484D56;
+  /* light-end neutrals (used as soft backgrounds) invert to dark elevations */
+  --neutral-50:#2B2E33; --neutral-70:#303339; --neutral-80:#34383F; --neutral-100:#484D56;
+  --neutral-150:#525863; --neutral-200:#616875;
+  /* brand roles + on-colour text - these are CONTRAST-TUNED per palette: the
+     bake (and the live preview) inject computed values here. The defaults
+     below are correct for the bundled blue/red/slate palette. Buttons/fills
+     vs gradients use different primary steps so white text holds on both. */
+  --primary-surface:var(--primary-500); --primary-surface-muted:var(--primary-900); --primary-surface-subtle:var(--primary-950);
+  --primary-fg:var(--primary-300); --primary-fg-emphasis:var(--primary-300); --primary-border:var(--primary-700);
+  --primary-hover:var(--primary-400); --primary-active:var(--primary-600);
+  --on-primary:#FFFFFF; --on-secondary:#FFFFFF; --on-tertiary:#222428;
+  --secondary-surface:var(--secondary-500); --tertiary-surface:var(--tertiary-400);
+  --primary-grad-from:var(--primary-700); --primary-grad-to:var(--primary-900);
+  --chip-primary-fg:var(--primary-300); --chip-secondary-fg:var(--secondary-300); --chip-tertiary-fg:var(--tertiary-300);
+  /* deeper shadows + a subtler focus ring on dark */
+  --shadow-xs:0 1px 2px rgba(0,0,0,.5); --shadow-s:0 2px 4px 0 rgba(0,0,0,.5);
+  --shadow-base:0 4px 8px 0 rgba(0,0,0,.55); --shadow-m:0 4px 6px rgba(0,0,0,.5);
+  --shadow-l:0 6px 12px rgba(0,0,0,.55); --shadow-xl:0 10px 20px rgba(0,0,0,.6);
+  --select-chevron:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23A5A7AB' stroke-width='2'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+}

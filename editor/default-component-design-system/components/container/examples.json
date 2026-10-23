@@ -1,0 +1,9 @@
+[
+  {
+    "title": "Centered content",
+    "props": {},
+    "slots": {
+      "default": "<p class=\"text-muted\">Content sits inside the max content width.</p>"
+    }
+  }
+]

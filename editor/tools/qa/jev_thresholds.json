@@ -1,0 +1,22 @@
+{
+  "_readme": [
+    "Confidence thresholds for the typed-judgment consumers, PER QUESTION KIND and PER PROVIDER.",
+    "Written by tools/qa/jev_calibrate.py (docs/features/typed-judgment.md, Thresholds and calibration);",
+    "these shipped values are the PRE-CALIBRATION defaults and are deliberately high.",
+    "Posture until calibration has run on real Woven data: flag, never block.",
+    "  low  - below this, escalate the item to a Claude read",
+    "  high - at or above this, the verdict may be acted on",
+    "  noul - the 0-1 point at which a noul statement counts as TRUE",
+    "Lookup order: providers[p][kind], providers[p].default, kind, default.",
+    "Clef at 0.8 does not mean Jev at 0.8, so calibrated bands go under providers[<judge id>].",
+    "trustPass (per provider and kind) lets a confident typed PASS skip the model call it shadows.",
+    "Only jev_calibrate.py writes trustPass, from a labelled set; never the UI, never by hand."
+  ],
+  "default":         {"low": 0.55, "high": 0.80, "noul": 0.50},
+  "requirement_item":{"low": 0.60, "high": 0.85, "noul": 0.50},
+  "ds_role":         {"low": 0.65, "high": 0.90, "noul": 0.60},
+  "frame_check":     {"low": 0.60, "high": 0.90, "noul": 0.50},
+  "sprite_facing":   {"low": 0.60, "high": 0.90, "noul": 0.50},
+  "visual_item":     {"low": 0.60, "high": 0.90, "noul": 0.50},
+  "providers": {}
+}

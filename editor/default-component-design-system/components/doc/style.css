@@ -1,0 +1,14 @@
+/* doc */
+.doc{display:grid;grid-template-columns:minmax(0,720px) 220px;justify-content:center;align-items:start;gap:var(--space-2xl);margin-inline:auto;padding:var(--space-2xl) var(--space-l);font:var(--w-regular) var(--text-base)/var(--lh-relaxed) var(--font);color:var(--fg-default);}
+.doc__main{min-width:0;}
+.doc__title{margin:0 0 var(--space-base);padding:var(--space-2xs) 0;font-size:var(--text-h2);font-weight:var(--w-semibold);line-height:var(--lh-tight);color:var(--fg-default);caret-color:var(--primary-fg-emphasis);outline:none;}
+.doc__title:empty::before{content:'Untitled';color:var(--fg-subtle);pointer-events:none;}
+.doc-rail{position:sticky;top:var(--space-2xl);padding-left:var(--space-base);border-left:1px solid var(--border-default);font-size:var(--text-s);line-height:var(--lh-relaxed);color:var(--fg-muted);}
+@media (max-width:880px){
+  .doc{grid-template-columns:minmax(0,1fr);}
+  .doc-rail{position:static;border-left:0;padding-left:0;border-top:1px solid var(--border-default);margin-top:var(--space-l);padding-top:var(--space-l);}
+}
+
+/* added for the component markup */
+.doc--solo{grid-template-columns:minmax(0,720px);}
+.doc__toolbar{margin-bottom:var(--space-l);}

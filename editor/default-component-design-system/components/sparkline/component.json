@@ -1,0 +1,46 @@
+{
+  "name": "sparkline",
+  "title": "Sparkline",
+  "layer": "atom",
+  "oneLine": "A tiny trend line with no axis, drawn from a list of numbers.",
+  "useWhen": "Trends inside text, table cells (look=cell) and tiles.",
+  "notForUseWhen": "Charts with axes or several series (ds-chart).",
+  "rootClass": "sparkline",
+  "classRoots": [
+    "spark"
+  ],
+  "props": {
+    "values": {
+      "type": "list",
+      "desc": "The numbers, oldest first (at least two)."
+    },
+    "trend": {
+      "type": "enum",
+      "values": [
+        "none",
+        "up",
+        "down"
+      ],
+      "default": "none",
+      "desc": "Colours the change: up green, down red."
+    },
+    "look": {
+      "type": "enum",
+      "values": [
+        "default",
+        "cell"
+      ],
+      "default": "default",
+      "desc": "cell: the muted 72 x 22 line for dense table cells."
+    },
+    "fill": {
+      "type": "boolean",
+      "desc": "Shade the area under the line (default look)."
+    },
+    "label": {
+      "type": "string",
+      "default": "Trend",
+      "desc": "Accessible name."
+    }
+  }
+}

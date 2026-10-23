@@ -1,0 +1,35 @@
+[
+  {
+    "title": "Not found",
+    "props": {
+      "title": "Page not found",
+      "sub": "The page you are looking for does not exist or was moved.",
+      "icon": "search",
+      "tone": "info"
+    },
+    "slots": {
+      "actions": "<ds-button label=\"Go to home\"></ds-button>"
+    }
+  },
+  {
+    "title": "Session timeout",
+    "props": {
+      "title": "Your session has timed out",
+      "sub": "Sign in again to continue.",
+      "icon": "clock",
+      "tone": "attention"
+    },
+    "slots": {
+      "actions": "<ds-button label=\"Sign in again\"></ds-button>"
+    }
+  },
+  {
+    "title": "No access",
+    "props": {
+      "title": "You do not have access",
+      "sub": "Ask an administrator to grant you access.",
+      "icon": "lock",
+      "tone": "error"
+    }
+  }
+]

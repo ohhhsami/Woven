@@ -1,0 +1,164 @@
+{
+  "name": "button",
+  "title": "Button",
+  "layer": "atom",
+  "oneLine": "Triggers an action: nine emphasis styles, four sizes, icon and icon-only forms.",
+  "useWhen": "Any action: submit, save, open, cancel, add. One primary per view, outline for the others, text or tertiary for low emphasis.",
+  "notForUseWhen": "Navigation inside running text (ds-link). A button with a dropdown caret (ds-split-button). Joined toggle buttons (ds-button-group, ds-segmented).",
+  "replaces": [
+    "button"
+  ],
+  "rootClass": "btn",
+  "props": {
+    "label": {
+      "type": "string",
+      "desc": "The text when no child content is given; the accessible name of an icon-only button."
+    },
+    "variant": {
+      "type": "enum",
+      "values": [
+        "primary",
+        "outline",
+        "light",
+        "outline-mono",
+        "outline-mono-shadow",
+        "well",
+        "text",
+        "tertiary",
+        "tertiary-mono"
+      ],
+      "default": "primary"
+    },
+    "size": {
+      "type": "enum",
+      "values": [
+        "m",
+        "l",
+        "s",
+        "xs"
+      ],
+      "default": "m",
+      "desc": "m 34, l 42, s 27, xs 24."
+    },
+    "icon": {
+      "type": "enum",
+      "values": [
+        "arrow-down",
+        "arrow-left",
+        "arrow-right",
+        "arrow-up",
+        "attention",
+        "bell",
+        "bold",
+        "building",
+        "bullets",
+        "calendar",
+        "card",
+        "cart",
+        "chart",
+        "check",
+        "chevron-down",
+        "chevron-left",
+        "chevron-right",
+        "chevron-up",
+        "clock",
+        "close",
+        "disabled",
+        "discard",
+        "download",
+        "edit",
+        "error",
+        "eye",
+        "file",
+        "globe",
+        "grid",
+        "home",
+        "info",
+        "info-mark",
+        "italic",
+        "layers",
+        "link",
+        "list",
+        "lock",
+        "logout",
+        "mail",
+        "menu",
+        "minus",
+        "more",
+        "noaccess",
+        "nodata",
+        "noresults",
+        "panel",
+        "paperclip",
+        "plus",
+        "question",
+        "quote",
+        "reply",
+        "search",
+        "send",
+        "settings",
+        "signal",
+        "sort",
+        "star",
+        "success",
+        "tag",
+        "trash",
+        "trend",
+        "unavailable",
+        "underline",
+        "upload",
+        "user",
+        "users",
+        "warn"
+      ],
+      "desc": "Icon name from icons/ (see the Icons section of the gallery)."
+    },
+    "icon-only": {
+      "type": "boolean",
+      "desc": "Square button holding only the icon (label becomes its aria-label)."
+    },
+    "block": {
+      "type": "boolean",
+      "desc": "Full width of its container."
+    },
+    "href": {
+      "type": "string",
+      "desc": "Renders an <a class=\"btn\"> that navigates."
+    },
+    "type": {
+      "type": "enum",
+      "values": [
+        "button",
+        "submit",
+        "reset"
+      ],
+      "default": "button"
+    },
+    "disabled": {
+      "type": "boolean"
+    },
+    "demo-state": {
+      "type": "enum",
+      "values": [
+        "none",
+        "hover",
+        "pressed"
+      ],
+      "default": "none",
+      "desc": "Paints hover or pressed statically, for documentation only."
+    }
+  },
+  "slots": {
+    "default": {
+      "accepts": "text"
+    }
+  },
+  "contains": [
+    "icon"
+  ],
+  "copy": {
+    "label": {
+      "maxWords": 4
+    }
+  }
+}

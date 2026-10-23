@@ -1,0 +1,37 @@
+{
+  "name": "tooltip",
+  "title": "Tooltip",
+  "layer": "atom",
+  "oneLine": "A short hint shown on hover or focus of its trigger.",
+  "useWhen": "Explaining an icon-only control or an abbreviation.",
+  "notForUseWhen": "Anything the user must read to proceed (put it on the page).",
+  "rootClass": "tooltip",
+  "props": {
+    "text": {
+      "type": "string",
+      "required": true
+    },
+    "open": {
+      "type": "boolean",
+      "desc": "Always shown, for documentation."
+    },
+    "placement": {
+      "type": "enum",
+      "values": [
+        "top",
+        "bottom"
+      ],
+      "default": "top"
+    }
+  },
+  "slots": {
+    "default": {
+      "accepts": "any"
+    }
+  },
+  "copy": {
+    "text": {
+      "maxWords": 12
+    }
+  }
+}

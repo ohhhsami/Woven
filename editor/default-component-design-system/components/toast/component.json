@@ -1,0 +1,46 @@
+{
+  "name": "toast",
+  "title": "Toast",
+  "layer": "molecule",
+  "oneLine": "Transient feedback after an action, with a close button.",
+  "useWhen": "Confirming an action or reporting a failure. From JS: DS.toast.show(text, {tone, title}).",
+  "notForUseWhen": "Messages that must stay on the page (ds-alert).",
+  "rootClass": "toast",
+  "classRoots": [
+    "toast-stack"
+  ],
+  "props": {
+    "tone": {
+      "type": "enum",
+      "values": [
+        "success",
+        "error",
+        "info",
+        "attention"
+      ],
+      "default": "info"
+    },
+    "title": {
+      "type": "string",
+      "desc": "Bold title; the long-message layout drops the icon."
+    },
+    "text": {
+      "type": "string"
+    },
+    "closable": {
+      "type": "boolean",
+      "default": true
+    }
+  },
+  "slots": {
+    "default": {
+      "accepts": "text"
+    }
+  },
+  "contains": [
+    "icon"
+  ],
+  "events": [
+    "ds:dismiss"
+  ]
+}

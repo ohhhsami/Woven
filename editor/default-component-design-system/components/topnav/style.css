@@ -1,0 +1,25 @@
+/* topnav */
+.topnav{display:flex;align-items:center;height:64px;padding:0 var(--space-m);gap:6px;position:relative;overflow:hidden;color:var(--on-primary);background:linear-gradient(90deg,var(--primary-grad-from),var(--primary-grad-to));}
+.topnav__logo{display:flex;align-items:center;gap:var(--space-s);padding-right:var(--space-xs);flex:none;z-index:1;}
+.topnav__logo img{height:34px;width:auto;}
+.topnav__title{font-weight:var(--w-semibold);font-size:var(--text-h5);}
+.topnav__sep{width:1px;height:26px;background:var(--tint-30);flex:none;}
+.topnav__items{display:flex;align-items:center;gap:var(--space-3xs);margin-left:6px;z-index:1;min-width:0;}
+.topnav__divider{width:1px;height:24px;background:var(--tint-30);margin:0 var(--space-xs);flex:none;}
+.topnav__item{display:inline-flex;align-items:center;gap:var(--space-xs);height:40px;padding:0 14px;border:0;border-radius:var(--radius-pill);background:transparent;color:inherit;font-family:inherit;font-size:var(--text-s);font-weight:var(--w-medium);white-space:nowrap;cursor:pointer;}
+.topnav__item svg{width:18px;height:18px;flex:none;}
+.topnav__item .caret{width:13px;height:13px;opacity:.85;}
+.topnav__item:hover{background:var(--tint-12);}
+.topnav__item.is-active{background:var(--tint-18);}
+.topnav__spacer{flex:1;}
+.topnav__wave{position:absolute;right:96px;bottom:0;height:100%;width:auto;opacity:.45;pointer-events:none;z-index:0;}
+.topnav__logout{display:inline-flex;align-items:center;gap:var(--space-xs);color:inherit;font-size:var(--text-s);font-weight:var(--w-medium);text-decoration:none;z-index:1;flex:none;}
+.topnav__logout svg{width:18px;height:18px;}
+.topnav__burger{display:inline-flex;width:40px;height:40px;align-items:center;justify-content:center;border:0;background:transparent;color:inherit;cursor:pointer;flex:none;z-index:1;}
+.topnav__burger svg{width:22px;height:22px;}
+
+/* added for the component markup */
+.topnav__logo .logo{height:34px;}
+.topnav__item:hover{text-decoration:none;}
+.topnav__item .icon:not(.caret),.topnav__logout .icon{stroke-width:1.8;}
+.topnav__wave{width:240px;background:url(../../assets/sidebar-grid.svg) right bottom/cover no-repeat;}

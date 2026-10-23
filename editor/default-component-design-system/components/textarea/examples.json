@@ -1,0 +1,37 @@
+[
+  {
+    "title": "Placeholder",
+    "props": {
+      "placeholder": "Notes"
+    }
+  },
+  {
+    "title": "Error",
+    "props": {
+      "value": "Too short",
+      "state": "error"
+    }
+  },
+  {
+    "title": "Valid",
+    "props": {
+      "value": "Looks good",
+      "state": "valid"
+    }
+  },
+  {
+    "title": "Focus (documentation state)",
+    "props": {
+      "placeholder": "Notes",
+      "state": "focus"
+    }
+  },
+  {
+    "title": "Boxless (document register)",
+    "props": {
+      "value": "A boxless brief surface for product specs.",
+      "rows": 2,
+      "bare": true
+    }
+  }
+]

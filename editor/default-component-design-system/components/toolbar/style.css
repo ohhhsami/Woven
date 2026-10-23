@@ -1,0 +1,12 @@
+/* toolbar */
+.toolbar--dense{display:flex;align-items:center;gap:var(--space-xs);min-height:36px;padding:var(--space-2xs) var(--space-xs);background:transparent;border-bottom:1px solid var(--border-subtle);font-size:var(--text-s);}
+.toolbar--dense > *{flex:0 0 auto;}
+.toolbar--dense .toolbar__spacer{flex:1 1 auto;min-width:0;}
+.toolbar--dense .input,.toolbar--dense .select{height:28px;font-size:var(--text-s);}
+.toolbar--dense .btn{height:28px;}
+.toolbar--dense .segmented button{height:24px;}
+
+/* added for the component markup */
+.toolbar--dense > .input-icon{width:240px;max-width:100%;}
+/* wraps onto a second row instead of widening the page */
+.toolbar--dense{flex-wrap:wrap;row-gap:var(--space-2xs);}

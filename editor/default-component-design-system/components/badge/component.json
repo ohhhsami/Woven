@@ -1,0 +1,136 @@
+{
+  "name": "badge",
+  "title": "Badge",
+  "layer": "atom",
+  "oneLine": "Count or dot indicator in brand or semantic colours.",
+  "useWhen": "Counts on tabs, nav and list rows; a dot for unread.",
+  "notForUseWhen": "Category labels (ds-tag). Process state (ds-status).",
+  "rootClass": "badge",
+  "props": {
+    "label": {
+      "type": "string"
+    },
+    "color": {
+      "type": "enum",
+      "values": [
+        "primary",
+        "secondary",
+        "tertiary",
+        "mono",
+        "positive",
+        "attention",
+        "negative"
+      ],
+      "default": "primary"
+    },
+    "look": {
+      "type": "enum",
+      "values": [
+        "filled",
+        "light",
+        "outline"
+      ],
+      "default": "filled"
+    },
+    "form": {
+      "type": "enum",
+      "values": [
+        "count",
+        "dot",
+        "text"
+      ],
+      "default": "count"
+    },
+    "size": {
+      "type": "enum",
+      "values": [
+        "l",
+        "m",
+        "sm",
+        "xs"
+      ],
+      "default": "m"
+    },
+    "icon": {
+      "type": "enum",
+      "values": [
+        "arrow-down",
+        "arrow-left",
+        "arrow-right",
+        "arrow-up",
+        "attention",
+        "bell",
+        "bold",
+        "building",
+        "bullets",
+        "calendar",
+        "card",
+        "cart",
+        "chart",
+        "check",
+        "chevron-down",
+        "chevron-left",
+        "chevron-right",
+        "chevron-up",
+        "clock",
+        "close",
+        "disabled",
+        "discard",
+        "download",
+        "edit",
+        "error",
+        "eye",
+        "file",
+        "globe",
+        "grid",
+        "home",
+        "info",
+        "info-mark",
+        "italic",
+        "layers",
+        "link",
+        "list",
+        "lock",
+        "logout",
+        "mail",
+        "menu",
+        "minus",
+        "more",
+        "noaccess",
+        "nodata",
+        "noresults",
+        "panel",
+        "paperclip",
+        "plus",
+        "question",
+        "quote",
+        "reply",
+        "search",
+        "send",
+        "settings",
+        "signal",
+        "sort",
+        "star",
+        "success",
+        "tag",
+        "trash",
+        "trend",
+        "unavailable",
+        "underline",
+        "upload",
+        "user",
+        "users",
+        "warn"
+      ],
+      "desc": "Icon name from icons/ (see the Icons section of the gallery)."
+    }
+  },
+  "slots": {
+    "default": {
+      "accepts": "text"
+    }
+  },
+  "contains": [
+    "icon"
+  ]
+}

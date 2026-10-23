@@ -1,0 +1,120 @@
+{
+  "name": "input-icon",
+  "title": "Input with icon",
+  "layer": "molecule",
+  "oneLine": "Text input with a leading or trailing icon (search, date).",
+  "useWhen": "Search boxes, date entry.",
+  "notForUseWhen": "Prefixes, units, steppers (ds-input-affix).",
+  "rootClass": "input-icon",
+  "props": {
+    "icon": {
+      "type": "enum",
+      "values": [
+        "arrow-down",
+        "arrow-left",
+        "arrow-right",
+        "arrow-up",
+        "attention",
+        "bell",
+        "bold",
+        "building",
+        "bullets",
+        "calendar",
+        "card",
+        "cart",
+        "chart",
+        "check",
+        "chevron-down",
+        "chevron-left",
+        "chevron-right",
+        "chevron-up",
+        "clock",
+        "close",
+        "disabled",
+        "discard",
+        "download",
+        "edit",
+        "error",
+        "eye",
+        "file",
+        "globe",
+        "grid",
+        "home",
+        "info",
+        "info-mark",
+        "italic",
+        "layers",
+        "link",
+        "list",
+        "lock",
+        "logout",
+        "mail",
+        "menu",
+        "minus",
+        "more",
+        "noaccess",
+        "nodata",
+        "noresults",
+        "panel",
+        "paperclip",
+        "plus",
+        "question",
+        "quote",
+        "reply",
+        "search",
+        "send",
+        "settings",
+        "signal",
+        "sort",
+        "star",
+        "success",
+        "tag",
+        "trash",
+        "trend",
+        "unavailable",
+        "underline",
+        "upload",
+        "user",
+        "users",
+        "warn"
+      ],
+      "desc": "Icon name from icons/ (see the Icons section of the gallery).",
+      "default": "search"
+    },
+    "position": {
+      "type": "enum",
+      "values": [
+        "left",
+        "right"
+      ],
+      "default": "left"
+    },
+    "type": {
+      "type": "string",
+      "default": "text",
+      "desc": "Input type: text, search, email, date."
+    },
+    "name": {
+      "type": "string"
+    },
+    "value": {
+      "type": "string"
+    },
+    "placeholder": {
+      "type": "string"
+    },
+    "disabled": {
+      "type": "boolean"
+    },
+    "error": {
+      "type": "boolean"
+    }
+  },
+  "contains": [
+    "icon",
+    "input"
+  ],
+  "parts": {
+    "input": "The text input: input:id, input:oninput, input:autocomplete."
+  }
+}

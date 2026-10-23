@@ -1,0 +1,32 @@
+/* badge */
+.badge{display:inline-flex;align-items:center;justify-content:center;min-width:32px;height:32px;padding:0 var(--space-xs);border-radius:var(--radius-pill);font:var(--w-medium) var(--text-s)/1 var(--font);background:var(--primary-surface);color:var(--on-primary);border:1px solid transparent;}
+.badge--light{background:var(--primary-surface-muted);color:var(--primary-fg);}
+.badge--outline{background:transparent;border-color:var(--primary-border);color:var(--primary-fg);}
+.badge--secondary{background:var(--secondary-surface);color:var(--on-secondary);}
+.badge--tertiary{background:var(--tertiary-surface);color:var(--on-tertiary);}
+.badge--mono{background:var(--neutral-900);color:var(--white);}
+.badge--sm{min-width:24px;height:24px;font-size:var(--text-xs);}
+.badge--positive{background:var(--success-500);color:var(--white);}
+.badge--attention{background:var(--attention-500);color:var(--white);}
+.badge--negative{background:var(--error-500);color:var(--white);}
+.badge--positive.badge--light{background:var(--success-50);color:var(--success-700);}
+.badge--attention.badge--light{background:var(--attention-50);color:var(--attention-700);}
+.badge--negative.badge--light{background:var(--error-50);color:var(--error-700);}
+.badge--text{background:transparent;color:var(--fg-default);min-width:0;height:auto;padding:0;font-weight:var(--w-medium);}
+.badge--dot{min-width:10px;width:10px;height:10px;padding:0;}
+.badge--l{min-width:40px;height:40px;font-size:var(--text-base);}
+.badge--xs{min-width:18px;height:18px;font-size:11px;}
+
+/* added for the component markup */
+.badge .icon{width:14px;height:14px;margin-right:2px;}
+/* a plain unread dot uses the emphasis ink, which every style keeps visible (pastel's fill is pale) */
+.badge--dot:where(:not(.badge--secondary,.badge--tertiary,.badge--mono,.badge--positive,.badge--attention,.badge--negative)){background:var(--primary-fg-emphasis);}
+.badge--secondary.badge--light{background:color-mix(in srgb,var(--secondary-500) 22%,var(--surface));color:var(--chip-secondary-fg);}
+.badge--secondary.badge--outline{background:transparent;border-color:var(--secondary-600);color:var(--chip-secondary-fg);}
+.badge--tertiary.badge--light{background:color-mix(in srgb,var(--tertiary-500) 22%,var(--surface));color:var(--chip-tertiary-fg);}
+.badge--tertiary.badge--outline{background:transparent;border-color:var(--tertiary-600);color:var(--chip-tertiary-fg);}
+.badge--mono.badge--light{background:var(--neutral-100);color:var(--fg-default);}
+.badge--mono.badge--outline{background:transparent;border-color:var(--neutral-300);color:var(--fg-default);}
+.badge--positive.badge--outline{background:transparent;border-color:var(--success-600);color:var(--success-700);}
+.badge--attention.badge--outline{background:transparent;border-color:var(--attention-600);color:var(--attention-700);}
+.badge--negative.badge--outline{background:transparent;border-color:var(--error-600);color:var(--error-700);}

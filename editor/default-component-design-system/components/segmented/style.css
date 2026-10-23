@@ -1,0 +1,12 @@
+/* segmented */
+.segmented{display:inline-flex;background:var(--surface-default);border-radius:var(--radius-xl);padding:3px;gap:0;}
+.segmented button{border:0;background:transparent;height:30px;padding:var(--space-3xs) var(--space-base);border-radius:var(--radius-l);font:var(--w-medium) var(--text-s)/1 var(--font);color:var(--fg-muted);cursor:pointer;display:inline-flex;align-items:center;gap:6px;}
+.segmented button.is-active{background:var(--primary-surface);color:var(--on-primary);}
+.segmented--outline{background:transparent;border:1px solid var(--border-default);padding:0;overflow:hidden;}
+.segmented--outline button{border-radius:0;border-right:1px solid var(--border-default);height:34px;}
+.segmented--outline button:last-child{border-right:0;}
+.segmented--outline button.is-active{background:var(--primary-surface-subtle);color:var(--primary-fg);}
+.segmented.is-readonly button,.segmented.is-disabled button{cursor:default;}
+.segmented.is-disabled{opacity:.55;}
+.segmented.segmented--mobile{display:flex;width:100%;box-sizing:border-box;}
+.segmented.segmented--mobile button{flex:1 1 0;height:34px;justify-content:center;text-align:center;}

@@ -1,0 +1,33 @@
+{
+  "name": "kv",
+  "title": "Label / value",
+  "layer": "atom",
+  "oneLine": "One read-only label over its value.",
+  "useWhen": "Inside ds-kv-grid.",
+  "notForUseWhen": "A form input with a label (ds-field).",
+  "rootClass": "kv",
+  "props": {
+    "label": {
+      "type": "string",
+      "required": true
+    },
+    "value": {
+      "type": "string"
+    },
+    "span": {
+      "type": "enum",
+      "values": [
+        "1",
+        "2",
+        "full"
+      ],
+      "default": "1",
+      "desc": "Columns the item spans in the grid."
+    }
+  },
+  "slots": {
+    "default": {
+      "accepts": "any"
+    }
+  }
+}

@@ -1,0 +1,16 @@
+[
+  {
+    "title": "Default",
+    "props": {
+      "brand": "Brand",
+      "blurb": "Use an up-to-date browser for the best experience.",
+      "links": [
+        "Privacy",
+        "Terms of use",
+        "Contact"
+      ],
+      "legal": "© 2026 Your organisation",
+      "note": "Last updated 01 Jan 2026"
+    }
+  }
+]

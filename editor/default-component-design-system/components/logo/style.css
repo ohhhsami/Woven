@@ -1,0 +1,11 @@
+/* logo */
+.logo{display:block;height:40px;width:auto;flex:none;}
+.logo--mark{position:relative;aspect-ratio:var(--logo-aspect,1);}
+/* the D takes the surrounding text colour, so it reads on every chrome and style */
+.logo--mark::before{content:"";position:absolute;inset:0;background:currentColor;-webkit-mask:url(../../assets/logo-mark.svg) center/contain no-repeat;mask:url(../../assets/logo-mark.svg) center/contain no-repeat;}
+/* the accent dot is the brand secondary (--logo-dot, set by the customizer) */
+.logo--mark::after{content:"";position:absolute;left:75%;top:17.7%;width:16.7%;height:16.7%;border-radius:50%;background:var(--logo-dot);}
+.logo--s{height:32px;} .logo--l{height:56px;}
+.logo--tile{aspect-ratio:1;border-radius:var(--radius-m);color:var(--on-primary);background:linear-gradient(135deg,transparent,var(--shade-15)),var(--primary-surface);}
+.logo--tile::before{inset:18%;}
+.logo--tile::after{left:66%;top:29.3%;width:10.7%;height:10.7%;box-shadow:0 0 0 1.5px currentColor;}

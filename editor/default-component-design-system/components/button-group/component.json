@@ -1,0 +1,29 @@
+{
+  "name": "button-group",
+  "title": "Button group",
+  "layer": "molecule",
+  "oneLine": "Joined outline buttons where one is active.",
+  "useWhen": "Switching a view or mode in a toolbar (List / Board / Calendar).",
+  "notForUseWhen": "Form answers (ds-segmented, ds-switch).",
+  "rootClass": "btn-group",
+  "props": {
+    "options": {
+      "type": "list"
+    },
+    "value": {
+      "type": "string"
+    },
+    "readonly": {
+      "type": "boolean"
+    }
+  },
+  "contains": [
+    "button"
+  ],
+  "events": [
+    "ds:change"
+  ],
+  "states": [
+    "is-active"
+  ]
+}

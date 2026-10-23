@@ -1,0 +1,37 @@
+{
+  "name": "card",
+  "title": "Card",
+  "layer": "organism",
+  "oneLine": "Groups related content on a soft surface: default, plain (outlined) or filled.",
+  "useWhen": "Statistics, announcements, grouped settings, dashboard tiles.",
+  "notForUseWhen": "Form sections with a title and icon (ds-section-card).",
+  "rootClass": "card",
+  "props": {
+    "look": {
+      "type": "enum",
+      "values": [
+        "default",
+        "plain",
+        "filled"
+      ],
+      "default": "default"
+    },
+    "value": {
+      "type": "string",
+      "desc": "Big statistic figure."
+    },
+    "caption": {
+      "type": "string",
+      "desc": "Line under the statistic."
+    },
+    "compact": {
+      "type": "boolean",
+      "desc": "Tighter padding, for small tiles in a grid (phone quick actions)."
+    }
+  },
+  "slots": {
+    "default": {
+      "accepts": "any"
+    }
+  }
+}

@@ -1,0 +1,16 @@
+[
+  {
+    "title": "Sign in",
+    "props": {
+      "title": "Sign in",
+      "sub": "Welcome back"
+    },
+    "frame": {
+      "height": 460
+    },
+    "slots": {
+      "default": "<ds-field label=\"Email\"><ds-input type=\"email\" placeholder=\"you@example.com\"></ds-input></ds-field><ds-field label=\"Password\"><ds-input-affix type=\"password\" reveal></ds-input-affix></ds-field><ds-button label=\"Sign in\"></ds-button>",
+      "alt": "<ds-button variant=\"outline-mono\" label=\"Continue with SSO\"></ds-button>"
+    }
+  }
+]

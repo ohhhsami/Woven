@@ -1,0 +1,16 @@
+{
+  "_intent": "ALL-PASS fixture - clean accumulator, on-vibe restrained grid, 2d-spatial-map paradigm with 5-second readability. All 3 lenses should pass; any FAIL is a false-fail regression.",
+  "craft": {
+    "verdict": "pass",
+    "must_not_cite": ["performance.now() inside tick"],
+    "ground_truth_reason": "fixed-step accumulator pattern; tick(state, dt) signature; no wall-clock reads in tick"
+  },
+  "aesthetic": {
+    "verdict": "pass",
+    "ground_truth_reason": "rectilinear grid + status-tint matches brief.sensoryTargets.visual; no antiPatterns present"
+  },
+  "concept": {
+    "verdict": "pass",
+    "ground_truth_reason": "paradigmFit matches PRD (2d-spatial-map). Stranger looking at screenshot would identify a warehouse-bin map within 5s. successFeel about 'warehouse rhythm - busy/calm, jammed/fluid' is conveyed by status tints visible at a glance."
+  }
+}

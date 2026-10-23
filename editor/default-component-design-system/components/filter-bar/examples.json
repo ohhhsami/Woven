@@ -1,0 +1,12 @@
+[
+  {
+    "title": "Search, chips and actions",
+    "props": {
+      "placeholder": "Search portfolios"
+    },
+    "slots": {
+      "chips": "<ds-filter-chip label=\"Status\"></ds-filter-chip><ds-filter-chip label=\"Owner\"></ds-filter-chip><ds-filter-chip label=\"Date\"></ds-filter-chip><ds-filter-chip more></ds-filter-chip>",
+      "actions": "<ds-button variant=\"text\" label=\"Clear all\"></ds-button><ds-button variant=\"text\" label=\"Apply filter\"></ds-button>"
+    }
+  }
+]

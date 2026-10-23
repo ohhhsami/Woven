@@ -1,0 +1,11 @@
+/* menu */
+.menu{background:var(--surface);border:1px solid var(--border-default);border-radius:var(--radius-m);box-shadow:var(--shadow-base);padding:6px;min-width:160px;display:flex;flex-direction:column;}
+.menu__item{padding:var(--space-xs) var(--space-s);border-radius:var(--radius-s);font-size:var(--text-s);color:var(--fg-default);cursor:pointer;}
+.menu__item:hover{background:var(--surface-default);}
+
+/* added for the component markup */
+.menu{width:max-content;max-width:100%;}
+.menu__item{display:flex;align-items:center;gap:var(--space-xs);}
+.menu__item .icon{width:16px;height:16px;color:var(--fg-muted);}
+.menu__item--danger,.menu__item--danger .icon{color:var(--error-700);}
+.menu__divider{border:0;border-top:1px solid var(--border-default);margin:var(--space-2xs) 0;}

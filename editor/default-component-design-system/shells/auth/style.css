@@ -1,0 +1,5 @@
+/* auth */
+.login-bg{flex:1;display:flex;align-items:center;justify-content:center;padding:var(--space-2xl) var(--space-base);background:linear-gradient(135deg,var(--login-grad-from),var(--login-grad-tint)),radial-gradient(circle at 70% 30%,var(--login-glow),transparent),var(--primary-900);}
+
+/* added for the component markup */
+.auth{min-height:100vh;display:flex;flex-direction:column;}

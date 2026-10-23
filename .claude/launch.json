@@ -1,0 +1,131 @@
+{
+  "version": "0.0.1",
+  "autoPort": true,
+  "configurations": [
+    {
+      "name": "editor-harness",
+      "runtimeExecutable": "/opt/homebrew/bin/python3",
+      "runtimeArgs": [
+        "./editor/serve.py"
+      ],
+      "cwd": ".",
+      "port": 5733
+    },
+    {
+      "name": "live-demo",
+      "runtimeExecutable": "/opt/homebrew/bin/python3",
+      "runtimeArgs": [
+        "./editor/tests/live_demo_server.py"
+      ],
+      "cwd": ".",
+      "port": 8951
+    },
+    {
+      "name": "spline3d-preview",
+      "runtimeExecutable": "/opt/homebrew/bin/python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "4733",
+        "--directory",
+        "./editor/tools/spline3d"
+      ],
+      "cwd": ".",
+      "port": 4733
+    },
+    {
+      "name": "imageeditor-preview",
+      "runtimeExecutable": "/opt/homebrew/bin/python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "4738",
+        "--directory",
+        "./editor/tools/imageeditor"
+      ],
+      "cwd": ".",
+      "port": 4738
+    },
+    {
+      "name": "materiallab-preview",
+      "runtimeExecutable": "/opt/homebrew/bin/python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "4734",
+        "--directory",
+        "./editor/tools/materiallab"
+      ],
+      "cwd": ".",
+      "port": 4734
+    },
+    {
+      "name": "ds-preview",
+      "runtimeExecutable": "/opt/homebrew/bin/python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "4736",
+        "--directory",
+        "./editor/default-design-system"
+      ],
+      "cwd": ".",
+      "port": 4736,
+      "url": "/gallery.html"
+    },
+    {
+      "name": "usertesting-testee",
+      "runtimeExecutable": "/opt/homebrew/bin/python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "4798",
+        "--directory",
+        "./editor/usertesting"
+      ],
+      "cwd": ".",
+      "port": 4798,
+      "url": "/testee.html"
+    },
+    {
+      "name": "fonteditor-preview",
+      "runtimeExecutable": "/opt/homebrew/bin/python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "4739",
+        "--directory",
+        "./editor/tools/fonteditor"
+      ],
+      "cwd": ".",
+      "port": 4739
+    },
+    {
+      "name": "materiallab-root",
+      "runtimeExecutable": "/opt/homebrew/bin/python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "4735",
+        "--directory",
+        "."
+      ],
+      "cwd": ".",
+      "port": 4735,
+      "url": "/editor/tools/materiallab/index.html"
+    },
+    {
+      "name": "repo-root-static",
+      "runtimeExecutable": "/opt/homebrew/bin/python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "4741",
+        "--directory",
+        "."
+      ],
+      "cwd": ".",
+      "port": 4741
+    }
+  ]
+}

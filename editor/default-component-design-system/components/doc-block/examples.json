@@ -1,0 +1,61 @@
+[
+  {
+    "title": "Paragraph with inline markup",
+    "props": {},
+    "slots": {
+      "default": "This page describes the <strong>boxless editing</strong> surface."
+    }
+  },
+  {
+    "title": "Heading 1",
+    "props": {
+      "kind": "h1",
+      "text": "Boxless editor"
+    }
+  },
+  {
+    "title": "Heading 2",
+    "props": {
+      "kind": "h2",
+      "text": "Summary"
+    }
+  },
+  {
+    "title": "Heading 3",
+    "props": {
+      "kind": "h3",
+      "text": "Open questions"
+    }
+  },
+  {
+    "title": "Bulleted list",
+    "props": {
+      "kind": "list",
+      "items": [
+        "Reads as a document at rest",
+        "Hover shows a faint pad",
+        "Focus shows one underline"
+      ]
+    }
+  },
+  {
+    "title": "Quote",
+    "props": {
+      "kind": "quote",
+      "text": "The form should disappear."
+    }
+  },
+  {
+    "title": "Empty line with a hint",
+    "props": {
+      "kind": "placeholder"
+    }
+  },
+  {
+    "title": "Paragraph, no handles",
+    "props": {
+      "text": "Plain paragraph without the gutter affordances.",
+      "handles": false
+    }
+  }
+]

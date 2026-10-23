@@ -1,0 +1,26 @@
+[
+  {
+    "title": "Four tabs",
+    "props": {
+      "items": [
+        {
+          "label": "Home",
+          "icon": "home",
+          "active": true
+        },
+        {
+          "label": "Activity",
+          "icon": "list"
+        },
+        {
+          "label": "Cards",
+          "icon": "card"
+        },
+        {
+          "label": "Profile",
+          "icon": "user"
+        }
+      ]
+    }
+  }
+]

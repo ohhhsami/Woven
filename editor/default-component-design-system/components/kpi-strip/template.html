@@ -1,0 +1,1 @@
+<div class="kpi-strip">{{#each items as it}}<div class="kpi"><span class="kpi__label">{{it.label}}</span><span class="kpi__value">{{it.value}}</span>{{#if it.delta}}<span class="kpi__delta{{#if it.trend}} is-{{it.trend}}{{/if}}">{{it.delta}}</span>{{/if}}</div>{{/each}}</div>

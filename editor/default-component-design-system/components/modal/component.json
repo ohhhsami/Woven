@@ -1,0 +1,100 @@
+{
+  "name": "modal",
+  "title": "Modal",
+  "layer": "organism",
+  "oneLine": "Dialog card: centered feedback (confirm, delete, success, loading) or a header layout for forms and lists.",
+  "useWhen": "Confirmations, short forms, choosing from a list. Place it in ds-scrim.",
+  "notForUseWhen": "Long forms or detail panels (ds-slideout).",
+  "rootClass": "modal",
+  "classRoots": [
+    "modal-row"
+  ],
+  "props": {
+    "layout": {
+      "type": "enum",
+      "values": [
+        "header",
+        "centered"
+      ],
+      "default": "header"
+    },
+    "size": {
+      "type": "enum",
+      "values": [
+        "sm",
+        "md",
+        "lg"
+      ],
+      "default": "md",
+      "desc": "320 / 480 / 640 wide."
+    },
+    "status": {
+      "type": "enum",
+      "values": [
+        "none",
+        "question",
+        "warn",
+        "discard",
+        "delete",
+        "stop",
+        "noaccess",
+        "info",
+        "success",
+        "loading"
+      ],
+      "default": "none",
+      "desc": "Centered layout: the feedback glyph."
+    },
+    "title": {
+      "type": "string",
+      "required": true
+    },
+    "sub": {
+      "type": "string"
+    },
+    "dismissible": {
+      "type": "boolean",
+      "default": true
+    },
+    "foot": {
+      "type": "enum",
+      "values": [
+        "form",
+        "plain"
+      ],
+      "default": "form",
+      "desc": "Header layout: grey or white footer."
+    },
+    "rows": {
+      "type": "json",
+      "desc": "Header layout: [{title, sub?, value?}] list rows above the slot."
+    }
+  },
+  "slots": {
+    "default": {
+      "accepts": "any"
+    },
+    "actions": {
+      "accepts": [
+        "button"
+      ]
+    }
+  },
+  "contains": [
+    "icon",
+    "spinner",
+    "button"
+  ],
+  "parts": {
+    "close": "The close button: close:onclick.",
+    "title": "The title heading: title:id, for aria-labelledby."
+  },
+  "events": [
+    "ds:close"
+  ],
+  "copy": {
+    "title": {
+      "maxWords": 10
+    }
+  }
+}

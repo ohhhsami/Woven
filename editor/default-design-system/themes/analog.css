@@ -1,0 +1,279 @@
+/* themes/analog.css - apply via <html data-theme="analog">
+   ==========================================================================
+   A STYLE OVERLAY for the Woven template design system.
+
+   Pitch: "ink-on-paper halftone". The base reads light and editorial - warm
+   light surfaces, dark brand ink for text. THE SIGNATURE is a LIVE per-element
+   halftone gradient: analog.js (a JS-backed style, like glass) mounts a
+   <canvas> child of each brand surface (side nav, filled cards/hero, primary
+   buttons) and screens a tonal ramp from --analog-start (light) to --analog-end
+   (ink) into dots whose SIZE is varied per-cell by grain mixed INTO the tone
+   before screening - hand-printed, not a mechanical grid, and the grain is part
+   of the halftone, not a layer on top. No page-wide overlay; no baked texture.
+   Per-element canvas (not one fullscreen canvas) on purpose: a fixed fullscreen
+   canvas vanishes inside the editor preview iframe. This file gives those
+   surfaces a stacking context + a no-JS gradient fallback and keeps text legible
+   on the light fill; analog.js paints the real halftone over the fallback.
+
+   COLOUR FOLLOWS THE SELECTED SCHEME. This file never re-defines the
+   --primary-/--secondary-/--tertiary- ramps the customizer writes; the two
+   --analog-* tones derive from the ramp (light primary tint -> dark primary),
+   so the whole signature shifts with the chosen scheme. DARK MODE is a parallel
+   block scoped to :root.ds-scheme-dark[data-theme="analog"]: the tones flip to
+   a dark surface base -> light brand ink, and the runtime re-reads them.
+
+   References: material-film-grain-portra-400 (fine warm
+   grain), material-halftone-cmyk (radial-dot screen at a ~4px tile).
+   ========================================================================== */
+
+:root[data-theme="analog"]{
+  /* ---- Gentle radii ---- */
+  --radius-base:10px;
+
+  /* ---- Surfaces: warm off-white "paper", pastel tinted elevations ---- */
+  --surface:#FCFBFA; --surface-default:#F6F4F1; --surface-medium:#EFECE8; --surface-strong:#E7E3DD;
+  --surface-inverse:#26243A;
+  /* ---- Text: soft near-black ink, never harsh; overlay must keep this legible ---- */
+  --fg-default:#2E2C3A; --fg-muted:#5C5A6B; --fg-subtle:#8E8B9C; --fg-on-surface:#FCFBFA;
+  /* ---- Lines + interaction: gentle, low-contrast ---- */
+  --border-default:#E6E1DB; --border-subtle:#EEEAE4;
+  --interactive-hover:#EFECE8; --interactive-active:#E7E3DD;
+
+  /* ---- Brand roles → derived from the LIVE scheme ramp (never re-anchored) ---- */
+  --primary-surface:var(--primary-500);
+  --primary-fg:var(--primary-700);
+  --primary-fg-emphasis:var(--primary-600);
+  --primary-hover:var(--primary-400);
+  --primary-active:var(--primary-600);
+  --primary-surface-muted:var(--primary-100);
+  --primary-surface-subtle:var(--primary-50);
+  --primary-border:var(--primary-200);
+
+  /* ---- on-colour text + filled brand surfaces ---- */
+  --on-primary:#FFFFFF; --on-secondary:#FFFFFF; --on-tertiary:#FFFFFF;
+  --secondary-surface:var(--secondary-500); --tertiary-surface:var(--tertiary-500);
+  --chip-primary-fg:var(--primary-700); --chip-secondary-fg:var(--secondary-700); --chip-tertiary-fg:var(--tertiary-700);
+
+  /* ---- gradient OFF: pastel theme is flat - collapse both anchors to the
+     flat primary surface so anything painting the brand gradient reads as a
+     single soft fill. ---- */
+  --primary-grad-from:var(--primary-500); --primary-grad-to:var(--primary-500);
+
+  /* ---- Status hues, pastelised so dashboards stay on-theme (NOT scheme-bound) ---- */
+  --success-500:#7FC79A; --success-600:#5DAE7D; --success-700:#46895F;
+  --attention-500:#E8B06A; --attention-600:#CE9148;
+  --info-500:#7FC0D2; --info-600:#5BA1B6;
+  --error-500:#E08486; --error-600:#C2666A;
+
+  /* ---- Soft, diffuse shadows (pastel theme = gentle elevation) ---- */
+  --shadow-xs:0 1px 2px rgba(46,44,58,.05); --shadow-s:0 2px 6px rgba(46,44,58,.06);
+  --shadow-base:0 6px 16px rgba(46,44,58,.07); --shadow-m:0 6px 14px rgba(46,44,58,.07);
+  --shadow-l:0 10px 24px rgba(46,44,58,.08); --shadow-xl:0 16px 36px rgba(46,44,58,.09);
+
+  /* ---- Chart series: scheme primary + pastel supporting status hues ---- */
+  --series-1:var(--primary-500); --series-2:#7FC79A; --series-3:#E8B06A; --series-4:#7FC0D2; --series-5:var(--secondary-500);
+
+  /* ---- Analog halftone tokens ----
+     The signature is a LIVE per-element halftone gradient drawn by analog.js
+     (a <canvas> child of each brand surface) - not a baked image, not a
+     page-wide overlay. CSS exposes only the two tones; the runtime screens the
+     ramp between them. They follow the scheme: light tint -> dark brand ink.
+     The DOTS are not inked in raw --analog-end (full ink read dirty): the
+     runtime mixes base -> ink by --analog-dot-mix so the screen stays a
+     high-lightness tint near the surface. Set --analog-dot to pin an exact
+     dot ink instead. --analog-end itself stays the TEXT ink on these
+     surfaces, so raising dot lightness never costs text contrast. */
+  --analog-start:var(--primary-50);
+  --analog-end:var(--primary-900);
+  --analog-dot-mix:0.3;
+}
+
+/* ==========================================================================
+   DARK analog - the editor toggles html.ds-scheme-dark for a dark preview
+   while data-theme stays "analog". Warm dark "paper" surfaces, neutral dark
+   steps, and brand roles re-pointed to LIGHTER ramp steps so accents still
+   follow the scheme and read well on dark. Grain machinery is unchanged.
+   ========================================================================== */
+:root.ds-scheme-dark[data-theme="analog"]{
+  --surface:#211F2B; --surface-default:#1A1925; --surface-medium:#2A2836; --surface-strong:#333040;
+  --surface-inverse:#FCFBFA;
+  --fg-default:#ECEAF2; --fg-muted:#ADA9BE; --fg-subtle:#807C8E; --fg-on-surface:#1A1925;
+  --border-default:#38354A; --border-subtle:#2A2836;
+  --interactive-hover:#2A2836; --interactive-active:#333040;
+
+  /* brand roles re-pointed to lighter ramp steps + warm-dark tinted fills */
+  --primary-surface:var(--primary-500);
+  --primary-fg:var(--primary-300);
+  --primary-fg-emphasis:var(--primary-200);
+  --primary-hover:var(--primary-400);
+  --primary-active:var(--primary-600);
+  --primary-surface-muted:color-mix(in srgb, var(--primary-500) 24%, #211F2B);
+  --primary-surface-subtle:color-mix(in srgb, var(--primary-500) 15%, #211F2B);
+  --primary-border:color-mix(in srgb, var(--primary-500) 40%, transparent);
+
+  --on-primary:#FFFFFF; --on-secondary:#FFFFFF; --on-tertiary:#FFFFFF;
+  --secondary-surface:var(--secondary-500); --tertiary-surface:var(--tertiary-500);
+  --chip-primary-fg:var(--primary-200); --chip-secondary-fg:var(--secondary-200); --chip-tertiary-fg:var(--tertiary-200);
+
+  --primary-grad-from:var(--primary-500); --primary-grad-to:var(--primary-500);
+
+  /* soft dark shadows */
+  --shadow-xs:0 1px 2px rgba(0,0,0,.45); --shadow-s:0 2px 6px rgba(0,0,0,.45);
+  --shadow-base:0 6px 16px rgba(0,0,0,.5); --shadow-m:0 6px 14px rgba(0,0,0,.45);
+  --shadow-l:0 10px 24px rgba(0,0,0,.5); --shadow-xl:0 16px 36px rgba(0,0,0,.55);
+
+  --series-1:var(--primary-400);
+
+  /* analog tones for dark paper: a dark surface base -> light brand ink.
+     Same dot-mix rule: dots stay near the dark base, subtle not noisy. */
+  --analog-start:var(--surface-medium);
+  --analog-end:var(--primary-200);
+  --analog-dot-mix:0.3;
+}
+
+/* ==========================================================================
+   THE SIGNATURE - live halftone gradient (analog.js).
+   analog.js mounts a <canvas class="analog-tex"> as the first child of each
+   brand surface and paints a halftone gradient: a tonal ramp from --analog-start
+   to --analog-end screened into dots whose size is varied per-cell by grain
+   mixed INTO the tone before screening (hand-printed, not a mechanical grid).
+   No page-wide overlay, no bake. CSS just gives those surfaces a stacking
+   context + a no-JS gradient fallback and keeps the texture below content.
+   ========================================================================== */
+[data-theme="analog"] .analog-tex{
+  position:absolute; inset:0; z-index:-1; pointer-events:none; border-radius:inherit;
+}
+/* These surfaces are static by default, so they need a positioned + isolated
+   context to contain the z-index:-1 texture. The sidebar is intentionally NOT
+   here: it is already position:sticky + z-index:15 (its own stacking context),
+   and forcing position:relative would override sticky and unstick the rail on
+   tall pages. analog.js only adds isolation to it (harmless). */
+[data-theme="analog"] .card--filled,
+[data-theme="analog"] .lp-cta,
+[data-theme="analog"] .stat-hero--brand,
+[data-theme="analog"] .btn--primary,
+[data-theme="analog"] .btn-split__caret{ position:relative; isolation:isolate; }
+
+/* ==========================================================================
+   Signature component overrides - pastel + flat. Everything else reads
+   pastel from the remapped tokens above (so it flips automatically in dark);
+   these are the few spots that hard-code the old brand gradient / sharp
+   elevation and need re-pointing.
+   ========================================================================== */
+
+/* ---- Navigation: a soft pastel rail + pastel topbar, NOT a brand gradient ---- */
+[data-theme="analog"] .sidebar{
+  background:linear-gradient(155deg, var(--analog-start), color-mix(in srgb, var(--analog-end) 14%, var(--analog-start)));
+  border-right:1px solid var(--border-default);
+  color:var(--analog-end);
+}
+[data-theme="analog"] .nav-link{color:var(--analog-end);}
+[data-theme="analog"] .nav-link:hover{background:color-mix(in srgb, var(--analog-end) 7%, transparent);}
+[data-theme="analog"] .nav-link.is-active{color:var(--analog-end);background:color-mix(in srgb, var(--analog-end) 12%, transparent);}
+[data-theme="analog"] .sidebar__wave{display:none;}            /* drop the brand grid texture */
+[data-theme="analog"] .sidebar__logo .title{color:var(--analog-end);}
+[data-theme="analog"] .sidebar__logo .sep{background:var(--border-default);}
+/* The bundled logo.svg is a WHITE monogram (built for the dark default rail) and
+   vanishes on the light analog rail. Swap it for a dark monogram via CSS
+   `content` so it is correct in EVERY context - customizer, live editor, baked,
+   no-JS - not only where app.js's live recolor happens to run (which is also why
+   it was inconsistent page to page). Red accent dot kept. */
+[data-theme="analog"] .sidebar__logo img[src$="logo.svg"],
+[data-theme="analog"] .app-logo[src$="logo.svg"],
+[data-theme="analog"] .topnav__logo img[src$="logo.svg"]{
+  content:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Cpath fill='%231D2433' fill-rule='evenodd' d='M9 9h12.5a15 15 0 0 1 0 30H9V9Zm8.4 7.6v14.8h4.1a7.4 7.4 0 0 0 0-14.8h-4.1Z'/%3E%3Ccircle cx='40' cy='12.5' r='4' fill='%23E20E10'/%3E%3C/svg%3E");
+}
+[data-theme="analog"] .topbar__brand{color:var(--analog-end);}
+[data-theme="analog"] .sidebar__section{color:color-mix(in srgb, var(--analog-end) 55%, transparent);}
+[data-theme="analog"] .sidebar__user{border-top:1px solid var(--border-subtle);}
+
+[data-theme="analog"] .topbar{
+  background:color-mix(in srgb, var(--surface) 85%, transparent);
+  -webkit-backdrop-filter:blur(8px);
+  backdrop-filter:blur(8px);
+  border-bottom:1px solid var(--border-default);
+}
+
+/* ---- Cards / sections: paper surface, soft shadow, gentle radius ---- */
+[data-theme="analog"] .card{
+  background:var(--surface);
+  box-shadow:var(--shadow-s);
+}
+[data-theme="analog"] .card--filled,
+[data-theme="analog"] .lp-cta{
+  background:linear-gradient(155deg, var(--analog-start), color-mix(in srgb, var(--analog-end) 16%, var(--analog-start)));
+  color:var(--analog-end);
+}
+/* The CTA band's inner light button + eyebrow assume a brand (dark) backing; on
+   the light analog fill flip them to ink so they stay legible. */
+[data-theme="analog"] .lp-cta .btn--light{background:var(--analog-end);color:var(--analog-start);}
+[data-theme="analog"] .lp-cta .eyebrow{color:color-mix(in srgb, var(--analog-end) 62%, transparent);}
+[data-theme="analog"] .section-card{
+  background:var(--surface);
+  border:1px solid var(--border-subtle);
+  box-shadow:var(--shadow-s);
+}
+
+/* ---- Inputs: soft paper field, pastel focus ring ---- */
+[data-theme="analog"] .input,
+[data-theme="analog"] .select,
+[data-theme="analog"] .textarea{
+  background:var(--surface);
+  border-color:var(--border-default);
+  border-radius:var(--radius-base);
+}
+[data-theme="analog"] .input:focus,
+[data-theme="analog"] .select:focus,
+[data-theme="analog"] .textarea:focus,
+[data-theme="analog"] .input.is-focus{
+  border-color:var(--primary-hover);
+  box-shadow:0 0 0 3px color-mix(in srgb, var(--primary-500) 24%, transparent);
+}
+
+/* ---- Buttons: flat pastel fills (gradient already collapsed via tokens) ---- */
+[data-theme="analog"] .btn--primary{
+  background:linear-gradient(135deg, var(--analog-start), color-mix(in srgb, var(--analog-end) 12%, var(--analog-start)));
+  color:var(--analog-end);
+  box-shadow:var(--shadow-s);
+}
+[data-theme="analog"] .btn--primary:hover,
+[data-theme="analog"] .btn.is-hover.btn--primary{background:color-mix(in srgb, var(--analog-end) 18%, var(--analog-start));color:var(--analog-end);}
+[data-theme="analog"] .btn--primary:active,
+[data-theme="analog"] .btn.is-pressed.btn--primary{background:color-mix(in srgb, var(--analog-end) 24%, var(--analog-start));color:var(--analog-end);}
+
+[data-theme="analog"] .btn--light{
+  background:var(--primary-surface-subtle);
+  color:var(--primary-fg);
+}
+[data-theme="analog"] .btn--light:hover{background:var(--primary-surface-muted);}
+
+/* ---- Badges + tags: soft pastel chips, pill radius reads friendly ---- */
+[data-theme="analog"] .badge,
+[data-theme="analog"] .tag{
+  border-radius:var(--radius-pill);
+}
+[data-theme="analog"] .badge--light,
+[data-theme="analog"] .tag--light{
+  background:var(--primary-surface-muted);
+  color:var(--primary-fg);
+}
+
+/* ---- KPI strip + hero stat + chart cards: paper, hairline, soft shadow ---- */
+[data-theme="analog"] .kpi{border-left:1px solid var(--border-subtle);}
+[data-theme="analog"] .kpi__value{color:var(--fg-default);}
+
+[data-theme="analog"] .stat-hero,
+[data-theme="analog"] .chart-card{
+  background:var(--surface);
+  border:1px solid var(--border-subtle);
+  box-shadow:var(--shadow-base);
+}
+[data-theme="analog"] .stat-hero{border-radius:var(--radius-l);}
+
+/* ---- Split-dropdown caret - matches the flat pastel primary button ---- */
+[data-theme="analog"] .btn-split__caret{
+  background:linear-gradient(135deg, var(--analog-start), color-mix(in srgb, var(--analog-end) 12%, var(--analog-start)));
+  color:var(--analog-end);
+  border-left:1px solid var(--border-subtle);
+}
+[data-theme="analog"] .btn-split__caret:hover{background:color-mix(in srgb, var(--analog-end) 18%, var(--analog-start));}

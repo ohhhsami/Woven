@@ -1,0 +1,9 @@
+/* chip */
+.chip{display:inline-flex;align-items:center;gap:var(--space-xs);padding:6px var(--space-xs);border:1px solid var(--border-default);border-radius:var(--radius-m);background:var(--surface);font-size:var(--text-s);}
+.chip__thumb{width:24px;height:24px;border-radius:50%;background:var(--surface-strong);flex:none;}
+.chip__close{cursor:pointer;color:var(--fg-subtle);display:inline-flex;}
+
+/* added for the component markup */
+.chip .icon{width:16px;height:16px;color:var(--fg-muted);}
+.chip__close{border:0;background:transparent;padding:0;}
+.chip__close .icon{width:14px;height:14px;}

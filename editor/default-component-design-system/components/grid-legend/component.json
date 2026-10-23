@@ -1,0 +1,26 @@
+{
+  "name": "grid-legend",
+  "title": "Grid legend",
+  "layer": "molecule",
+  "oneLine": "Key for the glyphs a data grid uses, on a soft panel.",
+  "useWhen": "Under or beside a table whose cells carry icons (data confidence, sync state).",
+  "notForUseWhen": "Chart colour keys (ds-legend).",
+  "rootClass": "dg-legend",
+  "classRoots": [
+    "legend-hi",
+    "legend-lo"
+  ],
+  "props": {
+    "label": {
+      "type": "string",
+      "default": "Legend:"
+    },
+    "items": {
+      "type": "json",
+      "desc": "[{label, level: hi | lo, icon?}]: hi is green, lo amber; icon is a solid icon name (default signal)."
+    }
+  },
+  "contains": [
+    "icon"
+  ]
+}

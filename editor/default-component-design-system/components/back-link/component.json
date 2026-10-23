@@ -1,0 +1,22 @@
+{
+  "name": "back-link",
+  "title": "Back link",
+  "layer": "molecule",
+  "oneLine": "One level up, with a left arrow.",
+  "useWhen": "Detail pages and wizard steps that return to one parent.",
+  "notForUseWhen": "Deeper paths (ds-breadcrumbs).",
+  "rootClass": "breadcrumb-back",
+  "props": {
+    "label": {
+      "type": "string",
+      "required": true
+    },
+    "href": {
+      "type": "string",
+      "default": "#"
+    }
+  },
+  "contains": [
+    "icon"
+  ]
+}

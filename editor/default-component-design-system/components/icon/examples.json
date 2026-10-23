@@ -1,0 +1,15 @@
+[
+  {
+    "title": "Outline",
+    "props": {
+      "name": "settings"
+    }
+  },
+  {
+    "title": "Solid",
+    "props": {
+      "name": "success",
+      "set": "solid"
+    }
+  }
+]

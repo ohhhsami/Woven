@@ -1,0 +1,63 @@
+{
+  "name": "status",
+  "title": "Status",
+  "layer": "atom",
+  "oneLine": "Semantic process state: success, attention, error, info, disabled.",
+  "useWhen": "Approved / Pending / Rejected / Draft / Terminated on records, rows and headers.",
+  "notForUseWhen": "Brand categories (ds-tag). Counts (ds-badge).",
+  "rootClass": "status",
+  "props": {
+    "label": {
+      "type": "string",
+      "required": true
+    },
+    "tone": {
+      "type": "enum",
+      "values": [
+        "success",
+        "attention",
+        "error",
+        "info",
+        "disabled"
+      ],
+      "default": "info"
+    },
+    "form": {
+      "type": "enum",
+      "values": [
+        "light",
+        "box",
+        "icon-text",
+        "icon-only"
+      ],
+      "default": "light"
+    },
+    "size": {
+      "type": "enum",
+      "values": [
+        "m",
+        "sm",
+        "xs"
+      ],
+      "default": "m"
+    },
+    "icon": {
+      "type": "boolean",
+      "default": true,
+      "desc": "Leading semantic icon (light, icon-text and icon-only forms)."
+    }
+  },
+  "slots": {
+    "default": {
+      "accepts": "text"
+    }
+  },
+  "contains": [
+    "icon"
+  ],
+  "copy": {
+    "label": {
+      "maxWords": 3
+    }
+  }
+}

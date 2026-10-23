@@ -1,0 +1,1 @@
+<div class="menu" role="menu">{{#each items as it}}{{#if it.divider}}<hr class="menu__divider">{{else}}<div class="menu__item{{#if it.danger}} menu__item--danger{{/if}}" role="menuitem" tabindex="-1" data-value="{{#if it.value}}{{it.value}}{{else}}{{it.label}}{{/if}}">{{#if it.icon}}<ds-icon name="{{it.icon}}"></ds-icon>{{/if}}{{it.label}}</div>{{/if}}{{/each}}</div>

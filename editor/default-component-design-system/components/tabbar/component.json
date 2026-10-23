@@ -1,0 +1,24 @@
+{
+  "name": "tabbar",
+  "title": "Tab bar",
+  "layer": "organism",
+  "oneLine": "A phone's bottom navigation: three to five icon tabs with labels.",
+  "useWhen": "The tabbar slot of ds-phone.",
+  "notForUseWhen": "Sibling views inside one screen (ds-segmented block). Desktop navigation (ds-sidebar).",
+  "rootClass": "tabbar",
+  "props": {
+    "items": {
+      "type": "json",
+      "desc": "[{label, icon, href?, active?}]."
+    }
+  },
+  "contains": [
+    "icon"
+  ],
+  "events": [
+    "ds:change"
+  ],
+  "states": [
+    "is-active"
+  ]
+}

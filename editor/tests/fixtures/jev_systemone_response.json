@@ -1,0 +1,44 @@
+{
+  "_recorded": "Shape of a System One response (TypeSafe Jev, Cloudflare Clef, Local Clef), kept as a fixture so the client is tested without a key or a network. One question of each type, in the shape the TypeSafe, Cloudflare and Ollama docs publish: a noul carries only `noul`; score levels are indexed from 0, lowest first. Re-record from a real call if the wire format changes; the readers are total, so a shape change degrades to 'no verdict' rather than an exception.",
+  "model": "jev-1.13",
+  "usage": {
+    "input_tokens": 1840,
+    "output_tokens": 0
+  },
+  "answers": {
+    "states_a_direction": {
+      "type": "noul",
+      "noul": 0.08
+    },
+    "shell": {
+      "type": "choice",
+      "choice": "three-column-app",
+      "confidence": 0.86,
+      "probabilities": {
+        "three-column-app": 0.71,
+        "two-column-app": 0.18,
+        "centered-narrow-column": 0.07,
+        "bento-grid": 0.04
+      }
+    },
+    "polish": {
+      "type": "score",
+      "score": 2.37,
+      "confidence": 0.62,
+      "legend": {
+        "0": "absent",
+        "1": "thin",
+        "2": "adequate",
+        "3": "considered",
+        "4": "exceptional"
+      },
+      "probabilities": {
+        "0": 0.02,
+        "1": 0.11,
+        "2": 0.42,
+        "3": 0.38,
+        "4": 0.07
+      }
+    }
+  }
+}

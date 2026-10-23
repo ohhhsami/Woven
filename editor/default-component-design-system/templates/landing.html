@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Landing page</title>
+<link rel="stylesheet" href="../build/ds.css">
+<script src="../build/ds-runtime.js"></script>
+<style>
+  /* page layout only: page classes, never DS classes */
+  .lp-hero{display:grid;grid-template-columns:1fr 1.05fr;gap:var(--space-2xl);align-items:center;padding-block:var(--space-2xl) var(--space-3xl);}
+  .lp-title{margin:var(--space-base) 0 0;letter-spacing:-.02em;}
+  .lp-title b{font-weight:var(--w-semibold);color:var(--primary-fg-emphasis);}
+  .lp-sub{margin:var(--space-base) 0 var(--space-l);font-size:var(--text-h5);line-height:1.55;color:var(--fg-muted);max-width:40ch;}
+  .lp-proof{display:flex;align-items:center;gap:var(--space-s);margin-top:var(--space-l);}
+  .lp-art{display:grid;gap:var(--space-base);}
+  .lp-kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--space-base);}
+  .lp-section{padding-block:var(--space-3xl);}
+  .lp-band{background:var(--surface-default);}
+  .lp-head{max-width:54ch;margin:0 auto var(--space-2xl);text-align:center;}
+  .lp-head h2{margin:var(--space-xs) 0 0;}
+  .lp-head p{margin:var(--space-s) 0 0;color:var(--fg-muted);}
+  .lp-trio{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--space-l);}
+  .lp-feat h3{margin:var(--space-s) 0 var(--space-2xs);}
+  .lp-feat p{margin:0 0 var(--space-s);color:var(--fg-muted);}
+  .lp-cta{display:flex;align-items:center;justify-content:space-between;gap:var(--space-l);flex-wrap:wrap;}
+  .lp-cta h2{margin:0;}
+  .lp-cta p{margin:var(--space-xs) 0 0;opacity:.85;}
+  @media(max-width:900px){.lp-hero,.lp-trio,.lp-kpis{grid-template-columns:1fr;}}
+</style>
+</head>
+<body>
+<ds-site>
+  <ds-topbar slot="header" look="marketing" brand="Brand" links='["Product","Solutions","Customers","Pricing","Docs"]'>
+    <ds-button slot="actions" variant="text" label="Sign in"></ds-button>
+    <ds-button slot="actions" label="Start free"></ds-button>
+  </ds-topbar>
+
+  <ds-container>
+    <section class="lp-hero">
+      <div>
+        <ds-tag look="light" label="Workspace 2.0"></ds-tag>
+        <h1 class="h1 lp-title">The calm home for your team's <b>best work</b>.</h1>
+        <p class="lp-sub">Plan, build and ship from one fast surface. Docs, tasks and assets, finally in the same place.</p>
+        <ds-stack>
+          <ds-button size="l" label="Start free trial"></ds-button>
+          <ds-button size="l" variant="outline" label="Book a demo"></ds-button>
+        </ds-stack>
+        <div class="lp-proof">
+          <ds-avatar-stack>
+            <ds-avatar initials="AL"></ds-avatar><ds-avatar initials="MK" tone="secondary"></ds-avatar><ds-avatar initials="JT" tone="tertiary"></ds-avatar>
+          </ds-avatar-stack>
+          <span class="text-s text-muted"><b>12,000+ teams</b> ship faster with Brand</span>
+        </div>
+      </div>
+      <div class="lp-art">
+        <div class="lp-kpis">
+          <ds-card look="plain" value="48" caption="Open tasks"></ds-card>
+          <ds-card look="plain" value="92%" caption="On time"></ds-card>
+          <ds-card look="filled" value="6" caption="Shipping today"></ds-card>
+        </div>
+        <ds-table columns='["Task","Owner","Status"]'>
+          <template slot="rows">
+            <tr><td class="cell-title">Launch checklist<div class="cell-sub">Marketing site</div></td><td><ds-avatar initials="AL" size="sm"></ds-avatar></td><td><ds-status tone="success" size="sm" label="Done"></ds-status></td></tr>
+            <tr><td class="cell-title">Pricing page copy<div class="cell-sub">Content</div></td><td><ds-avatar initials="MK" size="sm" tone="secondary"></ds-avatar></td><td><ds-status tone="attention" size="sm" label="In review"></ds-status></td></tr>
+            <tr><td class="cell-title">Onboarding emails<div class="cell-sub">Lifecycle</div></td><td><ds-avatar initials="JT" size="sm" tone="tertiary"></ds-avatar></td><td><ds-status tone="info" size="sm" label="Draft"></ds-status></td></tr>
+          </template>
+        </ds-table>
+      </div>
+    </section>
+  </ds-container>
+
+  <section class="lp-section lp-band">
+    <ds-container>
+      <div class="lp-head">
+        <ds-tag color="secondary" look="light" label="Why teams switch"></ds-tag>
+        <h2 class="h2">Everything in one place</h2>
+        <p>Three building blocks that replace a drawer full of tools.</p>
+      </div>
+      <div class="lp-trio">
+        <ds-card look="plain" class="lp-feat"><ds-icon name="layers"></ds-icon><h3 class="h5">Docs and tasks together</h3><p class="text-s">Write the plan and track the work on the same page.</p><ds-link label="See how" href="#"></ds-link></ds-card>
+        <ds-card look="plain" class="lp-feat"><ds-icon name="users"></ds-icon><h3 class="h5">Built for teams</h3><p class="text-s">Roles, reviews and approvals without the busywork.</p><ds-link label="See how" href="#"></ds-link></ds-card>
+        <ds-card look="plain" class="lp-feat"><ds-icon name="chart"></ds-icon><h3 class="h5">Know where you stand</h3><p class="text-s">Live progress on every project, no status meetings.</p><ds-link label="See how" href="#"></ds-link></ds-card>
+      </div>
+    </ds-container>
+  </section>
+
+  <section class="lp-section">
+    <ds-container>
+      <ds-card look="filled">
+        <div class="lp-cta">
+          <div><h2 class="h3">Ready when you are</h2><p>Free for 14 days. No card needed.</p></div>
+          <ds-button variant="light" size="l" label="Start free"></ds-button>
+        </div>
+      </ds-card>
+    </ds-container>
+  </section>
+
+  <ds-footer slot="footer" brand="Brand" tagline="The calm home for your team's best work." legal="© 2026 Your organisation"
+    columns='[{"title":"Product","links":["Features","Pricing","Changelog"]},{"title":"Company","links":["About","Careers","Press"]},{"title":"Help","links":["Docs","Contact","Status"]}]'></ds-footer>
+</ds-site>
+</body>
+</html>

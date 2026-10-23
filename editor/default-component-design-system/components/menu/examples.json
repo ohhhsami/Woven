@@ -1,0 +1,25 @@
+[
+  {
+    "title": "Actions",
+    "props": {
+      "items": [
+        {
+          "label": "Edit",
+          "icon": "edit"
+        },
+        {
+          "label": "Duplicate",
+          "icon": "layers"
+        },
+        {
+          "divider": true
+        },
+        {
+          "label": "Delete",
+          "icon": "trash",
+          "danger": true
+        }
+      ]
+    }
+  }
+]

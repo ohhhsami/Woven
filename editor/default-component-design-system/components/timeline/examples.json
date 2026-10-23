@@ -1,0 +1,29 @@
+[
+  {
+    "title": "States",
+    "props": {
+      "items": [
+        {
+          "label": "Current pending",
+          "date": "02 Jul 2026",
+          "state": "current-pending"
+        },
+        {
+          "label": "Success",
+          "date": "28 Jun 2026",
+          "state": "success"
+        },
+        {
+          "label": "Unsuccessful",
+          "date": "20 Jun 2026",
+          "state": "unsuccessful"
+        },
+        {
+          "label": "Cancelled",
+          "date": "12 Jun 2026",
+          "state": "cancelled"
+        }
+      ]
+    }
+  }
+]

@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Storefront</title>
+<link rel="stylesheet" href="../build/ds.css">
+<script src="../build/ds-runtime.js"></script>
+<style>
+  body{background:var(--surface-default);}
+  /* the hero sits in a filled card: the card owns its fill and ink in every style */
+  .st-hero-wrap{margin:var(--space-l) 0;}
+  .st-hero{display:grid;grid-template-columns:1.2fr .8fr;align-items:center;gap:var(--space-base);padding:var(--space-base);}
+  .st-hero h1{margin:var(--space-s) 0 0;font-size:clamp(2rem,4vw,var(--text-h1));font-weight:var(--w-light);line-height:1.05;letter-spacing:-.02em;}
+  .st-hero p{margin:var(--space-s) 0 var(--space-l);font-size:var(--text-h5);opacity:.88;}
+  .st-hero__art{display:flex;justify-content:center;}
+  .st-hero__art svg{width:100%;max-width:300px;height:auto;}
+  .st-values{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--space-base);margin:var(--space-l) 0;}
+  .st-value{display:flex;align-items:center;gap:var(--space-s);padding:var(--space-base);background:var(--surface);border:1px solid var(--border-subtle);border-radius:var(--radius-l);}
+  .st-value__ico{display:flex;align-items:center;justify-content:center;flex:none;width:40px;height:40px;border-radius:var(--radius-m);background:color-mix(in srgb,var(--primary-fg-emphasis) 14%,var(--surface));color:var(--primary-fg);}
+  .st-value b{display:block;font-size:var(--text-s);color:var(--fg-default);}
+  .st-value span{font-size:var(--text-xs);color:var(--fg-subtle);}
+  .st-head{display:flex;align-items:baseline;justify-content:space-between;margin:var(--space-l) 0 var(--space-base);}
+  .st-head h2{margin:0;font-size:var(--text-h4);font-weight:var(--w-semibold);}
+  .st-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--space-base);margin-bottom:var(--space-2xl);}
+  .st-card{display:flex;flex-direction:column;gap:6px;}
+  .st-card__media{position:relative;display:flex;align-items:center;justify-content:center;aspect-ratio:5/4;margin-bottom:var(--space-xs);border-radius:var(--radius-m);background:var(--surface-default);color:var(--primary-fg);}
+  .st-card__tag{position:absolute;top:var(--space-s);left:var(--space-s);}
+  .st-card__name{font-weight:var(--w-semibold);color:var(--fg-default);}
+  .st-card__desc{font-size:var(--text-xs);color:var(--fg-subtle);}
+  .st-card__foot{display:flex;align-items:center;justify-content:space-between;margin-top:var(--space-2xs);}
+  .st-card__price{font-weight:var(--w-semibold);font-variant-numeric:tabular-nums;}
+  @media(max-width:860px){.st-hero,.st-values,.st-grid{grid-template-columns:1fr;}}
+</style>
+</head>
+<body>
+<ds-site>
+  <ds-topbar slot="header" look="store" brand="Brand Store" search="Search the shop" cart-count="2" links='[{"label":"All","active":true},"Apparel","Gear","Home","Sale"]'></ds-topbar>
+
+  <ds-container>
+    <ds-card look="filled" class="st-hero-wrap"><section class="st-hero">
+      <div>
+        <ds-tag look="light" size="sm" label="New season"></ds-tag>
+        <h1>The spring drop is live.</h1>
+        <p>Considered goods, built to last. Free shipping over $80.</p>
+        <ds-button variant="light" size="l" label="Shop the collection"></ds-button>
+      </div>
+      <div class="st-hero__art" aria-hidden="true">
+        <svg viewBox="0 0 300 240" fill="none">
+          <circle cx="160" cy="120" r="98" fill="currentColor" opacity=".08"/>
+          <circle cx="160" cy="120" r="66" fill="currentColor" opacity=".10"/>
+          <path d="M104 96 h112 l10 110 a10 10 0 0 1 -10 10 h-112 a10 10 0 0 1 -10 -10 Z" fill="currentColor"/>
+          <path d="M126 98 c0 -22 14 -34 34 -34 s34 12 34 34" stroke="var(--secondary-400)" stroke-width="7" stroke-linecap="round"/>
+          <path d="M138 144 c0 14 10 24 22 24 s22 -10 22 -24" stroke="var(--tertiary-500)" stroke-width="5" stroke-linecap="round"/>
+          <circle cx="160" cy="134" r="9" fill="var(--secondary-500)"/>
+          <path d="M250 70 l4 12 12 4 -12 4 -4 12 -4 -12 -12 -4 12 -4 Z" fill="currentColor" opacity=".9"/>
+          <path d="M70 60 l3 8 8 3 -8 3 -3 8 -3 -8 -8 -3 8 -3 Z" fill="var(--secondary-300)"/>
+        </svg>
+      </div>
+    </section></ds-card>
+
+    <section class="st-values">
+      <div class="st-value"><span class="st-value__ico"><ds-icon name="cart"></ds-icon></span><div><b>Free shipping</b><span>On all orders over $80</span></div></div>
+      <div class="st-value"><span class="st-value__ico"><ds-icon name="reply"></ds-icon></span><div><b>60-day returns</b><span>No-questions-asked policy</span></div></div>
+      <div class="st-value"><span class="st-value__ico"><ds-icon name="lock"></ds-icon></span><div><b>2-year warranty</b><span>Built to outlast the season</span></div></div>
+    </section>
+
+    <div class="st-head"><h2>Featured</h2><span class="text-s text-subtle">6 items</span></div>
+    <div class="st-grid">
+      <ds-card look="plain"><div class="st-card"><div class="st-card__media"><ds-icon name="tag"></ds-icon><ds-tag class="st-card__tag" size="xs" color="secondary" label="Bestseller"></ds-tag></div><span class="st-card__name">Heavyweight Tee</span><span class="st-card__desc">14oz organic cotton, boxy fit.</span><div class="st-card__foot"><span class="st-card__price">$38</span><ds-button size="s" variant="outline" label="Add"></ds-button></div></div></ds-card>
+      <ds-card look="plain"><div class="st-card"><div class="st-card__media"><ds-icon name="star"></ds-icon></div><span class="st-card__name">6-Panel Cap</span><span class="st-card__desc">Washed twill, brass clasp.</span><div class="st-card__foot"><span class="st-card__price">$28</span><ds-button size="s" variant="outline" label="Add"></ds-button></div></div></ds-card>
+      <ds-card look="plain"><div class="st-card"><div class="st-card__media"><ds-icon name="layers"></ds-icon><ds-tag class="st-card__tag" size="xs" color="tertiary" label="New"></ds-tag></div><span class="st-card__name">Canvas Tote</span><span class="st-card__desc">Roomy, structured, built to haul.</span><div class="st-card__foot"><span class="st-card__price">$24</span><ds-button size="s" variant="outline" label="Add"></ds-button></div></div></ds-card>
+      <ds-card look="plain"><div class="st-card"><div class="st-card__media"><ds-icon name="globe"></ds-icon></div><span class="st-card__name">Insulated Bottle</span><span class="st-card__desc">24h cold, 12h hot, 600ml.</span><div class="st-card__foot"><span class="st-card__price">$42</span><ds-button size="s" variant="outline" label="Add"></ds-button></div></div></ds-card>
+      <ds-card look="plain"><div class="st-card"><div class="st-card__media"><ds-icon name="grid"></ds-icon><ds-tag class="st-card__tag" size="xs" color="secondary" label="Sale"></ds-tag></div><span class="st-card__name">Ribbed Socks (3 pack)</span><span class="st-card__desc">Cushioned heel, combed cotton.</span><div class="st-card__foot"><span class="st-card__price">$18</span><ds-button size="s" variant="outline" label="Add"></ds-button></div></div></ds-card>
+      <ds-card look="plain"><div class="st-card"><div class="st-card__media"><ds-icon name="file"></ds-icon></div><span class="st-card__name">Dot-Grid Notebook</span><span class="st-card__desc">120gsm, lay-flat binding.</span><div class="st-card__foot"><span class="st-card__price">$16</span><ds-button size="s" variant="outline" label="Add"></ds-button></div></div></ds-card>
+    </div>
+  </ds-container>
+
+  <ds-footer slot="footer" look="store" brand="Brand Store" legal="© 2026 Brand Store" links="Shipping,Returns,Help"></ds-footer>
+</ds-site>
+</body>
+</html>

@@ -1,0 +1,34 @@
+{
+  "name": "auth",
+  "title": "Auth shell",
+  "layer": "shell",
+  "oneLine": "Full-bleed sign-in layout: optional notice, brand gradient stage, footer.",
+  "useWhen": "Sign-in, sign-up, password reset and verification pages.",
+  "notForUseWhen": "Signed-in app screens (ds-app).",
+  "rootClass": "auth",
+  "classRoots": [
+    "login-bg"
+  ],
+  "props": {},
+  "slots": {
+    "header": {
+      "accepts": [
+        "notice-banner"
+      ]
+    },
+    "default": {
+      "accepts": [
+        "login-card",
+        "exception"
+      ]
+    },
+    "footer": {
+      "accepts": [
+        "site-footer"
+      ]
+    }
+  },
+  "contains": [
+    "login-card"
+  ]
+}

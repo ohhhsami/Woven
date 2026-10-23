@@ -1,0 +1,26 @@
+[
+  {
+    "title": "No data",
+    "props": {
+      "kind": "nodata",
+      "title": "No records yet."
+    },
+    "slots": {
+      "actions": "<ds-button variant=\"outline\" icon=\"plus\" label=\"Add record\"></ds-button>"
+    }
+  },
+  {
+    "title": "No results",
+    "props": {
+      "kind": "noresults",
+      "title": "There is no result for your criteria. Try different filters."
+    }
+  },
+  {
+    "title": "No access",
+    "props": {
+      "kind": "noaccess",
+      "title": "You have no access to this content."
+    }
+  }
+]

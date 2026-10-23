@@ -1,0 +1,6 @@
+/* lifecycle */
+.lifecycle{display:flex;flex-direction:column;gap:10px;margin-bottom:var(--space-m);}
+.lifecycle__row{display:flex;align-items:center;gap:var(--space-s);}
+.lifecycle__callout{padding:var(--space-s) var(--space-base);border-radius:var(--radius-base);font-size:var(--text-s);}
+.lifecycle__callout--attention{background:var(--attention-50);color:var(--attention-700);border:1px solid var(--attention-200);}
+.lifecycle__callout--error{background:var(--error-50);color:var(--error-700);border:1px solid var(--error-200);}

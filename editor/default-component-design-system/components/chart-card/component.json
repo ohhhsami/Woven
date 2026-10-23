@@ -1,0 +1,36 @@
+{
+  "name": "chart-card",
+  "title": "Chart card",
+  "layer": "organism",
+  "oneLine": "A titled card around a chart, with an optional legend under it.",
+  "useWhen": "Every chart on a dashboard.",
+  "notForUseWhen": "A headline number with a small trend (ds-stat-hero).",
+  "rootClass": "chart-card",
+  "props": {
+    "title": {
+      "type": "string",
+      "required": true
+    },
+    "legend": {
+      "type": "json",
+      "desc": "Legend items under the chart: [{label, series: 1 to 5}] (ds-legend items)."
+    }
+  },
+  "slots": {
+    "default": {
+      "accepts": [
+        "chart",
+        "sparkline"
+      ]
+    }
+  },
+  "contains": [
+    "legend",
+    "chart"
+  ],
+  "copy": {
+    "title": {
+      "maxWords": 6
+    }
+  }
+}
