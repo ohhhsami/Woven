@@ -3,8 +3,11 @@ fixed rules, reading where the conversation is (editor/auto_mode.py).
 
 Run: python3 -m unittest discover -s editor/tests -p test_auto_mode.py -v
 """
+import os
 from pathlib import Path
+import shutil
 import sys
+import tempfile
 import threading
 from types import SimpleNamespace
 import unittest
@@ -54,6 +57,15 @@ class DecideTests(unittest.TestCase):
             raise typed_judge.JudgeError("quota")
         r = auto_mode.classify("x", boom)
         self.assertEqual((r["mode"], r["judge"]), ("triage", None))
+
+    def test_an_unbuilt_prototype_starts_in_normal_without_asking_the_judge(self):
+        asked = []
+        judge = lambda st, qs: asked.append(st) or {"answers": yes("affects_other", "new_layout")}
+        r = auto_mode.classify("can we create a task tracker app", judge, unbuilt=True)
+        self.assertEqual(r, {"mode": "normal", "why": auto_mode.UNBUILT_WHY, "judge": None})
+        self.assertEqual(asked, [])
+        # the judge being off does not turn it into a triage of nothing
+        self.assertEqual(auto_mode.classify("x", None, unbuilt=True)["mode"], "normal")
 
     def test_classify_reports_the_judge(self):
         r = auto_mode.classify("make the button blue",
@@ -146,6 +158,23 @@ class DaemonTests(unittest.TestCase):
         _, fields = serve._mode_send(st, "ok, drop them and add a date picker instead", "auto")
         self.assertEqual(fields["mode"], "plan")
         self.assertIn("answers the triage", fields["autoWhy"])
+
+    def test_auto_on_an_unbuilt_prototype_picks_normal_until_a_page_exists(self):
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, True)
+        os.makedirs(os.path.join(root, "source", "proto"))
+        st = fake_state()
+        st.project_root, st.prototype = root, "proto"
+        self.answers = yes("new_layout")
+        send, fields = serve._mode_send(st, "can we create a task tracker app", "auto")
+        self.assertEqual(fields, {"mode": "normal", "modePick": "auto", "autoWhy": auto_mode.UNBUILT_WHY})
+        self.assertEqual(send, "can we create a task tracker app")
+        self.assertEqual(self.seen, [])
+        with open(os.path.join(root, "source", "proto", "index.html"), "w") as f:
+            f.write("<html></html>")
+        _, fields = serve._mode_send(st, "add a settings screen", "auto")
+        self.assertEqual(fields["mode"], "plan")
+        self.assertEqual(len(self.seen), 1)
 
     def test_a_card_answer_keeps_the_mode_and_the_auto_pick(self):
         st = fake_state([("user_message", {"text": "add a filter bar", "mode": "plan", "modePick": "auto"})])

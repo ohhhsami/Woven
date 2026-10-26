@@ -8,6 +8,10 @@ A triage is usually followed by answers to its questions, and those answers
 move the work on (to a plan, or straight to the change) unless they add new
 work that needs triaging again; a reply to a plan revises the plan.
 
+  0. The prototype has no page yet                    -> Normal
+     (no judge asked: a new prototype's first build runs PROTOTYPE.md's
+     direction pick, art direction and orchestrator plan, which Plan and
+     Triage skip, and that pipeline asks before it builds)
   1. It only asks a question                          -> Normal
   2. Last turn was a PLAN and this replies to it,
      adding nothing new                               -> Plan (revise / approve it)
@@ -88,6 +92,7 @@ FALLBACK = ("triage", "the judge could not answer, so nothing is changed")
 # for the mode the work is in, so a clarifying question asked after a triage
 # does not stop the next answer from counting as "the triage is answered".
 QUESTION_WHY = "it only asks a question"
+UNBUILT_WHY = "nothing is built yet, so it starts with the direction pick"
 
 
 def subject(text: str) -> str:
@@ -175,10 +180,13 @@ def decide(answers: Dict[str, Any], prev_mode: Optional[str] = None) -> Tuple[st
 
 def classify(text: str, judge: Optional[Callable[..., Dict[str, Any]]],
              earlier: Optional[str] = None, last_reply: Optional[str] = None,
-             prev_mode: Optional[str] = None) -> Dict[str, Any]:
+             prev_mode: Optional[str] = None, unbuilt: bool = False) -> Dict[str, Any]:
     """{mode, why, judge} for one message. `judge(state, questions)` is
     typed_judge.judge bound to the daemon's keys; None means the judge is off
-    for this chat. Never raises: any failure is the FALLBACK."""
+    for this chat. `unbuilt`: the prototype has no page yet (rule 0). Never
+    raises: any failure is the FALLBACK."""
+    if unbuilt:
+        return {"mode": "normal", "why": UNBUILT_WHY, "judge": None}
     if judge is None:
         return {"mode": FALLBACK[0], "why": "typed judgment is off, so nothing is changed", "judge": None}
     try:

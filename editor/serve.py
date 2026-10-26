@@ -16099,12 +16099,53 @@ def _thread_chat_mode(state) -> str:
     return "plan" if (getattr(state, "guards", None) or {}).get("plan") else "normal"
 
 
-def _mode_text(mode, prev_mode, text: str) -> str:
+def _mode_text(mode, prev_mode, text: str, unbuilt: bool = False) -> str:
     try:
         from kinds.capabilities import chat_mode_message
-        return chat_mode_message(mode, prev_mode, text)
+        return chat_mode_message(mode, prev_mode, text, unbuilt=unbuilt)
     except Exception:
         return text
+
+
+def _has_page(base) -> bool:
+    """Whether a prototype folder holds a page: an .html file in it or one
+    folder down, dot-prefixed drafts and clones excluded."""
+    try:
+        entries = os.listdir(base)
+    except OSError:
+        return False
+    for entry in entries:
+        if entry.startswith("."):
+            continue
+        full = os.path.join(base, entry)
+        if entry.lower().endswith(".html") and os.path.isfile(full):
+            return True
+        if os.path.isdir(full):
+            try:
+                if any(not s.startswith(".") and s.lower().endswith(".html") for s in os.listdir(full)):
+                    return True
+            except OSError:
+                pass
+    return False
+
+
+def _prototype_unbuilt(project_root, prototype) -> bool:
+    """True while the chat's prototype has no page yet. Its first build runs
+    PROTOTYPE.md's direction pick, art direction and orchestrator plan, which
+    Plan and Triage would skip: Auto picks Normal, and an explicit Plan runs
+    that pipeline before its plan. A slug with no folder of its own (a
+    whole-project chat) falls back to the project: unbuilt while no
+    prototype has a page."""
+    if not project_root:
+        return False
+    src = os.path.join(project_root, "source")
+    if prototype and os.path.isdir(os.path.join(src, prototype)):
+        return not _has_page(os.path.join(src, prototype))
+    try:
+        slugs = [d for d in os.listdir(src) if not d.startswith(".") and os.path.isdir(os.path.join(src, d))]
+    except OSError:
+        return False
+    return not any(_has_page(os.path.join(src, d)) for d in slugs)
 
 
 def _norm_mode_pick(raw):
@@ -16177,7 +16218,8 @@ def _auto_judge(guards):
         resolve_key=_resolve_provider_key, timeout=15, max_retries=1)
 
 
-def _mode_fields(pick, text, guards, prev_echo=None, context=None, prev_mode="normal") -> dict:
+def _mode_fields(pick, text, guards, prev_echo=None, context=None, prev_mode="normal",
+                 unbuilt=False) -> dict:
     """The echo fields for one message: `mode` (what it runs in) and, for an
     Auto pick, `modePick: "auto"` plus the judge's reason (`autoWhy`) and
     name (`autoJudge`). No pick (a card answer, a nudge) keeps the thread's
@@ -16187,7 +16229,8 @@ def _mode_fields(pick, text, guards, prev_echo=None, context=None, prev_mode="no
         import auto_mode
         earlier, reply, work_mode = context or (None, None, None)
         r = auto_mode.classify(text, _auto_judge(guards), earlier=earlier, last_reply=reply,
-                               prev_mode=work_mode or (prev_mode if context else None))
+                               prev_mode=work_mode or (prev_mode if context else None),
+                               unbuilt=unbuilt)
         out = {"mode": r["mode"], "modePick": "auto", "autoWhy": r["why"]}
         if r.get("judge"):
             out["autoJudge"] = r["judge"]
@@ -16208,16 +16251,17 @@ def _mode_send(state, text: str, raw_mode, raw_critic=None):
     (a card answer, a daemon nudge) keeps the thread's, like the mode does."""
     prev = _thread_chat_mode(state)
     pick = _norm_mode_pick(raw_mode)
+    unbuilt = _prototype_unbuilt(getattr(state, "project_root", None), getattr(state, "prototype", None))
     fields = _mode_fields(pick, text, getattr(state, "guards", None),
                           prev_echo=_last_mode_echo(state),
                           context=_auto_context(state) if pick == "auto" else None,
-                          prev_mode=prev)
+                          prev_mode=prev, unbuilt=unbuilt)
     critic = _personas.norm_critic(raw_critic)
     if critic is None:
         critic = _thread_critic(state)
     else:
         fields = dict(fields, critic=critic)
-    send = _critic_send(state, _mode_text(fields["mode"], prev, text), critic)
+    send = _critic_send(state, _mode_text(fields["mode"], prev, text, unbuilt=unbuilt), critic)
     if getattr(state, "kind", None) == "freeform":
         send, refs = _refs_send(send, fields["mode"], _thread_refs_digest(state),
                                 getattr(state, "project_root", None))
@@ -37731,10 +37775,12 @@ class H(http.server.SimpleHTTPRequestHandler):
             if kind == "freeform" and _chat_pick is None:
                 _chat_pick = "plan"
             _chat_guards = dict(_chat_guards, plan=False)
-        _chat_mode_fields = _mode_fields(_chat_pick, user_prompt, _chat_guards) if _chat_pick else {}
+        _chat_unbuilt = bool(_chat_pick) and _prototype_unbuilt(project_root, _chat_proto)
+        _chat_mode_fields = _mode_fields(_chat_pick, user_prompt, _chat_guards,
+                                         unbuilt=_chat_unbuilt) if _chat_pick else {}
         _chat_mode = _chat_mode_fields.get("mode")
         if _chat_mode:
-            prompt_text = _mode_text(_chat_mode, "normal", prompt_text)
+            prompt_text = _mode_text(_chat_mode, "normal", prompt_text, unbuilt=_chat_unbuilt)
         # The persona critique armed in the composer rides the first message
         # the same way (see _mode_send), stamped on its echo.
         _chat_critic = _personas.norm_critic(body.get("critic")) if kind == "freeform" else None

@@ -58,6 +58,19 @@ class ModeTextTests(unittest.TestCase):
         # same rules as the spawn-time stub: everything after its header line
         self.assertIn(caps.PLAN_MODE_STUB.split("\n", 4)[4], out)
 
+    def test_plan_on_an_unbuilt_prototype_runs_the_prototype_pipeline_first(self):
+        out = caps.chat_mode_message("plan", "normal", "build a task tracker app", unbuilt=True)
+        self.assertLess(out.index("NOTHING IS BUILT YET"), out.index("PLAN FIRST"))
+        for must in ("PROTOTYPE.md", "<direction-options>", "Phase A.5", "art-director-orchestrator",
+                     "Phase A.7", "art-direction-contract.json", "carry on from the gate",
+                     "Nothing is written under `source/`"):
+            self.assertIn(must, out)
+        self.assertTrue(out.endswith("===== THE USER'S MESSAGE =====\nbuild a task tracker app"))
+        self.assertNotIn("NOTHING IS BUILT YET", caps.chat_mode_message("plan", "normal", "x"))
+        # only Plan changes: Normal already runs the pipeline, Triage builds nothing
+        self.assertEqual(caps.chat_mode_message("normal", "normal", "go", unbuilt=True), "go")
+        self.assertNotIn("NOTHING IS BUILT YET", caps.chat_mode_message("triage", "normal", "x", unbuilt=True))
+
     def test_normal_is_untouched_unless_it_follows_another_mode(self):
         self.assertEqual(caps.chat_mode_message("normal", "normal", "go"), "go")
         self.assertEqual(caps.chat_mode_message(None, None, "go"), "go")
@@ -85,7 +98,8 @@ class ModeTextTests(unittest.TestCase):
             self.assertIn("## Explain in ASD-STE100 Simplified Technical English", pre)
 
     def test_no_dashes_in_any_mode_text(self):
-        for text in (caps.TRIAGE_MODE_MESSAGE, caps.PLAN_MODE_MESSAGE, caps.NORMAL_MODE_RETURN, caps._MODE_LEAD):
+        for text in (caps.TRIAGE_MODE_MESSAGE, caps.PLAN_MODE_MESSAGE, caps.PLAN_UNBUILT_MESSAGE,
+                     caps.NORMAL_MODE_RETURN, caps._MODE_LEAD):
             for d in DASHES:
                 self.assertNotIn(d, text)
 
@@ -116,6 +130,48 @@ class ThreadModeTests(unittest.TestCase):
         send, mode = serve._mode_send(st, "now build it", "normal")
         self.assertEqual(mode, {"mode": "normal"})
         self.assertIn("switched back from Triage", send)
+
+
+class UnbuiltTests(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.root, True)
+        os.makedirs(os.path.join(self.root, "source", "proto"))
+
+    def page(self, rel):
+        path = os.path.join(self.root, "source", rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write("<html></html>")
+
+    def test_a_prototype_is_unbuilt_until_it_has_a_page(self):
+        u = lambda slug="proto": serve._prototype_unbuilt(self.root, slug)
+        self.assertTrue(u())
+        self.page("proto/.draft-index.html")          # drafts and clones are not pages
+        self.page("proto/assets/notes.md")
+        self.assertTrue(u())
+        self.page("proto/screens/home.html")          # one folder down counts
+        self.assertFalse(u())
+        self.assertFalse(serve._prototype_unbuilt(None, "proto"))
+
+    def test_a_slug_without_a_folder_reads_the_whole_project(self):
+        self.assertTrue(serve._prototype_unbuilt(self.root, "main"))
+        self.page("other/index.html")
+        self.assertFalse(serve._prototype_unbuilt(self.root, "main"))
+        self.assertTrue(serve._prototype_unbuilt(self.root, "proto"))   # its own folder wins
+
+    def test_plan_messages_carry_the_pipeline_block_while_unbuilt(self):
+        st = fake_state(modes=("normal",))
+        st.project_root, st.prototype = self.root, "proto"
+        send, _ = serve._mode_send(st, "build a task tracker app", "plan")
+        self.assertIn("NOTHING IS BUILT YET", send)
+        st.append("user_message", {"text": "build a task tracker app", "mode": "plan"})
+        send, _ = serve._mode_send(st, "[decision:direction] 2", None)   # a card answer
+        self.assertIn("NOTHING IS BUILT YET", send)
+        self.page("proto/index.html")
+        send, _ = serve._mode_send(st, "add a settings screen", "plan")
+        self.assertNotIn("NOTHING IS BUILT YET", send)
+        self.assertIn("PLAN FIRST", send)
 
 
 class DeliveryTests(unittest.TestCase):
