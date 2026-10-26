@@ -966,12 +966,16 @@ JEV_FAST_PATH_STUB = typed_judgment_block({"text": "TypeSafe Jev", "image": None
 # Wireframes are drawn as plain-tag html and mermaid, which the chat renders as
 # pictures (HtmlPreview / MermaidDiagram in app.js), never as ASCII boxes. The
 # html preview's fragment stylesheet gives fieldset, ins, del, mark and
-# `input[switch]` their wireframe look, so the agent writes no CSS. Shared by
-# Plan and Triage.
+# `input[switch]` their wireframe look and lays a region out (a label over its
+# control, buttons in one row, a flex div side by side), so the agent writes
+# no CSS and only groups with `<div>`s. Shared by Plan and Triage.
 WIREFRAME_RULES = """HOW TO DRAW A WIREFRAME: the chat shows fenced `html` and `mermaid` blocks as pictures, so draw with those and never with ASCII boxes.
-  - A SCREEN is a fenced `html` block of plain tags only: no doctype, `<html>`, `<head>` or `<body>`, no `<style>` or `<script>`, no class, and no style attribute except `style="display:flex;gap:8px"` on a wrapper that puts regions side by side.
+  - A SCREEN is a fenced `html` block of plain tags only: no doctype, `<html>`, `<head>` or `<body>`, no `<style>` or `<script>`, no class, and no style attribute except `style="display:flex;gap:8px"` on a `<div>`.
   - A region is `<fieldset><legend>Region name</legend>...</fieldset>`, nested when one region sits inside another.
-  - Controls are the real tags with their on-screen labels, each `<label>` where the screen puts it: `<button>`, `<input placeholder="...">`, `<input type="checkbox">`, `<input type="checkbox" switch>` for an on/off switch, `<input type="radio">`, `<select>` with its `<option>`s, `<textarea>`, `<a href="#">`; text is `<b>`, `<p>` or `<small>`; rows are `<ul><li>` or a `<table>`.
+  - LAYOUT IS `<div>`s: blocks stack top to bottom, and a `<div style="display:flex;gap:8px">` puts its children side by side (regions in columns, fields in one row, a search box and its buttons). Never leave controls loose in a region, where they run on like a sentence.
+  - A FIELD is one `<div>` holding its `<label>` and then its control (`<div><label>Name *</label><input placeholder="..."></div>`), plus a `<small>` for help text under it; the preview draws the label above the control.
+  - The ACTIONS of a form, card or toolbar go together in one `<div>` in their on-screen order, and the main action is `<button type="submit">`.
+  - Controls are the real tags with their on-screen labels: `<button>`, `<input placeholder="...">`, `<input type="file">`, `<input type="checkbox">`, `<input type="checkbox" switch>` for an on/off switch, `<input type="radio">`, `<select>` with its `<option>`s, `<textarea>`, `<a href="#">`; a checkbox, switch or radio sits inside its label (`<label><input type="checkbox"> Remember me</label>`); text is `<b>`, `<p>` or `<small>`; rows are `<ul><li>` or a `<table>`.
   - A FLOW or a TIMELINE is a fenced `mermaid` block in `flowchart LR`, one node per step or version, every label in double quotes (`A["Pick a day"]`), `<br>` for a second line.
   - BEFORE and AFTER go in ONE block showing the SAME place: in `html`, two top-level fieldsets with the legends BEFORE and AFTER; in `mermaid`, `flowchart TB` holding two subgraphs named BEFORE and AFTER, each starting with `direction LR`, and `BEFORE ~~~ AFTER` as the last line so BEFORE stays on top.
   - Mark the difference: in `html` wrap what is added in `<ins>`, what goes away in `<del>` and what nobody has decided yet in `<mark>`; in `mermaid` start the label with `+`, `-` or `?`.
@@ -979,14 +983,21 @@ WIREFRAME_RULES = """HOW TO DRAW A WIREFRAME: the chat shows fenced `html` and `
 ```html
 <fieldset><legend>BEFORE</legend>
   <fieldset><legend>Delivery options</legend>
+    <div><label>Courier *</label><select><option>Choose a courier</option></select></div>
     <p><label><input type="checkbox" switch checked> Signature Required</label></p>
+    <div><button>Cancel</button> <button type="submit">Save</button></div>
   </fieldset>
 </fieldset>
 <fieldset><legend>AFTER</legend>
   <fieldset><legend>Delivery options</legend>
+    <div style="display:flex;gap:8px">
+      <div><label>Courier *</label><select><option>Choose a courier</option></select></div>
+      <ins><div><label>Delivery Note</label><input placeholder="Leave at the door"><small>Up to 80 characters.</small></div></ins>
+    </div>
     <p><label><input type="checkbox" switch checked> Signature Required</label></p>
     <p><ins><label><input type="checkbox" switch> Express Shipping</label></ins></p>
     <p><mark><small>Reminder day: not decided</small></mark></p>
+    <div><button>Cancel</button> <button type="submit">Save</button></div>
   </fieldset>
 </fieldset>
 ```"""

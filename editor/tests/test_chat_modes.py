@@ -73,7 +73,9 @@ class ModeTextTests(unittest.TestCase):
             self.assertNotIn("fenced `text` block", out)
             self.assertNotIn("ASCII box sketch", out)
         for must in ("```html", "fenced `mermaid` block", "<fieldset><legend>", "<ins>", "<del>", "<mark>",
-                     "flowchart LR", "switch", "direction LR", "BEFORE ~~~ AFTER"):
+                     "flowchart LR", "switch", "direction LR", "BEFORE ~~~ AFTER",
+                     # Fields and actions are grouped in divs so the preview lays them out.
+                     '<div style="display:flex;gap:8px">', "<div><label>", '<button type="submit">'):
             self.assertIn(must, caps.WIREFRAME_RULES)
         self.assertIn("```mermaid\nflowchart LR\n  A[\"2 Oct, 14:10", caps.TRIAGE_MODE_MESSAGE)
 
