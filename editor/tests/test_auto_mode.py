@@ -58,14 +58,24 @@ class DecideTests(unittest.TestCase):
         r = auto_mode.classify("x", boom)
         self.assertEqual((r["mode"], r["judge"]), ("triage", None))
 
-    def test_an_unbuilt_prototype_starts_in_normal_without_asking_the_judge(self):
-        asked = []
-        judge = lambda st, qs: asked.append(st) or {"answers": yes("affects_other", "new_layout")}
+    def test_a_new_build_runs_in_normal_for_the_direction_pick(self):
+        d = auto_mode.decide
+        self.assertEqual(d(yes("new_build", "affects_other", "new_layout")),
+                         ("normal", auto_mode.NEW_BUILD_WHY))
+        self.assertEqual(d(yes("question_only", "new_build"))[0], "normal")
+        # a reply to a plan is still a reply, even about a new app
+        self.assertEqual(d(yes("continues", "new_build"), "plan")[0], "plan")
+
+    def test_the_judge_is_told_when_nothing_is_built(self):
+        seen = []
+        judge = lambda st, qs: seen.append((st, qs)) or {"answers": yes("new_build")}
         r = auto_mode.classify("can we create a task tracker app", judge, unbuilt=True)
-        self.assertEqual(r, {"mode": "normal", "why": auto_mode.UNBUILT_WHY, "judge": None})
-        self.assertEqual(asked, [])
-        # the judge being off does not turn it into a triage of nothing
-        self.assertEqual(auto_mode.classify("x", None, unbuilt=True)["mode"], "normal")
+        self.assertEqual(r["mode"], "normal")
+        st, qs = seen[0]
+        self.assertTrue(st.startswith(auto_mode.UNBUILT_FACT))
+        self.assertIn("new_build", qs)
+        auto_mode.classify("make the title bold", judge)
+        self.assertNotIn(auto_mode.UNBUILT_FACT, seen[1][0])
 
     def test_classify_reports_the_judge(self):
         r = auto_mode.classify("make the button blue",
@@ -159,22 +169,24 @@ class DaemonTests(unittest.TestCase):
         self.assertEqual(fields["mode"], "plan")
         self.assertIn("answers the triage", fields["autoWhy"])
 
-    def test_auto_on_an_unbuilt_prototype_picks_normal_until_a_page_exists(self):
+    def test_the_daemon_tells_the_judge_until_a_page_exists(self):
         root = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, root, True)
         os.makedirs(os.path.join(root, "source", "proto"))
         st = fake_state()
         st.project_root, st.prototype = root, "proto"
-        self.answers = yes("new_layout")
+        self.answers = yes("new_build", "new_layout")
         send, fields = serve._mode_send(st, "can we create a task tracker app", "auto")
-        self.assertEqual(fields, {"mode": "normal", "modePick": "auto", "autoWhy": auto_mode.UNBUILT_WHY})
+        self.assertEqual(fields, {"mode": "normal", "modePick": "auto", "autoWhy": auto_mode.NEW_BUILD_WHY,
+                                  "autoJudge": "clef-flash"})
         self.assertEqual(send, "can we create a task tracker app")
-        self.assertEqual(self.seen, [])
+        self.assertIn(auto_mode.UNBUILT_FACT, self.seen[-1])
         with open(os.path.join(root, "source", "proto", "index.html"), "w") as f:
             f.write("<html></html>")
+        self.answers = yes("new_layout")
         _, fields = serve._mode_send(st, "add a settings screen", "auto")
         self.assertEqual(fields["mode"], "plan")
-        self.assertEqual(len(self.seen), 1)
+        self.assertNotIn(auto_mode.UNBUILT_FACT, self.seen[-1])
 
     def test_a_card_answer_keeps_the_mode_and_the_auto_pick(self):
         st = fake_state([("user_message", {"text": "add a filter bar", "mode": "plan", "modePick": "auto"})])

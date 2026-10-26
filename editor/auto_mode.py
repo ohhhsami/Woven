@@ -8,10 +8,6 @@ A triage is usually followed by answers to its questions, and those answers
 move the work on (to a plan, or straight to the change) unless they add new
 work that needs triaging again; a reply to a plan revises the plan.
 
-  0. The prototype has no page yet                    -> Normal
-     (no judge asked: a new prototype's first build runs PROTOTYPE.md's
-     direction pick, art direction and orchestrator plan, which Plan and
-     Triage skip, and that pipeline asks before it builds)
   1. It only asks a question                          -> Normal
   2. Last turn was a PLAN and this replies to it,
      adding nothing new                               -> Plan (revise / approve it)
@@ -21,6 +17,10 @@ work that needs triaging again; a reply to a plan revises the plan.
        is one small, straightforward change           -> Normal
        otherwise                                      -> Plan
   4. Otherwise (a new request, or a reply that adds new work):
+       starts a new app, site, game or prototype      -> Normal
+         (its first build runs PROTOTYPE.md's direction pick, orchestrator
+         plan and art direction, which Plan and Triage skip; the judge is
+         told when the prototype has no screens yet)
        may affect other screens, flows or work        -> Triage
        needs a new layout or interaction              -> Plan
        is one small, straightforward change           -> Normal
@@ -85,6 +85,17 @@ QUESTIONS = {
         "type": "noul",
         "instructions": "The work being asked for is one small, straightforward change whose result is obvious, such as a wording, colour, size or spacing tweak, or a fix to one thing.",
     },
+    # LAST on purpose: the judge answers all questions in one call, and asked
+    # before affects_other it pulled that score down (a borderline triage fell
+    # under the threshold in a live Clef sample); asked last it leaves it be.
+    "new_build": {
+        "type": "noul",
+        "instructions": "The work being asked for builds the screens of a new app, website, game or prototype, or the first screens of one, rather than changing screens that already exist.",
+        "criteria": {
+            "true": "It asks for an app, site, game or its screens to be built from nothing, or it asks for screens while none are built yet.",
+            "false": "It changes, adds to or asks about screens that already exist, or it works on the canvas (nodes, notes, images, drawings) and not on screens.",
+        },
+    },
 }
 
 FALLBACK = ("triage", "the judge could not answer, so nothing is changed")
@@ -92,7 +103,9 @@ FALLBACK = ("triage", "the judge could not answer, so nothing is changed")
 # for the mode the work is in, so a clarifying question asked after a triage
 # does not stop the next answer from counting as "the triage is answered".
 QUESTION_WHY = "it only asks a question"
-UNBUILT_WHY = "nothing is built yet, so it starts with the direction pick"
+NEW_BUILD_WHY = "it starts something new, so it begins with the direction pick"
+# The one fact about the project the judge cannot read from the chat.
+UNBUILT_FACT = "Project: no screens are built in this prototype yet."
 
 
 def subject(text: str) -> str:
@@ -120,10 +133,11 @@ def clip(text: str, n: int) -> str:
 
 
 def state_for(text: str, earlier: Optional[str] = None, last_reply: Optional[str] = None,
-              prev_mode: Optional[str] = None) -> str:
-    """The chat excerpt the judge reads: the earlier request, the end of the
-    agent's last reply (and which mode it ran in), then the new message."""
-    parts = []
+              prev_mode: Optional[str] = None, unbuilt: bool = False) -> str:
+    """The chat excerpt the judge reads: whether the prototype has screens
+    yet, the earlier request, the end of the agent's last reply (and which
+    mode it ran in), then the new message."""
+    parts = [UNBUILT_FACT] if unbuilt else []
     prev = clip(subject(earlier or ""), EARLIER_MAX)
     if prev:
         parts.append("Earlier request: " + prev)
@@ -168,6 +182,8 @@ def decide(answers: Dict[str, Any], prev_mode: Optional[str] = None) -> Tuple[st
             return "normal", "it answers the triage, and the change is small and straightforward"
         return "plan", "it answers the triage, and the change is not clearly simple"
     again = prev_mode == "triage" and yes("continues")
+    if yes("new_build"):
+        return "normal", NEW_BUILD_WHY
     if yes("affects_other"):
         return "triage", ("it adds work that may affect other screens, flows or earlier work"
                           if again else "it may affect other screens, flows or earlier work")
@@ -183,14 +199,12 @@ def classify(text: str, judge: Optional[Callable[..., Dict[str, Any]]],
              prev_mode: Optional[str] = None, unbuilt: bool = False) -> Dict[str, Any]:
     """{mode, why, judge} for one message. `judge(state, questions)` is
     typed_judge.judge bound to the daemon's keys; None means the judge is off
-    for this chat. `unbuilt`: the prototype has no page yet (rule 0). Never
-    raises: any failure is the FALLBACK."""
-    if unbuilt:
-        return {"mode": "normal", "why": UNBUILT_WHY, "judge": None}
+    for this chat. `unbuilt`: the prototype has no page yet, a fact the
+    judge is told. Never raises: any failure is the FALLBACK."""
     if judge is None:
         return {"mode": FALLBACK[0], "why": "typed judgment is off, so nothing is changed", "judge": None}
     try:
-        res = judge(state_for(text, earlier, last_reply, prev_mode), QUESTIONS)
+        res = judge(state_for(text, earlier, last_reply, prev_mode, unbuilt), QUESTIONS)
         mode, why = decide((res or {}).get("answers") or {}, prev_mode)
         return {"mode": mode, "why": why, "judge": (res or {}).get("provider")}
     except Exception:

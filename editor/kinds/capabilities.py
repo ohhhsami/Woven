@@ -1170,11 +1170,13 @@ NORMAL_MODE_RETURN = ("[Woven mode for THIS message: NORMAL. The user switched b
 # changes to screens that exist; on a new prototype it would skip the
 # direction pick, the orchestrator plan and art direction, which only
 # PROTOTYPE.md's pipeline runs. So that pipeline goes first, and the plan
-# takes the place of its jump into writing source. The daemon adds this on
-# every Plan message while nothing is built, card answers included, which is
-# why it tells the agent to carry on from the gate just answered.
+# takes the place of its jump into writing source. Whether the message IS a
+# build is the agent's call (a canvas-only request in an empty project is
+# not). The daemon adds this on every Plan message while nothing is built,
+# card answers included, which is why it tells the agent to carry on from
+# the gate just answered.
 PLAN_UNBUILT_MESSAGE = """### NOTHING IS BUILT YET: the prototype pipeline comes first
-This prototype has no pages yet, so it is a new prototype, and Plan mode does NOT replace PROTOTYPE.md's pipeline. Run that pipeline first, exactly as you would in Normal mode, and write the plan below only after it:
+This prototype has no pages yet. When this message asks to build it (its screens, an app, a site, a game), it is a new prototype, and Plan mode does NOT replace PROTOTYPE.md's pipeline. When it is about something else, such as nodes or items on the canvas, skip this block and plan as below. For a build, run that pipeline first, exactly as you would in Normal mode, and write the plan below only after it:
   1. Read `PROTOTYPE.md` in full and run it from the start: the design system pre-flight, then Step -1 and its carve-outs, which end with the `<direction-options>` card when no carve-out applies.
   2. After the user picks: the Phase A lock, the Phase A.5 orchestrator-plan card, and Phase A.7 art direction when `art-director-orchestrator` is approved, as `prototype/step-neg1-build.md` says.
   3. Each of these gates is its own turn: emit its card and end your turn, and on the next message carry on from the gate the user just answered.

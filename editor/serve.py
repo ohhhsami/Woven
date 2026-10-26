@@ -16130,10 +16130,10 @@ def _has_page(base) -> bool:
 
 
 def _prototype_unbuilt(project_root, prototype) -> bool:
-    """True while the chat's prototype has no page yet. Its first build runs
-    PROTOTYPE.md's direction pick, art direction and orchestrator plan, which
-    Plan and Triage would skip: Auto picks Normal, and an explicit Plan runs
-    that pipeline before its plan. A slug with no folder of its own (a
+    """True while the chat's prototype has no page yet. A fact, not a pick:
+    the Auto judge is told it (it cannot see the project), and a Plan
+    message carries the block that runs PROTOTYPE.md's pipeline first when
+    the message turns out to be a build. A slug with no folder of its own (a
     whole-project chat) falls back to the project: unbuilt while no
     prototype has a page."""
     if not project_root:

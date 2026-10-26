@@ -63,6 +63,7 @@ class ModeTextTests(unittest.TestCase):
         self.assertLess(out.index("NOTHING IS BUILT YET"), out.index("PLAN FIRST"))
         for must in ("PROTOTYPE.md", "<direction-options>", "Phase A.5", "art-director-orchestrator",
                      "Phase A.7", "art-direction-contract.json", "carry on from the gate",
+                     "skip this block and plan as below",       # the agent judges what is a build
                      "Nothing is written under `source/`"):
             self.assertIn(must, out)
         self.assertTrue(out.endswith("===== THE USER'S MESSAGE =====\nbuild a task tracker app"))
