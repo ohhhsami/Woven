@@ -6,6 +6,7 @@
    Badges sit on the messages and the selected words are highlighted; the
    send carries the chat lines in <pointed-targets>, the badges then leave,
    and a sent [n] parses back, previews the words and jumps to the message.
+   A new chat's first send keeps the tool on for the spawned run.
    Set SHOTS=<dir> to save screenshots. */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -43,10 +44,14 @@ const server = http.createServer((req, res) => {
 });
 const HARNESS = `
 function ChatPointsHarness() {
-  const run = useMemo(() => ({ runId: 'run1', title: 'Fixture chat', historical: true }), []);
+  // One drawer instance across runs, like the workflow chat (key "left-chat"):
+  // the new-chat shell's first send swaps in the spawned run.
+  const [run, setRun] = useState(() => ({ runId: 'run1', title: 'Fixture chat', historical: true }));
+  window.__harnessSetRun = setRun;
+  const spawn = async () => { const r = { runId: 'run2', title: 'New chat', historical: true }; setRun(r); return r; };
   return html\`<div style=\${{ width: '460px', height: '1460px', display: 'flex', flexDirection: 'column' }}>
     <\${ChatDrawer} run=\${run} variant="tile" embedded=\${true} pointTool=\${true}
-      onClose=\${() => {}} onStop=\${() => {}} onStartNewChat=\${() => {}}/>
+      onClose=\${() => {}} onStop=\${() => {}} onStartNewChat=\${spawn}/>
   </div>\`;
 }`;
 (async () => {
@@ -313,6 +318,29 @@ function ChatPointsHarness() {
     assert.deepEqual(parsed2, [['table cell', null], ['code block', null], ['image', null], ['element of HTML preview 1', 'body > fieldset:nth-child(1) > p:nth-child(2)'], [null, null]]);
     await page.waitForTimeout(300);
     assert.equal(await frame.locator('p').evaluate(el => getComputedStyle(el).outlineStyle), 'none', 'sent: the preview drops its outline');
+
+    // 12. A new chat's first send moves the thread from "draft" to the
+    //     spawned run; the tool stays on with it, and the composer button
+    //     says so.
+    await page.evaluate(() => window.__harnessSetRun({ runId: null, isNew: true, title: 'New chat' }));
+    await page.waitForTimeout(300);
+    await page.locator('.chat-composer-point').click();
+    const mode = () => page.evaluate(() => { const m = window.WovenPoints.mode(); return [m.armed, m.threadKey]; });
+    assert.deepEqual(await mode(), [true, 'draft']);
+    await page.evaluate(() => window.WovenPoints.add('draft', { kind: 'node', nodeId: 'n1', nodeTitle: 'About', nodeKind: 'prototype' }));
+    await page.waitForTimeout(200);
+    await ta.click();
+    await page.keyboard.press('End');
+    await page.keyboard.type('start here');
+    await page.keyboard.press('Control+Enter');
+    await page.locator('[data-chat-seq="4"]').waitFor();
+    await page.waitForTimeout(300);
+    assert.deepEqual(await mode(), [true, 'run2'], 'pointing follows the thread onto the spawned run');
+    assert.equal(await page.locator('.chat-composer-point').getAttribute('data-active'), 'true', 'and the button still shows it on');
+    assert.equal(await page.locator('.chat-body').getAttribute('data-point-mode'), 'true', 'the transcript is armed too');
+    assert.deepEqual(await page.evaluate(() => window.WovenPoints.list('run2').map(p => [p.n, p.sent])), [[1, true]], 'the sent point moved over');
+    await page.locator('.chat-composer-point').click();
+    assert.deepEqual(await mode(), [false, null], 'one click turns it off');
 
     assert.deepEqual(errors, [], 'no page errors');
     console.log('ok - chat points');

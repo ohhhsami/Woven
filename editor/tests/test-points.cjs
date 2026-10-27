@@ -75,6 +75,18 @@ function boot({ search = '?project=demo', storage } = {}) {
   WP.migrate('draft', 'run9');
   assert.equal(WP.list('draft').length, 0);
   assert.deepEqual(JSON.parse(JSON.stringify(WP.list('run9').map(p => [p.n, p.sent]))), [[1, true], [2, true]]);
+  // the armed tool moves with the thread, even with no points to carry
+  WP.arm({ threadKey: 'draft' });
+  WP.migrate('draft', 'run10');
+  assert.deepEqual(JSON.parse(JSON.stringify(WP.mode())), { armed: true, oneShot: false, threadKey: 'run10', insertAt: -1 });
+  // a one-shot ends: its "=" was in the text the send cleared
+  WP.arm({ threadKey: 'draft', oneShot: true, insertAt: 3 });
+  WP.migrate('draft', 'run11');
+  assert.equal(WP.mode().armed, false);
+  // a mode armed for another thread is left alone
+  WP.arm({ threadKey: 'run9' });
+  WP.migrate('draft', 'run12');
+  assert.equal(WP.mode().threadKey, 'run9');
 }
 
 // ── persistence per project + thread, and ?embed=1 never writes ──

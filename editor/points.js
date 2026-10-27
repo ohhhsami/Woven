@@ -216,9 +216,19 @@
     emit({ type: "lost", threadKey: tk, n: n, lost: !!lost });
   }
 
-  // The new-chat shell ("draft") became a real run: its points move over.
+  // The new-chat shell ("draft") became a real run: its points move over,
+  // and so does a point mode armed for it. Left on "draft" it kept the
+  // canvas pointing for a thread no composer shows, with the button off.
+  // A one-shot ends instead: its "=" was in the text the send cleared.
   function migrate(from, to) {
     if (!from || !to || from === to) return;
+    if (modeState.armed && modeState.threadKey === from) {
+      if (modeState.oneShot) disarm();
+      else {
+        modeState = { armed: true, oneShot: false, threadKey: to, insertAt: -1 };
+        emit({ type: "mode", mode: modeState });
+      }
+    }
     var src = load(from);
     if (!src.points.length && !src.tomb.length) return;
     var dst = load(to);
