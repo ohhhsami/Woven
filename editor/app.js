@@ -19803,6 +19803,7 @@ function PickerPreview({ item }) {
   const liveRef = useRef(true);
   useEffect(() => () => { liveRef.current = false; }, []);
   const [fit, setFit] = useState(null);
+  const [unseen, setUnseen] = useState(false);
   // Frame the target: scroll it into the iframe viewport (assigning scrollTop
   // directly, since scrollIntoView in a child document drags the editor's own
   // scroll containers along), then scale + translate the whole iframe so the
@@ -19838,6 +19839,9 @@ function PickerPreview({ item }) {
     if (!el && target) {
       // Galleries that paint from JS need a beat before the element exists.
       if (attempt < 2) { setTimeout(() => fitTarget(frame, attempt + 1), 450); return; }
+      // A point with no picture names something the fresh page does not
+      // show (a closed slideout): the page, said so, beats an empty glyph.
+      if (item.kind === "point") { setUnseen(true); setFit(`scale(${(W / PICKER_PAGE_W).toFixed(4)})`); return; }
       setState("noel");
       return;
     }
@@ -19876,6 +19880,7 @@ function PickerPreview({ item }) {
   };
   useEffect(() => {
     setFit(null);
+    setUnseen(false);
     if (kind !== "page") { setArmed(true); return; }
     setArmed(false);
     const t = setTimeout(() => setArmed(true), PICKER_PREVIEW_SETTLE_MS);
@@ -19912,6 +19917,7 @@ function PickerPreview({ item }) {
         ${(state !== "ready" || !fit) && html`<div className="chat-slash-detail-skel">
           ${state === "error" ? "preview unavailable" : "loading preview…"}
         </div>`}
+        ${unseen && fit && html`<div className="chat-slash-detail-note">Not showing when the page opens</div>`}
       </div>
     `;
   }
@@ -19928,6 +19934,25 @@ function PickerPreview({ item }) {
           ? html`<span className="chat-slash-swatch" style=${{ background: value }} aria-hidden="true"/>`
           : null}
         <code className="chat-slash-swatch-value">${value || "(empty)"}</code>
+      </div>
+    `;
+  }
+  // A point's picture: its tile of the sheet a send uploaded (an svg viewBox
+  // crops the sheet), or the whole picture before the send. A click opens
+  // the full sheet.
+  if (kind === "tile" && src) {
+    const t = item.preview.tile;
+    return html`
+      <div className="chat-slash-detail-frame is-zoomable" data-state="ready" data-kind="tile" title="Click to zoom"
+        onMouseDown=${(e) => e.preventDefault()}
+        onClick=${(e) => { e.preventDefault(); e.stopPropagation(); dispatchChatImageZoom(src, item.name); }}>
+        ${t
+          ? html`<svg className="chat-slash-detail-tile" viewBox=${"0 0 " + t.w + " " + t.h} preserveAspectRatio="xMidYMid meet" aria-label=${item.name}>
+              <svg x="0" y="0" width=${t.w} height=${t.h} viewBox=${t.x + " " + t.y + " " + t.w + " " + t.h} overflow="hidden">
+                <image href=${src} x="0" y="0" width=${t.W} height=${t.H}/>
+              </svg>
+            </svg>`
+          : html`<img className="chat-slash-detail-tile" src=${src} alt=${item.name}/>`}
       </div>
     `;
   }
@@ -20090,12 +20115,16 @@ function __referencePickerItems(list, tree) {
 // A point as a picker item, so the "=" menu and the chip hover card reuse
 // PickerPreview: an element previews its page framed on the element, a node
 // that shows a page previews that page, anything else falls back to a glyph.
-function __pointPickerItem(p) {
+function __pointPickerItem(p, threadKey) {
   const WP = window.WovenPoints;
   const name = WP ? WP.labelOf(p) : "";
   const where = WP ? WP.whereOf(p) : "";
+  // The picture taken when the point was made shows what the user saw (an
+  // open slideout, a scrolled page), which a fresh load of the page may not.
+  const pic = wfPointPictureOf(p, threadKey);
   let preview = null;
-  if (p.kind === "element" && p.page && !p.lost) preview = { kind: "page", src: "/" + p.page, el: (p.anchor && p.anchor.selector) || null };
+  if (pic) preview = { kind: "tile", src: pic.src, tile: pic.tile };
+  else if (p.kind === "element" && p.page && !p.lost) preview = { kind: "page", src: "/" + p.page, el: (p.anchor && p.anchor.selector) || null };
   else if (p.kind === "node" && p.page) preview = { kind: "page", src: "/" + p.page };
   else if (p.kind === "chat") preview = { kind: "quote", text: (p.part && (p.part.text || p.part.detail)) || p.quote || p.excerpt || "", whole: !p.quote && !p.part };
   return {
@@ -20121,8 +20150,8 @@ function useHoverHold(close, ms = 220) {
 // Hover card over a point chip: preview above, "{n} {label} {where}" below.
 // The owner closes it on a short delay (useHoverHold) and onEnter cancels
 // that, so the pointer can cross the gap and click the preview to zoom.
-function PointChipHoverCard({ point, rect, onEnter, onLeave }) {
-  const item = __pointPickerItem(point);
+function PointChipHoverCard({ point, threadKey, rect, onEnter, onLeave }) {
+  const item = __pointPickerItem(point, threadKey);
   const W = 280;
   const left = Math.max(8, Math.min(window.innerWidth - W - 8, rect.left - 16));
   const bottom = Math.max(8, window.innerHeight - rect.top + 14);
@@ -20477,6 +20506,22 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
   };
   const markPointsSent = (pts) => {
     if (WP && pointThreadKey && pts && pts.length) WP.markSent(pointThreadKey, pts.map(p => p.n));
+  };
+  // One picture of the points this message names (wfPointPicture), stamped
+  // on them before any send path composes the block. A failure only costs
+  // the picture: the message still goes.
+  const pointPictureForSend = async () => {
+    const pts = pointsForSend().filter(p => !p.sent && !p.picture);
+    if (!pts.length) return;
+    setBusy(true);
+    try {
+      const pic = await wfPointPicture(pointThreadKey, pts);
+      if (pic) WP.setPicture(pointThreadKey, pic.ns, pic.path, pic.tiles);
+    } catch (e) {
+      console.warn("[points] picture not attached:", e);
+    } finally {
+      setBusy(false);
+    }
   };
 
   const composeWithAttachments = (body, atts = attachments, ups = uploads, refs = sendRefs(), pads = scratchpads, pts = pointsForSend()) => {
@@ -20971,6 +21016,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
 
   const send = async () => {
     if (!canSend) return;
+    await pointPictureForSend();
     // A staged change this thread can't take (today: the per-thread checks,
     // which are compiled into the spawn's system prompt) redirects the whole
     // send: the parent hands this thread off and opens a new one with THIS
@@ -21237,7 +21283,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
       const q = slashQuery.trim().toLowerCase();
       const out = [{ type: "hint" }];
       for (const p of threadPoints) {
-        const it = __pointPickerItem(p);
+        const it = __pointPickerItem(p, pointThreadKey);
         if (!q || String(p.n).startsWith(q) || (it.name + " " + it.description).toLowerCase().includes(q)) out.push({ type: "item", item: it });
       }
       return out;
@@ -21959,7 +22005,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
       </div>
       ${error && html`<div className="chat-composer-error">${error}</div>`}
       ${pointHover && WP && pointThreadKey && WP.get(pointThreadKey, pointHover.n) && html`
-        <${PointChipHoverCard} point=${WP.get(pointThreadKey, pointHover.n)} rect=${pointHover.rect}
+        <${PointChipHoverCard} point=${WP.get(pointThreadKey, pointHover.n)} threadKey=${pointThreadKey} rect=${pointHover.rect}
           onEnter=${pointHoverHold.hold} onLeave=${pointHoverHold.drop}/>
       `}
     </div>
@@ -25725,6 +25771,8 @@ function __pointsInMessage(text) {
     }
     if (/^\s+no longer found/.test(line)) cur.lost = true;
   }
+  const pic = /^Picture of ((?:\[\d+\] ?)+) as I see (?:it|them) \([^)]*\): (\S+?)\. It is my own image/m.exec(m[1]);
+  if (pic) for (const n of pic[1].match(/\d+/g)) { const p = out.get(Number(n)); if (p) p.picture = pic[2]; }
   return out;
 }
 // Scroll the transcript to the message a chat point names and flash it (the
@@ -40467,7 +40515,10 @@ function workflowScheduleCardWarm(iframe, key) {
 // After the base capture we composite each contained same-origin iframe's
 // rendered contentDocument onto the canvas at its world position. <img>-backed
 // cards (image / svg assets) already paint fine in the base pass.
-async function workflowCaptureSectionRaster(section) {
+// opts.ignore skips elements while cloning (html2canvas ignoreElements),
+// opts.onclone adjusts the clone before it is drawn, opts.raw returns the
+// canvas instead of a data URI (the point pictures).
+async function workflowCaptureSectionRaster(section, opts = {}) {
   if (typeof window === "undefined" || typeof window.html2canvas !== "function") {
     throw new Error("html2canvas-pro not loaded - can't capture section raster");
   }
@@ -40495,6 +40546,8 @@ async function workflowCaptureSectionRaster(section) {
     backgroundColor: "#ffffff",
     logging: false,
     scale: Math.min(4, Math.max(0.5, 1 / zoom)),
+    ...(opts.ignore ? { ignoreElements: opts.ignore } : {}),
+    ...(opts.onclone ? { onclone: opts.onclone } : {}),
   });
   if (!canvas || !canvas.toDataURL) throw new Error("html2canvas returned no canvas");
 
@@ -40551,6 +40604,7 @@ async function workflowCaptureSectionRaster(section) {
     }
   } catch {}
 
+  if (opts.raw) return canvas;
   const dataUri = canvas.toDataURL("image/png");
   if (!dataUri || dataUri.length < 200) throw new Error("captured section raster was empty");
   return dataUri;
@@ -46451,7 +46505,10 @@ function wfPointCommit(hit) {
   if (__wfPointLastClick.sig === sig && now - __wfPointLastClick.t < 500) return null;
   __wfPointLastClick = { sig, t: now };
   const existing = WP.list(m.threadKey).find(p => wfPointSameTarget(p, d));
-  return existing ? (WP.reference(m.threadKey, existing.n), existing) : WP.add(m.threadKey, d);
+  if (existing) { WP.reference(m.threadKey, existing.n); return existing; }
+  const made = WP.add(m.threadKey, d);
+  if (made) wfPointShotStart(m.threadKey, made.n, hit);
+  return made;
 }
 // Screen rect of a hit, for the hover ring.
 function wfPointHitRect(hit, wrapRect, pan, zoom) {
@@ -46466,6 +46523,360 @@ function wfPointHitRect(hit, wrapRect, pan, zoom) {
     return { x: wrapRect.left + pan.x + b.x * zoom, y: wrapRect.top + pan.y + b.y * zoom, w: b.w * zoom, h: b.h * zoom };
   }
   return null;
+}
+/* ── Point tool: pictures ────────────────────────────────────────────────
+   The agent reads a point as text (a selector, a snippet, a node id) and
+   cannot see it. So a new point is captured the moment it is made, as the
+   user sees it (html2canvas-pro, the engine of the section raster), and a
+   send puts the captured points of the message on ONE sheet: a tile per
+   number, the target outlined. One image per message on purpose: every
+   image a long thread holds counts against the agent's image cap, and past
+   the cap the prompt cache breaks. Words in the chat (prose, a quote, a
+   cell, a code block) get no tile; the agent has them as text already. */
+const WF_POINT_TILE = 640;          // longest side of a tile, px
+const WF_POINT_SHOTS = new Map();   // "<thread>:<n>" -> { promise, shot } (shot: { canvas, box } once taken)
+let __wfPointShotsWatched = false;
+function wfPointShotScale(w, h) {
+  return Math.min(2, Math.max(0.25, WF_POINT_TILE / Math.max(1, w, h)));
+}
+// Point UI (badges, ring, hover card, the chat's badge layer) never shows.
+function wfPointShotSkip(el) {
+  const c = el && typeof el.className === "string" ? el.className : "";
+  return /(^|\s)(wf-point-|chat-point-layer)/.test(c);
+}
+// html2canvas run by the page's own window, so text is drawn in the fonts
+// that page loaded. Run from the editor's window, a page's web fonts were
+// missing and its words came out in a fallback face, unevenly spaced. The
+// library is evaluated in the page's realm with a private module object, so
+// the page gets no global. Falls back to the editor's copy (a page that
+// cannot run scripts, a failed load).
+let __wfH2cSource = null;
+const __wfH2cByWin = new WeakMap();
+async function wfPointH2c(doc) {
+  const win = doc && doc.defaultView;
+  if (!win || win === window) return window.html2canvas;
+  // A frame sandboxed without scripts (the preview re-render) never settles
+  // the library's own promises.
+  const fe = win.frameElement;
+  if (fe && fe.hasAttribute("sandbox") && !fe.sandbox.contains("allow-scripts")) return window.html2canvas;
+  if (__wfH2cByWin.has(win)) return __wfH2cByWin.get(win);
+  let fn = window.html2canvas;
+  try {
+    if (!__wfH2cSource) {
+      const tag = document.querySelector('script[src*="html2canvas"]');
+      __wfH2cSource = tag ? fetch(tag.src).then(r => (r.ok ? r.text() : null)).catch(() => null) : Promise.resolve(null);
+    }
+    const src = await __wfH2cSource;
+    if (src) {
+      const mod = { exports: {} };
+      new win.Function("exports", "module", src)(mod.exports, mod);
+      const got = typeof mod.exports === "function" ? mod.exports : mod.exports && mod.exports.default;
+      if (typeof got === "function") fn = got;
+    }
+  } catch { /* no scripts in that page: the editor's copy */ }
+  __wfH2cByWin.set(win, fn);
+  return fn;
+}
+// An element and a margin of what surrounds it, cut from its own page (any
+// same-origin document: a canvas page, the Preview viewer, a preview
+// render). Only what the page's viewport shows: a long section is cut where
+// the view ends, its outline running off the tile's edge.
+async function wfPointShotElement(el) {
+  const doc = el && el.ownerDocument, win = doc && doc.defaultView;
+  if (!win || typeof window.html2canvas !== "function") return null;
+  const r = el.getBoundingClientRect();
+  if (!(r.width > 0 && r.height > 0)) return null;
+  const pad = Math.round(Math.min(96, Math.max(24, 0.3 * Math.max(r.width, r.height))));
+  const vw = doc.documentElement.clientWidth || win.innerWidth;
+  const vh = doc.documentElement.clientHeight || win.innerHeight;
+  const x0 = Math.max(0, r.left - pad), y0 = Math.max(0, r.top - pad);
+  const x1 = Math.min(vw, r.right + pad), y1 = Math.min(vh, r.bottom + pad);
+  if (x1 - x0 < 4 || y1 - y0 < 4) return null;
+  const k = wfPointShotScale(x1 - x0, y1 - y0);
+  const h2c = await wfPointH2c(doc);
+  const canvas = await h2c(doc.documentElement, {
+    x: x0 + win.scrollX, y: y0 + win.scrollY, width: x1 - x0, height: y1 - y0,
+    scale: k, useCORS: true, logging: false, ignoreElements: wfPointShotSkip,
+  });
+  const bx = Math.max(r.left, x0), by = Math.max(r.top, y0);
+  return { canvas, box: { x: (bx - x0) * k, y: (by - y0) * k, w: (Math.min(r.right, x1) - bx) * k, h: (Math.min(r.bottom, y1) - by) * k } };
+}
+// What a page shows in its viewport (a prototype node's page, a preview).
+async function wfPointShotView(doc) {
+  const win = doc && doc.defaultView;
+  if (!win || !doc.documentElement || typeof window.html2canvas !== "function") return null;
+  const w = doc.documentElement.clientWidth || win.innerWidth;
+  const h = doc.documentElement.clientHeight || win.innerHeight;
+  if (!(w > 0 && h > 0)) return null;
+  const h2c = await wfPointH2c(doc);
+  const canvas = await h2c(doc.documentElement, {
+    x: win.scrollX, y: win.scrollY, width: w, height: h,
+    scale: wfPointShotScale(w, h), useCORS: true, logging: false, ignoreElements: wfPointShotSkip,
+  });
+  return { canvas, box: null };
+}
+// A world rect of the canvas with a margin (a whiteboard item, a node with
+// no page). Nodes and items that do not touch it are left out of the clone:
+// they are absolutely placed, so dropping them moves nothing else. In the
+// clone, frames are hidden (the section raster draws each loaded page over
+// its frame afterwards) and box shadows dropped: under the canvas zoom
+// transform html2canvas fills a shadow over the element's own face, which
+// greyed a white card and turned a pastel sticky tan. `reveal` adjusts the
+// clone too (a node's hover-only title bar).
+async function wfPointShotRegion(rect, reveal) {
+  const layer = document.querySelector(".workflow-canvas-wrap .workflow-canvas");
+  if (!layer || !rect || !(rect.w > 0 && rect.h > 0)) return null;
+  let zoom = 1;
+  try { const m = new DOMMatrix(getComputedStyle(layer).transform); if (m.a > 0) zoom = m.a; } catch {}
+  const pad = 16;
+  const sec = { x: rect.x - pad, y: rect.y - pad, w: rect.w + 2 * pad, h: rect.h + 2 * pad };
+  const lr = layer.getBoundingClientRect();
+  const cx0 = lr.left + sec.x * zoom, cy0 = lr.top + sec.y * zoom;
+  const cx1 = cx0 + sec.w * zoom, cy1 = cy0 + sec.h * zoom;
+  const ignore = (el) => {
+    if (wfPointShotSkip(el)) return true;
+    if (!el || el === layer || !el.getAttribute || !layer.contains(el)) return false;
+    if (!el.hasAttribute("data-node-id") && !el.hasAttribute("data-wb-id")) return false;
+    const b = el.getBoundingClientRect();
+    return b.right < cx0 || b.left > cx1 || b.bottom < cy0 || b.top > cy1;
+  };
+  const onclone = (d) => {
+    const st = d.createElement("style");
+    st.textContent = ".workflow-canvas, .workflow-canvas * { box-shadow: none !important; } .workflow-canvas iframe { visibility: hidden !important; }";
+    d.head.appendChild(st);
+    if (reveal) reveal(d);
+  };
+  const canvas = await workflowCaptureSectionRaster(sec, { raw: true, ignore, onclone });
+  const k = canvas.width / sec.w;
+  return { canvas, box: { x: pad * k, y: pad * k, w: rect.w * k, h: rect.h * k } };
+}
+// A node: the page it shows, else its box on the canvas.
+async function wfPointShotNode(hit) {
+  const el = hit.nodeEl;
+  const f = el && el.querySelector(WF_POINT_FRAME_SEL);
+  let doc = null;
+  try { doc = f && f.contentDocument; } catch {}
+  // A frame not loaded yet (about:blank) would make a white tile.
+  if (doc && doc.body && doc.body.childElementCount && doc.readyState !== "loading") {
+    const shot = await wfPointShotView(doc).catch(() => null);
+    if (shot) return shot;
+  }
+  const layer = document.querySelector(".workflow-canvas-wrap .workflow-canvas");
+  if (!el || !layer) return null;
+  let zoom = 1;
+  try { const m = new DOMMatrix(getComputedStyle(layer).transform); if (m.a > 0) zoom = m.a; } catch {}
+  // The title bar sits above the node's own box: take it in.
+  const lr = layer.getBoundingClientRect(), nr = el.getBoundingClientRect();
+  const bar = el.querySelector(".workflow-node-bar");
+  const br = bar ? bar.getBoundingClientRect() : null;
+  const r = br && br.width && br.height
+    ? { left: Math.min(nr.left, br.left), top: Math.min(nr.top, br.top), right: Math.max(nr.right, br.right), bottom: Math.max(nr.bottom, br.bottom) }
+    : nr;
+  // The pointer was on the node, so its hover-only title bar was showing.
+  // The bar sits above the node's box, which clips its overflow (on screen
+  // an overflow-clip-margin lets the bar out; html2canvas has no such margin).
+  const id = el.getAttribute("data-node-id") || "";
+  const reveal = (d) => {
+    const n = d.querySelector('.workflow-node[data-node-id="' + wfPointCssEsc(id) + '"]');
+    const b = n && n.querySelector(":scope > .workflow-node-bar");
+    if (!b) return;
+    n.style.setProperty("overflow", "visible", "important");
+    b.style.setProperty("opacity", "1", "important");
+    b.style.setProperty("visibility", "visible", "important");
+  };
+  return wfPointShotRegion({ x: (r.left - lr.left) / zoom, y: (r.top - lr.top) / zoom, w: (r.right - r.left) / zoom, h: (r.bottom - r.top) / zoom }, reveal);
+}
+function wfPointShotImage(img) {
+  if (!img || !img.complete || !img.naturalWidth) return null;
+  const k = Math.min(1, wfPointShotScale(img.naturalWidth, img.naturalHeight));
+  const c = document.createElement("canvas");
+  c.width = Math.max(1, Math.round(img.naturalWidth * k));
+  c.height = Math.max(1, Math.round(img.naturalHeight * k));
+  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  return { canvas: c, box: null };
+}
+// An HTML / SVG preview in a reply runs sandboxed with no same-origin
+// access, so it is rendered again for the picture: same markup and size,
+// same origin so html2canvas can read it, and no allow-scripts, so the
+// reply's markup never runs with the editor's rights. Script-drawn
+// previews (shader, three, p5) would come out blank and get no tile.
+async function wfPointShotPreview(previewEl, selector) {
+  const live = previewEl && previewEl.querySelector("iframe");
+  const lang = String(previewEl && previewEl.getAttribute("data-lang") || "html").toLowerCase();
+  if (!live || !live.srcdoc || !/^(html|svg)$/.test(lang)) return null;
+  const f = document.createElement("iframe");
+  f.setAttribute("sandbox", "allow-same-origin");
+  f.setAttribute("aria-hidden", "true");
+  f.tabIndex = -1;
+  f.style.cssText = "position:fixed;left:-20000px;top:0;border:0;width:" + (live.clientWidth || 600) + "px;height:" + (live.clientHeight || 300) + "px";
+  const loaded = new Promise(res => { f.onload = res; setTimeout(res, 3000); });
+  f.srcdoc = live.srcdoc;
+  document.body.appendChild(f);
+  try {
+    await loaded;
+    const doc = f.contentDocument;
+    if (!doc || !doc.documentElement) return null;
+    if (!selector) return await wfPointShotView(doc);
+    const el = doc.querySelector(selector);
+    return el ? await wfPointShotElement(el) : null;
+  } finally { f.remove(); }
+}
+async function wfPointShotChat(tk, d) {
+  const part = d && d.part;
+  if (!part || !/^(image|diagram|preview|preview-el)$/.test(part.type)) return null;
+  const body = document.querySelector('.chat-body[data-point-thread="' + wfPointCssEsc(tk) + '"]');
+  const row = body && body.querySelector('[data-chat-seq="' + d.seq + '"]');
+  if (!row) return null;
+  if (part.type === "preview-el") return wfPointShotPreview(row.querySelectorAll(".md-preview")[part.index], part.selector);
+  const el = chatPointPartEl(row, part);
+  if (!el) return null;
+  if (part.type === "preview") return wfPointShotPreview(el, null);
+  if (part.type === "image") return wfPointShotImage(el);
+  if (typeof window.html2canvas !== "function") return null;
+  // Cut to the diagram's own svg, not the full-width block around it.
+  const er = el.getBoundingClientRect();
+  const svg = el.querySelector("svg");
+  const r = svg ? svg.getBoundingClientRect() : er;
+  const canvas = await window.html2canvas(el, {
+    x: r.left - er.left, y: r.top - er.top, width: r.width, height: r.height,
+    scale: wfPointShotScale(r.width, r.height), backgroundColor: getComputedStyle(body).backgroundColor || "#ffffff",
+    useCORS: true, logging: false, ignoreElements: wfPointShotSkip,
+  });
+  return { canvas, box: null };
+}
+// Start the picture of a new point. It runs a beat after the press, so the
+// page's own pressed look is gone, and off the send's path: the send only
+// waits for what is still running.
+function wfPointShotStart(tk, n, hit) {
+  const key = tk + ":" + n;
+  if (!hit || WF_POINT_SHOTS.has(key)) return;
+  wfPointShotsWatch();
+  const take = () => {
+    if (hit.kind === "element") return wfPointShotElement(hit.el);
+    if (hit.kind === "node") return wfPointShotNode(hit);
+    if (hit.kind === "wb") return wfPointShotRegion(wbItemBBox(hit.item));
+    if (hit.kind === "chat") return wfPointShotChat(tk, hit.data);
+    return null;
+  };
+  const entry = { shot: null };
+  entry.promise = new Promise(res => setTimeout(res, 60)).then(take)
+    .catch((e) => { console.warn("[points] no picture for [" + n + "]:", e); return null; })
+    .then((shot) => { entry.shot = shot; return shot; });
+  WF_POINT_SHOTS.set(key, entry);
+  // Unsent points are few; a long session of unsent clicks keeps the newest.
+  while (WF_POINT_SHOTS.size > 40) WF_POINT_SHOTS.delete(WF_POINT_SHOTS.keys().next().value);
+}
+// A point that goes takes its picture with it; one that moves from the
+// new-chat draft to its run keeps it.
+function wfPointShotsWatch() {
+  if (__wfPointShotsWatched || !window.WovenPoints) return;
+  __wfPointShotsWatched = true;
+  window.WovenPoints.subscribe((e) => {
+    if (e.type === "removed") WF_POINT_SHOTS.delete(e.threadKey + ":" + e.n);
+    else if (e.type === "migrated") {
+      for (const [k, v] of Array.from(WF_POINT_SHOTS)) {
+        if (!k.startsWith(e.from + ":")) continue;
+        WF_POINT_SHOTS.delete(k);
+        WF_POINT_SHOTS.set(e.to + k.slice(e.from.length), v);
+      }
+    }
+  });
+}
+// The sheet: tiles in rows, each headed by its number badge and label, the
+// target outlined in the point colour.
+function wfPointSheet(tiles) {
+  const GAP = 16, HEAD = 30, MAXW = 1320;
+  const ring = (getComputedStyle(document.documentElement).getPropertyValue("--wf-point-ring") || "").trim();
+  let x = GAP, y = GAP, rowH = 0, W = 0;
+  for (const t of tiles) {
+    const c = t.shot.canvas;
+    t.k = Math.min(1, WF_POINT_TILE / Math.max(c.width, c.height));
+    t.pw = Math.max(1, Math.round(c.width * t.k));
+    t.ph = Math.max(1, Math.round(c.height * t.k));
+    t.w = Math.max(160, t.pw);
+    if (x > GAP && x + t.w > MAXW) { x = GAP; y += rowH + GAP; rowH = 0; }
+    t.x = x; t.y = y;
+    x += t.w + GAP;
+    rowH = Math.max(rowH, HEAD + t.ph);
+    W = Math.max(W, x);
+  }
+  const out = document.createElement("canvas");
+  out.width = W;
+  out.height = y + rowH + GAP;
+  const ctx = out.getContext("2d");
+  ctx.fillStyle = "#ececef";
+  ctx.fillRect(0, 0, out.width, out.height);
+  ctx.fillStyle = "#e86700";
+  if (ring) ctx.fillStyle = ring;   // a colour the canvas cannot parse is ignored
+  const accent = ctx.fillStyle;
+  for (const t of tiles) {
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.arc(t.x + 11, t.y + 13, 11, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "bold 12px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(String(t.p.n), t.x + 11, t.y + 13.5);
+    ctx.fillStyle = "#26262b";
+    ctx.font = "13px system-ui, sans-serif";
+    ctx.textAlign = "left";
+    let label = String((window.WovenPoints && window.WovenPoints.labelOf(t.p)) || "");
+    while (label.length > 1 && ctx.measureText(label).width > t.w - 30) label = label.slice(0, -2) + "…";
+    ctx.fillText(label, t.x + 28, t.y + 13.5);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(t.x, t.y + HEAD, t.pw, t.ph);
+    ctx.drawImage(t.shot.canvas, t.x, t.y + HEAD, t.pw, t.ph);
+    ctx.strokeStyle = "#c9c9cf";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(t.x - 0.5, t.y + HEAD - 0.5, t.pw + 1, t.ph + 1);
+    // The outline hugs the target, never past the tile: a target cut at
+    // the view's edge has its line on the tile's edge.
+    const b = t.shot.box;
+    if (b && b.w > 0 && b.h > 0) {
+      const top = t.y + HEAD;
+      const L = Math.max(t.x + 1.5, t.x + b.x * t.k - 1.5), T = Math.max(top + 1.5, top + b.y * t.k - 1.5);
+      const R = Math.min(t.x + t.pw - 1.5, t.x + (b.x + b.w) * t.k + 1.5), B = Math.min(top + t.ph - 1.5, top + (b.y + b.h) * t.k + 1.5);
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 3;
+      ctx.strokeRect(L, T, R - L, B - T);
+    }
+  }
+  const at = {};
+  for (const t of tiles) at[t.p.n] = { x: t.x, y: t.y + HEAD, w: t.pw, h: t.ph, W: out.width, H: out.height };
+  return { canvas: out, tiles: at };
+}
+// The picture for the points a message names: waits (bounded) for captures
+// still running, draws the sheet, uploads it as an attachment. Returns
+// { path, ns } with the numbers it shows, or null when none has a picture.
+async function wfPointPicture(tk, points) {
+  const deadline = Date.now() + 6000;
+  const tiles = [];
+  for (const p of points || []) {
+    const entry = WF_POINT_SHOTS.get(tk + ":" + p.n);
+    if (!entry) continue;
+    const shot = await Promise.race([entry.promise, new Promise(res => setTimeout(() => res(null), Math.max(0, deadline - Date.now())))]);
+    if (shot && shot.canvas && shot.canvas.width && shot.canvas.height) tiles.push({ p, shot });
+  }
+  if (!tiles.length) return null;
+  const sheet = wfPointSheet(tiles);
+  const up = await uploadDataUriAttachment(sheet.canvas.toDataURL("image/png"), "points.png");
+  for (const t of tiles) WF_POINT_SHOTS.delete(tk + ":" + t.p.n);
+  return up && (up.fullPath || up.path) ? { path: up.fullPath || up.path, ns: tiles.map(t => t.p.n), tiles: sheet.tiles } : null;
+}
+// What a point's hover card shows as its picture: its tile of the sent
+// sheet, or before the send the picture still in memory. Null when none.
+const __wfPointShotUrls = new WeakMap();   // canvas -> data URL
+function wfPointPictureOf(p, threadKey) {
+  if (!p) return null;
+  if (p.picture) return { src: apiUrl("/" + p.picture), tile: p.pictureTile || null };
+  const e = threadKey ? WF_POINT_SHOTS.get(threadKey + ":" + p.n) : null;
+  const c = e && e.shot && e.shot.canvas;
+  if (!c || !c.width) return null;
+  let url = __wfPointShotUrls.get(c);
+  if (!url) { try { url = c.toDataURL("image/png"); } catch { return null; } __wfPointShotUrls.set(c, url); }
+  return { src: url, tile: null };
 }
 /* ── Point tool: chat messages ───────────────────────────────────────────
    A chat point names one message of the open thread, or a run of text in

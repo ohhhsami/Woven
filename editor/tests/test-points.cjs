@@ -185,4 +185,24 @@ function boot({ search = '?project=demo', storage } = {}) {
   assert.equal(WP.whereOf(cell), 'table cell');
 }
 
+// ── the picture a send made: one line naming the numbers on it ──
+{
+  const { WP } = boot();
+  WP.add('r', { kind: 'node', nodeId: 'n1', nodeTitle: 'About', nodeKind: 'prototype' });
+  WP.add('r', { kind: 'wb', wbId: 'w1', wbType: 'sticky', wbText: 'todo' });
+  WP.add('r', { kind: 'chat', seq: 3, role: 'assistant', excerpt: 'Plain words' });
+  const seen = [];
+  WP.subscribe((e) => seen.push(e.type));
+  WP.setPicture('r', [1, 2], 'attachments/1-points.png');
+  assert.deepEqual(seen, ['picture']);
+  const block = WP.formatPointedTargets(WP.list('r'));
+  assert.ok(block.includes('\nPicture of [1] [2] as I see them (one tile per number, the target outlined in orange): attachments/1-points.png. It is my own image: Read it once.\nIn the message, [1] [2] [3] point'), block);
+  WP.markSent('r', [1, 2, 3]);
+  assert.ok(!WP.formatPointedTargets([WP.get('r', 1)]).includes('Picture'), 'a point sent before is not pictured again');
+  WP.add('r', { kind: 'node', nodeId: 'n2', nodeTitle: 'Home', nodeKind: 'prototype' });
+  WP.setPicture('r', [4], 'attachments/2-points.png');
+  assert.ok(WP.formatPointedTargets([WP.get('r', 4)]).includes('Picture of [4] as I see it ('));
+  assert.equal(JSON.parse(JSON.stringify(WP.get('r', 1))).picture, 'attachments/1-points.png', 'kept on the sent point');
+}
+
 console.log('test-points: ok');

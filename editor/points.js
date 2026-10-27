@@ -197,6 +197,28 @@
     emit({ type: "sent", threadKey: tk, ns: ns.slice() });
   }
 
+  // The picture a send made of these points (editor/app.js wfPointPicture):
+  // one image file, one numbered tile per point. Kept on each point, so a
+  // queued send composed later still names it, with the point's tile rect
+  // in the sheet for its hover card.
+  function setPicture(tk, ns, path, tiles) {
+    if (!tk || !ns || !ns.length || !path) return;
+    var rec = load(tk);
+    var changed = false;
+    rec.points = rec.points.map(function (p) {
+      if (ns.indexOf(p.n) < 0 || p.picture === path) return p;
+      changed = true;
+      var q = {};
+      for (var k in p) if (Object.prototype.hasOwnProperty.call(p, k)) q[k] = p[k];
+      q.picture = path;
+      if (tiles && tiles[p.n]) q.pictureTile = tiles[p.n];
+      return q;
+    });
+    if (!changed) return;
+    save(tk);
+    emit({ type: "picture", threadKey: tk, ns: ns.slice(), path: path });
+  }
+
   // The canvas / preview mark a point lost when its element no longer
   // resolves on the page, so the badge dims and the agent block says so.
   // Emits only on an actual flip, so a re-measure pass costs nothing.
@@ -362,8 +384,21 @@
     // A chat point names words, not something to change, so a block made of
     // chat points only drops the "keep the change scoped" line.
     var onlyChat = sorted.every(function (p) { return p.kind === "chat"; });
+    // The picture line names only points sent for the first time: one an
+    // earlier message already carried was seen then.
+    var pics = [];
+    sorted.forEach(function (p) {
+      if (!p.picture || p.sent) return;
+      var g = pics.filter(function (x) { return x.path === p.picture; })[0];
+      if (g) g.ns.push("[" + p.n + "]");
+      else pics.push({ path: p.picture, ns: ["[" + p.n + "]"] });
+    });
     return "<pointed-targets>\n"
       + sorted.map(describe).join("\n")
+      + pics.map(function (g) {
+        return "\nPicture of " + g.ns.join(" ") + " as I see " + (g.ns.length === 1 ? "it" : "them")
+          + " (one tile per number, the target outlined in orange): " + g.path + ". It is my own image: Read it once.";
+      }).join("")
       + "\nIn the message, " + ns + " point" + (sorted.length === 1 ? "s" : "") + " at exactly "
       + (onlyChat
         ? (sorted.length === 1 ? "this part of the chat" : "these parts of the chat") + ".\n"
@@ -401,6 +436,7 @@
     pruneUnsent: pruneUnsent,
     markSent: markSent,
     setLost: setLost,
+    setPicture: setPicture,
     migrate: migrate,
     nextN: nextN,
     mode: mode,

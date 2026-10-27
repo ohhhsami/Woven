@@ -7,6 +7,9 @@
    send carries the chat lines in <pointed-targets>, the badges then leave,
    and a sent [n] parses back, previews the words and jumps to the message.
    A new chat's first send keeps the tool on for the spawned run.
+   Pictures: a send uploads one sheet (a tile per pictured point: an image,
+   an HTML preview element, a diagram, a page element) and names it in the
+   block; hover cards show the point's tile, or its picture before the send.
    Set SHOTS=<dir> to save screenshots. */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -25,6 +28,7 @@ const HISTORY = [
   { seq: 6, type: 'agent', data: { type: 'text_delta', delta: 'Options below.\n\n| Option | Look |\n| --- | --- |\n| 1 | Pixel |\n| 2 | Handheld |\n\n```js\nconst x = 1;\n```\n\n![hero](img/a.svg)\n\n```html\n<fieldset><legend>Empty-state panel</legend><p>No information has been requested yet.</p><button>Request Information</button></fieldset>\n```\n\nThat is all.' } },
 ];
 const posts = [];
+const files = new Map();   // uploaded attachments, served back
 const server = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://fixture');
   if (req.method !== 'GET') {
@@ -33,10 +37,16 @@ const server = http.createServer((req, res) => {
     req.on('end', () => {
       posts.push({ path: u.pathname, body });
       res.setHeader('content-type', 'application/json');
+      if (u.pathname === '/__attachment') {
+        const name = 'attachments/' + posts.length + '-points.png';
+        files.set('/' + name, Buffer.from(JSON.parse(body).data_uri.split(',')[1], 'base64'));
+        return res.end(JSON.stringify({ ok: true, path: name }));
+      }
       res.end('{"ok":true}');
     });
     return;
   }
+  if (files.has(u.pathname)) { res.setHeader('content-type', 'image/png'); return res.end(files.get(u.pathname)); }
   if (u.pathname.startsWith('/img/')) { res.setHeader('content-type', 'image/svg+xml'); return res.end('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="60"><rect width="100%" height="100%" fill="#2a7"/></svg>'); }
   if (u.pathname === '/__chat') { res.setHeader('content-type', 'application/json'); return res.end(JSON.stringify({ events: HISTORY })); }
   if (u.pathname.startsWith('/__')) { res.setHeader('content-type', 'application/json'); return res.end('{}'); }
@@ -65,7 +75,7 @@ function ChatPointsHarness() {
     await page.route('https://fonts.googleapis.com/**', route => route.fulfill({ status: 200, contentType: 'text/css', body: '' }));
     await page.route('https://example.com/**', route => route.fulfill({ status: 200, contentType: 'text/html', body: '<p>docs</p>' }));
     await page.goto('http://127.0.0.1:' + server.address().port + '/?project=fixture');
-    for (const url of ['https://unpkg.com/react@18.3.1/umd/react.development.js', 'https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js', 'https://unpkg.com/htm@3.1.1/dist/htm.umd.js']) await page.addScriptTag({ url });
+    for (const url of ['https://unpkg.com/react@18.3.1/umd/react.development.js', 'https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js', 'https://unpkg.com/htm@3.1.1/dist/htm.umd.js', 'https://unpkg.com/html2canvas-pro@1.5.8/dist/html2canvas-pro.min.js']) await page.addScriptTag({ url });
     await page.addStyleTag({ content: fs.readFileSync(path.join(root, 'styles.css'), 'utf8') });
     await page.evaluate(() => { window.EDITOR_DATA = { meta: { project: 'Fixture', prototype: 'demo' }, frames: [], entities: [], tokens: [], primitives: [], library: [] }; });
     for (const name of ['edit-engine.js', 'edit-components.js', 'edit-controls.js', 'context-policy.js', 'kinds/logic_nodes.js', 'points.js', 'caretaker.js']) await page.addScriptTag({ path: path.join(root, name) });
@@ -299,6 +309,17 @@ function ChatPointsHarness() {
     });
     assert.ok(pv.elTop != null && pv.badgeTop != null && Math.abs(pv.badgeTop - (pv.frameTop + pv.elTop)) < 6, 'preview badge level with its element ' + JSON.stringify(pv));
     await shot('3-parts');
+    // Before the send, the image point's chip shows the picture in memory.
+    const imgN = pts[2].n;
+    await page.waitForFunction((n) => { const e = WF_POINT_SHOTS.get('run1:' + n); return e && e.shot; }, imgN);
+    const imgChip = await page.evaluate((n) => {
+      const r = document.querySelector('.chat-composer-mirror [data-point-n="' + n + '"]').getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    }, imgN);
+    await page.mouse.move(imgChip.x, imgChip.y);
+    await page.locator('.wf-point-hover [data-kind="tile"] img').waitFor();
+    assert.ok((await page.locator('.wf-point-hover [data-kind="tile"] img').getAttribute('src')).startsWith('data:image/png'), 'unsent: the picture in memory');
+    await page.mouse.move(900, 40);
     await page.locator('.chat-composer-point').click();
     await ta.click();
     await page.keyboard.press('End');
@@ -307,6 +328,39 @@ function ChatPointsHarness() {
     await page.waitForTimeout(500);
     const sent2 = posts.filter(p => /^\/__run\/run1\/(resume|user-message)$/.test(p.path)).pop();
     const text2 = JSON.parse(sent2.body).text;
+    // One picture for the message: a tile for the image and one for the
+    // preview element; prose, the cell and the code block have none.
+    const ups = posts.filter(p => p.path === '/__attachment');
+    assert.equal(ups.length, 1, 'one picture uploaded');
+    const png = Buffer.from(JSON.parse(ups[0].body).data_uri.split(',')[1], 'base64');
+    assert.equal(png.toString('ascii', 1, 4), 'PNG');
+    const [pw, ph] = [png.readUInt32BE(16), png.readUInt32BE(20)];
+    assert.ok(pw > 300 && ph > 100 && pw <= 1320, 'sheet size ' + pw + 'x' + ph);
+    if (shots) fs.writeFileSync(path.join(shots, '4-picture-sheet.png'), png);
+    const pictured = (await points()).filter(p => p.seq === 6 && p.part && /^(image|preview-el)$/.test(p.part.type)).map(p => '[' + p.n + ']');
+    assert.ok(text2.includes('\nPicture of ' + pictured.join(' ') + ' as I see them (one tile per number, the target outlined in orange): attachments/' + (posts.indexOf(ups[0]) + 1) + '-points.png. It is my own image: Read it once.\n'), 'picture line:\n' + text2);
+    assert.ok(!/Picture of[^\n]*\[5\]/.test(text2), 'the whole-message point has no tile');
+    // After it, the sent [n] shows its own tile of the uploaded sheet, and a
+    // block read back gives the point its picture.
+    const sentImg = (await points()).find(p => p.n === imgN);
+    assert.ok(sentImg.pictureTile && sentImg.pictureTile.W === pw && sentImg.pictureTile.H === ph, 'tile rect in sheet px ' + JSON.stringify(sentImg.pictureTile));
+    await page.evaluate((t) => {
+      const host = document.createElement('div');
+      host.id = 'sent-host-2';
+      document.querySelector('.chat-body').appendChild(host);
+      ReactDOM.createRoot(host).render(html`<${ChatBlock} block=${{ kind: 'user_message', data: { text: t }, key: 'um-y', seq: 98 }} runId="run1" answers=${{}} onAnswered=${() => {}} processEnded=${true}/>`);
+    }, text2);
+    const sentNum2 = page.locator('#sent-host-2 .wf-point-num', { hasText: String(imgN) }).first();
+    await sentNum2.hover();
+    const tileSvg = page.locator('.wf-point-hover [data-kind="tile"] > svg');
+    await tileSvg.waitFor();
+    const t0 = sentImg.pictureTile;
+    assert.equal(await tileSvg.locator('svg').getAttribute('viewBox'), [t0.x, t0.y, t0.w, t0.h].join(' '), 'the inner svg crops to the tile');
+    assert.ok((await tileSvg.locator('image').getAttribute('href')).includes('/attachments/'), 'from the uploaded sheet');
+    await shot('5-sent-tile-hover');
+    await page.mouse.move(900, 40);
+    const back = await page.evaluate(([t, n]) => __pointsInMessage(t).get(n).picture, [text2, imgN]);
+    assert.ok(/^attachments\/\d+-points\.png$/.test(back), 'read back: ' + back);
     for (const line of [
       'your reply in this chat (msg 6), starting "Options below. Option Look 1 Pixel 2 Handheld const x = 1; That is all."\n',
       '    only this table cell: table 1, row 2, column "Look": "Handheld"\n',
@@ -341,6 +395,47 @@ function ChatPointsHarness() {
     assert.deepEqual(await page.evaluate(() => window.WovenPoints.list('run2').map(p => [p.n, p.sent])), [[1, true]], 'the sent point moved over');
     await page.locator('.chat-composer-point').click();
     assert.deepEqual(await mode(), [false, null], 'one click turns it off');
+
+    // 13. A page element (a same-origin page, as on a canvas node or in the
+    //     Preview viewer) is pictured with a margin of its page, outlined.
+    const pg = await page.evaluate(async () => {
+      const f = document.createElement('iframe');
+      f.style.cssText = 'position:fixed;left:640px;top:40px;width:400px;height:300px;border:0';
+      f.srcdoc = '<body style="margin:0;background:#fafafa"><h1 style="margin:20px;font:24px sans-serif">Title</h1><button id="b" style="margin:20px;width:120px;height:40px;border:0;background:rgb(34,102,238);color:#fff">Go</button></body>';
+      document.body.appendChild(f);
+      await new Promise(r => { f.onload = r; });
+      const btn = f.contentDocument.getElementById('b');
+      const shot = await wfPointShotElement(btn);
+      const ownCopy = (await wfPointH2c(f.contentDocument)) !== window.html2canvas && typeof f.contentWindow.html2canvas === 'undefined';
+      const b = shot.box;
+      const px = Array.from(shot.canvas.getContext('2d').getImageData(Math.round(b.x + b.w / 2), Math.round(b.y + b.h / 4), 1, 1).data.slice(0, 3));
+      window.WovenPoints.arm({ threadKey: 'pg' });
+      const made = wfPointCommit({ kind: 'element', el: btn, frame: f, page: 'source/demo/index.html' });
+      window.WovenPoints.disarm();
+      const pic = await wfPointPicture('pg', [made]);
+      f.remove();
+      return { cw: shot.canvas.width, ch: shot.canvas.height, box: [b.x, b.y, b.w, b.h].map(Math.round), px, pic, ownCopy };
+    });
+    assert.ok(pg.box[0] > 0 && pg.box[1] > 0 && pg.box[0] + pg.box[2] < pg.cw && pg.box[1] + pg.box[3] < pg.ch, 'the button sits inside its margin ' + JSON.stringify(pg));
+    assert.ok(pg.px[2] > 200 && pg.px[0] < 80, 'the button is drawn where its outline goes ' + JSON.stringify(pg.px));
+    assert.deepEqual(pg.pic && pg.pic.ns, [1], 'the commit path pictured the new point');
+    assert.equal(pg.ownCopy, true, "drawn by the page's own copy of the library, with no global left behind");
+    // A diagram in a reply is drawn from its own svg.
+    const dg = await page.evaluate(async () => {
+      const body = document.querySelector('.chat-body');
+      const row = body.querySelector('[data-chat-seq="6"]');
+      const d = document.createElement('div');
+      d.className = 'md-mermaid';
+      d.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="80"><rect width="200" height="80" fill="rgb(200,30,30)"/><text x="20" y="40">A</text></svg>';
+      row.appendChild(d);
+      const part = chatPointPartAt(d.querySelector('rect'), row);
+      const shot = await wfPointShotChat(body.getAttribute('data-point-thread'), { seq: 6, part });
+      d.remove();
+      const c = shot && shot.canvas;
+      return { type: part && part.type, size: c ? [c.width, c.height] : null, px: c ? Array.from(c.getContext('2d').getImageData(Math.round(c.width * 0.8), Math.round(c.height / 2), 1, 1).data.slice(0, 3)) : null };
+    });
+    assert.equal(dg.type, 'diagram');
+    assert.ok(dg.px && dg.px[0] > 150 && dg.px[1] < 80, 'the diagram is drawn ' + JSON.stringify(dg));
 
     assert.deepEqual(errors, [], 'no page errors');
     console.log('ok - chat points');
