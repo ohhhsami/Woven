@@ -12222,8 +12222,9 @@ function useFixedMenu(open, setOpen, { openUp, width }) {
    vs copied into the project) is exactly the thing an icon cannot say. One
    "+" trigger, three named rows, each with the sentence that distinguishes it.
    Same perm-* menu shell as the checks picker so the footer reads as one
-   family. */
-function ChatComposerAddMenu({ busy, attachBusy, pickBusy, uploadBusy, onAttachImage, onAttachRef, onUpload }) {
+   family. A fourth row (composers that pass onScratchpad) opens the
+   scratchpad picker: a board to draw on above the message box. */
+function ChatComposerAddMenu({ busy, attachBusy, pickBusy, uploadBusy, onAttachImage, onAttachRef, onUpload, onScratchpad }) {
   const [open, setOpen] = useState(false);
   const { ref, menuRef, pos, style } = useFixedMenu(open, setOpen, { openUp: true, width: 340 });
   const anyBusy = attachBusy || pickBusy || uploadBusy;
@@ -12237,6 +12238,9 @@ function ChatComposerAddMenu({ busy, attachBusy, pickBusy, uploadBusy, onAttachI
     { key: "upload", icon: Icon.Folder, busy: uploadBusy, label: "Upload into the project",
       hint: "Multi-file, any type. Copies into source/uploads/ so the build can use it, not just this thread.",
       run: onUpload },
+    ...(onScratchpad ? [{ key: "scratch", icon: Icon.NotesDoc, busy: false, label: "Scratchpad",
+      hint: "Sketch on a board above the message box, then attach it. Pick a scratchpad or start a new one.",
+      run: onScratchpad }] : []),
   ];
   return html`
     <div className="perm-picker composer-add" ref=${ref} data-up="true">
@@ -12245,8 +12249,8 @@ function ChatComposerAddMenu({ busy, attachBusy, pickBusy, uploadBusy, onAttachI
         type="button"
         data-open=${open}
         disabled=${!!busy}
-        title="Add an image or file"
-        aria-label="Add an image or file"
+        title=${onScratchpad ? "Add an image, file or scratchpad" : "Add an image or file"}
+        aria-label=${onScratchpad ? "Add an image, file or scratchpad" : "Add an image or file"}
         onClick=${() => !busy && setOpen(o => !o)}
       >${anyBusy ? "…" : html`<${Icon.Plus}/>`}</button>
       ${open && pos && createPortal(html`
@@ -13523,6 +13527,114 @@ const scratchApi = {
    so reopening the panel lands back where you were rather than on the list. */
 function scratchOpenKey() { try { return "th.scratch.open." + (activeProjectId() || ""); } catch { return "th.scratch.open."; } }
 
+/* Live scratchpad docs, shared by every board showing the same pad: the dock
+   tile and the chat composer's inline board can have one pad open at once.
+   One copy of the doc and one debounced save per pad, so neither board
+   overwrites the other's strokes; each board keeps its own pan / zoom.
+   The first board to open a pad (re)reads it from disk, because an agent the
+   pad was attached to may have written to it since. */
+const _scratchLive = new Map();   // id -> { doc, name, err, subs, refs, timer, saving }
+function _scratchLiveEmit(e) { e.subs.forEach(f => { try { f(); } catch {} }); }
+function _scratchLiveLoad(id, e) {
+  Promise.resolve(e.saving).catch(() => {}).then(() => scratchApi.get(id)).then(j => {
+    if (!j) e.err = "This scratchpad is gone.";
+    else {
+      e.doc = { pan: j.pan, zoom: j.zoom, nodes: j.nodes || [], edges: j.edges || [], wb: j.wb || [] };
+      e.name = j.name || "Untitled";
+    }
+    _scratchLiveEmit(e);
+  }).catch(err => { e.err = String(err); _scratchLiveEmit(e); });
+}
+function _scratchLiveSave(id, e) {
+  clearTimeout(e.timer);
+  e.timer = setTimeout(() => {
+    e.timer = null;
+    if (!e.doc) return;
+    e.saving = scratchApi.save(id, { ...e.doc, name: e.name }).catch(() => {});
+  }, 400);
+}
+// A deleted pad: drop its pending save so it can't write the file back.
+function scratchLiveDrop(id) {
+  const e = _scratchLive.get(id);
+  if (e) { clearTimeout(e.timer); e.timer = null; e.doc = null; e.err = "This scratchpad is gone."; _scratchLiveEmit(e); }
+  _scratchLive.delete(id);
+  window.dispatchEvent(new CustomEvent("th:scratch-deleted", { detail: { id } }));
+}
+function useScratchLive(padId) {
+  const [, bump] = useState(0);
+  const entry = () => {
+    let e = _scratchLive.get(padId);
+    if (!e) { e = { doc: null, name: "", err: null, subs: new Set(), refs: 0, timer: null, saving: null }; _scratchLive.set(padId, e); }
+    return e;
+  };
+  useEffect(() => {
+    const e = entry();
+    const f = () => bump(n => n + 1);
+    e.subs.add(f);
+    e.refs++;
+    // Unsaved strokes in memory are newer than the file; otherwise re-read.
+    if (e.refs === 1 && !e.timer) { e.doc = null; e.err = null; _scratchLiveLoad(padId, e); bump(n => n + 1); }
+    return () => { e.subs.delete(f); e.refs--; };
+  }, [padId]);
+  const e = entry();
+  const setData = useCallback((updater) => {
+    const cur = _scratchLive.get(padId);
+    if (!cur || !cur.doc) return;
+    const next = typeof updater === "function" ? updater(cur.doc) : updater;
+    if (!next || next === cur.doc) return;
+    cur.doc = next;
+    _scratchLiveEmit(cur);
+    _scratchLiveSave(padId, cur);
+  }, [padId]);
+  const setName = useCallback((name) => {
+    const cur = _scratchLive.get(padId);
+    if (!cur) return;
+    cur.name = name;
+    _scratchLiveEmit(cur);
+  }, [padId]);
+  // Before the first board's effect runs, a doc left from an earlier visit is
+  // about to be re-read: don't mount a canvas on it only to swap it out.
+  const stale = e.refs === 0 && !e.timer;
+  return { doc: stale ? null : e.doc, name: e.name, err: stale ? null : e.err, setData, setName };
+}
+
+/* World bounds of everything on a board (nodes and whiteboard items), or
+   null for an empty one. */
+function scratchContentBounds(doc) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  const add = (b) => {
+    if (!b || !isFinite(b.x) || !isFinite(b.y)) return;
+    x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y);
+    x1 = Math.max(x1, b.x + (b.w || 0)); y1 = Math.max(y1, b.y + (b.h || 0));
+  };
+  for (const n of (doc && doc.nodes) || []) add({ x: n.x || 0, y: n.y || 0, w: n.w || 320, h: n.h || 240 });
+  for (const it of (doc && doc.wb) || []) add(wbItemBBox(it));
+  return isFinite(x0) ? { x: x0, y: y0, w: Math.max(1, x1 - x0), h: Math.max(1, y1 - y0) } : null;
+}
+// The pan / zoom that shows all of a board in a w x h box, never above maxZoom.
+function scratchFitView(doc, w, h, maxZoom, pad = 20) {
+  const b = scratchContentBounds(doc);
+  if (!b || w <= 0 || h <= 0) return { zoom: maxZoom, pan: { x: pad, y: pad } };
+  const zoom = Math.max(0.05, Math.min(maxZoom, (w - 2 * pad) / b.w, (h - 2 * pad) / b.h));
+  return { zoom, pan: { x: w / 2 - (b.x + b.w / 2) * zoom, y: h / 2 - (b.y + b.h / 2) * zoom } };
+}
+
+/* Show a pad in the dock tile: switch an open tile to it, else open the tile
+   (it reads the remembered pad on mount). */
+function scratchOpenInPanel(id) {
+  try { localStorage.setItem(scratchOpenKey(), id); } catch {}
+  const detail = { id, handled: false };
+  window.dispatchEvent(new CustomEvent("th:scratch-open-pad", { detail }));
+  if (!detail.handled) window.dispatchEvent(new CustomEvent("th:open-rail-panel", { detail: { panel: "scratch" } }));
+}
+/* Show a pad as the small board above a visible chat composer. Returns false
+   when no composer is on screen to take it. */
+function scratchOpenInChat(pad) {
+  const detail = { id: pad.id, name: pad.name, handled: false };
+  window.dispatchEvent(new CustomEvent("th:scratch-mini-open", { detail }));
+  return detail.handled;
+}
+
 /* ScratchPanel - the dock tile. Two states: the LIST (every pad in the
    project, newest-touched first) and one OPEN pad rendering the real canvas
    surface in embedded mode. Mirrors the agent-runs shape the user already
@@ -13537,6 +13649,18 @@ function ScratchPanel({ onAttachToChat }) {
   useEffect(() => {
     try { if (openId) localStorage.setItem(scratchOpenKey(), openId); else localStorage.removeItem(scratchOpenKey()); } catch {}
   }, [openId]);
+  // "Open in panel" from the chat's small board.
+  useEffect(() => {
+    const onOpenPad = (e) => {
+      const d = e && e.detail;
+      if (!d || !d.id) return;
+      d.handled = true;
+      setOpenId(d.id);
+      refresh();
+    };
+    window.addEventListener("th:scratch-open-pad", onOpenPad);
+    return () => window.removeEventListener("th:scratch-open-pad", onOpenPad);
+  }, [refresh]);
 
   const onNew = useCallback(async () => {
     const pad = await scratchApi.create("Scratchpad " + (pads.length + 1));
@@ -13559,6 +13683,7 @@ function ScratchPanel({ onAttachToChat }) {
     const ok = await uiConfirm(`Delete "${pad.name}"? Scratchpads aren't in git, so this can't be undone.`, { title: "Delete scratchpad" });
     if (!ok) return;
     await scratchApi.remove(pad.id);
+    scratchLiveDrop(pad.id);
     setOpenId(cur => (cur === pad.id ? null : cur));
     refresh();
   }, [refresh]);
@@ -13626,85 +13751,40 @@ async function uploadDataUriAttachment(dataUri, name) {
   return { path: j.path, fullPath: j.path, mime: j.mime, size: j.size };
 }
 
-/* ScratchBoard - ONE open scratchpad. Owns the doc + a debounced whole-file
-   save, and hands the doc to the real canvas surface in embedded mode.
+/* ScratchBoard - ONE open scratchpad in the dock tile. The doc and its
+   debounced whole-file save live in the shared store (useScratchLive); this
+   hands the doc to the real canvas surface in embedded mode.
 
    The save is deliberately dumber than the main canvas's: no dirty-field
-   tracking, no merge, no history brackets, no SSE. A scratchpad has exactly
-   one writer (this tile), so a whole-doc atomic replace is both correct and
-   the entire protocol. */
+   tracking, no merge, no history brackets, no SSE. Every board on a pad
+   writes through the one store copy, so a whole-doc atomic replace is both
+   correct and the entire protocol. */
 function ScratchBoard({ padId, onBack, onRenamed, onAttachToChat }) {
-  const [doc, setDoc]   = useState(null);
-  const [name, setName] = useState("");
-  const [err, setErr]   = useState(null);
+  const live = useScratchLive(padId);
+  const { doc, name, err } = live;
+  const [draft, setDraft] = useState(null);   // the name while it is being typed
   const [attaching, setAttaching] = useState(false);
-  // Fresh per-board refs: the surface writes deleted ids into these for the
-  // main canvas's incremental save protocol. A scratchpad replaces the whole
-  // file every time, so they're accepted and ignored.
-  const deletedIdsRef   = useRef(new Set());
-  const deletedWbIdsRef = useRef(new Set());
-  const selectionRef    = useRef({ selectedIds: new Set(), selectedWbIds: new Set() });
-  const rootRef         = useRef(null);
-  const dirtyRef        = useRef(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    scratchApi.get(padId).then(j => {
-      if (cancelled) return;
-      if (!j) { setErr("This scratchpad is gone."); return; }
-      setDoc({ pan: j.pan, zoom: j.zoom, nodes: j.nodes || [], edges: j.edges || [], wb: j.wb || [] });
-      setName(j.name || "Untitled");
-    }).catch(e => { if (!cancelled) setErr(String(e)); });
-    return () => { cancelled = true; };
-  }, [padId]);
-
-  // Debounced save. dirtyRef gates the initial load from POSTing straight
-  // back what it just read.
-  useEffect(() => {
-    if (!doc || !dirtyRef.current) return;
-    const t = setTimeout(() => { scratchApi.save(padId, { ...doc, name }).catch(() => {}); }, 400);
-    return () => clearTimeout(t);
-  }, [doc, name, padId]);
-
-  const setData = useCallback((updater) => {
-    setDoc(prev => {
-      const next = (typeof updater === "function" ? updater(prev) : updater);
-      // Only a REAL change arms the save. The surface calls setData on every
-      // pan/zoom tick and returns the same object when nothing moved (see the
-      // viewport sync effect); arming on the call rather than on the result
-      // would save the board on load and on every idle mouse move.
-      if (next !== prev) dirtyRef.current = true;
-      return next;
-    });
-  }, []);
+  const rootRef = useRef(null);
 
   const commitName = useCallback(async (next) => {
+    setDraft(null);
     const v = (next || "").trim();
     if (!v || v === name) return;
-    setName(v);
+    live.setName(v);
     await scratchApi.rename(padId, v);
     onRenamed && onRenamed();
-  }, [name, padId, onRenamed]);
+  }, [name, padId, onRenamed, live.setName]);
 
-  // Attach this board to the focused agent chat: a rendered PNG of the
-  // board (so the agent SEES the layout) plus the pad's on-disk path (so it
-  // can read exact text + geometry, and write back). The composer picks the
-  // event up - see the scratchpad chip in ChatDrawer.
+  // Attach this board to the agent chat. It opens SMALL above the message
+  // box, where the check button turns it into the attachment: a rendered PNG
+  // (so the agent SEES the layout) plus the pad's on-disk path (so it can
+  // read exact text + geometry, and write back). With no chat on screen to
+  // show it in, it attaches straight away.
   const onAttach = useCallback(async () => {
+    if (scratchOpenInChat({ id: padId, name })) return;
     setAttaching(true);
     try {
-      const png = await scratchCaptureBoard(rootRef.current);
-      let shot = null;
-      if (png) {
-        try { shot = await uploadDataUriAttachment(png, "scratchpad-" + padId + ".png"); }
-        catch (e) { console.error("[scratchpad] snapshot upload failed:", e); }
-      }
-      const detail = {
-        id: padId, name,
-        path: "workflow/scratch/" + padId + ".json",
-        image: shot ? (shot.fullPath || shot.path) : null,
-        nodes: (doc?.nodes || []).length, items: (doc?.wb || []).length,
-      };
+      const detail = await scratchAttachDetail(padId, name, doc, rootRef.current);
       window.dispatchEvent(new CustomEvent("th:attach-scratchpad", { detail }));
       if (onAttachToChat) onAttachToChat(detail);
     } finally { setAttaching(false); }
@@ -13721,53 +13801,331 @@ function ScratchBoard({ padId, onBack, onRenamed, onAttachToChat }) {
         </button>
         <input
           className="scratch-name-input"
-          value=${name}
+          value=${draft != null ? draft : name}
           title="Rename this scratchpad"
-          onChange=${(e) => setName(e.target.value)}
+          onChange=${(e) => setDraft(e.target.value)}
           onBlur=${(e) => commitName(e.target.value)}
           onKeyDown=${(e) => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } }}
         />
         <button className="scratch-attach-btn" onClick=${onAttach} disabled=${attaching}
-          title="Attach this board to the open chat - sends a snapshot plus the board's file path">
+          title="Attach this board to the open chat - opens it small above the message box">
           <${Icon.Clip}/><span>${attaching ? "Attaching…" : "Attach to chat"}</span>
         </button>
       </div>
       <div className="scratch-board-canvas">
-        <${WorkflowSurface}
-          embedded=${true}
-          data=${doc}
-          setData=${setData}
-          deletedIdsRef=${deletedIdsRef}
-          deletedWbIdsRef=${deletedWbIdsRef}
-          history=${null}
-          selectionRef=${selectionRef}
-          fullscreen=${false}
-          setFullscreen=${() => {}}
-          openKinds=${[]}
-        />
+        <${ScratchCanvas} data=${doc} setData=${live.setData}/>
       </div>
     </div>
   `;
 }
 
+/* The real canvas surface in embedded mode, with the per-board refs it
+   writes into. Deleted ids feed the main canvas's incremental save protocol;
+   a scratchpad replaces its whole file every time, so they're ignored. */
+function ScratchCanvas({ data, setData }) {
+  const deletedIdsRef   = useRef(new Set());
+  const deletedWbIdsRef = useRef(new Set());
+  const selectionRef    = useRef({ selectedIds: new Set(), selectedWbIds: new Set() });
+  return html`<${WorkflowSurface}
+    embedded=${true}
+    data=${data}
+    setData=${setData}
+    deletedIdsRef=${deletedIdsRef}
+    deletedWbIdsRef=${deletedWbIdsRef}
+    history=${null}
+    selectionRef=${selectionRef}
+    fullscreen=${false}
+    setFullscreen=${() => {}}
+    openKinds=${[]}
+  />`;
+}
+
+/* The chat attachment for a board: snapshot (uploaded to attachments/) plus
+   the pad's path. `fit` frames the whole board in the snapshot instead of
+   just what the board's view shows. */
+async function scratchAttachDetail(padId, name, doc, rootEl, opts) {
+  const png = await scratchCaptureBoard(rootEl, opts);
+  let shot = null;
+  if (png) {
+    try { shot = await uploadDataUriAttachment(png, "scratchpad-" + padId + ".png"); }
+    catch (e) { console.error("[scratchpad] snapshot upload failed:", e); }
+  }
+  return {
+    id: padId, name,
+    path: "workflow/scratch/" + padId + ".json",
+    image: shot ? (shot.fullPath || shot.path) : null,
+    nodes: (doc?.nodes || []).length, items: (doc?.wb || []).length,
+  };
+}
+
 /* scratchCaptureBoard - rasterise the open board for the chat attachment.
    html2canvas over the embedded canvas layer, same engine the section
    capture uses. Returns a PNG data URI, or null when html2canvas isn't
-   loaded (the attachment then degrades to path-only rather than failing). */
-async function scratchCaptureBoard(rootEl) {
+   loaded (the attachment then degrades to path-only rather than failing).
+   With `fit` (the board's doc), the copy html2canvas paints is re-framed on
+   everything on the board and the picture is cropped to it; the live board
+   does not move. */
+async function scratchCaptureBoard(rootEl, { fit = null, scale = 1 } = {}) {
+  let wrap = null;
   try {
     if (!rootEl || typeof window.html2canvas !== "function") return null;
-    const wrap = rootEl.querySelector(".workflow-canvas-wrap");
+    wrap = rootEl.querySelector(".workflow-canvas-wrap");
     if (!wrap) return null;
+    const W = wrap.clientWidth, H = wrap.clientHeight, pad = 16;
+    const view = fit ? scratchFitView(fit, W, H, 1, pad) : null;
+    const b = view && scratchContentBounds(fit);
+    // A small board crops to a small picture: render it dense enough that
+    // the crop comes out about 1200px wide.
+    if (b) scale = Math.max(scale, Math.min(4, 1200 / (b.w * view.zoom + 2 * pad)));
+    wrap.setAttribute("data-scratch-capture", "1");
     const canvas = await window.html2canvas(wrap, {
       backgroundColor: getComputedStyle(document.body).getPropertyValue("--surface-2") || "#ffffff",
-      scale: 1, logging: false, useCORS: true,
+      scale, logging: false, useCORS: true,
+      onclone: (cloneDoc) => {
+        const cw = cloneDoc.querySelector('[data-scratch-capture="1"]');
+        if (!cw) return;
+        // The dot grid paints as a grey blotch through html2canvas: flat board.
+        cw.style.backgroundImage = "none";
+        // Whiteboard SVGs (ink, arrows, shapes) come out blank: html2canvas
+        // sizes an SVG to its on-screen box under the zoom but keeps its
+        // world-size coordinates with no viewBox, and their var(--wb-*)
+        // colours don't resolve in the standalone image it draws. Swap each
+        // for an <img> of a self-contained SVG: world size, viewBox, colours
+        // baked from the live element.
+        cw.querySelectorAll("svg[data-wb-id]").forEach(cs => {
+          const live = wrap.querySelector('svg[data-wb-id="' + CSS.escape(cs.getAttribute("data-wb-id")) + '"]');
+          if (!live) return;
+          const st = live.style, w = parseFloat(st.width), h = parseFloat(st.height);
+          if (!(w > 0 && h > 0)) return;
+          const copy = live.cloneNode(true);
+          const src = [...live.querySelectorAll("[stroke], [fill]")];
+          [...copy.querySelectorAll("[stroke], [fill]")].forEach((el, i) => {
+            const cst = src[i] && getComputedStyle(src[i]);
+            for (const attr of ["stroke", "fill"]) {
+              const v = el.getAttribute(attr);
+              if (cst && v && v.includes("var(")) el.setAttribute(attr, cst[attr]);
+            }
+          });
+          copy.removeAttribute("style");
+          copy.removeAttribute("class");
+          copy.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+          copy.setAttribute("width", String(w));
+          copy.setAttribute("height", String(h));
+          copy.setAttribute("viewBox", "0 0 " + w + " " + h);
+          const img = cloneDoc.createElement("img");
+          img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(copy));
+          img.style.cssText = "position:absolute;left:" + st.left + ";top:" + st.top + ";width:" + w + "px;height:" + h + "px;z-index:" + (st.zIndex || 0);
+          cs.replaceWith(img);
+        });
+        const world = view && cw.querySelector(".workflow-canvas");
+        if (world) world.style.transform = `translate(${view.pan.x}px, ${view.pan.y}px) scale(${view.zoom})`;
+      },
     });
-    return canvas.toDataURL("image/png");
+    if (!b) return canvas.toDataURL("image/png");
+    // Crop to the board's content plus a margin, not the whole view.
+    const x0 = Math.max(0, Math.floor(view.pan.x + b.x * view.zoom - pad));
+    const y0 = Math.max(0, Math.floor(view.pan.y + b.y * view.zoom - pad));
+    const x1 = Math.min(W, Math.ceil(view.pan.x + (b.x + b.w) * view.zoom + pad));
+    const y1 = Math.min(H, Math.ceil(view.pan.y + (b.y + b.h) * view.zoom + pad));
+    if (x1 - x0 < 8 || y1 - y0 < 8) return canvas.toDataURL("image/png");
+    const out = document.createElement("canvas");
+    out.width = Math.round((x1 - x0) * scale);
+    out.height = Math.round((y1 - y0) * scale);
+    out.getContext("2d").drawImage(canvas, x0 * scale, y0 * scale, out.width, out.height, 0, 0, out.width, out.height);
+    return out.toDataURL("image/png");
   } catch (e) {
     console.error("[scratchpad] capture failed:", e);
     return null;
+  } finally {
+    if (wrap) wrap.removeAttribute("data-scratch-capture");
   }
+}
+
+/* ScratchMiniBoard - a pad shown small above the chat composer's message
+   box. Same canvas and tools as the dock tile, with the tool strip laid out
+   as a row along the top (styles.css .scratch-mini) and the view zoomed out
+   to frame the board. Its pan / zoom stay local and are never saved, so
+   opening a pad small doesn't move its view in the dock tile. The check
+   button turns the board into the message's attachment; `commitRef` lets the
+   composer do the same when Send is pressed with the board still open. */
+const SCRATCH_MINI_H = 240;
+const SCRATCH_MINI_TOOLS_H = 36;
+function ScratchMiniBoard({ padId, onCommit, onClose, commitRef }) {
+  const live = useScratchLive(padId);
+  const { doc, name, err } = live;
+  const rootRef = useRef(null);
+  const [view, setView] = useState(null);
+  const [committing, setCommitting] = useState(false);
+  useLayoutEffect(() => {
+    if (view || !doc || !rootRef.current) return;
+    const r = rootRef.current.getBoundingClientRect();
+    setView(scratchFitView(doc, r.width, r.height - SCRATCH_MINI_TOOLS_H, 0.5));
+  }, [doc, view]);
+  const data = useMemo(() => (doc && view ? { ...doc, pan: view.pan, zoom: view.zoom } : null), [doc, view]);
+  const setData = useCallback((updater) => live.setData(prev => {
+    const next = typeof updater === "function" ? updater(prev) : updater;
+    if (!next || next === prev) return prev;
+    for (const k of new Set([...Object.keys(prev), ...Object.keys(next)])) {
+      if (k !== "pan" && k !== "zoom" && prev[k] !== next[k]) return { ...next, pan: prev.pan, zoom: prev.zoom };
+    }
+    return prev;   // only this board's view moved
+  }), [live.setData]);
+  const commit = useCallback(async () => {
+    if (!doc) return null;
+    setCommitting(true);
+    try {
+      const detail = await scratchAttachDetail(padId, name, doc, rootRef.current, { fit: doc, scale: 2 });
+      onCommit && onCommit(detail);
+      return detail;
+    } finally { setCommitting(false); }
+  }, [padId, name, doc, onCommit]);
+  if (commitRef) commitRef.current = commit;
+  useEffect(() => () => { if (commitRef) commitRef.current = null; }, [commitRef]);
+
+  return html`
+    <div className="scratch-mini" ref=${rootRef} style=${{ height: SCRATCH_MINI_H + "px" }}
+      onDragOver=${(e) => e.stopPropagation()} onDrop=${(e) => e.stopPropagation()}>
+      ${err ? html`<div className="scratch-mini-msg">${err}</div>`
+        : !data ? html`<div className="scratch-mini-msg">Loading…</div>`
+        : html`<${ScratchCanvas} data=${data} setData=${setData}/>`}
+      <div className="scratch-mini-actions">
+        <span className="scratch-mini-name" title=${name}>${name}</span>
+        <button type="button" className="scratch-mini-btn" title="Open in panel" aria-label="Open in the scratchpad panel"
+          onClick=${() => scratchOpenInPanel(padId)}><${Icon.Expand}/></button>
+        <button type="button" className="scratch-mini-btn scratch-mini-btn-ok" title="Attach" aria-label="Attach this board to the message"
+          disabled=${committing || !doc} onClick=${commit}>${committing ? "…" : html`<${Icon.Check}/>`}</button>
+        <button type="button" className="scratch-mini-btn" title="Close" aria-label="Close - the board stays in Scratchpads"
+          onClick=${onClose}><${Icon.Close}/></button>
+      </div>
+    </div>
+  `;
+}
+
+/* ScratchPadPreview - a still of one pad for the picker's detail pane: its
+   whiteboard items drawn by the real item renderer, nodes as labelled boxes,
+   framed on the content. Read-only, no canvas surface. A pad that is open on
+   a board right now previews from memory, so unsaved strokes show too. */
+const _scratchPreviewDocs = new Map();   // id -> { updated, doc }
+const SCRATCH_PREVIEW_H = 150;
+function ScratchPadPreview({ pad }) {
+  const boxRef = useRef(null);
+  const liveE = _scratchLive.get(pad.id);
+  const liveDoc = liveE && liveE.refs > 0 ? liveE.doc : null;
+  const cached = _scratchPreviewDocs.get(pad.id);
+  const [doc, setDoc] = useState(cached && cached.updated === pad.updated ? cached.doc : null);
+  const [w, setW] = useState(0);
+  useLayoutEffect(() => { if (boxRef.current) setW(boxRef.current.clientWidth); }, []);
+  useEffect(() => {
+    if (doc || liveDoc) return;
+    let off = false;
+    // Arrowing through the list shouldn't fetch every pad it passes.
+    const t = setTimeout(() => {
+      scratchApi.get(pad.id).then(j => {
+        if (off || !j) return;
+        const d = { nodes: j.nodes || [], wb: j.wb || [] };
+        _scratchPreviewDocs.set(pad.id, { updated: pad.updated, doc: d });
+        setDoc(d);
+      }).catch(() => {});
+    }, 120);
+    return () => { off = true; clearTimeout(t); };
+  }, [pad.id]);
+  const shown = liveDoc || doc;
+  const view = shown && w ? scratchFitView(shown, w, SCRATCH_PREVIEW_H, 0.6, 12) : null;
+  return html`<div className="scratch-pick-preview" ref=${boxRef}>
+    ${!shown ? html`<div className="scratch-pick-preview-note">Loading…</div>`
+      : !scratchContentBounds(shown) ? html`<div className="scratch-pick-preview-note">Empty board</div>`
+      : view && html`<div className="scratch-pick-preview-world"
+          style=${{ transform: `translate(${view.pan.x}px, ${view.pan.y}px) scale(${view.zoom})` }}>
+          ${(shown.nodes || []).map(n => html`<div key=${n.id} className="scratch-pick-preview-node"
+            style=${{ left: (n.x || 0) + "px", top: (n.y || 0) + "px", width: (n.w || 320) + "px", height: (n.h || 240) + "px" }}
+          ><span>${n.title || n.name || n.kind || ""}</span></div>`)}
+          <${WorkflowWhiteboardLayer} items=${shown.wb || []} zoom=${view.zoom}/>
+        </div>`}
+  </div>`;
+}
+
+/* ScratchPadPicker - the composer "+" menu's Scratchpad entry: every pad in
+   the project (newest-touched first) with a still of the highlighted one,
+   plus a new blank one. Same two-pane shell as the / and @ menus, portaled
+   and pinned above the composer the same way (`pos`). */
+function ScratchPadPicker({ pos, onPick, onClose }) {
+  const [pads, setPads] = useState(null);
+  const [idx, setIdx] = useState(0);
+  const [creating, setCreating] = useState(false);
+  const menuRef = useRef(null);
+  useEffect(() => { scratchApi.list().then(setPads).catch(() => setPads([])); }, []);
+  const rows = [{ kind: "new" }, ...(pads || []).map(p => ({ kind: "pad", pad: p }))];
+  const activeIdx = Math.min(idx, rows.length - 1);
+  const active = rows[activeIdx];
+  const pick = async (row) => {
+    if (!row || creating) return;
+    if (row.kind === "pad") { onPick(row.pad); return; }
+    setCreating(true);
+    const pad = await scratchApi.create("Scratchpad " + ((pads || []).length + 1)).catch(() => null);
+    setCreating(false);
+    if (pad) onPick(pad);
+  };
+  const liveRef = useRef(null);
+  liveRef.current = { rows, activeIdx, pick };
+  useEffect(() => {
+    const onKey = (e) => {
+      const s = liveRef.current;
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onClose(); }
+      else if (e.key === "ArrowDown") { e.preventDefault(); setIdx(Math.min(s.rows.length - 1, s.activeIdx + 1)); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); setIdx(Math.max(0, s.activeIdx - 1)); }
+      else if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); s.pick(s.rows[s.activeIdx]); }
+    };
+    const onDown = (e) => { if (menuRef.current && !menuRef.current.contains(e.target)) onClose(); };
+    window.addEventListener("keydown", onKey, true);
+    document.addEventListener("mousedown", onDown);
+    return () => { window.removeEventListener("keydown", onKey, true); document.removeEventListener("mousedown", onDown); };
+  }, [onClose]);
+  useEffect(() => {
+    const el = menuRef.current && menuRef.current.querySelector(".chat-slash-item.is-active");
+    if (el && el.scrollIntoView) el.scrollIntoView({ block: "nearest" });
+  }, [activeIdx]);
+  const items = (p) => (p.nodes || 0) + (p.items || 0);
+  return createPortal(html`
+    <div ref=${menuRef} className="chat-slash-menu scratch-pick-menu" role="listbox" aria-label="Scratchpads"
+      style=${{ left: pos.left + "px", bottom: pos.bottom + "px", minWidth: pos.minWidth + "px" }}>
+      <div className="chat-slash-head">
+        <span className="chat-slash-head-title">Scratchpads - draw, then attach</span>
+        <span className="chat-slash-head-meta">${pads ? pads.length + " - " : ""}↑↓ navigate, ↵ open, Esc close</span>
+      </div>
+      <div className="chat-slash-list">
+        ${rows.map((row, i) => html`
+          <button
+            key=${row.kind === "new" ? "new" : row.pad.id}
+            type="button"
+            className=${"chat-slash-item chat-slash-item-ns scratch-pick-item" + (i === activeIdx ? " is-active" : "")}
+            role="option"
+            aria-selected=${i === activeIdx ? "true" : "false"}
+            onMouseEnter=${() => setIdx(i)}
+            onMouseDown=${(e) => { e.preventDefault(); pick(row); }}
+          >${row.kind === "new"
+            ? html`<${Icon.Plus}/><span className="chat-slash-item-token">${creating ? "Creating…" : "New scratchpad"}</span>`
+            : html`<${Icon.NotesDoc}/><span className="chat-slash-item-token">${row.pad.name}</span><span className="chat-slash-item-sub">${items(row.pad)} item${items(row.pad) === 1 ? "" : "s"}</span>`}</button>
+        `)}
+        ${!pads && html`<span className="chat-slash-item chat-slash-item-loading">Loading scratchpads…</span>`}
+      </div>
+      <div className="chat-slash-detail" aria-live="polite">
+        ${active && active.kind === "pad" ? html`
+          <div className="chat-slash-detail-head">
+            <span className="chat-slash-detail-name">${active.pad.name}</span>
+            <span className="chat-slash-detail-badge">${formatRunAge(Math.floor((active.pad.updated || 0) / 1000))}</span>
+          </div>
+          <${ScratchPadPreview} key=${active.pad.id} pad=${active.pad}/>
+          <p className="chat-slash-detail-desc">Opens above the message box. Draw, then the check button attaches it.</p>
+        ` : html`
+          <div className="chat-slash-detail-head">
+            <span className="chat-slash-detail-name">New scratchpad</span>
+          </div>
+          <div className="chat-slash-detail-glyph chat-slash-detail-glyph-ns"><${Icon.Plus}/></div>
+          <p className="chat-slash-detail-desc">A blank board opens above the message box. Scratchpads are never committed to git.</p>
+        `}
+      </div>
+    </div>
+  `, document.body);
 }
 
 /* RightNavRail - right-edge icon nav rail. The agent-runs entry moved LEFT
@@ -20252,6 +20610,12 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
   //     carries a rendered PNG (so the agent SEES the board) plus the pad's
   //     on-disk path (so it can read exact text + geometry, or write back).
   const [scratchpads, setScratchpads] = useState([]);   // [{ id, name, path, image, nodes, items }]
+  // The pad open SMALL above the message box (ScratchMiniBoard), and the
+  // "+" menu's scratchpad picker (its anchor while open). The board's check
+  // button, or Send, turns the open board into a `scratchpads` chip.
+  const [miniPad, setMiniPad] = useState(null);         // { id, name }
+  const [scratchPick, setScratchPick] = useState(null); // { left, bottom, minWidth }
+  const miniCommitRef = useRef(null);
   const [attachBusy, setAttachBusy] = useState(false);
   const [uploadBusy, setUploadBusy] = useState(false);
   const [pickBusy,   setPickBusy]   = useState(false);
@@ -20480,6 +20844,45 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
     window.addEventListener("th:attach-scratchpad", onAttachPad);
     return () => window.removeEventListener("th:attach-scratchpad", onAttachPad);
   }, []);
+  // "Attach to chat" in the dock tile opens the pad small above the message
+  // box. Only a composer on screen takes it: the left chat stays mounted
+  // (display:none) behind other panels.
+  useEffect(() => {
+    const onOpenMini = (e) => {
+      const d = e && e.detail;
+      if (!d || !d.id || !wrapRef.current || !wrapRef.current.offsetParent) return;
+      d.handled = true;
+      setMiniPad({ id: d.id, name: d.name || "" });
+    };
+    const onPadDeleted = (e) => {
+      const id = e && e.detail && e.detail.id;
+      if (id) setMiniPad(cur => (cur && cur.id === id ? null : cur));
+    };
+    window.addEventListener("th:scratch-mini-open", onOpenMini);
+    window.addEventListener("th:scratch-deleted", onPadDeleted);
+    return () => {
+      window.removeEventListener("th:scratch-mini-open", onOpenMini);
+      window.removeEventListener("th:scratch-deleted", onPadDeleted);
+    };
+  }, []);
+  const onMiniCommit = useCallback((detail) => {
+    if (detail) setScratchpads(prev => [...prev.filter(p => p.id !== detail.id), detail]);
+    setMiniPad(null);
+  }, []);
+  // The scratchpad picker pins above the input wrap like the / and @ menus
+  // (one-shot measure: it is a transient menu).
+  const openScratchPick = useCallback(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const maxW = Math.min(620, window.innerWidth - 32);
+    setScratchPick({
+      left: Math.round(Math.max(8, Math.min(r.left, window.innerWidth - 16 - maxW))),
+      bottom: Math.round(window.innerHeight - r.top + 6),
+      minWidth: Math.round(Math.min(r.width, maxW)),
+    });
+  }, []);
+  const closeScratchPick = useCallback(() => setScratchPick(null), []);
 
   // References the INLINE chips carry. They deliberately never enter
   // `fileRefs` state - that array is what the staged-attachment tray renders,
@@ -20857,7 +21260,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
   // is still active and the click ENQUEUES the message into the local
   // `queue` (Claude-Code-style). `wouldQueue` is the disambiguator used by
   // the button label / tooltip.
-  const canSend = (!!text.trim() || attachments.length > 0 || fileRefs.length > 0 || scratchpads.length > 0) && !busy
+  const canSend = (!!text.trim() || attachments.length > 0 || fileRefs.length > 0 || scratchpads.length > 0 || !!miniPad) && !busy
                   && (isNew ? !!onStartNewChat : !!runId);
   // isNew always has disabled=false (parent gates `disabled` on
   // `!isNew && (streaming || connecting)`), so queueing only ever applies
@@ -21016,6 +21419,13 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
 
   const send = async () => {
     if (!canSend) return;
+    // A board still open above the message box goes with the message, as
+    // if its check button had been pressed.
+    let pads = scratchpads;
+    if (miniPad && miniCommitRef.current) {
+      const d = await miniCommitRef.current();
+      if (d) pads = [...scratchpads.filter(p => p.id !== d.id), d];
+    }
     await pointPictureForSend();
     // A staged change this thread can't take (today: the per-thread checks,
     // which are compiled into the spawn's system prompt) redirects the whole
@@ -21027,9 +21437,9 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
       const pts = pointsForSend();
       const env = {
         text: text.trim(),
-        send: composeWithAttachments(text.trim(), attachments, uploads, sendRefs(), scratchpads, pts),
+        send: composeWithAttachments(text.trim(), attachments, uploads, sendRefs(), pads, pts),
         attachments: attachments.slice(), uploads: uploads.slice(),
-        fileRefs: sendRefs(), scratchpads: scratchpads.slice(),
+        fileRefs: sendRefs(), scratchpads: pads.slice(),
         points: pts,
       };
       setBusy(true); setError(null);
@@ -21058,7 +21468,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
         attachments: attachments.slice(),
         uploads: uploads.slice(),
         fileRefs: sendRefs(),
-        scratchpads: scratchpads.slice(),
+        scratchpads: pads.slice(),
         points: pointsForSend(),
       };
       const queued = await enqueue(env);
@@ -21071,7 +21481,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
     // (no agent to be busy yet).
     if (isNew) {
       const pts = pointsForSend();
-      const body = composeWithAttachments(text.trim(), attachments, uploads, sendRefs(), scratchpads, pts);
+      const body = composeWithAttachments(text.trim(), attachments, uploads, sendRefs(), pads, pts);
       markPointsSent(pts);
       setBusy(true); setError(null);
       try {
@@ -21091,7 +21501,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
       attachments: attachments.slice(),
       uploads: uploads.slice(),
       fileRefs: sendRefs(),
-      scratchpads: scratchpads.slice(),
+      scratchpads: pads.slice(),
       points: pointsForSend(),
     };
     const ok = await dispatch(env);
@@ -21668,8 +22078,12 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
           ${scratchpads.map((p, i) => html`
             <span key=${"s"+p.id} className="chat-composer-attachment chat-composer-scratchpad"
               title=${p.path + " · " + p.nodes + " nodes, " + p.items + " items" + (p.image ? " · snapshot attached" : " · no snapshot")}>
-              <span className="chat-composer-attachment-icon"><${Icon.NotesDoc}/></span>
-              <span className="chat-composer-attachment-name">${p.name}</span>
+              ${/* Click shows the snapshot the agent will get, in the image lightbox. */ ""}
+              <button type="button" className="chat-composer-scratchpad-open" disabled=${!p.image}
+                onClick=${() => p.image && dispatchChatImageZoom(chatAttachmentSrc(p.image), p.name)}>
+                <span className="chat-composer-attachment-icon"><${Icon.NotesDoc}/></span>
+                <span className="chat-composer-attachment-name">${p.name}</span>
+              </button>
               <button className="chat-composer-attachment-rm" onClick=${() => setScratchpads(prev => prev.filter(q => q.id !== p.id))} title="Remove board"><${Icon.Close}/></button>
             </span>
           `)}
@@ -21698,6 +22112,10 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
           e.target.value = "";
         }}
       />
+      ${miniPad && html`<${ScratchMiniBoard} key=${miniPad.id} padId=${miniPad.id}
+        onCommit=${onMiniCommit} onClose=${() => setMiniPad(null)} commitRef=${miniCommitRef}/>`}
+      ${scratchPick && html`<${ScratchPadPicker} pos=${scratchPick} onClose=${closeScratchPick}
+        onPick=${(pad) => { setScratchPick(null); setMiniPad({ id: pad.id, name: pad.name }); }}/>`}
       ${targetBar}
       <div ref=${wrapRef} className="chat-composer-input-wrap" style=${{ position: "relative", minWidth: 0 }}>
         ${chips.length > 0 && html`
@@ -21987,6 +22405,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
           onAttachImage=${() => fileInputRef.current && fileInputRef.current.click()}
           onAttachRef=${pickLocalFiles}
           onUpload=${() => uploadInputRef.current && uploadInputRef.current.click()}
+          onScratchpad=${openScratchPick}
         />
         ${WP && pointThreadKey && html`
           <button

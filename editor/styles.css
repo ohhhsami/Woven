@@ -36303,6 +36303,209 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
   color: var(--text-2, var(--text-faint));
 }
 .chat-composer-scratchpad .chat-composer-attachment-icon svg { width: 12px; height: 12px; }
+/* The chip body opens the board's snapshot in the image lightbox. */
+.chat-composer-scratchpad-open {
+  display: inline-flex;
+  align-items: center;
+  gap: inherit;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: zoom-in;
+}
+.chat-composer-scratchpad-open:disabled { cursor: default; }
+.chat-composer-scratchpad-open .chat-composer-attachment-icon { display: inline-flex; align-items: center; }
+
+/* Small board above the chat composer's message box (ScratchMiniBoard): the
+   dock tile's embedded canvas with its tool strip laid out as a ROW along the
+   top instead of a column down the left. .workflow-body becomes a flex column
+   here, so the grid auto-placement hazard (see the embedded rules above) does
+   not apply; the zeroed rail and handle just take no height. The board's own
+   buttons sit at the right end of the tool row. */
+.scratch-mini {
+  position: relative;
+  isolation: isolate;
+  flex: 0 0 auto;
+  margin: 0 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--surface-2);
+  container-type: inline-size;
+}
+.scratch-mini .workflow-root[data-embedded="true"] .workflow-body {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.scratch-mini .workflow-root[data-embedded="true"] .workflow-nav-rail,
+.scratch-mini .workflow-root[data-embedded="true"] .workflow-resize-handle-lib {
+  flex: 0 0 0;
+  height: 0;
+}
+/* The right rail sits in a zero-width grid track in the dock tile; in this
+   flex column it would take height, so it goes. */
+.scratch-mini .workflow-root[data-embedded="true"] .workflow-body > .th-right-rail { display: none; }
+/* The tool row wraps onto a second line when a tool's options (colours,
+   sizes) don't fit beside the tools, rather than hiding them off the end. */
+.scratch-mini .workflow-root[data-embedded="true"] .workflow-library-col {
+  flex: 0 0 auto;
+  height: auto;
+  border-right: 0;
+}
+.scratch-mini .workflow-root[data-embedded="true"] .workflow-wb-tools {
+  flex: 0 0 auto;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-height: 36px;
+  padding: 4px 196px 4px 6px;   /* right pad clears .scratch-mini-actions */
+  box-sizing: border-box;
+  overflow: visible;
+}
+.scratch-mini .workflow-root[data-embedded="true"] .workflow-sections-bar,
+.scratch-mini .workflow-root[data-embedded="true"] .workflow-proto-viewer { display: none; }
+.scratch-mini .workflow-root[data-embedded="true"] .workflow-wb-tools-list,
+.scratch-mini .workflow-root[data-embedded="true"] .workflow-wb-tools-section,
+.scratch-mini .workflow-root[data-embedded="true"] .workflow-wb-swatches,
+.scratch-mini .workflow-root[data-embedded="true"] .workflow-wb-fmt-row,
+.scratch-mini .workflow-root[data-embedded="true"] .workflow-wb-seg {
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  flex: 0 0 auto;
+}
+.scratch-mini .workflow-root[data-embedded="true"] .workflow-wb-tools-list { gap: 1px; }
+.scratch-mini .workflow-root[data-embedded="true"] .workflow-wb-tools-section { gap: 4px; }
+.scratch-mini .workflow-root[data-embedded="true"] .workflow-wb-tool-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  flex: 0 0 auto;
+}
+.scratch-mini .workflow-root[data-embedded="true"] .workflow-wb-emoji-grid { display: flex; gap: 2px; }
+.scratch-mini .workflow-root[data-embedded="true"] .workflow-wb-emoji-btn { padding: 2px 3px; font-size: 15px; }
+.scratch-mini .workflow-root[data-embedded="true"] .workflow-wb-seg-btn { height: 24px; min-width: 24px; }
+.scratch-mini .workflow-root[data-embedded="true"] .workflow-wb-num { width: 44px; height: 24px; }
+.scratch-mini .workflow-root[data-embedded="true"] .workflow-wb-pick-btn,
+.scratch-mini .workflow-root[data-embedded="true"] .workflow-wb-pick-last { width: auto; padding: 3px 8px; white-space: nowrap; }
+/* The board sits INSIDE the main canvas's left chat column, so the main
+   body's descendant rules reach it: the right margin kept clear for an open
+   dock, and the canvas hiding in Preview. Neither is about this board. */
+.scratch-mini .workflow-root[data-embedded="true"] .workflow-canvas-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin-right: 0;
+  visibility: visible;
+  border-top: 1px solid var(--border);
+}
+.scratch-mini-actions {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 60;            /* over .workflow-library-col (55) */
+  width: 196px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  padding: 0 6px 0 8px;
+  background: var(--surface);
+  box-sizing: border-box;
+}
+.scratch-mini-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-right: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-2, var(--text-muted));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
+}
+.scratch-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  flex: 0 0 auto;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.scratch-mini-btn:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
+.scratch-mini-btn:disabled { opacity: 0.5; cursor: default; }
+.scratch-mini-btn svg { width: 14px; height: 14px; }
+.scratch-mini-btn-ok { color: var(--accent-text, var(--accent)); }
+.scratch-mini-btn-ok:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent-text, var(--accent)); }
+.scratch-mini-msg {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  font-size: 12px;
+  color: var(--text-faint);
+}
+/* Narrow chat column: the name goes, the tools get the room. */
+@container (max-width: 520px) {
+  .scratch-mini-name { display: none; }
+  .scratch-mini-actions { width: 92px; }
+  .scratch-mini .workflow-root[data-embedded="true"] .workflow-wb-tools { padding-right: 92px; }
+}
+
+/* Scratchpad picker (composer "+" > Scratchpad): the / and @ menu shell with
+   a still of the highlighted pad in the detail pane. */
+.scratch-pick-item { align-items: center; }
+.scratch-pick-item > svg { width: 13px; height: 13px; flex: 0 0 auto; color: var(--text-faint); }
+.scratch-pick-item .chat-slash-item-token { font-family: var(--font-sans); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.scratch-pick-preview {
+  position: relative;
+  width: 100%;
+  height: 150px;
+  flex: 0 0 auto;
+  overflow: hidden;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.scratch-pick-preview-world {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+}
+.scratch-pick-preview-node {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1.5px solid var(--border-strong, var(--border));
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 10px 14px;
+  overflow: hidden;
+}
+.scratch-pick-preview-node > span {
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.scratch-pick-preview-note {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  font-size: 12px;
+  color: var(--text-faint);
+}
 /* Shared visual editing controls. */
 /* Shared property panel. Density is independent of canvas/prototype fonts. */
 .zoom-inspector-panel { width: 288px; padding: 0; right: 12px; border-radius: 10px; }
