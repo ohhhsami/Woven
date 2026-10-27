@@ -12932,7 +12932,23 @@ function saveRunsRead(next) {
     console.warn("[runs] read marks not saved:", e);
     if (runsReadWarned) return;
     runsReadWarned = true;
-    uiAlert("Woven could not save which threads you have read: this browser refused to store it, most likely because its storage for this site is full. Read marks last until you reload.");
+    // Name what fills the storage, so the culprit can be found and cleared.
+    // Sizes are UTF-16 bytes, the unit the browser's quota counts in.
+    const sizes = [];
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        sizes.push([k, (k.length + (localStorage.getItem(k) || "").length) * 2]);
+      }
+    } catch {}
+    sizes.sort((a, b) => b[1] - a[1]);
+    const mb = (n) => (n / 1048576).toFixed(1) + " MB";
+    const used = sizes.reduce((s, x) => s + x[1], 0);
+    console.warn("[runs] localStorage by size:", sizes.slice(0, 20));
+    uiAlert("Woven could not save which threads you have read (" + (e && e.name || "write refused") + "). "
+      + "This site's browser storage holds " + mb(used) + " in " + sizes.length + " items; the largest are "
+      + sizes.slice(0, 3).map(([k, n]) => k + " (" + mb(n) + ")").join(", ") + ". "
+      + "Read marks last until you reload.");
   }
 }
 /* Watermark every run we can currently see, but ONLY if this project has no
