@@ -13532,8 +13532,11 @@ function scratchOpenKey() { try { return "th.scratch.open." + (activeProjectId()
    One copy of the doc and one debounced save per pad, so neither board
    overwrites the other's strokes; each board keeps its own pan / zoom.
    The first board to open a pad (re)reads it from disk, because an agent the
-   pad was attached to may have written to it since. */
-const _scratchLive = new Map();   // id -> { doc, name, err, subs, refs, timer, saving }
+   pad was attached to may have written to it since.
+   A DRAFT (a new pad from the chat picker) has an entry but no file: nothing
+   is saved until scratchMaterialize writes it, when its board is attached or
+   opened in the dock. Closing the board just drops it. */
+const _scratchLive = new Map();   // id -> { doc, name, err, subs, refs, timer, saving, draft }
 function _scratchLiveEmit(e) { e.subs.forEach(f => { try { f(); } catch {} }); }
 function _scratchLiveLoad(id, e) {
   Promise.resolve(e.saving).catch(() => {}).then(() => scratchApi.get(id)).then(j => {
@@ -13573,7 +13576,7 @@ function useScratchLive(padId) {
     e.subs.add(f);
     e.refs++;
     // Unsaved strokes in memory are newer than the file; otherwise re-read.
-    if (e.refs === 1 && !e.timer) { e.doc = null; e.err = null; _scratchLiveLoad(padId, e); bump(n => n + 1); }
+    if (e.refs === 1 && !e.timer && !e.draft) { e.doc = null; e.err = null; _scratchLiveLoad(padId, e); bump(n => n + 1); }
     return () => { e.subs.delete(f); e.refs--; };
   }, [padId]);
   const e = entry();
@@ -13584,7 +13587,7 @@ function useScratchLive(padId) {
     if (!next || next === cur.doc) return;
     cur.doc = next;
     _scratchLiveEmit(cur);
-    _scratchLiveSave(padId, cur);
+    if (!cur.draft) _scratchLiveSave(padId, cur);
   }, [padId]);
   const setName = useCallback((name) => {
     const cur = _scratchLive.get(padId);
@@ -13594,8 +13597,41 @@ function useScratchLive(padId) {
   }, [padId]);
   // Before the first board's effect runs, a doc left from an earlier visit is
   // about to be re-read: don't mount a canvas on it only to swap it out.
-  const stale = e.refs === 0 && !e.timer;
+  const stale = e.refs === 0 && !e.timer && !e.draft;
   return { doc: stale ? null : e.doc, name: e.name, err: stale ? null : e.err, setData, setName };
+}
+
+let _scratchDraftSeq = 0;
+function scratchNewDraft(name) {
+  const id = "draft_" + Date.now().toString(36) + "_" + (++_scratchDraftSeq);
+  _scratchLive.set(id, {
+    doc: { pan: { x: 0, y: 0 }, zoom: 1, nodes: [], edges: [], wb: [] },
+    name, err: null, subs: new Set(), refs: 0, timer: null, saving: null, draft: true,
+  });
+  return { id, name };
+}
+function scratchIsDraft(id) { const e = _scratchLive.get(id); return !!(e && e.draft); }
+function scratchDraftIsEmpty(id) {
+  const e = _scratchLive.get(id);
+  return !!(e && e.draft && !scratchContentBounds(e.doc));
+}
+function scratchDropDraft(id) { const e = _scratchLive.get(id); if (e && e.draft) _scratchLive.delete(id); }
+// Write a draft to disk as a real pad (once, however often it's asked) and
+// return the real id; a real pad's id comes straight back.
+function scratchMaterialize(id) {
+  const e = _scratchLive.get(id);
+  if (!e || !e.draft) return Promise.resolve(id);
+  if (!e.materializing) {
+    e.materializing = scratchApi.create(e.name).then(pad => {
+      if (!pad) throw new Error("Could not create the scratchpad");
+      const saving = scratchApi.save(pad.id, { ...e.doc, name: e.name }).catch(() => {});
+      // The first board on the real id re-reads it, after this save lands.
+      _scratchLive.set(pad.id, { doc: e.doc, name: e.name, err: null, subs: new Set(), refs: 0, timer: null, saving });
+      return pad.id;
+    });
+    e.materializing.catch(() => { e.materializing = null; });
+  }
+  return e.materializing;
 }
 
 /* World bounds of everything on a board (nodes and whiteboard items), or
@@ -13947,12 +13983,19 @@ async function scratchCaptureBoard(rootEl, { fit = null, scale = 1 } = {}) {
    to frame the board. Its pan / zoom stay local and are never saved, so
    opening a pad small doesn't move its view in the dock tile. The check
    button turns the board into the message's attachment; `commitRef` lets the
-   composer do the same when Send is pressed with the board still open. */
+   composer do the same when Send is pressed with the board still open.
+   A new pad is a draft (see _scratchLive): attaching it or opening it in the
+   dock writes its file, closing it leaves nothing behind. `onMaterialized`
+   moves the composer onto the real id; `onEmptyDraft` tells it whether there
+   is anything to attach yet. */
 const SCRATCH_MINI_H = 240;
 const SCRATCH_MINI_TOOLS_H = 36;
-function ScratchMiniBoard({ padId, onCommit, onClose, commitRef }) {
+function ScratchMiniBoard({ padId, onCommit, onClose, commitRef, onMaterialized, onEmptyDraft }) {
   const live = useScratchLive(padId);
   const { doc, name, err } = live;
+  const draft = scratchIsDraft(padId);
+  const emptyDraft = draft && !scratchContentBounds(doc);
+  useEffect(() => { onEmptyDraft && onEmptyDraft(emptyDraft); }, [emptyDraft]);
   const rootRef = useRef(null);
   const [view, setView] = useState(null);
   const [committing, setCommitting] = useState(false);
@@ -13974,11 +14017,22 @@ function ScratchMiniBoard({ padId, onCommit, onClose, commitRef }) {
     if (!doc) return null;
     setCommitting(true);
     try {
-      const detail = await scratchAttachDetail(padId, name, doc, rootRef.current, { fit: doc, scale: 2 });
+      const id = await scratchMaterialize(padId);
+      const detail = await scratchAttachDetail(id, name, doc, rootRef.current, { fit: doc, scale: 2 });
       onCommit && onCommit(detail);
       return detail;
+    } catch (e) {
+      console.error("[scratchpad] attach failed:", e);
+      return null;
     } finally { setCommitting(false); }
   }, [padId, name, doc, onCommit]);
+  const openInPanel = useCallback(async () => {
+    try {
+      const id = await scratchMaterialize(padId);
+      if (id !== padId && onMaterialized) onMaterialized(padId, id);
+      scratchOpenInPanel(id);
+    } catch (e) { console.error("[scratchpad] open in panel failed:", e); }
+  }, [padId, onMaterialized]);
   if (commitRef) commitRef.current = commit;
   useEffect(() => () => { if (commitRef) commitRef.current = null; }, [commitRef]);
 
@@ -13991,10 +14045,11 @@ function ScratchMiniBoard({ padId, onCommit, onClose, commitRef }) {
       <div className="scratch-mini-actions">
         <span className="scratch-mini-name" title=${name}>${name}</span>
         <button type="button" className="scratch-mini-btn" title="Open in panel" aria-label="Open in the scratchpad panel"
-          onClick=${() => scratchOpenInPanel(padId)}><${Icon.Expand}/></button>
+          onClick=${openInPanel}><${Icon.Expand}/></button>
         <button type="button" className="scratch-mini-btn scratch-mini-btn-ok" title="Attach" aria-label="Attach this board to the message"
           disabled=${committing || !doc} onClick=${commit}>${committing ? "…" : html`<${Icon.Check}/>`}</button>
-        <button type="button" className="scratch-mini-btn" title="Close" aria-label="Close - the board stays in Scratchpads"
+        <button type="button" className="scratch-mini-btn" title=${draft ? "Discard" : "Close"}
+          aria-label=${draft ? "Discard this new board" : "Close - the board stays in Scratchpads"}
           onClick=${onClose}><${Icon.Close}/></button>
       </div>
     </div>
@@ -14051,19 +14106,15 @@ function ScratchPadPreview({ pad }) {
 function ScratchPadPicker({ pos, onPick, onClose }) {
   const [pads, setPads] = useState(null);
   const [idx, setIdx] = useState(0);
-  const [creating, setCreating] = useState(false);
   const menuRef = useRef(null);
   useEffect(() => { scratchApi.list().then(setPads).catch(() => setPads([])); }, []);
   const rows = [{ kind: "new" }, ...(pads || []).map(p => ({ kind: "pad", pad: p }))];
   const activeIdx = Math.min(idx, rows.length - 1);
   const active = rows[activeIdx];
-  const pick = async (row) => {
-    if (!row || creating) return;
-    if (row.kind === "pad") { onPick(row.pad); return; }
-    setCreating(true);
-    const pad = await scratchApi.create("Scratchpad " + ((pads || []).length + 1)).catch(() => null);
-    setCreating(false);
-    if (pad) onPick(pad);
+  // A new pad starts as a draft: no file until it is attached.
+  const pick = (row) => {
+    if (!row) return;
+    onPick(row.kind === "pad" ? row.pad : scratchNewDraft("Scratchpad " + ((pads || []).length + 1)));
   };
   const liveRef = useRef(null);
   liveRef.current = { rows, activeIdx, pick };
@@ -14103,7 +14154,7 @@ function ScratchPadPicker({ pos, onPick, onClose }) {
             onMouseEnter=${() => setIdx(i)}
             onMouseDown=${(e) => { e.preventDefault(); pick(row); }}
           >${row.kind === "new"
-            ? html`<${Icon.Plus}/><span className="chat-slash-item-token">${creating ? "Creating…" : "New scratchpad"}</span>`
+            ? html`<${Icon.Plus}/><span className="chat-slash-item-token">New scratchpad</span>`
             : html`<${Icon.NotesDoc}/><span className="chat-slash-item-token">${row.pad.name}</span><span className="chat-slash-item-sub">${items(row.pad)} item${items(row.pad) === 1 ? "" : "s"}</span>`}</button>
         `)}
         ${!pads && html`<span className="chat-slash-item chat-slash-item-loading">Loading scratchpads…</span>`}
@@ -14121,7 +14172,7 @@ function ScratchPadPicker({ pos, onPick, onClose }) {
             <span className="chat-slash-detail-name">New scratchpad</span>
           </div>
           <div className="chat-slash-detail-glyph chat-slash-detail-glyph-ns"><${Icon.Plus}/></div>
-          <p className="chat-slash-detail-desc">A blank board opens above the message box. Scratchpads are never committed to git.</p>
+          <p className="chat-slash-detail-desc">A blank board opens above the message box. It is kept only once you attach it.</p>
         `}
       </div>
     </div>
@@ -20614,8 +20665,16 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
   // "+" menu's scratchpad picker (its anchor while open). The board's check
   // button, or Send, turns the open board into a `scratchpads` chip.
   const [miniPad, setMiniPad] = useState(null);         // { id, name }
+  const [miniEmptyDraft, setMiniEmptyDraft] = useState(false);   // a new board with nothing on it yet
   const [scratchPick, setScratchPick] = useState(null); // { left, bottom, minWidth }
   const miniCommitRef = useRef(null);
+  // A draft board that leaves the composer unattached (closed, replaced, the
+  // chat closed) is thrown away: it never had a file. Attached or opened in
+  // the dock, it was written first and this is a no-op.
+  useEffect(() => {
+    const id = miniPad && miniPad.id;
+    return () => { if (id) setTimeout(() => scratchDropDraft(id), 0); };
+  }, [miniPad && miniPad.id]);
   const [attachBusy, setAttachBusy] = useState(false);
   const [uploadBusy, setUploadBusy] = useState(false);
   const [pickBusy,   setPickBusy]   = useState(false);
@@ -20868,6 +20927,9 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
   const onMiniCommit = useCallback((detail) => {
     if (detail) setScratchpads(prev => [...prev.filter(p => p.id !== detail.id), detail]);
     setMiniPad(null);
+  }, []);
+  const onMiniMaterialized = useCallback((oldId, id) => {
+    setMiniPad(cur => (cur && cur.id === oldId ? { ...cur, id } : cur));
   }, []);
   // The scratchpad picker pins above the input wrap like the / and @ menus
   // (one-shot measure: it is a transient menu).
@@ -21260,7 +21322,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
   // is still active and the click ENQUEUES the message into the local
   // `queue` (Claude-Code-style). `wouldQueue` is the disambiguator used by
   // the button label / tooltip.
-  const canSend = (!!text.trim() || attachments.length > 0 || fileRefs.length > 0 || scratchpads.length > 0 || !!miniPad) && !busy
+  const canSend = (!!text.trim() || attachments.length > 0 || fileRefs.length > 0 || scratchpads.length > 0 || (!!miniPad && !miniEmptyDraft)) && !busy
                   && (isNew ? !!onStartNewChat : !!runId);
   // isNew always has disabled=false (parent gates `disabled` on
   // `!isNew && (streaming || connecting)`), so queueing only ever applies
@@ -21420,9 +21482,11 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
   const send = async () => {
     if (!canSend) return;
     // A board still open above the message box goes with the message, as
-    // if its check button had been pressed.
+    // if its check button had been pressed. A new one with nothing drawn on
+    // it is just dropped.
     let pads = scratchpads;
-    if (miniPad && miniCommitRef.current) {
+    if (miniPad && miniEmptyDraft) setMiniPad(null);
+    else if (miniPad && miniCommitRef.current) {
       const d = await miniCommitRef.current();
       if (d) pads = [...scratchpads.filter(p => p.id !== d.id), d];
     }
@@ -22113,7 +22177,8 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
         }}
       />
       ${miniPad && html`<${ScratchMiniBoard} key=${miniPad.id} padId=${miniPad.id}
-        onCommit=${onMiniCommit} onClose=${() => setMiniPad(null)} commitRef=${miniCommitRef}/>`}
+        onCommit=${onMiniCommit} onClose=${() => setMiniPad(null)} commitRef=${miniCommitRef}
+        onMaterialized=${onMiniMaterialized} onEmptyDraft=${setMiniEmptyDraft}/>`}
       ${scratchPick && html`<${ScratchPadPicker} pos=${scratchPick} onClose=${closeScratchPick}
         onPick=${(pad) => { setScratchPick(null); setMiniPad({ id: pad.id, name: pad.name }); }}/>`}
       ${targetBar}

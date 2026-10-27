@@ -9,6 +9,8 @@
    (snapshot + path) whose click opens the snapshot in the lightbox. The
    dock's "Attach to chat" opens the small board instead of attaching; "Open
    in panel" switches the dock to the pad; Send takes an open board along.
+   A new pad is a draft until attached or opened in the dock: discarded, or
+   sent empty, it never writes a file.
    The chat sits inside a main-canvas body in Preview with the dock open, as
    it does in the editor, so that body's descendant rules are in play.
    Set SHOTS=<dir> to save screenshots. */
@@ -264,24 +266,48 @@ function ScratchMiniHarness() {
     assert.equal(await mini.count(), 0, 'close drops the board');
     assert.equal(await chip.count(), 1, 'the earlier chip stays');
 
-    // 8. New scratchpad from the picker, then Open in panel switches the dock.
-    await page.locator('.chat-fixture .composer-add-trigger').click();
-    await page.locator('.composer-add-menu .perm-item', { hasText: 'Scratchpad' }).click();
-    await picker.locator('.scratch-pick-item', { hasText: 'Flow sketch' }).waitFor();
-    await picker.locator('.scratch-pick-item', { hasText: 'New scratchpad' }).click();
-    await mini.locator('.workflow-canvas-wrap').waitFor();
-    assert.ok(posts.some(p => p.path === '/__scratch' && JSON.parse(p.body).op === 'create'), 'pad created');
+    // 8. A new scratchpad is a draft: drawn on and discarded, it writes nothing.
+    const openNew = async () => {
+      await page.locator('.chat-fixture .composer-add-trigger').click();
+      await page.locator('.composer-add-menu .perm-item', { hasText: 'Scratchpad' }).click();
+      await picker.locator('.scratch-pick-item', { hasText: 'Flow sketch' }).waitFor();
+      await picker.locator('.scratch-pick-item', { hasText: 'New scratchpad' }).click();
+      await mini.locator('.workflow-canvas-wrap').waitFor();
+    };
+    const creates = () => posts.filter(p => p.path === '/__scratch' && JSON.parse(p.body).op === 'create').length;
+    const writes = () => posts.filter(p => p.path.startsWith('/__scratch')).length;
+    await openNew();
     assert.equal(await mini.locator('.scratch-mini-name').textContent(), 'Scratchpad 3');
-    await mini.locator('.scratch-mini-btn[aria-label="Open in the scratchpad panel"]').click();
-    await page.waitForFunction(() => document.querySelector('.dock-fixture .scratch-name-input')?.value === 'Scratchpad 3');
+    let w0 = writes();
+    await clickTool('.chat-fixture .scratch-mini', 'Pen');
+    await drawIn('.chat-fixture .scratch-mini', 0);
+    assert.equal(await wbCount('.chat-fixture .scratch-mini'), 1, 'drawn on the new board');
+    assert.equal(writes(), w0, 'nothing saved while it is a draft');
+    await mini.locator('.scratch-mini-btn[aria-label="Discard this new board"]').click();
+    await page.waitForTimeout(600);
+    assert.equal(await mini.count(), 0, 'discarded');
+    assert.equal(writes(), w0, 'a discarded draft never reaches disk');
 
-    // 9. Send with the board still open takes it along with the chip.
+    // 9. Open in panel writes the draft (with what was drawn) and moves the
+    // dock and the small board onto the real pad.
+    await openNew();
     await clickTool('.chat-fixture .scratch-mini', 'Sticky note');
     const r = await page.locator('.chat-fixture .scratch-mini .workflow-canvas-wrap').boundingBox();
     await page.mouse.click(r.x + r.width / 2, r.y + r.height / 2);
     await page.waitForTimeout(600);
+    assert.equal(creates(), 0, 'still a draft');
+    await mini.locator('.scratch-mini-btn[aria-label="Open in the scratchpad panel"]').click();
+    await page.waitForFunction(() => document.querySelector('.dock-fixture .scratch-name-input')?.value === 'Scratchpad 3');
+    assert.equal(creates(), 1, 'pad created on Open in panel');
+    assert.equal(JSON.parse(savesOf('p3').at(-1).body).wb.length, 1, 'with the sticky in it');
+    await page.locator('.dock-fixture .workflow-wb-layer [data-wb-id]').first().waitFor();
+    assert.equal(await wbCount('.dock-fixture'), 1, 'dock shows the sticky');
+    await mini.locator('.workflow-wb-layer [data-wb-id]').first().waitFor();
+    assert.equal(await mini.locator('.scratch-mini-btn[aria-label^="Close"]').count(), 1, 'the small board is on the real pad now');
+
+    // 10. Send with the board still open takes it along with the chip.
     await page.locator('.chat-fixture .chat-composer-input').fill('Here is the flow');
-    const before = posts.length;
+    let before = posts.length;
     await page.locator('.chat-fixture .chat-composer-send').click();
     await page.waitForFunction(() => !document.querySelector('.chat-fixture .scratch-mini'));
     await page.waitForTimeout(500);
@@ -290,6 +316,32 @@ function ScratchMiniHarness() {
     assert.ok(sent.body.includes('workflow/scratch/p1.json') && sent.body.includes('workflow/scratch/p3.json'), 'both boards ride the message');
     assert.equal(await chip.count(), 0, 'chips cleared after send');
     assert.equal(atts(), 2, 'the open board was snapshotted on send');
+
+    // 11. An empty new board doesn't enable Send, and goes away unattached.
+    await openNew();
+    assert.equal(await page.locator('.chat-fixture .chat-composer-send').isDisabled(), true, 'nothing to send yet');
+    await page.locator('.chat-fixture .chat-composer-input').fill('Only words');
+    before = posts.length;
+    w0 = writes();
+    await page.locator('.chat-fixture .chat-composer-send').click();
+    await page.waitForFunction(() => !document.querySelector('.chat-fixture .scratch-mini'));
+    await page.waitForTimeout(500);
+    const sent2 = posts.slice(before).find(p => p.body.includes('Only words'));
+    assert.ok(sent2 && !sent2.body.includes('workflow/scratch/'), 'sent without a board');
+    assert.equal(writes(), w0, 'the empty draft wrote nothing');
+    assert.equal(atts(), 2, 'and uploaded nothing');
+
+    // 12. The check button on a new board writes it, then attaches it.
+    await openNew();
+    await clickTool('.chat-fixture .scratch-mini', 'Pen');
+    await drawIn('.chat-fixture .scratch-mini', 0);
+    assert.equal(creates(), 1, 'still a draft before the check');
+    await mini.locator('.scratch-mini-btn-ok').click();
+    await chip.waitFor();
+    assert.equal(creates(), 2, 'created on attach');
+    assert.equal(JSON.parse(savesOf('p4').at(-1).body).wb.length, 1, 'with the stroke in it');
+    assert.match(await chip.getAttribute('title'), /workflow\/scratch\/p4\.json/, 'chip points at the new file');
+    assert.equal(atts(), 3, 'snapshot uploaded');
 
     assert.deepEqual(errors, [], 'no page errors');
     console.log('ok - scratchpad picker, small board, shared doc, chip lightbox, dock attach, send');
