@@ -36781,6 +36781,16 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
   border-radius: 6px;
 }
 .chat-body[data-point-mode="true"] .chat-msg-actions { display: none; }
+/* A part of a message (cell, code block, image, diagram, preview header) is
+   its own target: it takes the ring and the message lets go of it. Inside a
+   preview the page draws its own ring. */
+.chat-body[data-point-mode="true"] [data-chat-seq] :is(td, th, pre, img, .md-mermaid):hover,
+.chat-body[data-point-mode="true"] [data-chat-seq] .md-preview:has(> .md-preview-head:hover) {
+  outline: 2px solid var(--wf-point-ring);
+  outline-offset: -2px;   /* inside the part: no wrapper clips it, no neighbour touches it */
+  border-radius: 3px;
+}
+.chat-body[data-point-mode="true"] [data-chat-seq]:has(:is(td, th, pre, img, .md-mermaid, .md-preview):hover):hover { outline: none; }
 ::highlight(woven-point) {
   background-color: color-mix(in oklab, var(--wf-point-bg) 30%, transparent);
   text-decoration: underline 2px var(--wf-point-ring);

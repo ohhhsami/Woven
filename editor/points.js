@@ -3,7 +3,9 @@
    A "point" is a numbered orange badge the user drops on a canvas node, a
    whiteboard item, one element inside an html / prototype page (canvas
    node iframe or the Preview viewer), or a message of the open chat (all of
-   it, or the text selected in it). Points belong to a CHAT THREAD: the
+   it, the text selected in it, or one part of it: a table cell, a code
+   block, an image, a diagram, an HTML preview or an element inside one).
+   Points belong to a CHAT THREAD: the
    composer shows each one as an inline [n] chip, and every send carries a
    <pointed-targets> block that spells out exactly what each number means.
 
@@ -333,7 +335,10 @@
       // The agent cannot see seq numbers, so the excerpt is what finds the
       // message; "msg <seq>" only lets the bubble parse the line back.
       lines.push("[" + p.n + "] " + (p.role === "user" ? "my message" : "your reply") + " in this chat (msg " + p.seq + "), starting " + q(p.excerpt));
-      if (p.quote) lines.push("    only this part: " + q(p.quote));
+      if (p.part) {
+        lines.push("    only this " + p.part.label + ": " + p.part.detail);
+        if (p.part.selector) lines.push("    selector in the preview: " + p.part.selector);
+      } else if (p.quote) lines.push("    only this part: " + q(p.quote));
     } else {
       lines.push("[" + p.n + "] canvas node " + p.nodeId + " (" + (p.nodeTitle ? q(p.nodeTitle) + ", " : "") + (p.nodeKind || "node") + ")"
         + (p.page ? ", showing " + p.page : ""));
@@ -363,14 +368,14 @@
     if (!p) return "";
     if (p.kind === "element") return (p.anchor && p.anchor.label) || "element";
     if (p.kind === "wb") return p.wbText ? String(p.wbText).replace(/\s+/g, " ").trim().slice(0, 40) : (p.wbType || "item");
-    if (p.kind === "chat") return String(p.quote || p.excerpt || "message").replace(/\s+/g, " ").trim().slice(0, 40);
+    if (p.kind === "chat") return String((p.part && (p.part.text || p.part.detail)) || p.quote || p.excerpt || "message").replace(/\s+/g, " ").trim().slice(0, 40);
     return p.nodeTitle || p.nodeId || "node";
   }
   function whereOf(p) {
     if (!p) return "";
     if (p.kind === "element") return p.page ? p.page.split("/").pop() : "page";
     if (p.kind === "wb") return p.wbType || "whiteboard";
-    if (p.kind === "chat") return p.role === "user" ? "your message" : "agent reply";
+    if (p.kind === "chat") return p.part ? p.part.label : (p.role === "user" ? "your message" : "agent reply");
     return (p.nodeKind || "") + " node";
   }
 

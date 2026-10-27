@@ -161,6 +161,16 @@ function boot({ search = '?project=demo', storage } = {}) {
   assert.equal(WP.labelOf(whole), 'Right now the point tool');
   assert.equal(WP.whereOf(whole), 'agent reply');
   assert.equal(WP.whereOf(part), 'your message');
+  // one part of a message: a label + detail line, plus the selector inside a preview
+  const cell = WP.add('r', { kind: 'chat', seq: 9, role: 'assistant', excerpt: 'Options below.',
+    part: { type: 'cell', label: 'table cell', detail: 'table 1, row 2, column "Look": "Handheld"', text: 'Handheld' } });
+  const el = WP.add('r', { kind: 'chat', seq: 9, role: 'assistant', excerpt: 'Options below.',
+    part: { type: 'preview-el', label: 'element of HTML preview 1', detail: '<p> "No information yet."', text: 'No information yet.', selector: 'body > fieldset:nth-child(1) > p:nth-child(2)' } });
+  const pb = WP.formatPointedTargets([cell, el]);
+  assert.ok(pb.includes('[4] your reply in this chat (msg 9), starting "Options below."\n    only this table cell: table 1, row 2, column "Look": "Handheld"\n'));
+  assert.ok(pb.includes('    only this element of HTML preview 1: <p> "No information yet."\n    selector in the preview: body > fieldset:nth-child(1) > p:nth-child(2)\n'));
+  assert.equal(WP.labelOf(cell), 'Handheld');
+  assert.equal(WP.whereOf(cell), 'table cell');
 }
 
 console.log('test-points: ok');

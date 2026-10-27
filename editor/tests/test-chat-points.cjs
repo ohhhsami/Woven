@@ -20,6 +20,8 @@ const HISTORY = [
   { seq: 2, type: 'agent', data: { type: 'text_delta', delta: 'Then the footer gets a darker tone. See [the docs](https://example.com/docs) for details.' } },
   { seq: 3, type: 'user_message', data: { text: 'Thanks, one more thing.' } },
   { seq: 4, type: 'agent', data: { type: 'text_delta', delta: 'Second reply, with one word to pick: banana split here.' } },
+  { seq: 5, type: 'user_message', data: { text: 'Show me the options.' } },
+  { seq: 6, type: 'agent', data: { type: 'text_delta', delta: 'Options below.\n\n| Option | Look |\n| --- | --- |\n| 1 | Pixel |\n| 2 | Handheld |\n\n```js\nconst x = 1;\n```\n\n![hero](img/a.svg)\n\n```html\n<fieldset><legend>Empty-state panel</legend><p>No information has been requested yet.</p><button>Request Information</button></fieldset>\n```\n\nThat is all.' } },
 ];
 const posts = [];
 const server = http.createServer((req, res) => {
@@ -34,6 +36,7 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
+  if (u.pathname.startsWith('/img/')) { res.setHeader('content-type', 'image/svg+xml'); return res.end('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="60"><rect width="100%" height="100%" fill="#2a7"/></svg>'); }
   if (u.pathname === '/__chat') { res.setHeader('content-type', 'application/json'); return res.end(JSON.stringify({ events: HISTORY })); }
   if (u.pathname.startsWith('/__')) { res.setHeader('content-type', 'application/json'); return res.end('{}'); }
   res.setHeader('content-type', 'text/html'); res.end('<!doctype html><html><head></head><body><div id="root"></div></body></html>');
@@ -41,7 +44,7 @@ const server = http.createServer((req, res) => {
 const HARNESS = `
 function ChatPointsHarness() {
   const run = useMemo(() => ({ runId: 'run1', title: 'Fixture chat', historical: true }), []);
-  return html\`<div style=\${{ width: '460px', height: '860px', display: 'flex', flexDirection: 'column' }}>
+  return html\`<div style=\${{ width: '460px', height: '1460px', display: 'flex', flexDirection: 'column' }}>
     <\${ChatDrawer} run=\${run} variant="tile" embedded=\${true} pointTool=\${true}
       onClose=\${() => {}} onStop=\${() => {}} onStartNewChat=\${() => {}}/>
   </div>\`;
@@ -50,7 +53,7 @@ function ChatPointsHarness() {
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const browser = await chromium.launch({ headless: true });
   try {
-    const context = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+    const context = await browser.newContext({ viewport: { width: 1200, height: 1500 } });
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', e => { errors.push(e.message); console.error(e.message); });
@@ -64,7 +67,7 @@ function ChatPointsHarness() {
     let app = fs.readFileSync(process.env.APP_JS || path.join(root, 'app.js'), 'utf8');
     const boot = 'createRoot(document.getElementById("root")).render(html`<${React.Fragment}><${Root}/><${DialogHost}/><//>`);';
     assert.ok(app.includes(boot), 'app.js boot line found');
-    app = app.replace(boot, 'createRoot(document.getElementById("root")).render(html`<${React.Fragment}><${ChatPointsHarness}/><${DialogHost}/><//>`);') + HARNESS;
+    app = app.replace(boot, 'createRoot(document.getElementById("root")).render(html`<${React.Fragment}><${ChatPointsHarness}/><${ChatImageLightbox}/><${DialogHost}/><//>`);') + HARNESS;
     await page.addScriptTag({ content: app });
     await page.locator('[data-chat-seq="4"]').waitFor();
     const shot = async name => { if (shots) { await page.waitForTimeout(300); await page.screenshot({ path: path.join(shots, name + '.png') }); } };
@@ -246,6 +249,70 @@ function ChatPointsHarness() {
     assert.ok(/also \[5\]/.test(await ta.inputValue()), 'chip replaced the "=": ' + await ta.inputValue());
     assert.equal(await page.locator('.chat-body').getAttribute('data-point-mode'), null, 'one-shot disarmed');
     await shot('2-one-shot');
+
+    // 11. Parts of a reply: a cell, a code block, an image and an element
+    //     inside an HTML preview each get their own point; plain prose in
+    //     the same reply still names the whole reply.
+    const reply = page.locator('[data-chat-seq="6"]');
+    await reply.locator('iframe').waitFor();
+    await page.locator('.chat-composer-point').click();
+    const cell = reply.locator('td', { hasText: 'Handheld' });
+    await cell.hover();
+    assert.equal(await cell.evaluate(el => getComputedStyle(el).outlineStyle), 'solid', 'the cell takes the hover ring');
+    assert.equal(await reply.evaluate(el => getComputedStyle(el).outlineStyle), 'none', 'the reply lets go of it');
+    await cell.click();
+    await page.waitForTimeout(450);
+    await reply.locator('pre').click();
+    await page.waitForTimeout(450);
+    await reply.locator('img').click();
+    await page.waitForTimeout(450);
+    assert.equal(await page.locator('.chat-image-lightbox').count(), 0, 'the image click did not open the lightbox');
+    const frame = page.frameLocator('[data-chat-seq="6"] iframe');
+    await frame.locator('p').click();
+    await page.waitForTimeout(450);
+    const prose = await phraseBox(6, 'That is all');
+    await page.mouse.click(prose.x0 + 10, prose.y0);
+    await page.waitForTimeout(450);
+    pts = (await points()).filter(p => p.seq === 6);
+    assert.deepEqual(pts.map(p => p.part ? p.part.type : 'whole'), ['cell', 'code', 'image', 'preview-el', 'whole'], JSON.stringify(pts));
+    assert.equal(pts[0].part.detail, 'table 1, row 2, column "Look": "Handheld"');
+    assert.equal(pts[3].part.selector, 'body > fieldset:nth-child(1) > p:nth-child(2)');
+    assert.equal(await frame.locator('p').evaluate(el => getComputedStyle(el).outlineStyle), 'solid', 'the preview outlines its element');
+    assert.equal(await cell.evaluate(el => getComputedStyle(el).outlineStyle), 'solid', 'the pointed cell keeps its ring');
+    for (const sel of ['pre', 'img']) {
+      const o = await reply.locator(sel).evaluate(el => [getComputedStyle(el).outlineStyle, getComputedStyle(el).outlineOffset]);
+      assert.deepEqual(o, ['solid', '-2px'], sel + ' ringed inside its own box');
+    }
+    await page.mouse.move(900, 40);
+    assert.deepEqual(await badgesClearOfText(), [], 'no part badge over text');
+    const pv = await page.evaluate(() => {
+      const f = document.querySelector('[data-chat-seq="6"] iframe');
+      const n = window.WovenPoints.list('run1').find(p => p.part && p.part.type === 'preview-el').n;
+      const b = [...document.querySelectorAll('.chat-point-layer .wf-point-badge')].find(x => x.querySelector('.wf-point-num').textContent === String(n));
+      const r = f.__thPointRects && f.__thPointRects['body > fieldset:nth-child(1) > p:nth-child(2)'];
+      return { frameTop: f.getBoundingClientRect().top, elTop: r ? r.top : null, badgeTop: b ? b.querySelector('.wf-point-num').getBoundingClientRect().top : null };
+    });
+    assert.ok(pv.elTop != null && pv.badgeTop != null && Math.abs(pv.badgeTop - (pv.frameTop + pv.elTop)) < 6, 'preview badge level with its element ' + JSON.stringify(pv));
+    await shot('3-parts');
+    await page.locator('.chat-composer-point').click();
+    await ta.click();
+    await page.keyboard.press('End');
+    await page.keyboard.type('fix these');
+    await page.keyboard.press('Control+Enter');
+    await page.waitForTimeout(500);
+    const sent2 = posts.filter(p => /^\/__run\/run1\/(resume|user-message)$/.test(p.path)).pop();
+    const text2 = JSON.parse(sent2.body).text;
+    for (const line of [
+      'your reply in this chat (msg 6), starting "Options below. Option Look 1 Pixel 2 Handheld const x = 1; That is all."\n',
+      '    only this table cell: table 1, row 2, column "Look": "Handheld"\n',
+      '    only this code block: the 1st in the message (js), starting "const x = 1;"\n',
+      '    only this image: the 1st in the message, "hero" (/img/a.svg)\n',
+      '    only this element of HTML preview 1: <p> "No information has been requested yet."\n    selector in the preview: body > fieldset:nth-child(1) > p:nth-child(2)\n',
+    ]) assert.ok(text2.includes(line), 'block has: ' + line + '\n---\n' + text2);
+    const parsed2 = await page.evaluate((t) => [...__pointsInMessage(t).values()].filter(p => p.seq === 6).map(p => [p.part ? p.part.label : null, p.part ? p.part.selector || null : null]), text2);
+    assert.deepEqual(parsed2, [['table cell', null], ['code block', null], ['image', null], ['element of HTML preview 1', 'body > fieldset:nth-child(1) > p:nth-child(2)'], [null, null]]);
+    await page.waitForTimeout(300);
+    assert.equal(await frame.locator('p').evaluate(el => getComputedStyle(el).outlineStyle), 'none', 'sent: the preview drops its outline');
 
     assert.deepEqual(errors, [], 'no page errors');
     console.log('ok - chat points');
