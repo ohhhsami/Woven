@@ -1,0 +1,256 @@
+/* Point tool on the chat transcript, against an isolated fixture (a full
+   ChatDrawer with the point tool, history served by a stub, every POST
+   captured, no daemon). While pointing, a click on a message points at all
+   of it, a drag or a double click points at the selected text, a link under
+   the press does not fire, and the "=" one-shot disarms after one point.
+   Badges sit on the messages and the selected words are highlighted; the
+   send carries the chat lines in <pointed-targets>, the badges then leave,
+   and a sent [n] parses back, previews the words and jumps to the message.
+   Set SHOTS=<dir> to save screenshots. */
+const fs = require('node:fs');
+const path = require('node:path');
+const http = require('node:http');
+const assert = require('node:assert/strict');
+const { chromium } = require('../tools/node_modules/playwright');
+const root = path.join(__dirname, '..');
+const shots = process.env.SHOTS || '';
+const HISTORY = [
+  { seq: 0, type: 'user_message', data: { text: 'Make the header bigger and the footer darker.' } },
+  { seq: 1, type: 'agent', data: { type: 'text_delta', delta: 'Here is the plan. First the header grows to 64px. ' } },
+  { seq: 2, type: 'agent', data: { type: 'text_delta', delta: 'Then the footer gets a darker tone. See [the docs](https://example.com/docs) for details.' } },
+  { seq: 3, type: 'user_message', data: { text: 'Thanks, one more thing.' } },
+  { seq: 4, type: 'agent', data: { type: 'text_delta', delta: 'Second reply, with one word to pick: banana split here.' } },
+];
+const posts = [];
+const server = http.createServer((req, res) => {
+  const u = new URL(req.url, 'http://fixture');
+  if (req.method !== 'GET') {
+    let body = '';
+    req.on('data', c => { body += c; });
+    req.on('end', () => {
+      posts.push({ path: u.pathname, body });
+      res.setHeader('content-type', 'application/json');
+      res.end('{"ok":true}');
+    });
+    return;
+  }
+  if (u.pathname === '/__chat') { res.setHeader('content-type', 'application/json'); return res.end(JSON.stringify({ events: HISTORY })); }
+  if (u.pathname.startsWith('/__')) { res.setHeader('content-type', 'application/json'); return res.end('{}'); }
+  res.setHeader('content-type', 'text/html'); res.end('<!doctype html><html><head></head><body><div id="root"></div></body></html>');
+});
+const HARNESS = `
+function ChatPointsHarness() {
+  const run = useMemo(() => ({ runId: 'run1', title: 'Fixture chat', historical: true }), []);
+  return html\`<div style=\${{ width: '460px', height: '860px', display: 'flex', flexDirection: 'column' }}>
+    <\${ChatDrawer} run=\${run} variant="tile" embedded=\${true} pointTool=\${true}
+      onClose=\${() => {}} onStop=\${() => {}} onStartNewChat=\${() => {}}/>
+  </div>\`;
+}`;
+(async () => {
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const context = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', e => { errors.push(e.message); console.error(e.message); });
+    await page.route('https://fonts.googleapis.com/**', route => route.fulfill({ status: 200, contentType: 'text/css', body: '' }));
+    await page.route('https://example.com/**', route => route.fulfill({ status: 200, contentType: 'text/html', body: '<p>docs</p>' }));
+    await page.goto('http://127.0.0.1:' + server.address().port + '/?project=fixture');
+    for (const url of ['https://unpkg.com/react@18.3.1/umd/react.development.js', 'https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js', 'https://unpkg.com/htm@3.1.1/dist/htm.umd.js']) await page.addScriptTag({ url });
+    await page.addStyleTag({ content: fs.readFileSync(path.join(root, 'styles.css'), 'utf8') });
+    await page.evaluate(() => { window.EDITOR_DATA = { meta: { project: 'Fixture', prototype: 'demo' }, frames: [], entities: [], tokens: [], primitives: [], library: [] }; });
+    for (const name of ['edit-engine.js', 'edit-components.js', 'edit-controls.js', 'context-policy.js', 'kinds/logic_nodes.js', 'points.js', 'caretaker.js']) await page.addScriptTag({ path: path.join(root, name) });
+    let app = fs.readFileSync(process.env.APP_JS || path.join(root, 'app.js'), 'utf8');
+    const boot = 'createRoot(document.getElementById("root")).render(html`<${React.Fragment}><${Root}/><${DialogHost}/><//>`);';
+    assert.ok(app.includes(boot), 'app.js boot line found');
+    app = app.replace(boot, 'createRoot(document.getElementById("root")).render(html`<${React.Fragment}><${ChatPointsHarness}/><${DialogHost}/><//>`);') + HARNESS;
+    await page.addScriptTag({ content: app });
+    await page.locator('[data-chat-seq="4"]').waitFor();
+    const shot = async name => { if (shots) { await page.waitForTimeout(300); await page.screenshot({ path: path.join(shots, name + '.png') }); } };
+
+    const ta = page.locator('.chat-composer-input');
+    const points = () => page.evaluate(() => JSON.parse(JSON.stringify(window.WovenPoints.list('run1'))));
+    const badges = () => page.locator('.chat-point-layer .wf-point-badge .wf-point-num').allTextContents();
+    // Viewport box of a phrase inside a message.
+    const phraseBox = (seq, phrase) => page.evaluate(([seq, phrase]) => {
+      const row = document.querySelector('[data-chat-seq="' + seq + '"]');
+      const w = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+      for (let n = w.nextNode(); n; n = w.nextNode()) {
+        const i = n.data.indexOf(phrase);
+        if (i < 0) continue;
+        const r = document.createRange();
+        r.setStart(n, i); r.setEnd(n, i + phrase.length);
+        const rs = [...r.getClientRects()];
+        const a = rs[0], b = rs[rs.length - 1];
+        return { x0: a.left, y0: a.top + a.height / 2, x1: b.right, y1: b.top + b.height / 2 };
+      }
+      return null;
+    }, [seq, phrase]);
+
+    // Every badge in the margin: none of it over any text of its message.
+    const badgesClearOfText = () => page.evaluate(() => [...document.querySelectorAll('.chat-point-layer .wf-point-badge')].map(b => {
+      const n = Number(b.querySelector('.wf-point-num').textContent);
+      const p = window.WovenPoints.get('run1', n);
+      const row = document.querySelector('[data-chat-seq="' + p.seq + '"]');
+      const br = b.querySelector('.wf-point-num').getBoundingClientRect();
+      const w = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+      for (let t = w.nextNode(); t; t = w.nextNode()) {
+        const r = document.createRange(); r.selectNodeContents(t);
+        for (const q of r.getClientRects()) {
+          if (q.width && br.left < q.right - 0.5 && br.right > q.left + 0.5 && br.top < q.bottom - 0.5 && br.bottom > q.top + 0.5) return n + ' covers "' + t.data.trim().slice(0, 20) + '"';
+        }
+      }
+      return null;
+    }).filter(Boolean));
+
+    // 1. The crosshair arms pointing on the transcript too.
+    await page.locator('.chat-composer-point').click();
+    assert.equal(await page.locator('.chat-body').getAttribute('data-point-mode'), 'true', 'transcript is armed');
+
+    // 2. A click on a reply points at the whole reply: chip, badge on its edge.
+    const plan = await phraseBox(1, 'Here is the plan');
+    await page.mouse.click(plan.x0 + 30, plan.y0);
+    await page.waitForTimeout(450);
+    let pts = await points();
+    assert.equal(pts.length, 1, 'one point');
+    assert.deepEqual([pts[0].kind, pts[0].seq, pts[0].role, !!pts[0].quote], ['chat', 1, 'assistant', false]);
+    assert.ok(pts[0].excerpt.startsWith('Here is the plan. First the header grows to 64px.'), 'excerpt is the start of the reply: ' + pts[0].excerpt);
+    assert.ok((await ta.inputValue()).includes('[1]'), 'chip in the composer');
+    assert.deepEqual(await badges(), ['1']);
+    const plan2 = await phraseBox(1, 'Here is the plan');
+    const geo1 = await page.evaluate(() => {
+      const b = document.querySelector('.chat-point-layer .wf-point-badge .wf-point-num').getBoundingClientRect();
+      const row = document.querySelector('[data-chat-seq="1"]');
+      return { bx: b.left + b.width / 2, by: b.top + b.height / 2, right: b.right, tint: getComputedStyle(row).backgroundColor };
+    });
+    assert.ok(geo1.right <= plan2.x0 && Math.abs(geo1.by - plan2.y0) < 3, 'badge in the margin, level with the first line ' + JSON.stringify({ geo1, plan2 }));
+    assert.ok(!/^(transparent|rgba\(0, 0, 0, 0\))$/.test(geo1.tint), 'a whole reply is tinted: ' + geo1.tint);
+    assert.deepEqual(await badgesClearOfText(), [], 'no badge over text');
+
+    // 3. A press on a link inside a message points; the link does not open.
+    const link = page.locator('[data-chat-seq="1"] a').first();
+    await link.click();
+    await page.waitForTimeout(450);
+    assert.equal(context.pages().length, 1, 'no page opened by the link');
+    assert.equal((await points()).length, 1, 'same message again names the same point');
+
+    // 4. Dragging over words points at exactly those words, highlighted.
+    const tone = await phraseBox(1, 'footer gets a darker tone');
+    // Starts inside "footer" and stops inside "tone": snaps to whole words.
+    await page.mouse.move(tone.x0 + 9, tone.y0);
+    await page.mouse.down();
+    await page.mouse.move(tone.x1 - 8, tone.y1, { steps: 8 });
+    await page.mouse.up();
+    await page.waitForTimeout(200);
+    pts = await points();
+    assert.equal(pts.length, 2, 'drag made a second point');
+    assert.deepEqual([pts[1].seq, pts[1].quote], [1, 'footer gets a darker tone']);
+    const hl = await page.evaluate(() => {
+      const h = CSS.highlights.get('woven-point');
+      return h ? [...h].map(r => r.toString()) : null;
+    });
+    assert.deepEqual(hl, ['footer gets a darker tone'], 'the words are highlighted');
+    assert.equal(await page.evaluate(() => getSelection().isCollapsed), true, 'the selection gave way to the highlight');
+    const tone2 = await phraseBox(1, 'footer');
+    const geo2 = await page.evaluate(() => {
+      const b = [...document.querySelectorAll('.chat-point-layer .wf-point-badge')].find(x => x.textContent.trim().startsWith('2'));
+      return b ? b.querySelector('.wf-point-num').getBoundingClientRect().toJSON() : null;
+    });
+    // Level with the words' first line, or stacked one step under badge 1
+    // when the words start on the line badge 1 already holds.
+    const cy2 = geo2 && geo2.top + geo2.height / 2;
+    assert.ok(geo2 && (Math.abs(cy2 - tone2.y0) < 3 || Math.abs(cy2 - tone2.y0 - 21) < 3) && geo2.right <= plan2.x0, 'badge 2 in the margin by its line ' + JSON.stringify({ geo2, tone2 }));
+    assert.deepEqual(await badgesClearOfText(), [], 'no badge over text (two on one reply)');
+
+    // 5. A double click on a word makes ONE point (the word), not two.
+    const banana = await phraseBox(4, 'banana');
+    await page.mouse.dblclick((banana.x0 + banana.x1) / 2, banana.y0);
+    await page.waitForTimeout(450);
+    pts = await points();
+    assert.equal(pts.length, 3, 'a double click is one point');
+    assert.deepEqual([pts[2].seq, pts[2].quote], [4, 'banana']);
+
+    // 6. A user message works the same way.
+    const mine = await phraseBox(0, 'Make the header');
+    await page.mouse.click(mine.x0 + 10, mine.y0);
+    await page.waitForTimeout(450);
+    pts = await points();
+    assert.deepEqual([pts[3].seq, pts[3].role, !!pts[3].quote], [0, 'user', false]);
+    assert.deepEqual((await badges()).sort(), ['1', '2', '3', '4']);
+    assert.deepEqual(await badgesClearOfText(), [], 'no badge over text (all four)');
+    assert.equal(await page.locator('[data-chat-seq="0"]').evaluate(el => getComputedStyle(el).outlineStyle), 'solid', 'a whole user message is ringed');
+    assert.equal(await page.locator('.chat-body').getAttribute('data-point-mode'), 'true', 'the crosshair stays armed');
+    await shot('1-chat-points');
+
+    // 7. The hover card names the words.
+    const chip3 = await page.evaluate(() => {
+      const sp = document.querySelector('.chat-composer-mirror [data-point-n="3"]');
+      const r = sp.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    });
+    await page.mouse.move(chip3.x, chip3.y);
+    await page.locator('.wf-point-hover .chat-point-quote').waitFor();
+    assert.equal(await page.locator('.wf-point-hover .chat-point-quote').textContent(), 'banana');
+    await page.mouse.move(5, 5);
+
+    // 8. Send: the block spells out the chat lines, then the badges leave.
+    await page.locator('.chat-composer-point').click();
+    assert.equal(await page.locator('.chat-body').getAttribute('data-point-mode'), null, 'disarmed');
+    await ta.click();
+    await page.keyboard.press('End');
+    await page.keyboard.type('explain these');
+    await page.keyboard.press('Control+Enter');
+    await page.waitForTimeout(500);
+    const sent = posts.find(p => /^\/__run\/run1\/(resume|user-message)$/.test(p.path));
+    assert.ok(sent, 'message sent: ' + JSON.stringify(posts.map(p => p.path)));
+    const text = JSON.parse(sent.body).text;
+    assert.ok(text.startsWith('<pointed-targets>\n'), 'block first');
+    for (const line of [
+      '[1] your reply in this chat (msg 1), starting "Here is the plan. First the header grows to 64px.',
+      '[2] your reply in this chat (msg 1), starting "Here is the plan.',
+      '    only this part: "footer gets a darker tone"\n',
+      '[3] your reply in this chat (msg 4), starting "Second reply, with one word to pick: banana split here."\n    only this part: "banana"\n',
+      '[4] my message in this chat (msg 0), starting "Make the header bigger and the footer darker."\n',
+      'In the message, [1] [2] [3] [4] point at exactly these parts of the chat.\n</pointed-targets>',
+    ]) assert.ok(text.includes(line), 'block has: ' + line + '\n---\n' + text);
+    await page.waitForTimeout(300);
+    assert.deepEqual(await badges(), [], 'sent points leave the transcript');
+    assert.equal(await page.evaluate(() => CSS.highlights.has('woven-point')), false, 'and so does the highlight');
+
+    // 9. A sent bubble parses the block back, badges [n], and a chat [n]
+    //    jumps to its message.
+    const parsed = await page.evaluate((t) => [...__pointsInMessage(t).values()].map(p => [p.n, p.kind, p.seq, p.role, p.quote || null]), text);
+    assert.deepEqual(parsed, [[1, 'chat', 1, 'assistant', null], [2, 'chat', 1, 'assistant', 'footer gets a darker tone'], [3, 'chat', 4, 'assistant', 'banana'], [4, 'chat', 0, 'user', null]]);
+    await page.evaluate((t) => {
+      const host = document.createElement('div');
+      host.id = 'sent-host';
+      document.querySelector('.chat-body').appendChild(host);
+      ReactDOM.createRoot(host).render(html`<${ChatBlock} block=${{ kind: 'user_message', data: { text: t }, key: 'um-x', seq: 99 }} runId="run-elsewhere" answers=${{}} onAnswered=${() => {}} processEnded=${true}/>`);
+    }, text);
+    const sentNum = page.locator('#sent-host .wf-point-num.is-jump', { hasText: '3' }).first();
+    await sentNum.waitFor();
+    await sentNum.hover();
+    await page.locator('.wf-point-hover .chat-point-quote').waitFor();
+    assert.equal(await page.locator('.wf-point-hover .chat-point-quote').textContent(), 'banana', 'parsed-back preview');
+    await sentNum.click();
+    assert.equal(await page.locator('[data-chat-seq="4"]').evaluate(el => el.classList.contains('chat-row-hit')), true, 'jumped to the message');
+
+    // 10. "=" arms a one-shot: one point replaces the token and disarms.
+    await ta.click();
+    await page.keyboard.type('also =');
+    assert.equal(await page.locator('.chat-body').getAttribute('data-point-mode'), 'true', '"=" arms the transcript');
+    const second = await phraseBox(4, 'Second reply');
+    await page.mouse.click(second.x0 + 10, second.y0);
+    await page.waitForTimeout(450);
+    assert.ok(/also \[5\]/.test(await ta.inputValue()), 'chip replaced the "=": ' + await ta.inputValue());
+    assert.equal(await page.locator('.chat-body').getAttribute('data-point-mode'), null, 'one-shot disarmed');
+    await shot('2-one-shot');
+
+    assert.deepEqual(errors, [], 'no page errors');
+    console.log('ok - chat points');
+  } finally {
+    await browser.close();
+    server.close();
+  }
+})().catch(e => { console.error(e); process.exit(1); });

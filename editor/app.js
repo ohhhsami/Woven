@@ -18968,6 +18968,27 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
     }
   }, [guardsChanged, run?.runId, run?.title, onStartNewChat, pendingGuards, effMode, status]);
 
+  // Point tool on the transcript (only the drawer that has the tool): while
+  // it is armed for this thread a press on a message points at it, and the
+  // thread's unsent chat points draw their badges over the messages.
+  useWovenPointsRev(!!pointTool);
+  const chatWP = pointTool && typeof window !== "undefined" ? (window.WovenPoints || null) : null;
+  const chatPointKey = chatWP && !isNew && run && run.runId ? run.runId : null;
+  const chatPointMode = chatWP ? chatWP.mode() : null;
+  const chatPointArmed = !!(chatPointKey && chatPointMode.armed && chatPointMode.threadKey === chatPointKey);
+  const chatPoints = chatPointKey ? chatWP.list(chatPointKey).filter(p => p.kind === "chat" && !p.sent) : [];
+  const onChatPointDown = (e) => {
+    if (!chatPointArmed || e.button !== 0 || e.altKey || e.metaKey || e.ctrlKey) return;
+    const t = e.target;
+    if (!t || !t.closest || t.closest(".wf-point-badge")) return;
+    const row = t.closest("[data-chat-seq]");
+    if (!row || !bodyRef.current || !bodyRef.current.contains(row)) return;
+    // No card, link or drag handler under it sees the press; the browser
+    // still starts a text selection.
+    e.stopPropagation();
+    chatPointPress(e, row, chatPointKey);
+  };
+
   // Current model - set by Claude Code's `system/init` frame, then echoed on
   // every status frame. Display in the footer chip instead of the "done"
   // line so it's a steady label, not noise repeated on every turn end.
@@ -19008,7 +19029,9 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
         </div>
       </div>
       ${!collapsed && html`
-        <div className="chat-body" ref=${bodyRef} onScroll=${onBodyScroll}>
+        <div className="chat-body" ref=${bodyRef} onScroll=${onBodyScroll}
+          data-point-mode=${chatPointArmed ? "true" : null}
+          onMouseDownCapture=${chatPointKey ? onChatPointDown : undefined}>
           ${preamble && html`<div className="chat-preamble">${preamble}</div>`}
           ${isNew && events.length === 0 && !preamble && html`
             <div className="chat-empty chat-empty-new">
@@ -19033,6 +19056,8 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
                 processEnded=${processEnded}
               />`)}
           <//>
+          ${chatPointKey && html`<${ChatPointLayer} bodyRef=${bodyRef} points=${chatPoints} threadKey=${chatPointKey}
+            layoutKey=${events.length + ":" + displayBlocks.length + ":" + viewMode}/>`}
           ${!isNew && (status === "streaming" || status === "connecting") && html`
             <div className="chat-streaming-dots" aria-label="Agent is thinking">
               <span/><span/><span/>
@@ -19905,6 +19930,14 @@ function PickerPreview({ item }) {
       </div>
     `;
   }
+  // A chat point: the words it names (or the start of the whole message).
+  if (kind === "quote") {
+    return html`
+      <div className="chat-slash-detail-frame" data-state="ready" data-kind="quote">
+        <blockquote className="chat-point-quote" data-whole=${item.preview.whole ? "true" : null}>${item.preview.text || "(empty)"}</blockquote>
+      </div>
+    `;
+  }
   if (kind === "image" && src) {
     return html`
       <div className=${"chat-slash-detail-frame" + (zoomable ? " is-zoomable" : "")} data-state=${state} data-kind="image" ...${zoomProps}>
@@ -20063,6 +20096,7 @@ function __pointPickerItem(p) {
   let preview = null;
   if (p.kind === "element" && p.page && !p.lost) preview = { kind: "page", src: "/" + p.page, el: (p.anchor && p.anchor.selector) || null };
   else if (p.kind === "node" && p.page) preview = { kind: "page", src: "/" + p.page };
+  else if (p.kind === "chat") preview = { kind: "quote", text: p.quote || p.excerpt || "", whole: !p.quote };
   return {
     ns: "point", kind: "point", slug: "point-" + p.n, name, description: where,
     token: "[" + p.n + "]", insertText: "[" + p.n + "] ", point: p, preview,
@@ -22314,7 +22348,7 @@ function buildBlocks(events) {
     if (ev.event === "agent" && d) {
       if (d.type === "text_delta") {
         closeThinking(); closeGrid();
-        if (!openText) openText = { kind: "text", text: "", key: `t-${i}` };
+        if (!openText) openText = { kind: "text", text: "", key: `t-${i}`, seq: ev.id };
         openText.text += (d.delta || "");
         continue;
       }
@@ -22406,7 +22440,7 @@ function buildBlocks(events) {
     }
     if (ev.event === "user_message" && d) {
       closeAll();
-      blocks.push({ kind: "user_message", data: d, key: `um-${i}` });
+      blocks.push({ kind: "user_message", data: d, key: `um-${i}`, seq: ev.id });
       continue;
     }
     if (ev.event === "tool_answer" && d) {
@@ -25602,12 +25636,19 @@ function __pointsInMessage(text) {
         cur = { n, kind: "element", page: mm[1], nodeId: mm[2] || null, nodeTitle: mm[3] || "", anchor: {} };
       } else if ((mm = /^whiteboard (\S+) (\S+?)(?:: "(.*)")?$/.exec(rest))) {
         cur = { n, kind: "wb", wbType: mm[1], wbId: mm[2], wbText: mm[3] || "" };
+      } else if ((mm = /^(your reply|my message) in this chat \(msg (\d+)\), starting "(.*)"$/.exec(rest))) {
+        cur = { n, kind: "chat", role: mm[1] === "my message" ? "user" : "assistant", seq: Number(mm[2]), excerpt: mm[3] };
       } else if ((mm = /^canvas node (\S+) \((?:"(.*)", )?([^)]*)\)(?:, showing (\S+))?/.exec(rest))) {
         cur = { n, kind: "node", nodeId: mm[1], nodeTitle: mm[2] || "", nodeKind: mm[3] || "", page: mm[4] || null };
       } else {
         cur = { n, kind: "node", nodeTitle: rest };
       }
       out.set(n, cur);
+      continue;
+    }
+    if (cur && cur.kind === "chat") {
+      const qm = /^\s+only this part: "(.*)"$/.exec(line);
+      if (qm) cur.quote = qm[1];
       continue;
     }
     if (!cur || cur.kind !== "element") continue;
@@ -25622,16 +25663,33 @@ function __pointsInMessage(text) {
   }
   return out;
 }
+// Scroll the transcript to the message a chat point names and flash it (the
+// same wash a search jump uses). False when it is not in the loaded part.
+function chatPointJump(point, from) {
+  if (!point || point.kind !== "chat") return false;
+  const body = (from && from.closest && from.closest(".chat-body")) || document.querySelector(".chat-body");
+  const row = body ? body.querySelector('[data-chat-seq="' + point.seq + '"]') : null;
+  if (!row) return false;
+  try { row.scrollIntoView({ block: "center", behavior: "smooth" }); } catch { /* old engine */ }
+  row.classList.remove("chat-row-hit");
+  void row.offsetWidth;   // restart the wash on a second click
+  row.classList.add("chat-row-hit");
+  setTimeout(() => { try { row.classList.remove("chat-row-hit"); } catch {} }, 2600);
+  return true;
+}
 // One [n] in a sent bubble: the orange number, with the same hover card
 // the composer chip shows (the store's copy first, the block's as fallback).
+// A number that names a chat message also jumps to it on click.
 function PointNumBadge({ n, point }) {
   const [rect, setRect] = useState(null);
   const hover = useHoverHold(() => setRect(null));
+  const jumps = !!point && point.kind === "chat";
   // The card is a React child (portalled), so entering it also fires this
   // span's onMouseEnter: keep the rect the span measured first.
   return html`
     <span
-      className="wf-point-num wf-point-num-inline wf-point-num-hoverable"
+      className=${"wf-point-num wf-point-num-inline wf-point-num-hoverable" + (jumps ? " is-jump" : "")}
+      onClick=${jumps ? ((e) => { e.stopPropagation(); chatPointJump(point, e.currentTarget); }) : undefined}
       onMouseEnter=${(e) => {
         hover.hold();
         if (e.currentTarget.contains(e.target) && !rect) {
@@ -25758,9 +25816,9 @@ function CopyMsgButton({ text }) {
 // the top-right: open the reply wide, and copy it. The wide view renders the
 // same children a second time, so cards in it stay live (a pick there answers
 // the gate here too) and a streaming reply keeps growing in both.
-function ChatAssistantText({ copyText, children }) {
+function ChatAssistantText({ copyText, seq, children }) {
   const [wide, setWide] = useState(false);
-  return html`<div className="chat-row chat-assistant chat-text has-copy">
+  return html`<div className="chat-row chat-assistant chat-text has-copy" data-chat-seq=${seq != null ? String(seq) : null} data-chat-role="assistant">
     ${children}
     <span className="chat-msg-actions">
       <button
@@ -25877,12 +25935,12 @@ function ChatBlock({ block, runId, answers, onAnswered, processEnded }) {
       // Hot path - most text has no form; render the simple way to keep
       // the markdown root stable across renders.
       if (segments.length === 1 && segments[0].kind === "text") {
-        return html`<${ChatAssistantText} copyText=${block.text}><${Markdown} text=${block.text}/><//>`;
+        return html`<${ChatAssistantText} copyText=${block.text} seq=${block.seq}><${Markdown} text=${block.text}/><//>`;
       }
       // Segmented (forms / decisions / inline previews): copy only the prose
       // segments, not the form markup, so a paste is clean.
       const plain = segments.filter(s => s.kind === "text").map(s => s.text).join("").trim();
-      return html`<${ChatAssistantText} copyText=${plain}>
+      return html`<${ChatAssistantText} copyText=${plain} seq=${block.seq}>
         ${segments.map((seg, i) => {
           if (seg.kind === "text") {
             const t = (seg.text || "").trim();
@@ -26015,7 +26073,7 @@ function ChatBlock({ block, runId, answers, onAnswered, processEnded }) {
       })() : [];
       // Images the message carried show as thumbnails, not the vision preamble.
       const sent = splitChatImagePreamble(stripChatPreamble(block.data.text));
-      return html`<div className="chat-bubble chat-bubble-user"><${ChatSentImages} paths=${sent.images}/>${
+      return html`<div className="chat-bubble chat-bubble-user" data-chat-seq=${block.seq != null ? String(block.seq) : null} data-chat-role="user"><${ChatSentImages} paths=${sent.images}/>${
         mode ? html`<span className="chat-bubble-prefix chat-bubble-mode" title=${modeTip}><${Icon[mode.icon]}/>${auto ? "Auto: " + mode.label : mode.label}</span> ` : ""
       }${
         crit ? html`<span className="chat-bubble-prefix chat-bubble-mode" title=${`Persona critique armed${critNames.length ? ": " + critNames.join(", ") : ""} (${crit.how === "simulate" ? "simulated on the page" : "as text"})`}><${Icon.Critic}/>Critique ${crit.personas.length}</span> ` : ""
@@ -46257,9 +46315,10 @@ function wfPointHitCanvas({ target, clientX, clientY, world, wbItems, zoom, orde
   }
   return { kind: "node", node, nodeEl, page };
 }
-// Store payload for a canvas / preview hit.
+// Store payload for a canvas / preview / chat hit.
 function wfPointData(hit) {
   if (!hit) return null;
+  if (hit.kind === "chat") return hit.data || null;
   if (hit.kind === "wb") {
     const it = hit.item;
     const raw = String(it.text || it.label || it.title || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
@@ -46276,6 +46335,7 @@ function wfPointSameTarget(p, d) {
   if (!p || !d || p.kind !== d.kind) return false;
   if (d.kind === "wb") return p.wbId === d.wbId;
   if (d.kind === "node") return p.nodeId === d.nodeId;
+  if (d.kind === "chat") return p.seq === d.seq && !!p.quote === !!d.quote && p.qStart === d.qStart && p.qEnd === d.qEnd;
   return p.page === d.page && !!p.anchor && !!d.anchor && p.anchor.selector === d.anchor.selector;
 }
 // A point press owns the WHOLE gesture. Its pointerup / mouseup / click must
@@ -46321,7 +46381,8 @@ function wfPointCommit(hit) {
   if (!m || !m.armed || !m.threadKey) return null;
   const d = wfPointData(hit);
   if (!d) return null;
-  const sig = d.kind + ":" + (d.wbId || "") + ":" + (d.nodeId || "") + ":" + (d.page || "") + ":" + ((d.anchor && d.anchor.selector) || "");
+  const sig = d.kind + ":" + (d.wbId || "") + ":" + (d.nodeId || "") + ":" + (d.page || "") + ":" + ((d.anchor && d.anchor.selector) || "")
+    + (d.kind === "chat" ? ":" + d.seq + ":" + (d.quote ? d.qStart + "-" + d.qEnd : "") : "");
   const now = Date.now();
   if (__wfPointLastClick.sig === sig && now - __wfPointLastClick.t < 500) return null;
   __wfPointLastClick = { sig, t: now };
@@ -46342,6 +46403,234 @@ function wfPointHitRect(hit, wrapRect, pan, zoom) {
   }
   return null;
 }
+/* ── Point tool: chat messages ───────────────────────────────────────────
+   A chat point names one message of the open thread, or a run of text in
+   it. The message is found by [data-chat-seq]: the seq of the event that
+   opened it, the same in chat.jsonl and the live stream, so it survives a
+   reload and the live event cap. Text offsets count the message's own text
+   (chatPointText), so the badge and the highlight find the same words again
+   without touching the markdown DOM React owns. */
+const CHAT_POINT_SKIP = ".chat-msg-actions, .chat-bubble-prefix, .wf-point-num";
+function chatPointText(row) {
+  const nodes = [];
+  let text = "";
+  const walker = row.ownerDocument.createTreeWalker(row, NodeFilter.SHOW_TEXT, {
+    acceptNode: (n) => (n.parentElement && n.parentElement.closest(CHAT_POINT_SKIP) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+  });
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    nodes.push({ node: n, start: text.length });
+    text += n.data;
+  }
+  return { text, nodes };
+}
+function chatPointNorm(s) { return String(s || "").replace(/\s+/g, " ").trim(); }
+function chatPointClip(s, n) { return s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s; }
+// The part of the selection inside one message, as offsets into its text
+// (null when nothing of it is selected). A drag that runs past the message
+// keeps the part inside it.
+function chatPointSelection(row, sel) {
+  if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
+  const range = sel.getRangeAt(0);
+  const { text, nodes } = chatPointText(row);
+  let qStart = -1, qEnd = -1;
+  for (const { node, start } of nodes) {
+    let hit = false;
+    try { hit = range.intersectsNode(node); } catch { hit = false; }
+    if (!hit) continue;
+    const a = node === range.startContainer ? range.startOffset : 0;
+    const b = node === range.endContainer ? range.endOffset : node.data.length;
+    if (b <= a) continue;
+    if (qStart < 0) qStart = start + a;
+    qEnd = start + b;
+  }
+  while (qStart >= 0 && qStart < qEnd && /\s/.test(text[qStart])) qStart++;
+  while (qEnd > qStart && /\s/.test(text[qEnd - 1])) qEnd--;
+  if (qStart < 0 || qEnd <= qStart) return null;
+  // A drag that stops inside a word means the whole word.
+  const word = (c) => !!c && /[\p{L}\p{N}_]/u.test(c);
+  while (qStart > 0 && word(text[qStart - 1]) && word(text[qStart])) qStart--;
+  while (qEnd < text.length && word(text[qEnd]) && word(text[qEnd - 1])) qEnd++;
+  return { qStart, qEnd, raw: text.slice(qStart, qEnd), text };
+}
+// Store payload for a press on a message: all of it, or the selected part.
+function chatPointData(row, runId, sel) {
+  const seq = Number(row.getAttribute("data-chat-seq"));
+  if (!row.hasAttribute("data-chat-seq") || !Number.isFinite(seq)) return null;
+  const role = row.getAttribute("data-chat-role") === "user" ? "user" : "assistant";
+  const text = sel ? sel.text : chatPointText(row).text;
+  const d = { kind: "chat", runId: runId || null, seq, role, excerpt: chatPointClip(chatPointNorm(text), 80) };
+  if (sel) Object.assign(d, { quote: chatPointClip(chatPointNorm(sel.raw), 1000), qStart: sel.qStart, qEnd: sel.qEnd });
+  return d;
+}
+// A DOM range over a text point's words, or null when the message no
+// longer reads the same there.
+function chatPointRange(row, p) {
+  const { text, nodes } = chatPointText(row);
+  if (!(p.qEnd > p.qStart) || p.qEnd > text.length) return null;
+  if (chatPointClip(chatPointNorm(text.slice(p.qStart, p.qEnd)), 1000) !== p.quote) return null;
+  const at = (off, isEnd) => {
+    for (const { node, start } of nodes) {
+      const end = start + node.data.length;
+      if (isEnd ? (off > start && off <= end) : (off >= start && off < end)) return [node, off - start];
+    }
+    return null;
+  };
+  const a = at(p.qStart, false), b = at(p.qEnd, true);
+  if (!a || !b) return null;
+  const r = row.ownerDocument.createRange();
+  try { r.setStart(a[0], a[1]); r.setEnd(b[0], b[1]); } catch { return null; }
+  return r;
+}
+// One press on a message while pointing. A click names the whole message;
+// a drag, double or triple click names the text it selected. A plain or
+// double click commits after a beat, so the next click of a double / triple
+// click replaces it instead of adding a second point. The press itself is
+// not cancelled (text selection needs it), but its clicks are swallowed, so
+// no link, card button or copy action under the pointer fires.
+let __chatPointPending = 0;
+function chatPointPress(e, row, runId) {
+  const WP = window.WovenPoints;
+  if (!WP) return;
+  clearTimeout(__chatPointPending);
+  __chatPointPending = 0;
+  const mode0 = { ...WP.mode() };
+  const x0 = e.clientX, y0 = e.clientY;
+  const win = row.ownerDocument.defaultView || window;
+  // Swallowing ends with this press's own click (a second click waits for
+  // its dblclick), or shortly after the release when no click follows, so
+  // the next click anywhere is never eaten.
+  const clickTypes = ["click", "dblclick", "auxclick"];
+  let swallowDone = false, swallowTimer = 0;
+  const unswallow = () => {
+    if (swallowDone) return;
+    swallowDone = true;
+    clearTimeout(swallowTimer);
+    for (const t of clickTypes) win.removeEventListener(t, swallow, true);
+  };
+  const swallow = (ev) => {
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    if (ev.type === "dblclick" || (ev.type === "click" && (ev.detail || 1) !== 2)) unswallow();
+    else { clearTimeout(swallowTimer); swallowTimer = setTimeout(unswallow, 120); }
+  };
+  for (const t of clickTypes) win.addEventListener(t, swallow, true);
+  const onUp = (ev) => {
+    win.removeEventListener("mouseup", onUp, true);
+    clearTimeout(swallowTimer);
+    swallowTimer = setTimeout(unswallow, 350);
+    if (ev.button !== 0) return;
+    const sel = chatPointSelection(row, win.getSelection());
+    const moved = Math.abs(ev.clientX - x0) > 4 || Math.abs(ev.clientY - y0) > 4;
+    if (!sel && moved) return;
+    const commit = () => {
+      __chatPointPending = 0;
+      const m = WP.mode();
+      if (!m.armed || m.threadKey !== mode0.threadKey) return;
+      const d = chatPointData(row, runId, sel);
+      if (!d) return;
+      // The highlight takes over from the selection.
+      if (sel) { try { win.getSelection().removeAllRanges(); } catch {} }
+      if (wfPointCommit({ kind: "chat", data: d })) wfPointEndOneShot(mode0);
+    };
+    if ((sel && moved) || (ev.detail || 1) >= 3) commit();
+    else __chatPointPending = setTimeout(commit, 260);
+  };
+  win.addEventListener("mouseup", onUp, true);
+}
+// Badges (and the text highlight) for the open thread's unsent chat points,
+// in the transcript's scroll space so scrolling costs no layout reads. They
+// sit in a left margin, never over the words: a pointed reply is indented
+// (and tinted when the whole reply is pointed, so a tall one reads as pointed
+// anywhere), a pointed user bubble keeps its badge just left of it (ringed
+// when whole). Each badge is
+// level with the line it names, and the highlight shows the exact words.
+function ChatPointLayer({ bodyRef, points, threadKey, layoutKey }) {
+  const [geo, setGeo] = useState({});
+  const sig = points.map(p => p.id + ":" + p.seq + ":" + (p.quote ? p.qStart + "-" + p.qEnd : "")).join("|");
+  const marks = [];
+  for (const p of points) {
+    const row = '.chat-body [data-chat-seq="' + p.seq + '"]';
+    if (p.role === "user") { if (!p.quote) marks.push(row + "{outline:2px solid var(--wf-point-ring);outline-offset:2px}"); }
+    else marks.push(row + "{padding-left:18px" + (p.quote ? "}" : ";border-radius:6px;background:color-mix(in oklab, var(--wf-point-ring) 9%, transparent)}"));
+  }
+  // A whole-reply mark wins over a text mark on the same reply (it comes later).
+  marks.sort((a, b) => a.includes("background") - b.includes("background"));
+  useEffect(() => {
+    const body = bodyRef.current;
+    const canHighlight = typeof CSS !== "undefined" && !!CSS.highlights && typeof Highlight === "function";
+    const clearHighlight = () => { if (canHighlight) CSS.highlights.delete("woven-point"); };
+    if (!body || !points.length) {
+      clearHighlight();
+      setGeo(g => (Object.keys(g).length ? {} : g));
+      return;
+    }
+    let timer = 0, cancelled = false;
+    const measure = () => {
+      timer = 0;
+      if (cancelled) return null;
+      const br = body.getBoundingClientRect();
+      const ox = br.left + body.clientLeft - body.scrollLeft, oy = br.top + body.clientTop - body.scrollTop;
+      const out = {};
+      const ranges = [];
+      const rows = new Set();
+      const taken = new Map();   // row -> badge centres already placed on it
+      for (const p of points) {
+        const row = body.querySelector('[data-chat-seq="' + p.seq + '"]');
+        if (!row) continue;
+        rows.add(row);
+        const rr = row.getBoundingClientRect();
+        // The line to sit level with: the quote's first line, else the
+        // message's first line of text.
+        let line = null;
+        const r = p.quote ? chatPointRange(row, p) : null;
+        if (r) {
+          ranges.push(r);
+          line = r.getClientRects()[0] || null;
+        } else {
+          const first = chatPointText(row).nodes.find(({ node }) => /\S/.test(node.data));
+          if (first) {
+            const k = first.node.data.search(/\S/);
+            const fr = row.ownerDocument.createRange();
+            fr.setStart(first.node, k);
+            fr.setEnd(first.node, k + 1);
+            line = fr.getClientRects()[0] || null;
+          }
+        }
+        const user = row.getAttribute("data-chat-role") === "user";
+        let x = user ? rr.left - 16 : rr.left + 6;
+        let y = line ? line.top + line.height / 2 : rr.top + 10;
+        const used = taken.get(row) || [];
+        while (used.some(u => Math.abs(u.x - x) < 21 && Math.abs(u.y - y) < 21)) {
+          if (user) x -= 24; else y += 21;
+        }
+        used.push({ x, y });
+        taken.set(row, used);
+        out[p.id] = { x: x - ox, y: y - oy };
+      }
+      if (canHighlight) {
+        if (ranges.length) CSS.highlights.set("woven-point", new Highlight(...ranges));
+        else clearHighlight();
+      }
+      setGeo(prev => (JSON.stringify(prev) === JSON.stringify(out) ? prev : out));
+      return rows;
+    };
+    // A timer, not rAF: the pane can run hidden, and only a handful of rows
+    // are measured.
+    const schedule = () => { if (!timer) timer = setTimeout(measure, 16); };
+    const rows = measure() || new Set();
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(schedule) : null;
+    if (ro) { ro.observe(body); rows.forEach(r => ro.observe(r)); }
+    return () => { cancelled = true; clearTimeout(timer); if (ro) ro.disconnect(); clearHighlight(); };
+  }, [sig, layoutKey]);
+  if (!points.length) return null;
+  return html`<div className="chat-point-layer" aria-label="Points">
+    <style>${marks.join("\n")}</style>
+    ${points.map(p => geo[p.id] && html`
+      <${WorkflowPointBadge} key=${p.id} point=${p} x=${geo[p.id].x} y=${geo[p.id].y} scale=${1} threadKey=${threadKey}/>
+    `)}
+  </div>`;
+}
+
 // Where an element point sits relative to the canvas node showing its page,
 // in world units, so node drag / pan / zoom move the badge with no layout
 // reads (only iframe load / scroll / resize and node resize re-measure).

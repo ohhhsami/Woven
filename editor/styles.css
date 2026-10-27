@@ -26626,6 +26626,7 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
 .chat-action-close svg { display: block; width: 14px; height: 14px; }
 
 .chat-body {
+  position: relative;   /* containing block for the point badges (.chat-point-layer) */
   overflow-y: auto;
   padding: 12px 14px;
   display: flex;
@@ -36738,6 +36739,53 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
 /* A sent bubble's [n] keeps the hover preview after its badge has left the
    canvas. */
 .wf-point-num-hoverable { cursor: default; }
+/* A sent [n] that names a chat message jumps to it. */
+.wf-point-num-hoverable.is-jump { cursor: pointer; }
+/* Chat point hover card: the words the point names, or the start of the
+   whole message. */
+.chat-slash-detail-frame[data-kind="quote"] { padding: 10px 12px; box-sizing: border-box; }
+.chat-point-quote {
+  margin: 0;
+  padding-left: 10px;
+  border-left: 3px solid var(--wf-point-bg);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 7;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.chat-point-quote[data-whole="true"] { color: var(--text-muted); }
+
+/* Chat transcript: badges sit in the body's scroll space (the body is their
+   containing block), so scrolling moves them for free. While pointing, the
+   message under the pointer gets the ring, every part of it reads as a
+   crosshair, and the hover actions step aside. */
+.chat-point-layer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 5;
+}
+.chat-drawer .chat-body > .chat-point-layer { width: 0; height: 0; max-width: none; }
+.chat-body[data-point-mode="true"] [data-chat-seq],
+.chat-body[data-point-mode="true"] [data-chat-seq] * { cursor: crosshair !important; }
+.chat-body[data-point-mode="true"] [data-chat-seq]:hover {
+  outline: 2px solid var(--wf-point-ring);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+.chat-body[data-point-mode="true"] .chat-msg-actions { display: none; }
+::highlight(woven-point) {
+  background-color: color-mix(in oklab, var(--wf-point-bg) 30%, transparent);
+  text-decoration: underline 2px var(--wf-point-ring);
+  text-underline-offset: 3px;
+}
 
 
 /* ────────── Persona critique card (chat thread) ──────────

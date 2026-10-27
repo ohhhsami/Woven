@@ -146,4 +146,21 @@ function boot({ search = '?project=demo', storage } = {}) {
   assert.equal(WP.resolve(doc(null, [target, mk('a', 'cta', 'Get started')]), anchor), null, 'ambiguous: better lost than wrong');
 }
 
+// ── chat points: a whole message or the text selected in it ──
+{
+  const { WP } = boot();
+  const whole = WP.add('r', { kind: 'chat', runId: 'r', seq: 42, role: 'assistant', excerpt: 'Right now the point tool' });
+  const part = WP.add('r', { kind: 'chat', runId: 'r', seq: 7, role: 'user', excerpt: 'Make the header', quote: 'the header', qStart: 5, qEnd: 15 });
+  const block = WP.formatPointedTargets([whole, part]);
+  assert.ok(block.includes('[1] your reply in this chat (msg 42), starting "Right now the point tool"\n'));
+  assert.ok(block.includes('[2] my message in this chat (msg 7), starting "Make the header"\n    only this part: "the header"\n'));
+  assert.ok(block.includes('In the message, [1] [2] point at exactly these parts of the chat.\n</pointed-targets>'), 'chat-only block drops the scoped-change line');
+  const nd = WP.add('r', { kind: 'node', nodeId: 'n1', nodeTitle: 'About', nodeKind: 'prototype' });
+  assert.ok(WP.formatPointedTargets([whole, nd]).includes('Keep the change scoped to them.'), 'a mixed block keeps it');
+  assert.equal(WP.labelOf(part), 'the header');
+  assert.equal(WP.labelOf(whole), 'Right now the point tool');
+  assert.equal(WP.whereOf(whole), 'agent reply');
+  assert.equal(WP.whereOf(part), 'your message');
+}
+
 console.log('test-points: ok');

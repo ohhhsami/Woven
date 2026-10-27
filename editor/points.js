@@ -1,8 +1,9 @@
 /* Point tool store - window.WovenPoints.
 
    A "point" is a numbered orange badge the user drops on a canvas node, a
-   whiteboard item, or one element inside an html / prototype page (canvas
-   node iframe or the Preview viewer). Points belong to a CHAT THREAD: the
+   whiteboard item, one element inside an html / prototype page (canvas
+   node iframe or the Preview viewer), or a message of the open chat (all of
+   it, or the text selected in it). Points belong to a CHAT THREAD: the
    composer shows each one as an inline [n] chip, and every send carries a
    <pointed-targets> block that spells out exactly what each number means.
 
@@ -328,6 +329,11 @@
       if (p.lost) lines.push("    no longer found on the page, last seen as " + (a.snippet || a.label || "the element above"));
     } else if (p.kind === "wb") {
       lines.push("[" + p.n + "] whiteboard " + (p.wbType || "item") + " " + p.wbId + (p.wbText ? ": " + q(p.wbText) : ""));
+    } else if (p.kind === "chat") {
+      // The agent cannot see seq numbers, so the excerpt is what finds the
+      // message; "msg <seq>" only lets the bubble parse the line back.
+      lines.push("[" + p.n + "] " + (p.role === "user" ? "my message" : "your reply") + " in this chat (msg " + p.seq + "), starting " + q(p.excerpt));
+      if (p.quote) lines.push("    only this part: " + q(p.quote));
     } else {
       lines.push("[" + p.n + "] canvas node " + p.nodeId + " (" + (p.nodeTitle ? q(p.nodeTitle) + ", " : "") + (p.nodeKind || "node") + ")"
         + (p.page ? ", showing " + p.page : ""));
@@ -338,11 +344,16 @@
     if (!points || !points.length) return "";
     var sorted = points.slice().sort(sortByN);
     var ns = sorted.map(function (p) { return "[" + p.n + "]"; }).join(" ");
+    // A chat point names words, not something to change, so a block made of
+    // chat points only drops the "keep the change scoped" line.
+    var onlyChat = sorted.every(function (p) { return p.kind === "chat"; });
     return "<pointed-targets>\n"
       + sorted.map(describe).join("\n")
       + "\nIn the message, " + ns + " point" + (sorted.length === 1 ? "s" : "") + " at exactly "
-      + (sorted.length === 1 ? "this target" : "these targets")
-      + ". Keep the change scoped to " + (sorted.length === 1 ? "it" : "them") + ".\n"
+      + (onlyChat
+        ? (sorted.length === 1 ? "this part of the chat" : "these parts of the chat") + ".\n"
+        : (sorted.length === 1 ? "this target" : "these targets")
+          + ". Keep the change scoped to " + (sorted.length === 1 ? "it" : "them") + ".\n")
       + "</pointed-targets>\n\n";
   }
 
@@ -352,12 +363,14 @@
     if (!p) return "";
     if (p.kind === "element") return (p.anchor && p.anchor.label) || "element";
     if (p.kind === "wb") return p.wbText ? String(p.wbText).replace(/\s+/g, " ").trim().slice(0, 40) : (p.wbType || "item");
+    if (p.kind === "chat") return String(p.quote || p.excerpt || "message").replace(/\s+/g, " ").trim().slice(0, 40);
     return p.nodeTitle || p.nodeId || "node";
   }
   function whereOf(p) {
     if (!p) return "";
     if (p.kind === "element") return p.page ? p.page.split("/").pop() : "page";
     if (p.kind === "wb") return p.wbType || "whiteboard";
+    if (p.kind === "chat") return p.role === "user" ? "your message" : "agent reply";
     return (p.nodeKind || "") + " node";
   }
 
