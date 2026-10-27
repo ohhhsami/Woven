@@ -27342,6 +27342,45 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
   display: block;
   margin: 0 auto;
 }
+/* Diff marks on flow steps (mermaidMarkDiffs in app.js), in the colours of
+   the html wireframe's ins / del / mark. Mermaid styles its nodes through an
+   id-scoped <style> inside the svg, hence !important. The sheet under the
+   diagram stays white in dark mode, so these are fixed colours. */
+.md-mermaid .md-mer-added > :is(rect, polygon, path, circle, ellipse) {
+  fill: #dcfce7 !important; stroke: #16a34a !important; stroke-width: 1.5px !important;
+}
+.md-mermaid .md-mer-removed > :is(rect, polygon, path, circle, ellipse) {
+  fill: #fee2e2 !important; stroke: #dc2626 !important; stroke-width: 1.5px !important; stroke-dasharray: 5 4;
+}
+.md-mermaid .md-mer-changed > :is(rect, polygon, path, circle, ellipse) {
+  fill: #dbeafe !important; stroke: #2563eb !important; stroke-width: 1.5px !important;
+}
+.md-mermaid .md-mer-undecided > :is(rect, polygon, path, circle, ellipse) {
+  fill: #fef3c7 !important; stroke: #d97706 !important; stroke-width: 1.5px !important; stroke-dasharray: 5 4;
+}
+.md-mermaid .md-mer-removed :is(.nodeLabel, text) {
+  color: #9f5555 !important; fill: #9f5555 !important; text-decoration: line-through;
+}
+.md-mermaid .md-mer-link-removed { stroke-dasharray: 4 3 !important; opacity: .55; }
+/* Words that change inside one step: <del>old</del> <ins>new</ins>. No
+   padding or weight, so the label keeps the width mermaid measured. */
+.md-mermaid .nodeLabel del { color: #b91c1c; text-decoration: line-through; }
+.md-mermaid .nodeLabel ins { color: #166534; background: #bbf7d0; text-decoration: none; border-radius: 2px; }
+.md-mermaid-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 14px;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.md-mermaid-key { display: inline-flex; align-items: center; gap: 5px; }
+.md-mermaid-key i { width: 14px; height: 10px; border-radius: 2px; border: 1.5px solid; box-sizing: border-box; }
+.md-mer-key-added i { background: #dcfce7; border-color: #16a34a; }
+.md-mer-key-removed i { background: #fee2e2; border-color: #dc2626; border-style: dashed; }
+.md-mer-key-changed i { background: #dbeafe; border-color: #2563eb; }
+.md-mer-key-undecided i { background: #fef3c7; border-color: #d97706; border-style: dashed; }
 .md-mermaid-fallback {
   margin: 0;
   padding: 8px;

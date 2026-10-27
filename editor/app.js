@@ -23814,11 +23814,50 @@ function loadMermaid() {
   return MERMAID_LOAD;
 }
 
+/* Diff marks in wireframe flows (WIREFRAME_RULES in kinds/capabilities.py):
+   a node label that starts with "+ ", "- ", "~ " or "? " is an added,
+   removed, changed or undecided step. The mark comes off the drawn label and
+   the node gets a class that colours it like the html preview's ins / del /
+   mark; links into a removed step go dashed. Done on the rendered svg, so it
+   covers every node shape and old chats re-render with it. Returns the kinds
+   in use, for the legend. */
+const MERMAID_DIFF_MARKS = { "+": "added", "-": "removed", "~": "changed", "?": "undecided" };
+const MERMAID_DIFF_ORDER = ["added", "removed", "changed", "undecided"];
+const MERMAID_DIFF_NAMES = { added: "Added", removed: "Removed", changed: "Changed", undecided: "Undecided" };
+function mermaidMarkDiffs(root) {
+  const used = new Set();
+  root.querySelectorAll("g.node").forEach(node => {
+    const walk = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+    let t = walk.nextNode();
+    while (t && !t.nodeValue.trim()) t = walk.nextNode();
+    const m = t && /^\s*([+\-~?])\s+/.exec(t.nodeValue);
+    if (!m) return;
+    const kind = MERMAID_DIFF_MARKS[m[1]];
+    t.nodeValue = t.nodeValue.slice(m[0].length);
+    node.classList.add("md-mer-" + kind);
+    used.add(kind);
+    // Mermaid names a link after its two ends: `<renderId>-L_<from>_<to>_<n>`
+    // in 10.9, LS-<from> / LE-<to> classes in older builds.
+    const nid = /flowchart-(.+)-\d+$/.exec(node.id || "");
+    if (kind === "removed" && nid) {
+      const x = nid[1], rx = x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const ends = new RegExp("(?:^|-)L[-_]" + rx + "[-_]|[-_]" + rx + "[-_]\\d+$");
+      root.querySelectorAll("path.flowchart-link").forEach(p => {
+        if (p.classList.contains("LS-" + x) || p.classList.contains("LE-" + x) || ends.test(p.id || "")) {
+          p.classList.add("md-mer-link-removed");
+        }
+      });
+    }
+  });
+  return MERMAID_DIFF_ORDER.filter(k => used.has(k));
+}
+
 function MermaidDiagram({ code }) {
   const ref = useRef(null);
   const id = useMemo(() => "th-mer-" + Math.random().toString(36).slice(2, 10), []);
   const [err, setErr] = useState(null);
   const [ready, setReady] = useState(false);
+  const [marks, setMarks] = useState([]);
   useEffect(() => {
     let cancelled = false;
     loadMermaid().then(async (mermaid) => {
@@ -23827,6 +23866,7 @@ function MermaidDiagram({ code }) {
         const { svg } = await mermaid.render(id, code);
         if (cancelled || !ref.current) return;
         ref.current.innerHTML = svg;
+        setMarks(mermaidMarkDiffs(ref.current));
         setReady(true); setErr(null);
       } catch (e) {
         if (cancelled) return;
@@ -23838,6 +23878,9 @@ function MermaidDiagram({ code }) {
   return html`
     <div className="md-mermaid" data-ready=${ready} data-error=${!!err}>
       <div className="md-mermaid-render" ref=${ref}></div>
+      ${ready && marks.length > 0 && html`<div className="md-mermaid-legend">
+        ${marks.map(k => html`<span key=${k} className=${"md-mermaid-key md-mer-key-" + k}><i></i>${MERMAID_DIFF_NAMES[k]}</span>`)}
+      </div>`}
       ${!ready && !err && html`<pre className="md-mermaid-fallback">${code}</pre>`}
       ${err && html`<div className="md-mermaid-error">mermaid: ${err}</div><pre className="md-mermaid-fallback">${code}</pre>`}
     </div>

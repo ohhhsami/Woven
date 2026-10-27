@@ -968,7 +968,9 @@ JEV_FAST_PATH_STUB = typed_judgment_block({"text": "TypeSafe Jev", "image": None
 # html preview's fragment stylesheet gives fieldset, ins, del, mark and
 # `input[switch]` their wireframe look and lays a region out (a label over its
 # control, buttons in one row, a flex div side by side), so the agent writes
-# no CSS and only groups with `<div>`s. Shared by Plan and Triage.
+# no CSS and only groups with `<div>`s. MermaidDiagram colours flow steps
+# marked `+ `, `- `, `~ `, `? ` and draws their legend, so the agent writes no
+# classDef either. Shared by Plan and Triage.
 WIREFRAME_RULES = """HOW TO DRAW A WIREFRAME: the chat shows fenced `html` and `mermaid` blocks as pictures, so draw with those and never with ASCII boxes.
   - A SCREEN is a fenced `html` block of plain tags only: no doctype, `<html>`, `<head>` or `<body>`, no `<style>` or `<script>`, no class, and no style attribute except `style="display:flex;gap:8px"` on a `<div>`.
   - A region is `<fieldset><legend>Region name</legend>...</fieldset>`, nested when one region sits inside another.
@@ -977,8 +979,9 @@ WIREFRAME_RULES = """HOW TO DRAW A WIREFRAME: the chat shows fenced `html` and `
   - The ACTIONS of a form, card or toolbar go together in one `<div>` in their on-screen order, and the main action is `<button type="submit">`.
   - Controls are the real tags with their on-screen labels: `<button>`, `<input placeholder="...">`, `<input type="file">`, `<input type="checkbox">`, `<input type="checkbox" switch>` for an on/off switch, `<input type="radio">`, `<select>` with its `<option>`s, `<textarea>`, `<a href="#">`; a checkbox, switch or radio sits inside its label (`<label><input type="checkbox"> Remember me</label>`); text is `<b>`, `<p>` or `<small>`; rows are `<ul><li>` or a `<table>`.
   - A FLOW or a TIMELINE is a fenced `mermaid` block in `flowchart LR`, one node per step or version, every label in double quotes (`A["Pick a day"]`), `<br>` for a second line.
-  - BEFORE and AFTER go in ONE block showing the SAME place: in `html`, two top-level fieldsets with the legends BEFORE and AFTER; in `mermaid`, `flowchart TB` holding two subgraphs named BEFORE and AFTER, each starting with `direction LR`, and `BEFORE ~~~ AFTER` as the last line so BEFORE stays on top.
-  - Mark the difference: in `html` wrap what is added in `<ins>`, what goes away in `<del>` and what nobody has decided yet in `<mark>`; in `mermaid` start the label with `+`, `-` or `?`.
+  - BEFORE and AFTER of a SCREEN go in ONE `html` block showing the SAME place: two top-level fieldsets with the legends BEFORE and AFTER.
+  - A change to a FLOW is ONE row when the steps keep their order: draw the new flow and leave a removed step in its old place, marked, so nobody has to compare two rows box by box. Only when steps move or the branches change, draw BEFORE and AFTER: `flowchart TB` holding two subgraphs named BEFORE and AFTER, each starting with `direction LR`, and `BEFORE ~~~ AFTER` as the last line so BEFORE stays on top.
+  - Mark the difference: in `html` wrap what is added in `<ins>`, what goes away in `<del>` and what nobody has decided yet in `<mark>`. In `mermaid` start the label with a mark and a space: `+ ` a new step, `- ` a step that goes away, `~ ` a step that stays but changes, `? ` a step nobody has decided yet. Inside a `~` label wrap the words that go away in `<del>` and the new words in `<ins>`. The chat colours the marked boxes and adds a legend, so write no `classDef`, `class` or `style` lines.
   - A screen change reads like this:
 ```html
 <fieldset><legend>BEFORE</legend>
@@ -1000,6 +1003,11 @@ WIREFRAME_RULES = """HOW TO DRAW A WIREFRAME: the chat shows fenced `html` and `
     <div><button>Cancel</button> <button type="submit">Save</button></div>
   </fieldset>
 </fieldset>
+```
+  - A flow change reads like this:
+```mermaid
+flowchart LR
+  A["Pick items"] --> B["- Create an account"] --> C["~ Enter address<br><del>and phone number</del>"] --> D["+ Choose a courier"] --> E["~ Pay<br>by card <ins>or invoice</ins>"]
 ```"""
 
 
@@ -1021,7 +1029,7 @@ Write exactly these four sections, in this order:
 
 **1. UI** - how the request becomes screen. Wireframes only, no images and no talk about code.
   - Something NEW: one wireframe naming the regions and the controls inside them, and nothing else.
-  - An UPDATE to something that exists: a BEFORE wireframe and an AFTER wireframe of the SAME region, so the change reads as a diff. Go look at what is there now before you draw the BEFORE.
+  - An UPDATE to something that exists: a BEFORE wireframe and an AFTER wireframe of the SAME region, so the change reads as a diff (a flow whose steps keep their order is one marked row instead, as the rules below say). Go look at what is there now before you draw the BEFORE.
   - An entry added among existing ones: the AFTER draws it beside its neighbours as the same kind of row they are, or marks plainly where it differs.
 """ + WIREFRAME_RULES + """
 
@@ -1125,7 +1133,7 @@ STEP 3 - ONE SECTION PER ITEM, headed `### <n>. <the user's words>`, with these 
   **Knock-on effects**: what else changes for a person using the product once this is done, such as other screens, steps, messages or people affected, then a BEFORE and AFTER wireframe of the most affected place.
   **Possible wrong turn**: where the request fights something already built or decided, or looks like a slip (it undoes a recent change, contradicts another item in this same message, or breaks a promise another screen makes), one bullet per conflict naming both sides.
   **Earlier decisions**: see below.
-  **Flow change**: when the change alters what the product must ask, decide or carry from one step to the next (a question that is removed means a later step that used to get that answer now has to work it out or ask for it), say what the later step now has to do and whether anyone has decided how, then a BEFORE and AFTER flow wireframe.
+  **Flow change**: when the change alters what the product must ask, decide or carry from one step to the next (a question that is removed means a later step that used to get that answer now has to work it out or ask for it), say what the later step now has to do and whether anyone has decided how, then a flow wireframe of the change, drawn as the wireframe rules below say.
 
 EARLIER DECISIONS - where to look, and how to report them.
   - The project's references come first: the sources of truth the user set, listed with this message when the project has any. Read the ones that cover the item fresh, before anything below; a reference is how the product should be today, so an earlier decision, file or conversation that contradicts one goes under Possible wrong turn, naming both sides.
