@@ -7057,6 +7057,73 @@ def _list_projects() -> list:
     return out
 
 
+# ── browser storage of trashed projects ─────────────────────────────────────
+# The editor and every project page are served from this one address, so the
+# browser keeps ONE localStorage for all of them, and a project going to the
+# trash leaves what its pages saved there. It adds up: one deleted camera
+# prototype kept 9 MB of captures until the 10 MB quota filled and the
+# editor's own saves failed. Nothing in the storage says which project wrote
+# an item, but a page names every item it keeps in its own code, so a purge
+# asks which of the browser's items the purged projects' code names, minus
+# any the editor or an active project names too.
+_STORAGE_NAME_RE = re.compile(r"""(['"`])([^'"`\s\\$]{3,160})\1|`([^`\s\\$]{3,160})\$\{""")
+_STORAGE_SCAN_EXTS = (".js", ".mjs", ".jsx", ".html", ".htm")
+_STORAGE_SCAN_SKIP = {"node_modules", ".git", ".history", ".trash", "__pycache__", "_attachments"}
+_STORAGE_NAME_CACHE: dict = {}   # file path -> (mtime, size, frozenset of names)
+
+
+def _storage_names_in(root: str) -> set:
+    """Every quoted string in the page code under `root` that could name a
+    storage item. Cached per file on (mtime, size)."""
+    if len(_STORAGE_NAME_CACHE) > 20000:
+        _STORAGE_NAME_CACHE.clear()
+    out: set = set()
+    for dp, dns, fns in os.walk(root):
+        dns[:] = [d for d in dns if d not in _STORAGE_SCAN_SKIP]
+        for fn in fns:
+            if not fn.endswith(_STORAGE_SCAN_EXTS):
+                continue
+            path = os.path.join(dp, fn)
+            try:
+                st = os.stat(path)
+            except OSError:
+                continue
+            hit = _STORAGE_NAME_CACHE.get(path)
+            if not hit or hit[0] != st.st_mtime or hit[1] != st.st_size:
+                try:
+                    with open(path, "r", encoding="utf-8", errors="replace") as f:
+                        text = f.read()
+                except OSError:
+                    continue
+                names = frozenset(m.group(2) or m.group(3) for m in _STORAGE_NAME_RE.finditer(text))
+                hit = _STORAGE_NAME_CACHE[path] = (st.st_mtime, st.st_size, names)
+            out |= hit[2]
+    return out
+
+
+def _storage_project_names(project_dir: str) -> set:
+    """Names in the code a project serves to the browser: its pages and its
+    design systems. workflow/, .git and the rest never reach a page."""
+    names: set = set()
+    for sub in ("source", "design-systems"):
+        d = os.path.join(project_dir, sub)
+        if os.path.isdir(d):
+            names |= _storage_names_in(d)
+    return names
+
+
+def _storage_named(key: str, names: set) -> bool:
+    """A page names an item outright ("app.state") or by a prefix it adds an
+    id to ("app.draft." + id). A prefix counts only when it ends at a
+    separator, so a short stray string cannot claim every item."""
+    if key in names:
+        return True
+    for i in range(4, len(key)):
+        if key[i - 1] in ".:-_/#" and key[:i] in names:
+            return True
+    return False
+
+
 def _first_project_id():
     projs = _list_projects()
     return projs[0]["id"] if projs else None
@@ -17389,6 +17456,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                 return self._project_delete(qs)
             if parsed.path == "/__projects/trash/purge":
                 return self._project_trash_purge(qs)
+            if parsed.path == "/__projects/trash/storage":
+                return self._project_trash_storage(qs)
             if parsed.path == "/__projects/trash/restore":
                 return self._project_trash_restore(qs)
             if parsed.path == "/__projects/duplicate":
@@ -35919,6 +35988,44 @@ class H(http.server.SimpleHTTPRequestHandler):
             except OSError as e:
                 errors.append({"name": name, "error": "%s: %s" % (type(e).__name__, e)})
         return self._reply(200, {"ok": True, "removed": removed, "errors": errors})
+
+    # POST /__projects/trash/storage  body: { names: [<trash-folder-name>],
+    # keys: [<the browser's localStorage item names>] }
+    # The items the named trash entries' code names that neither the editor
+    # nor an active project names. Housekeeping removes them from the browser
+    # before it purges the entries: the purge takes away the code that says
+    # which items they are. Same name validation + confinement as trash/purge.
+    def _project_trash_storage(self, qs):
+        if not WORKSPACE_DIR:
+            return self._reply(400, {"error": "workspace mode not enabled"})
+        trash = self._trash_dir()
+        if not trash or not os.path.isdir(trash):
+            return self._reply(404, {"error": "no trash directory"})
+        body = self._read_json_body()
+        names = body.get("names") or []
+        keys = [k for k in (body.get("keys") or []) if isinstance(k, str) and k]
+        if not isinstance(names, list) or not names:
+            return self._reply(400, {"error": "names must be a non-empty list"})
+        name_ok = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+        trash_real = os.path.realpath(trash)
+        trashed: set = set()
+        for raw in names:
+            name = str(raw or "").strip()
+            if not name or not name_ok.match(name):
+                continue
+            real = os.path.realpath(os.path.join(trash, name))
+            if os.path.dirname(real) != trash_real or not os.path.isdir(real):
+                continue
+            trashed |= _storage_project_names(real)
+        kept: set = set()
+        for root in (EDITOR_DIR, os.path.join(WORKSPACE_DIR, "design-systems")):
+            if os.path.isdir(root):
+                kept |= _storage_names_in(root)
+        for p in _list_projects():
+            if p.get("path"):
+                kept |= _storage_project_names(p["path"])
+        drop = [k for k in keys if _storage_named(k, trashed) and not _storage_named(k, kept)]
+        return self._reply(200, {"ok": True, "drop": drop})
 
     # POST /__projects/trash/restore  body: { name: <trash-folder-name> }
     # Moves projects/.trash/<name>/ back to projects/<id>/ and re-registers the

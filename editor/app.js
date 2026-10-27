@@ -33539,10 +33539,27 @@ function ProjectsHousekeeping({ onClose, onChanged }) {
     if (!names.length) return;
     const ok = await uiConfirm(
       `Permanently delete ${names.length} project${names.length > 1 ? "s" : ""} (${fmtSize(totalSel)})?\n\n` +
-      `This removes the files from disk for good - it cannot be undone.`
+      `This removes the files from disk, and what their pages saved in this browser, for good - it cannot be undone.`
     );
     if (!ok) return;
     setPurging(true); setErr(null);
+    // The editor and every project page share this address's localStorage,
+    // so a project's pages leave what they saved there after the project is
+    // gone. Only the trashed code says which items those are, so the daemon
+    // reads it BEFORE the purge takes it away, and the items no active
+    // project or the editor uses go first. An older daemon without the
+    // endpoint answers 404 and the purge carries on as before.
+    try {
+      const keys = [];
+      for (let i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i));
+      const r = await fetch("/__projects/trash/storage", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ names, keys }),
+      });
+      const j = r.ok ? await r.json() : {};
+      for (const k of j.drop || []) { try { localStorage.removeItem(k); } catch {} }
+    } catch {}
     try {
       const r = await fetch("/__projects/trash/purge", {
         method: "POST",
@@ -33596,7 +33613,7 @@ function ProjectsHousekeeping({ onClose, onChanged }) {
           <button title="Close" className="newproj-close" onClick=${onClose} aria-label="Close"><${Icon.Close}/></button>
         </header>
         <div className="newproj-card-body hk-body">
-          <p className="hk-intro">Deleted projects are moved to <code>.trash/</code> and kept until you remove them here. Restore puts a project back on the landing page; permanent delete cannot be undone.</p>
+          <p className="hk-intro">Deleted projects are moved to <code>.trash/</code> and kept until you remove them here. Restore puts a project back on the landing page; permanent delete also clears what its pages saved in this browser, and cannot be undone.</p>
           ${err && html`<div className="shares-error-banner">${err}</div>`}
           ${items === null
             ? html`<div className="runs-empty">Loading…</div>`
