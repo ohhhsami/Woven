@@ -12907,20 +12907,45 @@ function runsReadKey() {
   try { return RUNS_READ_PREFIX + (activeProjectId() || ""); }
   catch { return RUNS_READ_PREFIX; }
 }
+/* The map this tab last wrote, per key, kept beside localStorage. The editor
+   shares its origin's storage with every prototype page the daemon serves, and
+   a write the browser refuses (that storage full) used to fail silently, so
+   "Mark all read" changed nothing. Reads take the higher watermark of the two,
+   so a refused write still clears the rows until the tab reloads. */
+const runsReadMem = {};
+let runsReadWarned = false;
 function loadRunsRead() {
-  try { return JSON.parse(localStorage.getItem(runsReadKey()) || "{}") || {}; }
-  catch { return {}; }
+  const key = runsReadKey();
+  let stored = {};
+  try { stored = JSON.parse(localStorage.getItem(key) || "{}") || {}; } catch {}
+  const mem = runsReadMem[key];
+  if (!mem) return stored;
+  const out = { ...stored };
+  for (const id in mem) if ((out[id] ?? -1) < mem[id]) out[id] = mem[id];
+  return out;
+}
+function saveRunsRead(next) {
+  const key = runsReadKey();
+  runsReadMem[key] = next;
+  try { localStorage.setItem(key, JSON.stringify(next)); }
+  catch (e) {
+    console.warn("[runs] read marks not saved:", e);
+    if (runsReadWarned) return;
+    runsReadWarned = true;
+    uiAlert("Woven could not save which threads you have read: this browser refused to store it, most likely because its storage for this site is full. Read marks last until you reload.");
+  }
 }
 /* Watermark every run we can currently see, but ONLY if this project has no
    stored map at all. getItem returning null (not "{}") is precisely the
    "never looked at this project since the feature shipped" signal. */
 function seedRunsReadIfUnseen(runs) {
+  if (runsReadMem[runsReadKey()]) return;
   try { if (localStorage.getItem(runsReadKey()) != null) return; } catch { return; }
   const map = {};
   for (const r of runs || []) {
     if (r && r.runId) map[r.runId] = Number.isFinite(r.lastSeq) ? r.lastSeq : -1;
   }
-  try { localStorage.setItem(runsReadKey(), JSON.stringify(map)); } catch {}
+  saveRunsRead(map);
 }
 /* Stamp a run as read up to `seq`. Never moves the watermark BACKWARDS: the
    open drawer stamps on a timer and the list stamps on click, and those two
@@ -12932,7 +12957,7 @@ function markRunRead(runId, seq) {
   const prev = loadRunsRead();
   if ((prev[runId] ?? -1) >= n) return;
   const next = { ...prev, [runId]: n };
-  try { localStorage.setItem(runsReadKey(), JSON.stringify(next)); } catch {}
+  saveRunsRead(next);
   // Lets a runs list that is on screen alongside the open thread (the
   // popover) clear its bar without waiting for its own 2s poll.
   try { window.dispatchEvent(new CustomEvent("woven:runs-read", { detail: { runId, seq: n } })); } catch {}
@@ -12952,7 +12977,7 @@ function markRunsRead(pairs) {
     changed = true;
   }
   if (!changed) return;
-  try { localStorage.setItem(runsReadKey(), JSON.stringify(next)); } catch {}
+  saveRunsRead(next);
   try { window.dispatchEvent(new CustomEvent("woven:runs-read", { detail: { all: true } })); } catch {}
 }
 /* Unread compares the run's last real ACTIVITY, not lastSeq: a daemon restart
@@ -12973,7 +12998,7 @@ function forgetRunRead(runId) {
   if (!(runId in prev)) return;
   const next = { ...prev };
   delete next[runId];
-  try { localStorage.setItem(runsReadKey(), JSON.stringify(next)); } catch {}
+  saveRunsRead(next);
 }
 
 /* LeftChatRunsList - the agent-runs history list (the right rail's old runs
