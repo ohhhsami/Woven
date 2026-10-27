@@ -12958,8 +12958,12 @@ function markRunsRead(pairs) {
 /* Unread compares the run's last real ACTIVITY, not lastSeq: a daemon restart
    or an idle park appends `end` / `interrupted` lines to threads the user
    already read, and those must not light the row. Watermarks still store
-   lastSeq (always >= activitySeq). Falls back to lastSeq on an older daemon. */
+   lastSeq (always >= activitySeq). Falls back to lastSeq on an older daemon.
+   A thread mid-turn is never unread: its row already shows the live mark, and
+   every event it streams would put it straight back on the bar after "Mark
+   all read". The reply it finishes with lights the row once the turn ends. */
 function runIsUnread(r, read) {
+  if (!r.done && !r.turnDone) return false;
   const s = Number.isFinite(r.activitySeq) ? r.activitySeq
     : (Number.isFinite(r.lastSeq) ? r.lastSeq : -1);
   return s > (read[r.runId] ?? -1);
@@ -13363,6 +13367,7 @@ function LeftChatRunsList({ onOpenRun, onStartNewChat, onAfterPick }) {
            data-unread stays truthful whatever the slot shows, because the
            off-screen jump chips count on it. */
         const gate = !!r.gatePending && unread;
+        // runIsUnread is false for a live row, so "live" and the bar agree.
         const mark = (!r.done && !r.turnDone) ? "live" : gate ? "attention" : unread ? "unread" : "none";
         const picked = selected.has(r.runId);
         // The nesting already says plan / split / check, so a grouped row
