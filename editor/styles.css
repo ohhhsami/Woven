@@ -26749,9 +26749,25 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
   word-break: break-word;
 }
 /* Per-message actions (expand, copy) - hover-revealed in the row's
-   top-right. Sit above the markdown without reserving layout (absolute), and
-   stay put while the reply streams so a click always grabs the latest text. */
-.chat-text.has-copy { position: relative; }
+   top-right. Sit above the markdown without reserving layout (absolute, in a
+   zero-height rail), and stay put while the reply streams so a click always
+   grabs the latest text. The rail is sticky, so on a reply taller than the
+   chat the actions follow the scroll down to the reply's end. */
+.chat-text.has-copy {
+  position: relative;
+  --chat-msg-reach: color-mix(in oklab, var(--accent) 12%, transparent);
+}
+.chat-text.has-copy,
+.chat-text.has-copy > .md {
+  border-radius: var(--radius-sm);
+  transition: background-color 0.12s ease, box-shadow 0.12s ease;
+}
+.chat-msg-rail {
+  position: sticky;
+  top: 6px;
+  height: 0;
+  z-index: 2;
+}
 .chat-msg-actions {
   position: absolute;
   top: 0;
@@ -26761,8 +26777,15 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
   opacity: 0;
   transition: opacity 0.12s ease;
 }
-.chat-text.has-copy:hover > .chat-msg-actions,
+.chat-text.has-copy:hover > .chat-msg-rail > .chat-msg-actions,
 .chat-msg-actions:focus-within { opacity: 1; }
+/* Hovering an action washes what it acts on: expand the whole reply, copy
+   only the prose it puts on the clipboard (cards and forms stay out). */
+.chat-text.has-copy:has(> .chat-msg-rail [data-msg-act="expand"]:hover),
+.chat-text.has-copy:has(> .chat-msg-rail [data-msg-act="copy"]:hover) > .md {
+  background: var(--chat-msg-reach);
+  box-shadow: 0 0 0 6px var(--chat-msg-reach);
+}
 .chat-copy-btn {
   display: inline-flex;
   align-items: center;

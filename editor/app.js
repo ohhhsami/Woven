@@ -26563,6 +26563,7 @@ function CopyMsgButton({ text }) {
   };
   return html`<button
     className="chat-copy-btn"
+    data-msg-act="copy"
     title=${copied ? "Copied ✓" : "Copy message"}
     aria-label=${copied ? "Copied" : "Copy message"}
     onClick=${onCopy}
@@ -26570,23 +26571,29 @@ function CopyMsgButton({ text }) {
 }
 
 // The row an assistant reply renders in, with its hover-revealed actions in
-// the top-right: open the reply wide, and copy it. The wide view renders the
-// same children a second time, so cards in it stay live (a pick there answers
-// the gate here too) and a streaming reply keeps growing in both.
+// the top-right: open the reply wide, and copy it. The actions sit in a
+// zero-height sticky rail ahead of the content, so on a long reply they ride
+// down with the scroll instead of leaving with the reply's first line. The
+// wide view renders the same children a second time, so cards in it stay
+// live (a pick there answers the gate here too) and a streaming reply keeps
+// growing in both.
 function ChatAssistantText({ copyText, seq, children }) {
   const [wide, setWide] = useState(false);
   return html`<div className="chat-row chat-assistant chat-text has-copy" data-chat-seq=${seq != null ? String(seq) : null} data-chat-role="assistant">
+    <div className="chat-msg-rail">
+      <span className="chat-msg-actions">
+        <button
+          type="button"
+          className="chat-copy-btn"
+          data-msg-act="expand"
+          title="Expand message"
+          aria-label="Expand message"
+          onClick=${(e) => { e.stopPropagation(); setWide(true); }}
+        ><${Icon.Expand}/></button>
+        ${copyText ? html`<${CopyMsgButton} text=${copyText}/>` : null}
+      </span>
+    </div>
     ${children}
-    <span className="chat-msg-actions">
-      <button
-        type="button"
-        className="chat-copy-btn"
-        title="Expand message"
-        aria-label="Expand message"
-        onClick=${(e) => { e.stopPropagation(); setWide(true); }}
-      ><${Icon.Expand}/></button>
-      ${copyText ? html`<${CopyMsgButton} text=${copyText}/>` : null}
-    </span>
     ${wide && html`<${ChatMessageReader} copyText=${copyText} onClose=${() => setWide(false)}>${children}<//>`}
   </div>`;
 }
