@@ -2,7 +2,7 @@
   "version": "2.0",
   "library": "material",
   "sourceDir": "design-library/",
-  "totalEntries": 88,
+  "totalEntries": 90,
   "decisionTree": {
     "aesthetic-cyberpunk": {
       "default": "anodized-chainmail",
@@ -250,7 +250,8 @@
       "alternatives": [
         "decollage-poster-layers",
         "embroidery-stitch",
-        "patchwork-quilt"
+        "patchwork-quilt",
+        "stockinette-knit"
       ]
     },
     "recipe-brutalist-web": {
@@ -347,6 +348,7 @@
         "datamosh-compression-smear",
         "frosted-glass",
         "glossy-plastic-aqua",
+        "lenticular-flip",
         "liquid-glass",
         "neon-glass-tube",
         "rgb-channel-split",
@@ -357,7 +359,8 @@
       "default": "chrome-mirror",
       "alternatives": [
         "chrome-on-velvet",
-        "dispersion-prism-glass"
+        "dispersion-prism-glass",
+        "lenticular-flip"
       ]
     },
     "aesthetic-urbling": {
@@ -375,6 +378,7 @@
         "linen-weave",
         "paper-with-watercolor",
         "patchwork-quilt",
+        "stockinette-knit",
         "terracotta-earthenware",
         "torn-edge",
         "vellum-translucency",
@@ -414,7 +418,8 @@
       "alternatives": [
         "dithered-1bit",
         "retro-rom-corruption",
-        "pixel-bitmap"
+        "pixel-bitmap",
+        "stockinette-knit"
       ]
     },
     "aesthetic-acid-design": {
@@ -560,7 +565,8 @@
         "material-tonal-surface",
         "matte-clay",
         "paper-construction",
-        "soft-ui-foam"
+        "soft-ui-foam",
+        "stockinette-knit"
       ]
     },
     "aesthetic-monochrome-tech-editorial": {
@@ -630,6 +636,18 @@
       "alternatives": [
         "split-flap-board"
       ]
+    },
+    "aesthetic-toy-aisle-window-box": {
+      "default": "lenticular-flip",
+      "alternatives": []
+    },
+    "aesthetic-kawaii-brutalism": {
+      "default": "lenticular-flip",
+      "alternatives": []
+    },
+    "aesthetic-gyaru-magazine-glitter": {
+      "default": "lenticular-flip",
+      "alternatives": []
     },
     "style-skeuomorphism (iOS Game Center linen)": {
       "default": "linen-weave",
@@ -768,6 +786,10 @@
     },
     "recipe-object-stage-hero": {
       "default": "stitched-garment",
+      "alternatives": []
+    },
+    "aesthetic-pixel-modern-cozy": {
+      "default": "stockinette-knit",
       "alternatives": []
     },
     "aesthetic-japanese-poster-layout": {
@@ -1400,6 +1422,25 @@
       ],
       "sourceFile": "design-library/material-led-segment-display.md"
     },
+    "lenticular-flip": {
+      "name": "Lenticular Flip (ridged lens over interlaced image strips)",
+      "category": "print",
+      "family": "analog",
+      "surfaceFinish": "glossy",
+      "scope": "object",
+      "fxStack": [
+        "pattern-refraction"
+      ],
+      "oneLine": "A glossy ribbed plastic card that shows a different image depending on viewing angle: yes - the picture itself changes as you tilt.",
+      "pairsPrototypes": [
+        "aesthetic-toy-aisle-window-box",
+        "aesthetic-y2k-futurism",
+        "aesthetic-kawaii-brutalism",
+        "style-holographic",
+        "aesthetic-gyaru-magazine-glitter"
+      ],
+      "sourceFile": "design-library/material-lenticular-flip.md"
+    },
     "linen-weave": {
       "name": "Linen Weave (Apple-linen / textbook substrate)",
       "category": "fabric",
@@ -1997,6 +2038,25 @@
         "aesthetic-monochrome-tech-editorial"
       ],
       "sourceFile": "design-library/material-stitched-garment.md"
+    },
+    "stockinette-knit": {
+      "name": "Stockinette Knit (V-stitch colourwork, every pixel a stitch)",
+      "category": "textile",
+      "family": "analog",
+      "surfaceFinish": "matte",
+      "scope": "both",
+      "fxStack": [
+        "pixelate"
+      ],
+      "oneLine": "A machine- or hand-knitted surface where the stitch IS the pixel: rows of interlocking V-shaped loops in soft wool, colourwork (Fair Isle, jacquard-knit intarsia) drawing shapes and letters at stitch resolution, with a halo of fibre fuzz and a slight bulge between rows. The 2026 \"AI fabric touch\" / \"knitted world\" wave turns flat shapes, type and whole scenes into this texture.",
+      "pairsPrototypes": [
+        "aesthetic-cottagecore",
+        "aesthetic-pixel-modern-cozy",
+        "aesthetic-positivity-kawaii",
+        "style-pixel-bitmap",
+        "shell-scrapbook-substrate"
+      ],
+      "sourceFile": "design-library/material-stockinette-knit.md"
     },
     "suminagashi-marbling": {
       "name": "Suminagashi Marbling (monochrome ink-ring drift)",

@@ -2,11 +2,12 @@
   "version": "2.0",
   "library": "shader",
   "sourceDir": "design-library/",
-  "totalEntries": 32,
+  "totalEntries": 34,
   "decisionTree": {
     "aesthetic-luxury-cinematic-dark": {
       "default": "bokeh-blur",
       "alternatives": [
+        "gaussian-splat-field",
         "godrays",
         "gradient-map",
         "luminance-particles",
@@ -96,6 +97,7 @@
       "default": "clouds",
       "alternatives": [
         "godrays",
+        "reaction-diffusion",
         "water-caustics"
       ]
     },
@@ -108,6 +110,7 @@
     "aesthetic-dreamcore": {
       "default": "clouds",
       "alternatives": [
+        "gaussian-splat-field",
         "organic-distortion"
       ]
     },
@@ -193,12 +196,24 @@
       "default": "fractal-noise",
       "alternatives": []
     },
+    "aesthetic-surreal-dream-stage": {
+      "default": "gaussian-splat-field",
+      "alternatives": [
+        "organic-distortion",
+        "pattern-refraction"
+      ]
+    },
+    "recipe-object-stage-hero": {
+      "default": "gaussian-splat-field",
+      "alternatives": []
+    },
     "aesthetic-bioluminescent-deep": {
       "default": "godrays",
       "alternatives": [
         "luminance-particles",
         "nebula",
         "neuro-noise",
+        "reaction-diffusion",
         "water-caustics"
       ]
     },
@@ -226,7 +241,9 @@
     },
     "recipe-scientific-infra-marketing": {
       "default": "magnetic-field",
-      "alternatives": []
+      "alternatives": [
+        "reaction-diffusion"
+      ]
     },
     "aesthetic-blueprint-hologram": {
       "default": "magnetic-field",
@@ -260,12 +277,6 @@
       "default": "nebula",
       "alternatives": []
     },
-    "aesthetic-surreal-dream-stage": {
-      "default": "organic-distortion",
-      "alternatives": [
-        "pattern-refraction"
-      ]
-    },
     "style-bold-display": {
       "default": "particle-stretch",
       "alternatives": [
@@ -298,6 +309,14 @@
     },
     "style-glassmorphism": {
       "default": "pattern-refraction",
+      "alternatives": []
+    },
+    "aesthetic-organic-overgrowth": {
+      "default": "reaction-diffusion",
+      "alternatives": []
+    },
+    "aesthetic-data-sublime-datamatics": {
+      "default": "reaction-diffusion",
       "alternatives": []
     },
     "style-raster-cutout": {
@@ -534,6 +553,29 @@
         "aesthetic-cottagegoth"
       ],
       "sourceFile": "design-library/shader-fractal-noise.md"
+    },
+    "gaussian-splat-field": {
+      "name": "Gaussian Splat Field (source rebuilt as soft anisotropic splats with ragged floaters)",
+      "category": "image-effect",
+      "family": "filter",
+      "defaultBlend": "normal",
+      "animated": "yes",
+      "needsSource": "yes",
+      "stackable": "yes",
+      "subCategory": "particle",
+      "role": "overlay",
+      "roleAffinity": [
+        "overlay"
+      ],
+      "oneLine": "The 2025-26 radiance-field look as a 2D fill: a source photo or render is re-drawn as thousands of soft, oriented, semi-transparent ellipses that line up with its edges, so the centre reads near-photoreal while the silhouette frays into smeared blobs, stretched needles and stray \"floaters\" drifting off into the background. The register of the A$AP Rocky \"Helicopter\" video (Jan 2026, dynamic splats relit in OctaneRender), Perfume's \"Fumetsu no anata\" (Feb 2026, 4DViews capture) and Framestore's \"corrupted transmission\" Kryptonian holograms in *Superman* (2025, 4D splats from Infinite Realities), where slicing the splats left ragged, shimmering ellipse edges that the team kept.",
+      "notForUseWhen": "body text, UI chrome, data tables, anything that must read crisp at small size",
+      "pairsPrototypes": [
+        "aesthetic-dreamcore",
+        "aesthetic-surreal-dream-stage",
+        "aesthetic-luxury-cinematic-dark",
+        "recipe-object-stage-hero"
+      ],
+      "sourceFile": "design-library/shader-gaussian-splat-field.md"
     },
     "glowing-wave": {
       "name": "Glowing Wave (luminous wave fill, on-canvas glow)",
@@ -967,6 +1009,30 @@
         "style-pixel-bitmap"
       ],
       "sourceFile": "design-library/shader-pixelate.md"
+    },
+    "reaction-diffusion": {
+      "name": "Reaction-Diffusion (Gray-Scott Turing pattern growth)",
+      "category": "generative-fill",
+      "family": "source",
+      "defaultBlend": "normal",
+      "animated": "yes",
+      "needsSource": "no",
+      "stackable": "yes",
+      "subCategory": "field",
+      "role": "background",
+      "roleAffinity": [
+        "background"
+      ],
+      "oneLine": "Two virtual chemicals feed and consume each other on a grid, growing self-organising spots, stripes, coral, labyrinths and fingerprint whorls that keep crawling. Biological, not geometric: it looks like animal skin, lichen or a petri dish, and it can be seeded from type or a logo so the pattern grows out of the letterforms.",
+      "notForUseWhen": "dense tables, long-form reading surfaces, low-power mobile without float textures",
+      "pairsPrototypes": [
+        "aesthetic-organic-overgrowth",
+        "aesthetic-bioluminescent-deep",
+        "aesthetic-data-sublime-datamatics",
+        "recipe-scientific-infra-marketing",
+        "aesthetic-solarpunk"
+      ],
+      "sourceFile": "design-library/shader-reaction-diffusion.md"
     },
     "riso-print": {
       "name": "Riso Print (2-color screen re-print with grain + registration shift)",
