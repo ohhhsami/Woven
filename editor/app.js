@@ -24262,6 +24262,237 @@ function DecisionsChart({ code }) {
   </table></div>`;
 }
 
+/* Gaps as a grid (WIREFRAME_RULES in kinds/capabilities.py): a fenced
+   `scenarios` block is a markdown table that crosses two conditions, its
+   first header cell naming them as `<rows> \ <columns>`. Each cell starts
+   with a status word and a colon and takes that status's colour, so the
+   combinations nobody covered stand out, and the legend counts them. A third
+   condition is one table per value in the same block, each under a line
+   naming it. A block with no table falls back to plain code. */
+const SCENARIO_STATUS = [
+  ["breaks", /^(breaks?|broken|goes wrong)$/i, "Breaks"],
+  ["gap", /^(gaps?|missing|not covered)$/i, "Gap"],
+  ["open", /^(not decided|undecided|open)$/i, "Not decided"],
+  ["new", /^(new|added)$/i, "New"],
+  ["changed", /^changed?$/i, "Changed"],
+  ["removed", /^removed?$/i, "Removed"],
+  ["same", /^(same|unchanged|covered)$/i, "Same"],
+];
+function scenarioCell(raw) {
+  const m = /^[*_\s]*([a-z][a-z ]{1,14}?)[*_\s]*:\s*(.*)$/i.exec(raw);
+  const st = m && SCENARIO_STATUS.find(s => s[1].test(m[1].trim()));
+  if (st) return { status: st[0], text: m[2] };
+  const bare = SCENARIO_STATUS.find(s => s[1].test(raw.replace(/[*_]/g, "").trim()));
+  return bare ? { status: bare[0], text: "" } : { status: "", text: raw };
+}
+function scenariosParse(code) {
+  const tables = [];
+  let title = [], rows = null;
+  for (const line of String(code || "").split("\n").map(l => l.trim())) {
+    if (!line.startsWith("|")) { rows = null; if (line) title.push(line); continue; }
+    if (/^\|[\s:|-]*$/.test(line)) continue;
+    if (!rows) { rows = []; tables.push({ title: title.join(" "), rows }); title = []; }
+    rows.push(line.replace(/^\|/, "").replace(/\|$/, "").split("|").map(c => c.trim()));
+  }
+  const grids = tables.filter(t => t.rows.length > 1 && t.rows[0].length > 1).map(t => {
+    const [head, ...body] = t.rows;
+    const corner = head[0].split(/\s*\\+\s*|\s+\/\s+/);
+    return {
+      title: t.title,
+      rowsName: corner[0],
+      colsName: corner.slice(1).join(" "),
+      cols: head.slice(1),
+      rows: body.map(r => ({ name: r[0], cells: head.slice(1).map((_, i) => scenarioCell(r[i + 1] || "")) })),
+    };
+  });
+  return grids.length ? grids : null;
+}
+function ScenarioGrid({ code }) {
+  const grids = useMemo(() => scenariosParse(code), [code]);
+  if (!grids) return html`<pre className="md-pre"><code data-lang="scenarios">${code}</code></pre>`;
+  const count = {};
+  for (const g of grids) for (const r of g.rows) for (const c of r.cells) if (c.status) count[c.status] = (count[c.status] || 0) + 1;
+  return html`<div className="md-scen">
+    ${grids.map((g, gi) => html`<div key=${gi} className="md-scen-grid">
+      ${g.title && html`<div className="md-scen-title">${decisionLines(g.title)}</div>`}
+      <table>
+        <thead><tr>
+          ${g.colsName
+            ? html`<th className="md-scen-corner"><span className="md-scen-cols">${decisionLines(g.colsName)}</span><span className="md-scen-rows">${decisionLines(g.rowsName)}</span></th>`
+            : html`<th>${decisionLines(g.rowsName)}</th>`}
+          ${g.cols.map((c, i) => html`<th key=${i}>${decisionLines(c)}</th>`)}
+        </tr></thead>
+        <tbody>${g.rows.map((r, j) => html`<tr key=${j}>
+          <th>${decisionLines(r.name)}</th>
+          ${r.cells.map((c, k) => html`<td key=${k}><div className=${"md-scen-cell" + (c.status ? " md-scen-" + c.status : "")}>
+            ${c.status && html`<small>${SCENARIO_STATUS.find(s => s[0] === c.status)[2]}</small>`}
+            ${c.text && html`<span>${decisionLines(c.text)}</span>`}
+          </div></td>`)}
+        </tr>`)}</tbody>
+      </table>
+    </div>`)}
+    ${Object.keys(count).length > 0 && html`<div className="md-chart-legend">
+      ${SCENARIO_STATUS.filter(s => count[s[0]]).map(s => html`<span key=${s[0]} className=${"md-chart-key md-scen-" + s[0]}><i></i>${s[2]} <b>${count[s[0]]}</b></span>`)}
+    </div>`}
+  </div>`;
+}
+
+/* When things happen (WIREFRAME_RULES in kinds/capabilities.py): a fenced
+   `timeline` block is a markdown table whose columns are moments in time
+   order and whose rows are time lines, BEFORE and AFTER. Each row is drawn as
+   a line running left to right with a dot and a card at every moment
+   something happens, so a step that moves sits in another column and a
+   missing one leaves a gap. A card marked like a flow step takes the mark's
+   colour, `! ` is the moment the order goes wrong (red) and `- ` is crossed
+   out. Side by side `& ` cards are the parts one step split into, drawn as
+   one card cut into pieces in a colour of their own; a `= ` card is several
+   steps made one, drawn as a stack. Two kinds of arrow join cards: `> ` on a card is a step that MOVED,
+   drawn as a curve from the card with the same words on an earlier row, and
+   `>> <words>` at the end of a card points at the card those words start,
+   the one it affects (or, when those words are on another row, the card at
+   that moment on its own row). Cards are matched by their words, and the arrows are
+   measured off the laid-out cards, again when the box resizes. */
+const TIMELINE_MARKS = { "+": "added", "-": "removed", "~": "changed", "?": "undecided", "!": "broken", ">": "moved", "&": "split", "=": "merged" };
+const TIMELINE_NAMES = { broken: "Goes wrong", removed: "Removed", moved: "Moved", split: "Split", merged: "Merged", added: "Added", changed: "Changed", undecided: "Undecided" };
+const TIMELINE_LINKS = { broke: "Breaks", affects: "Affects" };
+function timelineParse(code) {
+  const rows = String(code || "").split("\n").map(l => l.trim())
+    .filter(l => l.startsWith("|") && !/^\|[\s:|-]*$/.test(l))
+    .map(l => l.replace(/^\|/, "").replace(/\|$/, "").split("|").map(c => c.trim()));
+  if (rows.length < 2 || rows[0].length < 2) return null;
+  const [head, ...body] = rows;
+  const moments = head.slice(1);
+  const event = (cell) => {
+    const link = /^(.*?)\s*>>\s*(.+)$/.exec(cell);
+    const text = link ? link[1] : cell;
+    const to = link ? link[2] : "";
+    const m = /^([+\-~?!>&=])\s+(.+)$/.exec(text);
+    if (m) return { kind: TIMELINE_MARKS[m[1]], text: m[2], to };
+    return { kind: "", text: text === "-" ? "" : text, to };
+  };
+  const lines = body.map(r => ({ name: r[0], events: moments.map((_, i) => event(r[i + 1] || "")) }));
+  // Each run of side by side split parts is one set: its place in the run
+  // shapes the piece, its number picks the colour.
+  let sets = 0;
+  for (const l of lines) l.events.forEach((e, i) => {
+    if (e.kind !== "split" || !e.text) return;
+    const prev = l.events[i - 1], next = l.events[i + 1];
+    const joinsPrev = prev && prev.kind === "split" && prev.text, joinsNext = next && next.kind === "split" && next.text;
+    e.set = joinsPrev ? prev.set : sets++ % DECISION_COLOURS;
+    e.piece = joinsPrev ? (joinsNext ? "mid" : "last") : (joinsNext ? "first" : "only");
+  });
+  return { moments, lines };
+}
+function timelineNorm(s) {
+  return String(s || "").toLowerCase().replace(/<[^>]*>/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
+}
+function timelineLinks(t) {
+  const cards = [];
+  t.lines.forEach((l, r) => l.events.forEach((e, c) => { if (e.text) cards.push({ r, c, e, n: timelineNorm(e.text) }); }));
+  const links = [];
+  for (const card of cards) {
+    if (card.e.kind === "moved") {
+      const from = cards.find(o => o.r < card.r && o.c !== card.c && o.n && (o.n.startsWith(card.n) || card.n.startsWith(o.n)));
+      if (from) links.push({ from, to: card, kind: "moved" });
+    }
+    const want = timelineNorm(card.e.to);
+    if (want) {
+      const hits = cards.filter(o => o !== card && o.n.startsWith(want));
+      // Words found only on another row name a moment: point at what this
+      // row has at that moment, when it has something.
+      const to = hits.find(o => o.r === card.r)
+        || (hits[0] && cards.find(o => o.r === card.r && o.c === hits[0].c && o !== card))
+        || hits[0];
+      if (to) links.push({ from: card, to, kind: card.e.kind === "removed" || card.e.kind === "broken" ? "broke" : "affects" });
+    }
+  }
+  return links;
+}
+// One arrow between two laid-out cards: below, a curve from the bottom of
+// one to the top of the next; on the same row, an arc under both. The head
+// is its own triangle with its tip just off the target card's edge, and the
+// line stops at the head's base, so the two never overlap and the tip never
+// pokes into the card. The curve ends straight up or down, the way the head
+// points.
+const TL_HEAD = 8;
+function timelinePath(s, d, fromRow, toRow) {
+  const sx = s.l + s.w * 0.55, tx = d.l + d.w * 0.55;
+  let line, tip, base;
+  if (fromRow === toRow) {
+    const y0 = s.t + s.h;
+    tip = d.t + d.h + 1; base = tip + TL_HEAD;
+    const dip = Math.max(y0, base) + 18;
+    line = `M${sx},${y0} C${sx},${dip} ${tx},${dip} ${tx},${base}`;
+  } else if (toRow > fromRow) {
+    const y0 = s.t + s.h;
+    tip = d.t - 1; base = tip - TL_HEAD;
+    const m = (base - y0) / 2;
+    line = `M${sx},${y0} C${sx},${y0 + m} ${tx},${base - m} ${tx},${base}`;
+  } else {
+    const y0 = s.t;
+    tip = d.t + d.h + 1; base = tip + TL_HEAD;
+    const m = (y0 - base) / 2;
+    line = `M${sx},${y0} C${sx},${y0 - m} ${tx},${base + m} ${tx},${base}`;
+  }
+  return { d: line, head: `M${tx},${tip} L${tx - 4.5},${base} L${tx + 4.5},${base} Z` };
+}
+function TimelineChart({ code }) {
+  const t = useMemo(() => timelineParse(code), [code]);
+  const links = useMemo(() => (t ? timelineLinks(t) : []), [t]);
+  const boxRef = useRef(null);
+  const [paths, setPaths] = useState([]);
+  useLayoutEffect(() => {
+    const box = boxRef.current;
+    if (!box || !links.length) { setPaths([]); return; }
+    const measure = () => {
+      const b = box.getBoundingClientRect();
+      const k = b.width && box.offsetWidth ? b.width / box.offsetWidth : 1;
+      const rect = (c) => {
+        const el = box.querySelector(`[data-tl="${c.r}-${c.c}"]`);
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return { l: (r.left - b.left) / k, t: (r.top - b.top) / k, w: r.width / k, h: r.height / k };
+      };
+      const next = links.map(l => {
+        const s = rect(l.from), d = rect(l.to);
+        return s && d ? { ...timelinePath(s, d, l.from.r, l.to.r), kind: l.kind } : null;
+      }).filter(Boolean);
+      setPaths(p => (JSON.stringify(p) === JSON.stringify(next) ? p : next));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(box);
+    return () => ro.disconnect();
+  }, [links]);
+  if (!t) return html`<pre className="md-pre"><code data-lang="timeline">${code}</code></pre>`;
+  const used = new Set(t.lines.flatMap(l => l.events.map(e => e.text && e.kind)).filter(Boolean));
+  const arcRows = new Set(links.filter(l => l.from.r === l.to.r).map(l => l.from.r));
+  const gapRows = new Set(links.filter(l => l.from.r !== l.to.r).map(l => Math.min(l.from.r, l.to.r)));
+  const linkKinds = Object.keys(TIMELINE_LINKS).filter(k => links.some(l => l.kind === k));
+  return html`<div className="md-tl">
+    <div className="md-tl-box" ref=${boxRef}>
+      <table>
+        <thead><tr><th></th>${t.moments.map((m, i) => html`<th key=${i}>${decisionLines(m)}</th>`)}</tr></thead>
+        <tbody>${t.lines.map((l, j) => html`<tr key=${j} className=${(arcRows.has(j) ? "md-tl-arcs " : "") + (gapRows.has(j) ? "md-tl-gap" : "")}>
+          <th>${decisionLines(l.name)}</th>
+          ${l.events.map((e, k) => html`<td key=${k} className=${e.piece && e.text ? "md-tl-piece-" + e.piece : ""}>${e.text && html`<div className=${"md-tl-card" + (e.kind ? " md-tl-" + e.kind : "") + (e.piece ? " md-tl-piece md-dec-c" + e.set : "")} data-tl=${j + "-" + k}>
+            <i className="md-tl-dot"></i>
+            ${e.kind && !(e.piece === "mid" || e.piece === "last") && html`<small>${TIMELINE_NAMES[e.kind]}</small>`}
+            <span>${decisionLines(e.text)}</span>
+          </div>`}</td>`)}
+        </tr>`)}</tbody>
+      </table>
+      ${paths.length > 0 && html`<svg className="md-tl-links" aria-hidden="true">
+        ${paths.map((p, i) => html`<g key=${i} className=${"md-tl-link-" + p.kind}><path className="md-tl-line" d=${p.d}/><path className="md-tl-head" d=${p.head}/></g>`)}
+      </svg>`}
+    </div>
+    ${(used.size > 0 || linkKinds.length > 0) && html`<div className="md-chart-legend">
+      ${Object.keys(TIMELINE_NAMES).filter(k => used.has(k)).map(k => html`<span key=${k} className=${"md-chart-key md-tl-" + k}><i></i>${TIMELINE_NAMES[k]}</span>`)}
+      ${linkKinds.map(k => html`<span key=${k} className=${"md-chart-key md-tl-key-" + k}><i></i>${TIMELINE_LINKS[k]}</span>`)}
+    </div>`}
+  </div>`;
+}
+
 /* The checks report (end_checks_block in kinds/capabilities.py): a fenced
    `checks` block with one `## <check>: <status>` section per check that ran
    or was skipped, an optional summary line under it, then one `- <status>:
@@ -24415,6 +24646,12 @@ function Markdown({ text, inline, mapInline }) {
       }
       if (tk.lang === "decisions") {
         return html`<${DecisionsChart} key=${i} code=${tk.content}/>`;
+      }
+      if (tk.lang === "scenarios") {
+        return html`<${ScenarioGrid} key=${i} code=${tk.content}/>`;
+      }
+      if (tk.lang === "timeline") {
+        return html`<${TimelineChart} key=${i} code=${tk.content}/>`;
       }
       if (tk.lang === "checks") {
         return html`<${ChecksCard} key=${i} code=${tk.content}/>`;

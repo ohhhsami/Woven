@@ -91,7 +91,21 @@ class ModeTextTests(unittest.TestCase):
                      # Fields and actions are grouped in divs so the preview lays them out.
                      '<div style="display:flex;gap:8px">', "<div><label>", '<button type="submit">'):
             self.assertIn(must, caps.WIREFRAME_RULES)
-        self.assertIn("```mermaid\nflowchart LR\n  A[\"2 Oct, 14:10", caps.TRIAGE_MODE_MESSAGE)
+        self.assertIn("```decisions\n| | 2 Oct, 14:10", caps.TRIAGE_MODE_MESSAGE)
+
+    def test_timing_and_gaps_are_drawn_too(self):
+        # 2026-10-28: a flow chart missed a change that breaks WHEN things
+        # happen, and a Cases table only lists the forks somebody drew.
+        for must in ("TIMING CHART", "```timeline\n| | Saves the task", "| AFTER | - Due date asked on save >> No reminder", "> Person enters the due date", "! No reminder",
+                     "| AFTER | & Person signs up | & Person confirms the email | = One email",
+                     "SCENARIO GRID", "```scenarios\n| Person \\ Moment |", "Gap: no order history"):
+            self.assertIn(must, caps.WIREFRAME_RULES)
+        self.assertIn("**Order and timing**", caps.TRIAGE_MODE_MESSAGE)
+        self.assertIn("**Gaps**", caps.TRIAGE_MODE_MESSAGE)
+        self.assertIn("Order and timing (a timing chart) and Gaps (a scenario grid)", caps.TRIAGE_MODE_MESSAGE)
+        plan = caps.chat_mode_message("plan", "normal", "x")
+        self.assertIn("a timing chart of BEFORE and AFTER", plan)
+        self.assertIn("look for gaps with a scenario grid before you write the Logic table", plan)
 
     def test_explanations_follow_ste100_on_every_tier(self):
         for tier in ("setup", "normal", "scoped", "leaf"):

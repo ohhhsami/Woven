@@ -27303,6 +27303,268 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
 .md-dec-c4 { --dec: #0284c7; }
 .md-dec-c5 { --dec: #65a30d; }
 
+/* Gaps as a grid (ScenarioGrid in app.js): two conditions crossed, one cell
+   per combination, coloured by its status so the uncovered ones stand out.
+   A Gap is hatched, a hole in the product; Breaks is solid red. */
+.md-scen {
+  overflow-x: auto;
+  padding: 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.md-scen-grid + .md-scen-grid { margin-top: 8px; }
+.md-scen-title { margin: 4px 4px 0; font-size: 11px; font-weight: 600; color: var(--text-muted); }
+.md-scen table {
+  border-collapse: separate;
+  border-spacing: 4px;
+  width: 100%;
+  font-size: 12px;
+  line-height: 1.35;
+}
+.md-scen thead th {
+  min-width: 110px;
+  padding: 2px 4px;
+  text-align: left;
+  vertical-align: bottom;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+}
+.md-scen tbody th {
+  max-width: 150px;
+  padding: 0 6px 0 0;
+  text-align: left;
+  vertical-align: middle;
+  font-weight: 600;
+  color: var(--text);
+}
+/* The corner names both conditions, split by a diagonal: the columns' one
+   top right, the rows' one bottom left. */
+.md-scen :is(th, td) { overflow-wrap: normal; word-break: normal; }
+.md-scen thead th.md-scen-corner {
+  min-width: 100px;
+  max-width: 150px;
+  padding: 0 2px 0 0;
+  background: linear-gradient(to top right, transparent calc(50% - .5px), var(--border) 50%, transparent calc(50% + .5px));
+}
+.md-scen-cols, .md-scen-rows { display: block; color: var(--text-muted); }
+.md-scen-cols { padding-left: 40%; text-align: right; }
+.md-scen-rows { padding-right: 40%; margin-top: 4px; text-align: left; }
+.md-scen td { height: 1px; padding: 0; vertical-align: top; }
+.md-scen-cell {
+  --sc: var(--border);
+  box-sizing: border-box;
+  height: 100%;
+  padding: 5px 8px;
+  border: 1px solid var(--sc);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--sc) 12%, var(--surface));
+  color: var(--text);
+}
+.md-scen-cell small { display: block; font-size: 10px; font-weight: 700; color: var(--sc); }
+:root[data-theme="dark"] .md-scen-cell small { color: color-mix(in srgb, var(--sc) 70%, #fff); }
+.md-scen-same    { --sc: #94a3b8; }
+.md-scen-new     { --sc: #16a34a; }
+.md-scen-changed { --sc: #2563eb; }
+.md-scen-removed { --sc: #dc2626; }
+.md-scen-open    { --sc: #d97706; }
+.md-scen-gap     { --sc: #ea580c; }
+.md-scen-breaks  { --sc: #dc2626; }
+.md-scen-cell.md-scen-same { background: var(--surface); }
+.md-scen-cell.md-scen-same span { color: var(--text-muted); }
+.md-scen-cell.md-scen-removed span { color: var(--text-muted); text-decoration: line-through; }
+.md-scen-cell:is(.md-scen-removed, .md-scen-open) { border-style: dashed; }
+.md-scen-cell.md-scen-gap {
+  border-width: 1.5px;
+  background: repeating-linear-gradient(135deg,
+    color-mix(in srgb, var(--sc) 20%, var(--surface)) 0 6px,
+    color-mix(in srgb, var(--sc) 8%, var(--surface)) 6px 12px);
+}
+.md-scen-cell.md-scen-breaks { border-width: 1.5px; background: color-mix(in srgb, var(--sc) 20%, var(--surface)); }
+.md-chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 14px;
+  margin: 4px 0 2px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.md-chart-key { display: inline-flex; align-items: center; gap: 5px; }
+.md-chart-key b { font-weight: 600; color: var(--text); }
+.md-chart-key i {
+  width: 14px;
+  height: 10px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--sc);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--sc) 16%, var(--surface));
+}
+.md-chart-key:is(.md-scen-removed, .md-scen-open, .md-tl-removed, .md-tl-undecided) i { border-style: dashed; }
+.chat-bubble-user.is-rich:has(.md-tl) { width: 92%; }
+
+/* When things happen (TimelineChart in app.js): each row is a time line
+   running left to right, with a dot on the line and a card under it at each
+   moment something happens. BEFORE and AFTER share the moment columns, so a
+   step that moves or goes missing shows as a shift or a gap. */
+.md-tl {
+  overflow-x: auto;
+  padding: 6px 8px 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.md-tl-box { position: relative; }
+.md-tl table { border-collapse: collapse; width: 100%; font-size: 12px; line-height: 1.35; }
+.md-tl thead th {
+  min-width: 104px;
+  padding: 0 8px 2px 0;
+  text-align: left;
+  vertical-align: bottom;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.md-tl thead th:first-child { min-width: 0; }
+.md-tl :is(th, td) { overflow-wrap: normal; word-break: normal; }
+.md-tl tbody th {
+  padding: 3px 12px 12px 0;
+  text-align: left;
+  vertical-align: top;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text);
+  max-width: 92px;
+}
+.md-tl td { position: relative; padding: 22px 8px 12px 0; vertical-align: top; }
+/* The line and its end arrow are solid colours (mixed with the surface, not
+   made see-through), and the line stops where the head starts, so nothing
+   doubles up darker where they meet. */
+.md-tl td::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 9px;
+  border-top: 2px solid color-mix(in srgb, var(--text-muted) 45%, var(--surface));
+}
+.md-tl td:last-child::before { right: 8px; }
+.md-tl td:last-child::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: 5px;
+  border: 5px solid transparent;
+  border-right: 0;
+  border-left: 8px solid color-mix(in srgb, var(--text-muted) 45%, var(--surface));
+}
+.md-tl-card {
+  --sc: #94a3b8;
+  position: relative;
+  padding: 4px 8px;
+  border: 1px solid var(--sc);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--sc) 10%, var(--surface));
+  color: var(--text);
+}
+.md-tl-card small { display: block; font-size: 10px; font-weight: 700; color: var(--sc); }
+:root[data-theme="dark"] .md-tl-card small { color: color-mix(in srgb, var(--sc) 70%, #fff); }
+/* The dot sits on the line above the card, joined to it by a short stem. */
+.md-tl-dot {
+  position: absolute;
+  top: -18px;
+  left: 6px;
+  width: 8px;
+  height: 8px;
+  border: 2px solid var(--sc);
+  border-radius: 50%;
+  background: var(--surface);
+}
+.md-tl-card::before {
+  content: "";
+  position: absolute;
+  top: -6px;
+  left: 11px;
+  height: 6px;
+  border-left: 2px solid var(--sc);
+}
+.md-tl-added     { --sc: #16a34a; }
+.md-tl-changed   { --sc: #2563eb; }
+.md-tl-removed   { --sc: #dc2626; }
+.md-tl-undecided { --sc: #d97706; }
+.md-tl-broken    { --sc: #dc2626; }
+.md-tl-card:is(.md-tl-removed, .md-tl-undecided) { border-style: dashed; }
+.md-tl-card.md-tl-removed span { color: var(--text-muted); text-decoration: line-through; }
+.md-tl-card.md-tl-broken { border-width: 1.5px; background: color-mix(in srgb, var(--sc) 18%, var(--surface)); }
+.md-tl-card.md-tl-broken .md-tl-dot { background: var(--sc); }
+.md-tl-moved { --sc: #7c3aed; }
+/* A removed step is crossed out: an X on the line in place of its dot, and
+   one on the card's corner. */
+.md-tl-card.md-tl-removed .md-tl-dot { border: 0; border-radius: 0; background: none; top: -21px; left: 4px; width: 14px; height: 14px; }
+.md-tl-card.md-tl-removed .md-tl-dot::before,
+.md-tl-card.md-tl-removed .md-tl-dot::after {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: -1px;
+  height: 16px;
+  border-left: 2.5px solid var(--sc);
+  transform: rotate(45deg);
+}
+.md-tl-card.md-tl-removed .md-tl-dot::after { transform: rotate(-45deg); }
+.md-tl-card.md-tl-removed::after {
+  content: "";
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--sc) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M5 5l6 6M11 5l-6 6' stroke='white' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") center / 16px no-repeat;
+}
+/* A row with an arrow to another card on the same row leaves room for the
+   arc under its cards, and a row with an arrow to the next row leaves room
+   for the curve to cross before the next line. */
+.md-tl tr.md-tl-gap td { padding-bottom: 30px; }
+.md-tl tr.md-tl-arcs td { padding-bottom: 34px; }
+/* Split: the parts of one step read as one card cut into pieces, rounded
+   only at the outer ends, dashed where it was cut, in one colour per set
+   (the decisions palette). */
+.md-tl-split { --sc: #6366f1; }
+.md-tl-piece.md-dec-c0 { --sc: #6366f1; }
+.md-tl-piece.md-dec-c1 { --sc: #0d9488; }
+.md-tl-piece.md-dec-c2 { --sc: #c026d3; }
+.md-tl-piece.md-dec-c3 { --sc: #ea580c; }
+.md-tl-piece.md-dec-c4 { --sc: #0284c7; }
+.md-tl-piece.md-dec-c5 { --sc: #65a30d; }
+.md-tl td:is(.md-tl-piece-first, .md-tl-piece-mid) { padding-right: 3px; }
+.md-tl td:is(.md-tl-piece-first, .md-tl-piece-mid, .md-tl-piece-last) { height: 1px; }
+.md-tl-piece { box-sizing: border-box; height: 100%; background: color-mix(in srgb, var(--sc) 14%, var(--surface)); }
+.md-tl-piece-first .md-tl-piece { border-radius: 4px 0 0 4px; border-right-style: dashed; }
+.md-tl-piece-mid .md-tl-piece { border-radius: 0; border-left-style: dashed; border-right-style: dashed; }
+.md-tl-piece-last .md-tl-piece { border-radius: 0 4px 4px 0; border-left-style: dashed; }
+/* Merged: several steps made one, drawn as a stack. The front card sits top
+   right, the ones it took in show behind it toward the bottom left. */
+.md-tl-merged { --sc: #0f766e; }
+.md-tl-card.md-tl-merged {
+  margin: 0 0 8px 8px;
+  box-shadow:
+    -4px 4px 0 -1px color-mix(in srgb, var(--sc) 6%, var(--surface)), -4px 4px 0 0 var(--sc),
+    -8px 8px 0 -1px color-mix(in srgb, var(--sc) 4%, var(--surface)), -8px 8px 0 0 var(--sc);
+}
+.md-tl-links { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.md-tl-link-moved { --lc: #7c3aed; }
+.md-tl-link-broke { --lc: #dc2626; }
+.md-tl-link-affects { --lc: #64748b; }
+.md-tl-line { fill: none; stroke: var(--lc); stroke-width: 2px; stroke-linecap: butt; }
+.md-tl-head { fill: var(--lc); stroke: none; }
+.md-chart-key:is(.md-tl-key-affects, .md-tl-key-broke) i { height: 0; width: 16px; border: 0; border-top: 2px solid #64748b; border-radius: 0; background: none; }
+.md-chart-key.md-tl-key-broke i { border-top-color: #dc2626; }
+.md-chart-key.md-tl-split i { border-right-style: dashed; border-radius: 2px 0 0 2px; }
+.md-chart-key.md-tl-merged i { margin: 0 0 3px 3px; box-shadow: -3px 3px 0 -1.5px var(--surface), -3px 3px 0 0 var(--sc); }
+.chat-bubble-user.is-rich:has(.md-scen) { width: 92%; }
+
 /* The checks report (ChecksCard in app.js): one tab per check, each tab and
    each point led by its status icon. The colour sits on the icon only, on a
    soft square of the same hue, so a long list stays readable. */
