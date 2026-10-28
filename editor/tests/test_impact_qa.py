@@ -37,6 +37,24 @@ class ImpactQaTests(unittest.TestCase):
             leaf = caps.capabilities_preamble(tmp, tier="leaf", guards={"impactQa": True})
             self.assertNotIn(HEADER, leaf)
 
+    def test_named_in_the_closing_checks_list(self):
+        # The closing list is the set the agent dispatches; a check missing
+        # from it was skipped even with its stub in the preamble.
+        closing = "### The checks before you say a changed screen is done"
+        with tempfile.TemporaryDirectory() as tmp:
+            for visual in (True, False):
+                for tier in ("normal", "scoped", "setup"):
+                    on = caps.capabilities_preamble(tmp, tier=tier, prototype="main",
+                                                    guards={"visual": visual, "impactQa": True, "reqQa": True})
+                    tail = on[on.index(closing):]
+                    self.assertIn("impact QA, a general-purpose subagent", tail, (tier, visual))
+                    self.assertIn("requirement QA, a general-purpose subagent", tail, (tier, visual))
+                    self.assertIn("so a skip is never silent", tail, (tier, visual))
+                    off = caps.capabilities_preamble(tmp, tier=tier, prototype="main", guards={"visual": visual})
+                    self.assertNotIn("impact QA, a general-purpose subagent", off, (tier, visual))
+                    self.assertNotIn("so a skip is never silent", off, (tier, visual))
+                    self.assertEqual(closing in off, visual, (tier, visual))
+
     def test_stub_asks_before_any_fix(self):
         stub = caps.IMPACT_QA_STUB
         self.assertIn("docs/agents/impact-qa.md", stub)

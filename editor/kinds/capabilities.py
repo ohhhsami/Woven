@@ -773,17 +773,38 @@ The tooling stays available for when the user DOES ask to check something: `GET 
 # sample-portal's AGENTS.md "no verification screenshots on narrow edits", a
 # token-cost rule, for threads without it), and P5 lets that toggle change
 # exactly one block.
-def end_checks_block(slug: Optional[str] = None, ds_subagents: bool = False) -> str:
-    rows = ["  - `woven:visual-qa` - the screenshot QA. Its brief and how to act on its `VISUAL-QA` verdict: \"Verify your visual work\" above.",
-            "  - `woven:visual-verifier` - the look-loop for what this change must show, with a self-contained brief (the block above; name the group anything new was added into)."]
+#
+# The opt-in checks (requirement QA, impact QA) are rows here too, each with
+# the condition it fires on. While they lived only in their own stubs, earlier
+# in the preamble, three plan-split threads with impact QA on dispatched the
+# four listed subagents and stopped, one reporting "All four checks passed"
+# after renaming a category; only one ran impact QA, as an afterthought. With
+# visual verification off the list still renders when an opt-in check is on.
+def end_checks_block(slug: Optional[str] = None, ds_subagents: bool = False,
+                     visual: bool = True, req_qa: bool = False, impact_qa: bool = False) -> str:
+    rows = []
+    if visual:
+        rows += ["  - `woven:visual-qa` - the screenshot QA. Its brief and how to act on its `VISUAL-QA` verdict: \"Verify your visual work\" above.",
+                 "  - `woven:visual-verifier` - the look-loop for what this change must show, with a self-contained brief (the block above; name the group anything new was added into)."]
     if ds_subagents:
         rows.append("  - `woven:ds-guardian` and `woven:ds-compare` - the design-system gate (DS GUARD above).")
+    if req_qa:
+        rows.append("  - requirement QA, a general-purpose subagent (REQUIREMENT QA above) - when the change was driven by a requirement source.")
+    if impact_qa:
+        rows.append("  - impact QA, a general-purpose subagent (IMPACT QA above) - when the reply removed, renamed, moved or reshaped anything another screen or flow could read (a label, field, value, code, status, page, step, id or rule), or added a required input or step. A relabel that keeps the internal ids still counts.")
+    if not rows:
+        return ""
+    skip = ""
+    if req_qa or impact_qa:
+        example = "Impact QA: not run, this reply only added a card." if impact_qa \
+            else "Requirement QA: not run, this thread names no requirement source."
+        skip = "\nAn opt-in check whose condition does not hold for this reply is not dispatched: say so in one line with the reason (\"%s\"), so a skip is never silent." % example
     text = """
 
 ### The checks before you say a changed screen is done (mandatory)
 A reply that changed what a page under `source/%s/` shows (its markup, copy, CSS, or the page JS and data it renders) dispatches these subagents together, in ONE message, covering every page that reply changed:
-%s
-Then act on each verdict the way its block above says, before you tell the user it is done. Codex / opencode / Gemini CLI: the same types through the planner-dispatch bridge.""" % (slug or "<slug>", "\n".join(rows))
+%s%s
+Then act on each verdict the way its block above says, before you tell the user it is done. Codex / opencode / Gemini CLI: the same types through the planner-dispatch bridge.""" % (slug or "<slug>", "\n".join(rows), skip)
     return text
 
 
@@ -3687,7 +3708,10 @@ Rule of thumb: when in doubt, `curl $TH_DAEMON_URL/__capabilities` before saying
     # bound DS adds its two subagents.
     if _g["visual"]:
         _ds_subagents = bool(_ds_block) and not (_ds_bound and _ds_bound.get("kind") == "component")
-        _visual_block = VISUAL_DELEGATION_DISCIPLINE + end_checks_block(prototype, _ds_subagents)
+        _visual_block = VISUAL_DELEGATION_DISCIPLINE + end_checks_block(
+            prototype, _ds_subagents, req_qa=_g["reqQa"], impact_qa=_g["impactQa"])
+    else:
+        _visual_block += end_checks_block(prototype, visual=False, req_qa=_g["reqQa"], impact_qa=_g["impactQa"])
     # Accept the legacy cost-name aliases full/slim for the setup/leaf paths.
     if tier == "full":
         tier = "setup"
