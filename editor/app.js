@@ -19484,6 +19484,23 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
     e.stopPropagation();
     chatPointPress(e, row, chatPointKey);
   };
+  // While pointing, the pointer on a message's own words shows the text
+  // cursor (a drag there points at those words); a part or the space around
+  // the words keeps the crosshair. Only the element under the pointer is
+  // marked, so a move restyles one element, not the transcript.
+  const pointTextElRef = useRef(null);
+  const markPointText = (el) => {
+    const prev = pointTextElRef.current;
+    if (prev === el) return;
+    if (prev) prev.removeAttribute("data-point-text");
+    if (el) el.setAttribute("data-point-text", "");
+    pointTextElRef.current = el;
+  };
+  const onChatPointHover = (e) => {
+    if (e.buttons) return;   // a drag keeps the cursor it started with
+    markPointText(bodyRef.current ? chatPointTextUnder(bodyRef.current, e) : null);
+  };
+  useEffect(() => { if (!chatPointArmed) markPointText(null); }, [chatPointArmed]);
 
   // Current model - set by Claude Code's `system/init` frame, then echoed on
   // every status frame. Display in the footer chip instead of the "done"
@@ -19538,7 +19555,9 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
         <div className="chat-body" ref=${bodyRef} onScroll=${onBodyScroll}
           data-point-mode=${chatPointArmed ? "true" : null}
           data-point-thread=${chatPointKey || null}
-          onMouseDownCapture=${chatPointKey ? onChatPointDown : undefined}>
+          onMouseDownCapture=${chatPointKey ? onChatPointDown : undefined}
+          onMouseMove=${chatPointArmed ? onChatPointHover : undefined}
+          onMouseLeave=${chatPointArmed ? () => markPointText(null) : undefined}>
           ${preamble && html`<div className="chat-preamble">${preamble}</div>`}
           ${isNew && events.length === 0 && !preamble && html`
             <div className="chat-empty chat-empty-new">
@@ -47826,6 +47845,26 @@ function chatPointCaretAt(doc, x, y) {
   if (doc.caretRangeFromPoint) {
     const r = doc.caretRangeFromPoint(x, y);
     return r ? [r.startContainer, r.startOffset] : null;
+  }
+  return null;
+}
+// The element whose own words are under the pointer in a message, or null
+// on a part, an action, a badge or the space around the words. The nearest
+// caret is on the words only when a letter beside it is under the pointer.
+function chatPointTextUnder(body, e) {
+  const c = chatPointCaretAt(body.ownerDocument, e.clientX, e.clientY);
+  const node = c && c[0];
+  const el = node && node.nodeType === 3 ? node.parentElement : null;
+  const row = el && el.closest("[data-chat-seq]");
+  if (!row || !body.contains(row) || el.closest(CHAT_POINT_SKIP) || el.closest(CHAT_POINT_PARTS)) return null;
+  const r = body.ownerDocument.createRange();
+  for (const k of [c[1] - 1, c[1]]) {
+    if (k < 0 || k >= node.data.length) continue;
+    r.setStart(node, k);
+    r.setEnd(node, k + 1);
+    for (const b of r.getClientRects()) {
+      if (b.width > 0 && e.clientX >= b.left - 1 && e.clientX <= b.right + 1 && e.clientY >= b.top && e.clientY <= b.bottom) return el;
+    }
   }
   return null;
 }

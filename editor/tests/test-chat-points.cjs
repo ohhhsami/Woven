@@ -126,6 +126,27 @@ function ChatPointsHarness() {
     await page.locator('.chat-composer-point').click();
     assert.equal(await page.locator('.chat-body').getAttribute('data-point-mode'), 'true', 'transcript is armed');
 
+    // 1b. While pointing, the words of a message show the text cursor (a
+    // drag there points at them); a part or the space past the words keeps
+    // the crosshair.
+    const cursorAt = async (x, y) => {
+      await page.mouse.move(x, y);
+      return page.evaluate(([x, y]) => getComputedStyle(document.elementFromPoint(x, y)).cursor, [x, y]);
+    };
+    const word = await phraseBox(1, 'header grows');
+    assert.equal(await cursorAt((word.x0 + word.x1) / 2, word.y0), 'text', 'text cursor on the words');
+    const linkWord = await phraseBox(1, 'the docs');
+    assert.equal(await cursorAt((linkWord.x0 + linkWord.x1) / 2, linkWord.y0), 'text', 'text cursor on link words too');
+    const lastLine = await phraseBox(6, 'That is all.');
+    assert.equal(await cursorAt(lastLine.x1 + 60, lastLine.y1), 'crosshair', 'crosshair past the end of the words');
+    const cellWords = await phraseBox(6, 'Handheld');
+    assert.equal(await cursorAt((cellWords.x0 + cellWords.x1) / 2, cellWords.y0), 'crosshair', 'crosshair on a table cell (a part)');
+    const codeWords = await phraseBox(6, 'const x');
+    assert.equal(await cursorAt((codeWords.x0 + codeWords.x1) / 2, codeWords.y0), 'crosshair', 'crosshair on a code block (a part)');
+    assert.equal(await cursorAt((word.x0 + word.x1) / 2, word.y0), 'text', 'back on the words');
+    await page.mouse.move(1000, 10);
+    assert.equal(await page.locator('[data-point-text]').count(), 0, 'leaving the transcript clears the mark');
+
     // 2. A click on a reply points at the whole reply: chip, badge on its edge.
     const plan = await phraseBox(1, 'Here is the plan');
     await page.mouse.click(plan.x0 + 30, plan.y0);

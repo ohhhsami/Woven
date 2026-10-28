@@ -37264,6 +37264,10 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
 .chat-drawer .chat-body > .chat-point-layer { width: 0; height: 0; max-width: none; }
 .chat-body[data-point-mode="true"] [data-chat-seq],
 .chat-body[data-point-mode="true"] [data-chat-seq] * { cursor: crosshair !important; }
+/* On a message's own words (the element under the pointer, marked by
+   chatPointTextUnder) the text cursor says a drag points at those words. */
+.chat-body[data-point-mode="true"] [data-chat-seq][data-point-text],
+.chat-body[data-point-mode="true"] [data-chat-seq] [data-point-text] { cursor: text !important; }
 .chat-body[data-point-mode="true"] [data-chat-seq]:hover {
   outline: 2px solid var(--wf-point-ring);
   outline-offset: 3px;
