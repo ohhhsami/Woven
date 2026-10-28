@@ -230,17 +230,40 @@ class ManifestCheckTests(unittest.TestCase):
         out = plan_split.check_manifest(self.manifest([dict(GOOD_CHECKS[0], shape="same_as")]))
         self.assertTrue(any("two images" in o for o in out), out)
 
+    def cli(self, path, env):
+        return subprocess.run([sys.executable, str(Path(plan_split.__file__)), "--check", path],
+                              capture_output=True, text=True, env=dict(os.environ, **env))
+
     def test_cli_prints_ok_or_every_problem(self):
         with tempfile.TemporaryDirectory() as d:
-            good, bad = os.path.join(d, "good.json"), os.path.join(d, "bad.json")
+            os.makedirs(os.path.join(d, "plan-splits"))
+            good = os.path.join(d, "plan-splits", "plan1.json")
+            bad = os.path.join(d, "plan-splits", "plan2.json")
             Path(good).write_text(json.dumps(self.manifest(GOOD_CHECKS)))
             Path(bad).write_text(json.dumps(self.manifest([dict(GOOD_CHECKS[1], expect="toggle")])))
-            script = str(Path(plan_split.__file__))
-            ok = subprocess.run([sys.executable, script, "--check", good], capture_output=True, text=True)
+            ok = self.cli(good, {"TH_PROJECT_ROOT": d, "TH_RUN_ID": "plan1"})
             self.assertEqual((ok.returncode, ok.stdout.strip()), (0, "OK: 1 item(s), 2 wireframe check(s)"))
-            no = subprocess.run([sys.executable, script, "--check", bad], capture_output=True, text=True)
+            no = self.cli(bad, {"TH_PROJECT_ROOT": d, "TH_RUN_ID": "plan2"})
             self.assertEqual(no.returncode, 1)
             self.assertIn("expect must be options", no.stdout)
+
+    def test_cli_refuses_a_manifest_the_app_never_reads(self):
+        # A planner `cd`'d into the prototype, wrote `plan-splits/<id>.json`
+        # relative to it and checked that same file: OK, then Execute found nothing.
+        with tempfile.TemporaryDirectory() as d:
+            stray = os.path.join(d, "source", "prototype", "plan-splits")
+            os.makedirs(stray)
+            path = os.path.join(stray, "plan1.json")
+            Path(path).write_text(json.dumps(self.manifest(GOOD_CHECKS)))
+            no = self.cli(path, {"TH_PROJECT_ROOT": d, "TH_RUN_ID": "plan1"})
+            self.assertEqual(no.returncode, 1)
+            self.assertIn("wrong folder", no.stdout)
+            self.assertIn(os.path.join(os.path.realpath(d), "plan-splits", "plan1.json"), no.stdout)
+        root = os.path.join("proj", "plan-splits", "other.json")
+        self.assertEqual(plan_split.place_problems(root, None, None), [])
+        self.assertTrue(plan_split.place_problems(os.path.join("proj", "x.json"), None, None))
+        out = plan_split.place_problems(root, None, "plan1")
+        self.assertTrue(any("wrong name" in o and "plan1.json" in o for o in out), out)
 
 
 class GuardHookTests(unittest.TestCase):
@@ -482,6 +505,7 @@ class WiringTests(unittest.TestCase):
         # 2026-10-02: three plans shared PLAN_SPLIT.json and overwrote each other.
         stub = caps.PLAN_MODE_STUB
         self.assertIn("plan-splits/<your run id>.json", stub)
+        self.assertIn('"$TH_PROJECT_ROOT/plan-splits/$TH_RUN_ID.json"', stub)   # never relative
         self.assertIn("$TH_RUN_ID", stub)
         self.assertEqual(stub.count("PLAN_SPLIT.json"), 1)   # only the "never write it" warning
         self.assertIn("NEVER write `PLAN_SPLIT.json`", stub)
@@ -499,7 +523,7 @@ class WiringTests(unittest.TestCase):
         self.assertIn('"checks": [<wireframe checks>]', stub)
         self.assertIn('"list": "control_kind"', stub)
         self.assertIn('"list": "label_place"', stub)
-        self.assertIn("plan_split.py\" --check plan-splits/$TH_RUN_ID.json", stub)
+        self.assertIn('plan_split.py" --check "$TH_PROJECT_ROOT/plan-splits/$TH_RUN_ID.json"', stub)
         self.assertIn("the crop is the CONTAINER the drawing puts it in", stub)
 
 

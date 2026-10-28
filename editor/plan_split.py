@@ -29,6 +29,7 @@ So a split is a GROUP:
 Pure functions only: serve.py owns RUNS and spawning, this owns the shapes and
 the words. Python 3.9-safe (the daemon runs 3.9).
 """
+import os
 import re
 from typing import List, Optional, Tuple
 
@@ -227,6 +228,28 @@ def check_manifest(doc) -> List[str]:
     return out
 
 
+def place_problems(path: str, project_root: Optional[str], run_id: Optional[str]) -> List[str]:
+    """Where the manifest sits, one line per problem; [] when the app reads it.
+    The app reads only <project root>/plan-splits/<planning run id>.json. A relative
+    write after a `cd` into the prototype made a manifest that validated and was
+    never found, so the check refuses any other place."""
+    here = os.path.realpath(path)
+    name = os.path.basename(here)
+    out = []
+    if project_root:
+        want = os.path.realpath(os.path.join(project_root, "plan-splits"))
+        if os.path.dirname(here) != want:
+            out.append("wrong folder: this file is %s, but the app reads %s: move it there "
+                       "(write it by that absolute path) and check again"
+                       % (here, os.path.join(want, name)))
+    elif os.path.basename(os.path.dirname(here)) != "plan-splits":
+        out.append("wrong folder: %s is not in the project root's plan-splits/ folder" % here)
+    if run_id and name != run_id + ".json":
+        out.append("wrong name: the file is %s, but this plan's run id is %s, so the app "
+                   "reads plan-splits/%s.json" % (name, run_id, run_id))
+    return out
+
+
 def _owns_line(owns: List[str]) -> str:
     return ", ".join(owns) if owns else "(not declared - see the brief)"
 
@@ -267,7 +290,7 @@ def sibling_block(split: dict) -> str:
     ]
     if split.get("parent"):
         lines.append(
-            "- WIREFRAME CHECKS. If your item in `plan-splits/%s.json` (items[%d], \"%s\") has "
+            "- WIREFRAME CHECKS. If your item in `$TH_PROJECT_ROOT/plan-splits/%s.json` (items[%d], \"%s\") has "
             "`checks`, they are the plan's AFTER drawing as literal questions for the image "
             "judge. Once your build is in place, store each one in "
             "`source/<prototype>/visual-checks.json` under `pages[\"<its page>\"]` (create the "
@@ -420,7 +443,7 @@ def check_brief(split: dict, members: List[dict], snapshot: Optional[dict]) -> s
         "beside the same neighbours. Built as the brief says but not as the wireframe shows "
         "is DRIFT: the user approved the wireframe, never the brief.",
         "   a. WIREFRAME CHECKS. Each item's `checks` (item N is items[N-1] in "
-        "`plan-splits/%s.json`) are those drawings as literal questions. Each must be stored in "
+        "`$TH_PROJECT_ROOT/plan-splits/%s.json`) are those drawings as literal questions. Each must be stored in "
         "`source/<prototype>/visual-checks.json` under its page with a `selector` and "
         "`source` \"%s\": store a missing one yourself (find the selector in the markup). "
         "Then, per page and query, ask them: `curl -sS -G \"$TH_DAEMON_URL/__qa/run\" "
@@ -458,11 +481,11 @@ def check_brief(split: dict, members: List[dict], snapshot: Optional[dict]) -> s
 
 
 if __name__ == "__main__":
-    # python3 editor/plan_split.py --check plan-splits/<run id>.json
+    # python3 editor/plan_split.py --check "$TH_PROJECT_ROOT/plan-splits/$TH_RUN_ID.json"
     import json
     import sys
     if len(sys.argv) != 3 or sys.argv[1] != "--check":
-        print("usage: plan_split.py --check plan-splits/<run id>.json")
+        print("usage: plan_split.py --check <project root>/plan-splits/<run id>.json")
         sys.exit(2)
     try:
         with open(sys.argv[2], "r", encoding="utf-8") as f:
@@ -470,7 +493,8 @@ if __name__ == "__main__":
     except Exception as exc:
         print("cannot read %s: %s" % (sys.argv[2], exc))
         sys.exit(1)
-    _problems = check_manifest(_doc)
+    _problems = place_problems(sys.argv[2], os.environ.get("TH_PROJECT_ROOT"),
+                               os.environ.get("TH_RUN_ID")) + check_manifest(_doc)
     for _p in _problems:
         print("- " + _p)
     if _problems:

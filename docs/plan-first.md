@@ -88,7 +88,7 @@ After the four sections, emit the split as one fenced `json` block so it can be 
 
 - One entry per Split item, at most 4, IN ORDER.
 - Each `brief` must stand alone: the agent that receives it sees neither this plan nor this conversation, so restate that item's UI rows, logic rows and copy rows inside it, name what it claims, list its siblings' claims so it stays out of them, and say what done looks like.
-- If your harness can write files while planning, also save the manifest to `plan-splits/<unique-plan-id>.json`. Never use one fixed shared filename: plans running at the same time overwrite each other's manifest.
+- If your harness can write files while planning, also save the manifest to `plan-splits/<unique-plan-id>.json` at the project root, by its absolute path: a relative path written after a `cd` into the prototype lands where the app never reads it. Never use one fixed shared filename: plans running at the same time overwrite each other's manifest.
 
 ### The gate
 
