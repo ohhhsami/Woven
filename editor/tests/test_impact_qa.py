@@ -50,6 +50,11 @@ class ImpactQaTests(unittest.TestCase):
                     self.assertIn("impact QA, a general-purpose subagent", tail, (tier, visual))
                     self.assertIn("requirement QA, a general-purpose subagent", tail, (tier, visual))
                     self.assertIn("so a skip is never silent", tail, (tier, visual))
+                    # Reported as one `checks` block the chat draws as tabs.
+                    self.assertIn("REPORT the checks in ONE fenced `checks` block", tail, (tier, visual))
+                    self.assertIn("```checks\n", tail, (tier, visual))
+                    self.assertIn("## Impact QA: ask", tail, (tier, visual))
+                    self.assertEqual("## Visual QA:" in tail, visual, (tier, visual))
                     off = caps.capabilities_preamble(tmp, tier=tier, prototype="main", guards={"visual": visual})
                     self.assertNotIn("impact QA, a general-purpose subagent", off, (tier, visual))
                     self.assertNotIn("so a skip is never silent", off, (tier, visual))

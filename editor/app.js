@@ -1012,6 +1012,8 @@ const Icon = {
   Eye:      () => html`<svg viewBox="0 0 16 16" width="14" height="14" ...${stroke}><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/></svg>`,
   Blend:    () => html`<svg viewBox="0 0 16 16" width="14" height="14" ...${stroke}><circle cx="3.5" cy="4" r="1.3"/><circle cx="3.5" cy="12" r="1.3"/><circle cx="12.5" cy="8" r="1.5"/><path d="M4.8 4.4C8 5.2 8 8 11 8M4.8 11.6C8 10.8 8 8 11 8"/></svg>`,
   Alert:    () => html`<svg viewBox="0 0 16 16" width="14" height="14" ...${stroke}><path d="M8 2.5l6 10.5H2z"/><path d="M8 6.5v3M8 11.2v.01"/></svg>`,
+  Question: () => html`<svg viewBox="0 0 16 16" width="14" height="14" ...${stroke}><path d="M5.8 6a2.3 2.3 0 1 1 3.2 2.1c-.6.3-1 .8-1 1.5v.4"/><path d="M8 12.6v.01"/></svg>`,
+  Wrench:   () => html`<svg viewBox="0 0 16 16" width="14" height="14" ...${stroke}><path d="M10.2 2.4a3.3 3.3 0 0 0-3.9 4.4L2.6 10.5a1.4 1.4 0 0 0 2 2l3.7-3.7a3.3 3.3 0 0 0 4.4-3.9l-2 2-1.8-.4-.4-1.8z"/></svg>`,
   Shuffle:  () => html`<svg viewBox="0 0 16 16" width="14" height="14" ...${stroke}><path d="M2 4h2.5c1.6 0 2.4 1.2 3.5 2.8M2 12h2.5c1.6 0 2.4-1.2 3.5-2.8"/><path d="M11 4l-2.4 3.6M11 12L8.6 8.4"/><path d="M11 2.5L13.5 4 11 5.5M11 10.5L13.5 12 11 13.5"/></svg>`,
   Loop:     () => html`<svg viewBox="0 0 16 16" width="14" height="14" ...${stroke}><path d="M4 7a4 4 0 016.4-2.3M12 9a4 4 0 01-6.4 2.3"/><path d="M10 3.2l.6 1.9-1.9.5M6 12.8l-.6-1.9 1.9-.5"/></svg>`,
   // Wave: sine-wave glyph used by the quick-refine/remix/fork rule chips
@@ -24058,6 +24060,125 @@ function DecisionsChart({ code }) {
   </table></div>`;
 }
 
+/* The checks report (end_checks_block in kinds/capabilities.py): a fenced
+   `checks` block with one `## <check>: <status>` section per check that ran
+   or was skipped, an optional summary line under it, then one `- <status>:
+   <point>` bullet per finding (an indented line under a bullet is its
+   detail). Drawn as one tab per check, opening on the first that needs
+   attention, each with its verdict and then point by point. Status words are
+   read loosely (agents drift: "passed", "clean", "not run") and a section
+   with no status takes the worst of its points. A block that parses to no
+   section falls back to plain code. */
+const CHECK_STATUS = {
+  fail:  { icon: "X",        label: "Failed" },
+  ask:   { icon: "Question", label: "Needs your call" },
+  warn:  { icon: "Alert",    label: "Warnings" },
+  fixed: { icon: "Wrench",   label: "Fixed" },
+  pass:  { icon: "Check",    label: "Passed" },
+  skip:  { icon: "Minus",    label: "Skipped" },
+  info:  { icon: "Circle",   label: "Report" },
+};
+const CHECK_SEVERITY = ["fail", "ask", "warn", "fixed", "pass", "skip", "info"];
+function checkStatusWord(raw) {
+  const w = String(raw || "").trim().toLowerCase().replace(/[\[\]*_`]/g, "").replace(/\s+/g, " ");
+  if (/^(pass|passed|ok|clean|done|met|green)$/.test(w)) return "pass";
+  if (/^(fixed|auto-?fixed|resolved)$/.test(w)) return "fixed";
+  if (/^(warn|warning|warnings|degrade|degrades|degraded|minor)$/.test(w)) return "warn";
+  if (/^(fail|failed|broken|break|breaks|problem|missing|error|hallucination|drift)$/.test(w)) return "fail";
+  if (/^(ask|decide|decision|question|open|needs your call|your call|needs decision)$/.test(w)) return "ask";
+  if (/^(skip|skipped|not run|n\/a|na|off)$/.test(w)) return "skip";
+  if (/^(info|note|record|records)$/.test(w)) return "info";
+  return null;
+}
+function checksParse(code) {
+  const sections = [];
+  let cur = null;
+  const lines = String(code || "").split("\n");
+  // A bullet indented past the outermost ones is a detail of the one above.
+  const indent = l => l.length - l.trimStart().length;
+  const base = Math.min(Infinity, ...lines.filter(l => /^\s*[-*]\s/.test(l)).map(indent));
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    const head = /^\s*#{1,4}\s+(.+?)\s*$/.exec(line);
+    if (head) {
+      const m = /^(.*?)\s*(?::|\||\s-)\s*([^:|]+)$/.exec(head[1]);
+      const st = m && checkStatusWord(m[2]);
+      cur = { name: st ? m[1].trim() : head[1], status: st, summary: [], points: [] };
+      sections.push(cur);
+      continue;
+    }
+    if (!cur) continue;
+    const pt = /^[-*]\s+(.*)$/.exec(line.trim());
+    if (cur.points.length && indent(line) >= base + 2) {
+      cur.points[cur.points.length - 1].detail.push(pt ? pt[1] : line.trim());
+    } else if (pt) {
+      const m = /^[\[*`]*([a-zA-Z/ -]{2,20}?)[\]*`]*\s*[:|]\s+(.*)$/.exec(pt[1]) || /^\[([a-zA-Z/ -]{2,20})\]\s+(.*)$/.exec(pt[1]);
+      const st = m && checkStatusWord(m[1]);
+      cur.points.push({ status: st || "info", text: st ? m[2] : pt[1], detail: [] });
+    } else {
+      cur.summary.push(line.trim());
+    }
+  }
+  for (const s of sections) {
+    if (!s.status) s.status = CHECK_SEVERITY.find(k => s.points.some(p => p.status === k)) || "info";
+  }
+  return sections.length ? sections : null;
+}
+function CheckIcon({ status }) {
+  const I = Icon[(CHECK_STATUS[status] || CHECK_STATUS.info).icon];
+  return html`<span className="md-checks-ico" data-status=${status} aria-hidden="true"><${I}/></span>`;
+}
+function ChecksCard({ code }) {
+  const sections = useMemo(() => checksParse(code), [code]);
+  const firstOpen = useMemo(() => {
+    if (!sections) return 0;
+    for (const k of ["fail", "ask", "warn"]) {
+      const i = sections.findIndex(s => s.status === k);
+      if (i >= 0) return i;
+    }
+    return 0;
+  }, [sections]);
+  const [picked, setPicked] = useState(null);
+  const tabsRef = useRef(null);
+  if (!sections) return html`<pre className="md-pre"><code data-lang="checks">${code}</code></pre>`;
+  const cur = Math.min(picked == null ? firstOpen : picked, sections.length - 1);
+  const s = sections[cur];
+  const onKey = (e) => {
+    const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+    if (!d) return;
+    e.preventDefault();
+    const n = (cur + d + sections.length) % sections.length;
+    setPicked(n);
+    tabsRef.current?.querySelectorAll("[role=tab]")[n]?.focus();
+  };
+  return html`<div className="md-checks">
+    <div className="md-checks-tabs" role="tablist" aria-label="Checks" ref=${tabsRef} onKeyDown=${onKey}>
+      ${sections.map((x, i) => html`<button key=${i} type="button" role="tab"
+        aria-selected=${i === cur} tabIndex=${i === cur ? 0 : -1}
+        className=${"md-checks-tab" + (i === cur ? " is-active" : "")}
+        onClick=${() => setPicked(i)}>
+        <${CheckIcon} status=${x.status}/><span>${inlineParse(x.name)}</span>
+      </button>`)}
+    </div>
+    <div className="md-checks-panel" role="tabpanel">
+      <div className="md-checks-verdict" data-status=${s.status}>
+        <${CheckIcon} status=${s.status}/>
+        <b>${(CHECK_STATUS[s.status] || CHECK_STATUS.info).label}</b>
+        ${s.summary.length > 0 && html`<span className="md-checks-summary">${inlineParse(s.summary.join(" "))}</span>`}
+      </div>
+      ${s.points.length > 0 && html`<ul className="md-checks-points">
+        ${s.points.map((p, j) => html`<li key=${j} data-status=${p.status}>
+          <${CheckIcon} status=${p.status}/>
+          <div className="md-checks-point">
+            <span>${inlineParse(p.text)}</span>
+            ${p.detail.length > 0 && html`<small>${inlineParse(p.detail.join(" "))}</small>`}
+          </div>
+        </li>`)}
+      </ul>`}
+    </div>
+  </div>`;
+}
+
 // mapInline post-processes every inline run (a sent bubble badges its point
 // numbers with it), so block and inline rendering share one pass.
 function Markdown({ text, inline, mapInline }) {
@@ -24092,6 +24213,9 @@ function Markdown({ text, inline, mapInline }) {
       }
       if (tk.lang === "decisions") {
         return html`<${DecisionsChart} key=${i} code=${tk.content}/>`;
+      }
+      if (tk.lang === "checks") {
+        return html`<${ChecksCard} key=${i} code=${tk.content}/>`;
       }
       const lower = (tk.lang || "").toLowerCase();
       const previewLangs = ["html", "svg", "xml", "shader", "glsl", "three", "webgl", "p5"];

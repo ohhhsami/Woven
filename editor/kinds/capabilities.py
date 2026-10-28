@@ -780,6 +780,11 @@ The tooling stays available for when the user DOES ask to check something: `GET 
 # four listed subagents and stopped, one reporting "All four checks passed"
 # after renaming a category; only one ran impact QA, as an afterthought. With
 # visual verification off the list still renders when an opt-in check is on.
+#
+# The outcome is reported as ONE fenced `checks` block, which the chat draws
+# as one tab per check with a status icon on the check and on each point
+# (ChecksCard in app.js, which also reads the status words loosely). The
+# verdict lines the blocks above say to relay land in it as points.
 def end_checks_block(slug: Optional[str] = None, ds_subagents: bool = False,
                      visual: bool = True, req_qa: bool = False, impact_qa: bool = False) -> str:
     rows = []
@@ -796,15 +801,27 @@ def end_checks_block(slug: Optional[str] = None, ds_subagents: bool = False,
         return ""
     skip = ""
     if req_qa or impact_qa:
-        example = "Impact QA: not run, this reply only added a card." if impact_qa \
-            else "Requirement QA: not run, this thread names no requirement source."
-        skip = "\nAn opt-in check whose condition does not hold for this reply is not dispatched: say so in one line with the reason (\"%s\"), so a skip is never silent." % example
+        skip = "\nAn opt-in check whose condition does not hold for this reply is not dispatched, and it still gets a section in the report below, `skipped` with the reason, so a skip is never silent."
+    example = []
+    if visual:
+        example.append("## Visual QA: fixed\n- fixed: The totals row overlapped the table footer; it now sits below it.\n- pass: The new Status column shows on both screens.")
+    if impact_qa:
+        example.append("## Impact QA: ask\nOne other screen read what changed.\n- fail: The receipt still shows a Phone row, but the form no longer asks for it (small).\n  Fix: drop the row, or ask for the phone again.")
+    if req_qa:
+        example.append("## Requirement QA: skipped\nThis thread names no requirement source.")
+    if len(example) < 2 and visual:
+        example.append("## Visual verifier: pass\n- pass: The new column lines up with its header at both widths.")
     text = """
 
 ### The checks before you say a changed screen is done (mandatory)
 A reply that changed what a page under `source/%s/` shows (its markup, copy, CSS, or the page JS and data it renders) dispatches these subagents together, in ONE message, covering every page that reply changed:
 %s%s
-Then act on each verdict the way its block above says, before you tell the user it is done. Codex / opencode / Gemini CLI: the same types through the planner-dispatch bridge.""" % (slug or "<slug>", "\n".join(rows), skip)
+Then act on each verdict the way its block above says, before you tell the user it is done. Codex / opencode / Gemini CLI: the same types through the planner-dispatch bridge.
+
+REPORT the checks in ONE fenced `checks` block, which the chat draws as one tab per check, after you have acted on the verdicts and before any decision card. One section per check above, each opened by `## <check>: <status>`, then an optional one-line summary, then one bullet per point led by its own status, with a point's detail on an indented line under it. Statuses: `pass`, `fixed` (a problem you fixed), `warn`, `fail`, `ask` (needs the user's decision), `skipped`; a point that is only a fact is `info`. Each verdict line the blocks above say to relay is a point here, in plain words. For example:
+```checks
+%s
+```""" % (slug or "<slug>", "\n".join(rows), skip, "\n".join(example))
     return text
 
 
@@ -830,7 +847,7 @@ This thread checks its work against THIS THREAD'S TASK: what the user asked this
   - **Mechanical DRIFT and MISSING (`mechanical: yes`): fix them too.** A term swapped back to the requirement's own word, a rule restored to what it says, a listed item added: apply it, then say you did.
   - **Non-mechanical findings (`mechanical: no`) and every `ambiguous` line: STOP and ask the user.** These need a product decision - the requirement is ambiguous, two requirements conflict, or the fix changes scope or a flow already built. Put them to the user as a short numbered list: what the requirement says, what the build does, and the options. Do not pick for them, and do not bury it in a summary.
   - **Findings you deliberately reject: say so and why.** You may know something the subagent cannot (the user asked for it in chat, the item is deferred to a later step, the "invention" is agreed placeholder data). Overriding is legitimate; overriding silently is not - one line per rejection.
-- Report the outcome in one line the user can trust: what the QA found, what you auto-fixed, and what needs their decision. If the dispatch itself failed, say that rather than implying the check passed."""
+- Report the outcome in its section of the checks report, so the user can trust it: what the QA found, what you auto-fixed (`fixed`), and what needs their decision (`ask`). If the dispatch itself failed, say that rather than implying the check passed."""
 
 
 # Rides on the interactive tiers ONLY when the user ticks it on (default off).
@@ -851,8 +868,8 @@ This thread checks whether a change to one part of a prototype broke another par
 
 - AFTER such a change and BEFORE you tell the user it is done: dispatch ONE general-purpose `Task` subagent, in the same message as the other checks, with this self-contained brief (it does not see this preamble): "Read $TH_PROTOCOL_ROOT/docs/agents/impact-qa.md and execute it. Project root: <absolute cwd>. Prototype: source/<slug>/. Changed: <each thing removed / renamed / moved / reshaped, before -> after, with its id, field, value or file>. Artefacts changed: <the exact files touched>. References: <each project reference that covers what changed, by name and exact link or path, or none>." Cover everything the reply changed, including what runs you dispatched changed. It returns a compact `IMPACT-QA` report: breaks / degrades / records, each with the dependent location, a proposed fix (revise the dependent or re-add what it needs) and its size. It edits nothing.
 - THEN ASK THE USER. Never apply an impact fix on your own, not even a small one: each one reaches past what the user asked for and the list can balloon, so only the user decides how far the change goes.
-  - CLEAN: one line, "Impact QA: nothing else in the prototype depends on what changed." No card.
-  - FINDINGS: one line per finding (the dependent screen, what breaks, the proposed fix and its size), then close the reply with ONE `<decision-request id="impact-qa" prompt="This change affects other parts of the prototype. Pick what to fix now." multiSelect="true" minPicks="1">`: one option per breaks / degrades finding (value `fix-<n>`, e.g. "Payment receipt: drop the Phone row, its field was removed (small)"), a second option `alt-<n>` for a finding whose report gives an `alt`, ONE option `records` covering every stale record, and a last option `none` ("Leave them as they are"). Apply only what is picked; `none` wins over anything picked with it.
+  - CLEAN: its section in the checks report is `pass`, "Nothing else in the prototype depends on what changed." No card.
+  - FINDINGS: one point per finding in its section of the checks report (the dependent screen, what breaks, the proposed fix and its size), then close the reply with ONE `<decision-request id="impact-qa" prompt="This change affects other parts of the prototype. Pick what to fix now." multiSelect="true" minPicks="1">`: one option per breaks / degrades finding (value `fix-<n>`, e.g. "Payment receipt: drop the Phone row, its field was removed (small)"), a second option `alt-<n>` for a finding whose report gives an `alt`, ONE option `records` covering every stale record, and a last option `none` ("Leave them as they are"). Apply only what is picked; `none` wins over anything picked with it.
   - The picked fixes are new work: the other checks grade them as usual, but do not run impact QA again on them unless a fix itself removed or reshaped something.
 - If the dispatch failed, say so rather than implying the check passed."""
 

@@ -27021,7 +27021,7 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
   border: 1px solid color-mix(in oklab, var(--accent) 28%, var(--surface));
   color: var(--text);
 }
-.chat-bubble-user.is-rich:has(.md-table-wrap, .md-pre, .md-preview, .md-mermaid, .md-decisions) { width: 92%; }
+.chat-bubble-user.is-rich:has(.md-table-wrap, .md-pre, .md-preview, .md-mermaid, .md-decisions, .md-checks) { width: 92%; }
 /* Images a sent message carried (ChatSentImages): thumbnails above the text,
    click to open the chat lightbox. */
 .chat-bubble-images {
@@ -27290,6 +27290,101 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
 .md-dec-c3 { --dec: #ea580c; }
 .md-dec-c4 { --dec: #0284c7; }
 .md-dec-c5 { --dec: #65a30d; }
+
+/* The checks report (ChecksCard in app.js): one tab per check, each tab and
+   each point led by its status icon. The colour sits on the icon only, on a
+   soft square of the same hue, so a long list stays readable. */
+.md-checks {
+  --chk-ask: oklch(52% 0.17 275);
+  --chk-ask-soft: oklch(95% 0.035 275);
+  --chk-warn: oklch(56% 0.13 70);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  overflow: hidden;
+}
+.md > * + .md-checks,
+.md > .md-checks + * { margin-top: 10px; }
+:root[data-theme="dark"] .md-checks {
+  --chk-ask: oklch(74% 0.13 275);
+  --chk-ask-soft: oklch(30% 0.06 275);
+  --chk-warn: var(--warning);
+}
+.md-checks-ico[data-status] { --chk: var(--text-muted); --chk-bg: var(--surface-2); }
+.md-checks-ico[data-status="fail"]  { --chk: var(--danger);      --chk-bg: var(--danger-soft); }
+.md-checks-ico[data-status="ask"]   { --chk: var(--chk-ask);     --chk-bg: var(--chk-ask-soft); }
+.md-checks-ico[data-status="warn"]  { --chk: var(--chk-warn);    --chk-bg: var(--warning-soft); }
+.md-checks-ico[data-status="fixed"],
+.md-checks-ico[data-status="pass"]  { --chk: var(--accent-text); --chk-bg: var(--success-soft); }
+.md-checks-ico[data-status="skip"]  { --chk: var(--text-faint);  --chk-bg: transparent; }
+.md-checks-ico[data-status="info"]  { --chk: var(--text-muted);  --chk-bg: transparent; }
+.md-checks-ico {
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-sm);
+  background: var(--chk-bg);
+  color: var(--chk);
+}
+.md-checks-ico svg { width: 12px; height: 12px; stroke-width: 2; }
+.md-checks-ico[data-status="info"] svg { width: 6px; height: 6px; fill: currentColor; }
+.md-checks-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 4px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.md-checks-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  padding: 3px 8px 3px 4px;
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.md-checks-tab:hover { color: var(--text); background: var(--surface); }
+/* Neutral on purpose: a teal selection would read as "passed" on a tab whose
+   own icon says otherwise. */
+.md-checks-tab.is-active {
+  color: var(--text);
+  background: var(--surface);
+  border-color: color-mix(in oklab, var(--text) 40%, var(--border));
+  box-shadow: 0 1px 2px color-mix(in oklab, var(--text) 12%, transparent);
+}
+.md-checks-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.md-checks-panel { padding: 8px 10px 10px; font-size: 12.5px; line-height: 1.45; }
+.md-checks-verdict {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--text);
+}
+.md-checks-verdict > b { flex: 0 0 auto; padding-top: 1px; font-weight: 600; }
+.md-checks-summary { padding-top: 1px; color: var(--text-muted); }
+.md-checks-points {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 8px 0 0;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.md-checks-points > li { display: flex; align-items: flex-start; gap: 8px; }
+.md-checks-point { min-width: 0; padding-top: 1px; color: var(--text); }
+.md-checks-point small { display: block; margin-top: 1px; font-size: 11.5px; color: var(--text-muted); }
 
 /* Inline asset / color previews. .md-color wraps a swatch + the literal
    value; the swatch borrows a hairline border for legibility against light
