@@ -25000,6 +25000,18 @@ a.ds-badge:hover, button.ds-badge:hover {
   background: var(--accent-soft);
   color: var(--accent-text);
 }
+/* Screen capture on: the "+" stays lit so the armed clipboard watch is
+   never invisible. The switch row sits under the one-off actions. */
+.composer-add-trigger[data-capture="true"] { color: var(--accent-text); }
+.composer-capture-row {
+  grid-template-columns: auto 1fr auto;
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+}
+.composer-capture-row .share-switch { align-self: center; padding: 0; }
+.composer-capture-row .perm-item-hint[data-error="true"] { color: var(--danger); }
 .composer-add-icon {
   display: inline-flex;
   align-items: center;

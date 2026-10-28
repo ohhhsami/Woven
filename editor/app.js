@@ -1069,6 +1069,7 @@ const Icon = {
   Forward:  () => html`<svg viewBox="0 0 16 16" width="14" height="14" ...${stroke}><path d="M6 4l4 4-4 4"/></svg>`,
   // Device-preview presets for the prototype node bar. Same line family.
   Monitor:  () => html`<svg viewBox="0 0 16 16" width="14" height="14" ...${stroke}><rect x="2" y="3" width="12" height="8" rx="1"/><path d="M6 14h4M8 11v3"/></svg>`,
+  ScreenCapture: () => html`<svg viewBox="0 0 16 16" width="14" height="14" ...${stroke}><path d="M2 5.5V3a1 1 0 0 1 1-1h2.5M10.5 2H13a1 1 0 0 1 1 1v2.5M14 10.5V13a1 1 0 0 1-1 1h-2.5M5.5 14H3a1 1 0 0 1-1-1v-2.5"/><path d="M8 5.5v5M5.5 8h5"/></svg>`,
   Tablet:   () => html`<svg viewBox="0 0 16 16" width="14" height="14" ...${stroke}><rect x="4" y="2" width="8" height="12" rx="1.2"/><circle cx="8" cy="12" r="0.5" fill="currentColor"/></svg>`,
   Phone:    () => html`<svg viewBox="0 0 16 16" width="14" height="14" ...${stroke}><rect x="5" y="1.5" width="6" height="13" rx="1.4"/><path d="M7 12.5h2"/></svg>`,
   // W3E - Logic Graph "Live" run toggle (lightning bolt). Single mark at the
@@ -12218,6 +12219,148 @@ function useFixedMenu(open, setOpen, { openUp, width }) {
   return { ref, menuRef, pos, style };
 }
 
+/* Screen capture - a screenshot taken anywhere on the Mac lands in the chat.
+   macOS's own Ctrl+Shift+Cmd+4 copies a region (Space: a window) to the
+   clipboard and saves no file. With the "+" menu's Screen capture switch on,
+   the daemon watches the clipboard for new pictures (screen_capture.py) and
+   this feed long-polls it; each picture is claimed into attachments/ and
+   staged on ONE composer as an image pill, the same as a pasted one.
+   Which composer: the one last focused (else last mounted) in the tab the
+   user was last in. Tabs elect through localStorage - the newest focus
+   writes its id - and the elected tab claims at once while any other waits
+   a grace period first, so a closed owner never loses the picture. Claim is
+   exactly-once on the daemon, so it is never attached twice. The switch is
+   a sticky preference in the settings blob; turning it off tells the daemon
+   to stop reading the clipboard at once, and with no composer mounted the
+   feed stops, so the daemon's lease runs out and its watcher stops too. */
+const SCREEN_CAPTURE_OWNER_KEY = "th.screenCapture.owner";
+const SCREEN_CAPTURE_GRACE_MS = 1500;
+const SCREEN_CAPTURE_RETRY_MS = 10000;
+const screenCapture = {
+  tab: Math.random().toString(36).slice(2, 10),
+  targets: [],          // [{ take(att), fail(msg) }], most recent last
+  listeners: new Set(), // composers re-render on a switch or error change
+  error: "",
+  ctrl: null,           // AbortController of the running feed, null when idle
+  wired: false,
+};
+const screenCaptureAvailable = typeof navigator !== "undefined"
+  && /Mac/.test(navigator.platform || navigator.userAgent || "");
+function loadScreenCapture() { return screenCaptureAvailable && !!loadSettings().screenCapture; }
+function saveScreenCapture(on) {
+  saveSettings({ screenCapture: !!on });
+  if (!on) fetch(apiUrl("/__screen_capture/stop"), { method: "POST" }).catch(() => {});
+  screenCaptureSetError("");
+  screenCaptureSync();
+}
+function screenCaptureTarget() {
+  return screenCapture.targets[screenCapture.targets.length - 1] || null;
+}
+function screenCaptureSetError(msg) {
+  if (msg === screenCapture.error) return;
+  screenCapture.error = msg;
+  const t = msg && screenCaptureTarget();
+  if (t) t.fail(msg);
+  screenCapture.listeners.forEach(fn => fn());
+}
+function screenCaptureClaimOwner() {
+  try { localStorage.setItem(SCREEN_CAPTURE_OWNER_KEY, screenCapture.tab); } catch {}
+}
+function screenCaptureSleep(ms, signal) {
+  return new Promise(res => {
+    const t = setTimeout(res, ms);
+    signal.addEventListener("abort", () => { clearTimeout(t); res(); }, { once: true });
+  });
+}
+function screenCaptureSync() {
+  if (!screenCapture.wired && typeof window !== "undefined") {
+    screenCapture.wired = true;
+    window.addEventListener("focus", screenCaptureClaimOwner);
+    document.addEventListener("pointerdown", screenCaptureClaimOwner, true);
+    // Another tab flipped the switch: the settings blob is shared.
+    window.addEventListener("storage", (e) => { if (e.key === SETTINGS_KEY) screenCaptureSync(); });
+    if (document.hasFocus()) screenCaptureClaimOwner();
+  }
+  screenCapture.listeners.forEach(fn => fn());
+  const want = loadScreenCapture() && screenCapture.targets.length > 0;
+  if (want && !screenCapture.ctrl) screenCaptureRun();
+  else if (!want && screenCapture.ctrl) { screenCapture.ctrl.abort(); screenCapture.ctrl = null; }
+}
+async function screenCaptureRun() {
+  const ctrl = new AbortController();
+  screenCapture.ctrl = ctrl;
+  const { signal } = ctrl;
+  let since = 0, boot = null;
+  while (!signal.aborted) {
+    try {
+      const r = await fetch(apiUrl(`/__screen_capture?since=${since}&wait=25`), { signal });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        throw new Error(r.status === 404
+          ? "this daemon has no screen capture yet. Restart it to pick up the update"
+          : (j.error || `HTTP ${r.status}`));
+      }
+      // A restarted daemon counts from 0 again: re-read from the start.
+      if (boot !== null && j.boot !== boot) { boot = j.boot; since = 0; continue; }
+      boot = j.boot;
+      since = Math.max(since, j.seq || 0);
+      screenCaptureSetError(j.error ? "Screen capture stopped: " + j.error : "");
+      (j.captures || []).forEach(c => screenCaptureTake(c, signal));
+      if (j.error) await screenCaptureSleep(SCREEN_CAPTURE_RETRY_MS, signal);
+    } catch (e) {
+      if (signal.aborted) break;
+      screenCaptureSetError("Screen capture is not working: " + (e.message || e));
+      await screenCaptureSleep(SCREEN_CAPTURE_RETRY_MS, signal);
+    }
+  }
+}
+async function screenCaptureTake(c, signal) {
+  let owner = null;
+  try { owner = localStorage.getItem(SCREEN_CAPTURE_OWNER_KEY); } catch {}
+  if (owner && owner !== screenCapture.tab) await screenCaptureSleep(SCREEN_CAPTURE_GRACE_MS, signal);
+  if (signal.aborted || !screenCaptureTarget()) return;
+  try {
+    const r = await fetch(apiUrl(`/__screen_capture/claim?id=${encodeURIComponent(c.id)}`), { method: "POST", signal });
+    if (r.status === 410) return;   // another tab took it
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+    const t = screenCaptureTarget();
+    if (t) t.take({ path: j.path, mime: j.mime, size: j.size, name: "Screenshot" });
+  } catch (e) {
+    if (!signal.aborted) screenCaptureSetError("Screenshot attach failed: " + (e.message || e));
+  }
+}
+// One composer's place in the feed. `take` stages the attachment, `fail`
+// shows an error in it. Returns the switch state for the "+" menu and
+// `focus`, which the composer calls when the user works in it so it becomes
+// the one that takes the next picture.
+function useScreenCaptureIntake(take, fail) {
+  const [, bump] = useReducer(n => n + 1, 0);
+  const fns = useRef(null);
+  fns.current = { take, fail };
+  const entry = useMemo(() => ({
+    take: (a) => fns.current.take(a),
+    fail: (m) => fns.current.fail(m),
+  }), []);
+  useEffect(() => {
+    screenCapture.targets.push(entry);
+    screenCapture.listeners.add(bump);
+    screenCaptureSync();
+    return () => {
+      screenCapture.targets = screenCapture.targets.filter(t => t !== entry);
+      screenCapture.listeners.delete(bump);
+      screenCaptureSync();
+    };
+  }, [entry]);
+  const focus = useCallback(() => {
+    const ts = screenCapture.targets;
+    if (ts[ts.length - 1] === entry) return;
+    screenCapture.targets = [...ts.filter(t => t !== entry), entry];
+  }, [entry]);
+  if (!screenCaptureAvailable) return null;
+  return { on: loadScreenCapture(), setOn: saveScreenCapture, error: screenCapture.error, focus };
+}
+
 /* Composer "+" menu - the ways to give the agent a file. They were bare
    icons in a row (image / clip / folder) that nobody could tell apart, and
    the difference between them (this turn vs copied into the project) is
@@ -12227,8 +12370,11 @@ function useFixedMenu(open, setOpen, { openUp, width }) {
    as a by-reference chip, so the user never has to know which row an image
    belongs to. Same perm-* menu shell as the checks picker so the footer
    reads as one family. A last row (composers that pass onScratchpad) opens
-   the scratchpad picker: a board to draw on above the message box. */
-function ChatComposerAddMenu({ busy, attachBusy, pickBusy, uploadBusy, onAttach, onUpload, onScratchpad }) {
+   the scratchpad picker: a board to draw on above the message box. The
+   Screen capture switch (composers that pass `capture`, on a Mac) is a
+   standing setting rather than a one-off action, so clicking it flips it
+   and leaves the menu open; while it is on the "+" stays lit. */
+function ChatComposerAddMenu({ busy, attachBusy, pickBusy, uploadBusy, onAttach, onUpload, onScratchpad, capture }) {
   const [open, setOpen] = useState(false);
   const { ref, menuRef, pos, style } = useFixedMenu(open, setOpen, { openUp: true, width: 340 });
   const anyBusy = attachBusy || pickBusy || uploadBusy;
@@ -12243,15 +12389,18 @@ function ChatComposerAddMenu({ busy, attachBusy, pickBusy, uploadBusy, onAttach,
       hint: "Sketch on a board above the message box, then attach it. Pick a scratchpad or start a new one.",
       run: onScratchpad }] : []),
   ];
+  const triggerLabel = (onScratchpad ? "Add an image, file or scratchpad" : "Add an image or file")
+    + (capture && capture.on ? " - screen capture on" : "");
   return html`
     <div className="perm-picker composer-add" ref=${ref} data-up="true">
       <button
         className="chat-composer-attach composer-add-trigger"
         type="button"
         data-open=${open}
+        data-capture=${capture && capture.on ? "true" : "false"}
         disabled=${!!busy}
-        title=${onScratchpad ? "Add an image, file or scratchpad" : "Add an image or file"}
-        aria-label=${onScratchpad ? "Add an image, file or scratchpad" : "Add an image or file"}
+        title=${triggerLabel}
+        aria-label=${triggerLabel}
         onClick=${() => !busy && setOpen(o => !o)}
       >${anyBusy ? "…" : html`<${Icon.Plus}/>`}</button>
       ${open && pos && createPortal(html`
@@ -12272,6 +12421,26 @@ function ChatComposerAddMenu({ busy, attachBusy, pickBusy, uploadBusy, onAttach,
               </span>
             </button>
           `)}
+          ${capture && html`
+            <button
+              className="perm-item composer-capture-row"
+              type="button"
+              role="menuitemcheckbox"
+              aria-checked=${capture.on ? "true" : "false"}
+              onClick=${() => capture.setOn(!capture.on)}
+            >
+              <span className="composer-add-icon" aria-hidden="true"><${Icon.ScreenCapture}/></span>
+              <span className="perm-item-body">
+                <span className="perm-item-label">Screen capture</span>
+                <span className="perm-item-hint" data-error=${capture.on && capture.error ? "true" : "false"}>${capture.on && capture.error
+                  ? capture.error
+                  : "Press ⌃⇧⌘4 anywhere on your Mac and the screenshot lands in this chat. Nothing is saved to your desktop."}</span>
+              </span>
+              <span className=${"share-switch" + (capture.on ? " is-on" : "")} aria-hidden="true">
+                <span className="share-switch-track"><span className="share-switch-knob"/></span>
+              </span>
+            </button>
+          `}
         </div>
       `, document.body)}
     </div>
@@ -20997,6 +21166,13 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
     }
   }, [uploadAttachment]);
 
+  // Screen capture: a screenshot taken anywhere stages here as an image
+  // pill when this is the composer the user last worked in.
+  const capture = useScreenCaptureIntake(
+    (att) => setAttachments(prev => [...prev, att]),
+    (msg) => setError(msg),
+  );
+
   // Drop routing, per file: an image becomes an image pill (vision, this
   // turn), the same as picking it from "Attach files"; anything else
   // uploads into the project, since a dropped browser File has no path to
@@ -22164,7 +22340,13 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
       : `Reply to the agent  ·  ${sendHint}`;
 
   return html`
-    <div className="chat-composer" data-busy=${disabled} data-queued=${queue.length > 0 ? "true" : "false"}>
+    <div
+      className="chat-composer"
+      data-busy=${disabled}
+      data-queued=${queue.length > 0 ? "true" : "false"}
+      onFocusCapture=${capture ? capture.focus : undefined}
+      onPointerDownCapture=${capture ? capture.focus : undefined}
+    >
       ${queue.length > 0 && html`
         <div className="chat-composer-queue" role="list" aria-label=${`${queue.length} queued message${queue.length === 1 ? "" : "s"}`}>
           ${queue.map((q, i) => {
@@ -22594,6 +22776,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
           onAttach=${pickLocalFiles}
           onUpload=${() => uploadInputRef.current && uploadInputRef.current.click()}
           onScratchpad=${openScratchPick}
+          capture=${capture}
         />
         ${WP && pointThreadKey && html`
           <button

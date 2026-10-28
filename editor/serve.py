@@ -117,6 +117,7 @@ import stories as _stories  # user-story sheet (docs/user-stories.xlsx) + protot
 import xlsx_io as _xlsx_io  # dependency-free .xlsx read/write (user-story sheet)
 import personas as _personas  # simulated personas: research profiles + isolated critique runs
 import references as _references  # project references: the sources of truth agents read first
+import screen_capture as _screen_capture  # global screenshots (clipboard watcher) into the chat composer
 import agent_browser as _agent_browser  # signed-in Chrome agents read login-walled references in
 
 
@@ -10577,6 +10578,8 @@ def _cleanup_subprocesses(reason: str = "shutdown") -> None:
     # daemon boot restores their tunnels (with fresh quick-tunnel URLs).
     try: _shares.stop_all_tunnels()
     except Exception: pass
+    try: _screen_capture.stop()
+    except Exception: pass
     # Snapshot the run map under the lock, then operate without it (so
     # finish() / append() inside child threads don't deadlock if the
     # cleanup races with a still-active reader).
@@ -17335,6 +17338,11 @@ class H(http.server.SimpleHTTPRequestHandler):
                 return self._native_folder_picker()
             if parsed.path == "/__native_file_picker":
                 return self._native_file_picker()
+            if parsed.path == "/__screen_capture/claim":
+                return self._screen_capture_claim(qs)
+            if parsed.path == "/__screen_capture/stop":
+                _screen_capture.stop()
+                return self._reply(200, {"ok": True})
             if parsed.path == "/__export_config":
                 return self._export_config_set(qs)
             if parsed.path == "/__export_asset":
@@ -17620,6 +17628,8 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self._edit_source(urllib.parse.parse_qs(parsed.query))
         if url_path == "/__agents":
             return self._agents_list()
+        if url_path == "/__screen_capture":
+            return self._screen_capture_poll(urllib.parse.parse_qs(parsed.query))
         if url_path == "/__usage":
             return self._usage_list(urllib.parse.parse_qs(parsed.query))
         if url_path == "/__usage_credits":
@@ -28011,6 +28021,41 @@ class H(http.server.SimpleHTTPRequestHandler):
                     pass
             files.append(entry)
         return self._reply(200, {"ok": True, "files": files})
+
+    # GET /__screen_capture?since=<seq>&wait=<s>
+    # POST /__screen_capture/claim?id=<id>&project=<id>
+    # POST /__screen_capture/stop
+    # The composer's screen capture toggle (see screen_capture.py). GET is the
+    # long-poll feed: unclaimed screenshots newer than `since`, and polling is
+    # what keeps the clipboard watcher alive. claim stores one picture into
+    # the project's attachments/ like a pasted image and returns the same
+    # {path, mime, size}; a second claim of the same id gets 410, so with two
+    # editor tabs open only one attaches it. stop is the toggle going off:
+    # the watcher stops reading the clipboard at once. Host-only: none of
+    # these is on the live-session proxy allow-lists.
+    def _screen_capture_poll(self, qs):
+        if not _screen_capture.supported():
+            return self._reply(501, {"error": f"screen capture is not implemented on {sys.platform}"})
+        try:
+            since = int((qs.get("since") or ["0"])[0] or 0)
+            wait = float((qs.get("wait") or ["25"])[0] or 25)
+        except ValueError:
+            return self._reply(400, {"error": "since and wait must be numbers"})
+        return self._reply(200, _screen_capture.poll(since, wait))
+
+    def _screen_capture_claim(self, qs):
+        try:
+            project_root = resolve_project_root(qs)
+        except ValueError as e:
+            return self._reply(400, {"error": str(e)})
+        raw = _screen_capture.claim((qs.get("id") or [""])[0])
+        if raw is None:
+            return self._reply(410, {"error": "screenshot already taken or expired"})
+        try:
+            return self._reply(200, self._attachment_store(
+                project_root, time.strftime("screenshot-%H%M%S"), raw, "image/png", "png"))
+        except Exception as e:
+            return self._reply(400, {"error": f"attachment write failed: {e}"})
 
     # GET /__export_config[?project=<id>]
     # POST /__export_config?project=<id>  body {path:string|null}
