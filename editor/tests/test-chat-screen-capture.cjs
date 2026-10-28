@@ -7,6 +7,7 @@
    won (410) attaches nothing; when another tab is the owner this one waits
    before claiming. A feed error shows in the switch row and in the composer.
    Turning the switch off tells the daemon to stop and the feed goes quiet.
+   The hint names the shortcut bound in System Settings.
    Set SHOTS=<dir> to save screenshots. */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -22,7 +23,7 @@ const HISTORY = [
 ];
 
 // The stub feed: captures the test pushes, held until claimed.
-const feed = { seq: 0, held: [], waiters: [], polls: 0, claims: [], stops: 0, error: '', takenElsewhere: new Set() };
+const feed = { seq: 0, held: [], waiters: [], polls: 0, claims: [], stops: 0, error: '', takenElsewhere: new Set(), shortcut: '⌃⇧⌘4' };
 function push() {
   const c = { id: 'c' + (feed.seq + 1), seq: ++feed.seq, at: Date.now() / 1000, size: PNG.length };
   feed.held.push(c);
@@ -42,6 +43,7 @@ const server = http.createServer((req, res) => {
     feed.waiters.push(go);
     return;
   }
+  if (u.pathname === '/__screen_capture/shortcut') return json(200, { ok: true, shortcut: feed.shortcut });
   if (req.method !== 'GET') {
     req.resume();
     req.on('end', () => {
@@ -190,6 +192,18 @@ function ChatCaptureHarness() {
     const quiet = feed.polls;
     await page.waitForTimeout(1500);
     assert.equal(feed.polls, quiet, 'no polls after the switch is off');
+    await page.keyboard.press('Escape');
+
+    // 9. The hint names the keys bound in System Settings, re-read on open,
+    //    and says where to turn the shortcut on when it is off.
+    feed.shortcut = '⇧⌘2';
+    await trigger('chatA').click();
+    await waitFor(async () => /Press ⇧⌘2 anywhere/.test(await row.locator('.perm-item-hint').textContent()), 'the custom shortcut');
+    await page.keyboard.press('Escape');
+    feed.shortcut = '';
+    await trigger('chatA').click();
+    await waitFor(async () => /Keyboard Shortcuts > Screenshots/.test(await row.locator('.perm-item-hint').textContent()), 'the turned-off hint');
+    await page.keyboard.press('Escape');
 
     assert.deepEqual(errors, [], 'no page errors');
     console.log('ok - chat screen capture');

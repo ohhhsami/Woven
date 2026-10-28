@@ -17630,6 +17630,10 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self._agents_list()
         if url_path == "/__screen_capture":
             return self._screen_capture_poll(urllib.parse.parse_qs(parsed.query))
+        if url_path == "/__screen_capture/shortcut":
+            if not _screen_capture.supported():
+                return self._reply(501, {"error": f"screen capture is not implemented on {sys.platform}"})
+            return self._reply(200, {"ok": True, "shortcut": _screen_capture.shortcut()})
         if url_path == "/__usage":
             return self._usage_list(urllib.parse.parse_qs(parsed.query))
         if url_path == "/__usage_credits":
@@ -28025,13 +28029,16 @@ class H(http.server.SimpleHTTPRequestHandler):
     # GET /__screen_capture?since=<seq>&wait=<s>
     # POST /__screen_capture/claim?id=<id>&project=<id>
     # POST /__screen_capture/stop
+    # GET /__screen_capture/shortcut
     # The composer's screen capture toggle (see screen_capture.py). GET is the
     # long-poll feed: unclaimed screenshots newer than `since`, and polling is
     # what keeps the clipboard watcher alive. claim stores one picture into
     # the project's attachments/ like a pasted image and returns the same
     # {path, mime, size}; a second claim of the same id gets 410, so with two
     # editor tabs open only one attaches it. stop is the toggle going off:
-    # the watcher stops reading the clipboard at once. Host-only: none of
+    # the watcher stops reading the clipboard at once. shortcut names the keys
+    # the user has bound to the Mac's copy-selected-area screenshot ("" when
+    # that shortcut is turned off), for the switch's hint. Host-only: none of
     # these is on the live-session proxy allow-lists.
     def _screen_capture_poll(self, qs):
         if not _screen_capture.supported():

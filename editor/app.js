@@ -12243,6 +12243,9 @@ const screenCapture = {
   error: "",
   ctrl: null,           // AbortController of the running feed, null when idle
   wired: false,
+  // The keys bound to the Mac's copy-selected-area screenshot, read from the
+  // daemon when the "+" menu opens; "" = that shortcut is turned off.
+  shortcut: "\u2303\u21e7\u23184",
 };
 const screenCaptureAvailable = typeof navigator !== "undefined"
   && /Mac/.test(navigator.platform || navigator.userAgent || "");
@@ -12265,6 +12268,21 @@ function screenCaptureSetError(msg) {
 }
 function screenCaptureClaimOwner() {
   try { localStorage.setItem(SCREEN_CAPTURE_OWNER_KEY, screenCapture.tab); } catch {}
+}
+function screenCaptureLoadShortcut() {
+  fetch(apiUrl("/__screen_capture/shortcut"))
+    .then(r => r.ok ? r.json() : null)
+    .then(j => {
+      if (!j || typeof j.shortcut !== "string" || j.shortcut === screenCapture.shortcut) return;
+      screenCapture.shortcut = j.shortcut;
+      screenCapture.listeners.forEach(fn => fn());
+    })
+    .catch(() => {});
+}
+function screenCaptureHint() {
+  return screenCapture.shortcut
+    ? `Press ${screenCapture.shortcut} anywhere on your Mac and the screenshot lands in this chat. Nothing is saved to your desktop.`
+    : "Turn on \"Copy picture of selected area to the clipboard\" in System Settings > Keyboard > Keyboard Shortcuts > Screenshots, then press it anywhere and the screenshot lands here.";
 }
 function screenCaptureSleep(ms, signal) {
   return new Promise(res => {
@@ -12358,7 +12376,7 @@ function useScreenCaptureIntake(take, fail) {
     screenCapture.targets = [...ts.filter(t => t !== entry), entry];
   }, [entry]);
   if (!screenCaptureAvailable) return null;
-  return { on: loadScreenCapture(), setOn: saveScreenCapture, error: screenCapture.error, focus };
+  return { on: loadScreenCapture(), setOn: saveScreenCapture, error: screenCapture.error, hint: screenCaptureHint(), focus };
 }
 
 /* Composer "+" menu - the ways to give the agent a file. They were bare
@@ -12377,6 +12395,8 @@ function useScreenCaptureIntake(take, fail) {
 function ChatComposerAddMenu({ busy, attachBusy, pickBusy, uploadBusy, onAttach, onUpload, onScratchpad, capture }) {
   const [open, setOpen] = useState(false);
   const { ref, menuRef, pos, style } = useFixedMenu(open, setOpen, { openUp: true, width: 340 });
+  // A shortcut changed in System Settings shows the next time the menu opens.
+  useEffect(() => { if (open && capture) screenCaptureLoadShortcut(); }, [open]);
   const anyBusy = attachBusy || pickBusy || uploadBusy;
   const rows = [
     { key: "attach", icon: Icon.Clip,   busy: attachBusy || pickBusy, label: "Attach files",
@@ -12434,7 +12454,7 @@ function ChatComposerAddMenu({ busy, attachBusy, pickBusy, uploadBusy, onAttach,
                 <span className="perm-item-label">Screen capture</span>
                 <span className="perm-item-hint" data-error=${capture.on && capture.error ? "true" : "false"}>${capture.on && capture.error
                   ? capture.error
-                  : "Press ⌃⇧⌘4 anywhere on your Mac and the screenshot lands in this chat. Nothing is saved to your desktop."}</span>
+                  : capture.hint}</span>
               </span>
               <span className=${"share-switch" + (capture.on ? " is-on" : "")} aria-hidden="true">
                 <span className="share-switch-track"><span className="share-switch-knob"/></span>

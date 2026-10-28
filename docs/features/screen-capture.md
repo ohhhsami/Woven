@@ -10,7 +10,9 @@ on the "+" stays lit. Press macOS's own **Ctrl+Shift+Cmd+4** (drag a region,
 or press Space and click a window) and the picture appears in the composer
 you last worked in, as if you had pasted it. The shortcut can be rebound in
 System Settings > Keyboard > Keyboard Shortcuts > Screenshots ("Copy picture
-of selected area to the clipboard").
+of selected area to the clipboard"), for example to a three-key ⇧⌘2. The
+switch's hint names whatever keys are bound there (re-read each time the "+"
+menu opens), and says where to turn the shortcut on when it is off.
 
 The switch is a sticky preference (settings blob, `screenCapture`), shared by
 every editor tab. It only appears on a Mac.
@@ -34,6 +36,9 @@ every editor tab. It only appears on a Mac.
     the project's `attachments/` (same store as a pasted image) and returns
     `{path, mime, size}`; a second claim of the same id gets 410.
   - `POST /__screen_capture/stop` stops the watcher and drops held pictures.
+  - `GET /__screen_capture/shortcut` returns `{shortcut}`: the glyphs bound to
+    hotkey 31 in `com.apple.symbolichotkeys` (read through `defaults`, cached
+    5s), `""` when it is turned off, `⌃⇧⌘4` when it was never changed.
 - **Editor** (`app.js`, search `useScreenCaptureIntake`): one feed per tab,
   running while the switch is on and a composer is mounted. Each composer
   registers on mount and moves to the front when focused or clicked; the

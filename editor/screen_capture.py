@@ -18,6 +18,7 @@ the clipboard. Nothing in this module runs until the first poll.
 """
 
 import os
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -252,3 +253,56 @@ def stop():
     with _lock:
         _stop_locked()
         _state["error"] = ""
+
+
+# The shortcut the user has for "Copy picture of selected area to the
+# clipboard" (System Settings > Keyboard > Keyboard Shortcuts > Screenshots),
+# as Mac glyphs, so the composer names the keys that actually work. Hotkey 31
+# in com.apple.symbolichotkeys; no entry means the default, Ctrl+Shift+Cmd+4.
+# parameters = (character code or 65535, virtual key code, modifier flags).
+DEFAULT_SHORTCUT = "\u2303\u21e7\u23184"
+_MODS = ((1 << 18, "\u2303"), (1 << 19, "\u2325"), (1 << 17, "\u21e7"), (1 << 20, "\u2318"))
+_KEYCODES = {
+    18: "1", 19: "2", 20: "3", 21: "4", 23: "5", 22: "6", 26: "7", 28: "8", 25: "9", 29: "0",
+    49: "Space", 36: "Return", 48: "Tab", 53: "Esc",
+    122: "F1", 120: "F2", 99: "F3", 118: "F4", 96: "F5", 97: "F6",
+    98: "F7", 100: "F8", 101: "F9", 109: "F10", 103: "F11", 111: "F12",
+}
+_shortcut_cache = {"at": 0.0, "value": DEFAULT_SHORTCUT}
+
+
+def shortcut_label(entry):
+    """Glyphs for one symbolichotkeys entry; "" when it is turned off."""
+    if not isinstance(entry, dict):
+        return DEFAULT_SHORTCUT
+    if not entry.get("enabled", True):
+        return ""
+    try:
+        ch, code, mods = list((entry.get("value") or {}).get("parameters") or [])[:3]
+        ch, code, mods = int(ch), int(code), int(mods)
+    except (TypeError, ValueError):
+        return DEFAULT_SHORTCUT
+    key = _KEYCODES.get(code) or (chr(ch).upper() if 32 < ch < 127 else "")
+    if not key:
+        return DEFAULT_SHORTCUT
+    return "".join(g for bit, g in _MODS if mods & bit) + key
+
+
+def shortcut():
+    """The current copy-selected-area shortcut, re-read at most every 5s.
+    `defaults` reads through cfprefsd, so a change just made in System
+    Settings shows here before it is flushed to the plist on disk."""
+    now = time.time()
+    if now - _shortcut_cache["at"] < 5:
+        return _shortcut_cache["value"]
+    value = DEFAULT_SHORTCUT
+    try:
+        r = subprocess.run(["defaults", "export", "com.apple.symbolichotkeys", "-"],
+                           capture_output=True, timeout=3, check=False)
+        if r.returncode == 0 and r.stdout:
+            keys = plistlib.loads(r.stdout).get("AppleSymbolicHotKeys") or {}
+            value = shortcut_label(keys.get("31"))
+    except Exception:
+        pass
+    _shortcut_cache.update(at=now, value=value)
+    return value
