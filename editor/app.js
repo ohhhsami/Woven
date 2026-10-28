@@ -23912,6 +23912,10 @@ function MermaidDiagram({ code }) {
         const { svg } = await mermaid.render(id, code);
         if (cancelled || !ref.current) return;
         ref.current.innerHTML = svg;
+        // A wide chart shrinks to fit, but never below 3/4 size: further down
+        // its words get too small to read, so the box scrolls sideways instead.
+        const vb = ref.current.querySelector("svg")?.viewBox?.baseVal;
+        ref.current.style.minWidth = vb && vb.width ? Math.round(vb.width * 0.75) + "px" : "";
         setMarks(mermaidMarkDiffs(ref.current));
         setReady(true); setErr(null);
       } catch (e) {
@@ -23931,6 +23935,71 @@ function MermaidDiagram({ code }) {
       ${err && html`<div className="md-mermaid-error">mermaid: ${err}</div><pre className="md-mermaid-fallback">${code}</pre>`}
     </div>
   `;
+}
+
+/* Earlier decisions as a gantt (WIREFRAME_RULES in kinds/capabilities.py): a
+   fenced `decisions` block is a markdown table whose columns are the moments
+   something was decided, oldest first, with a `Status` row tagging each one,
+   and one row per part of the product. A part's cells with the same words
+   join into one bar, and each state a part takes keeps one colour, so a part
+   that goes back to an earlier state shows that colour again. A Requested or
+   Not decided column stands apart as a dashed bar. */
+const DECISION_COLOURS = 6;
+function decisionsParse(code) {
+  const rows = String(code || "").split("\n").map(l => l.trim())
+    .filter(l => l.startsWith("|") && !/^\|[\s:|-]*$/.test(l))
+    .map(l => l.replace(/^\|/, "").replace(/\|$/, "").split("|").map(c => c.trim()));
+  if (rows.length < 2 || rows[0].length < 2) return null;
+  const [head, ...body] = rows;
+  const cols = head.slice(1);
+  const si = body.findIndex(r => /^status$/i.test(r[0]));
+  const status = si >= 0 ? body.splice(si, 1)[0].slice(1) : [];
+  return {
+    cols,
+    status: cols.map((_, i) => status[i] || ""),
+    parts: body.map(r => ({ name: r[0], cells: cols.map((_, i) => r[i + 1] || "") })),
+  };
+}
+function decisionTag(s) {
+  if (/request|asked/i.test(s)) return "req";
+  if (/not decided|undecided|\?/i.test(s)) return "open";
+  if (/overridden/i.test(s)) return "over";
+  if (/stale/i.test(s)) return "stale";
+  if (/in effect/i.test(s)) return "effect";
+  return "none";
+}
+function decisionBars(cells, tags) {
+  const colours = new Map();
+  const bars = [];
+  const key = c => (c === "-" ? "" : c.replace(/\s+/g, " ").toLowerCase());
+  cells.forEach((cell, i) => {
+    const k = key(cell);
+    const proposed = tags[i] === "req" || tags[i] === "open";
+    const last = bars[bars.length - 1];
+    if (last && last.key === k && !proposed && !last.proposed) { last.span++; return; }
+    if (k && !colours.has(k)) colours.set(k, colours.size % DECISION_COLOURS);
+    bars.push({ key: k, text: k ? cell : "", span: 1, proposed, colour: colours.get(k) });
+  });
+  return bars;
+}
+function decisionLines(text) {
+  return text.split(/<br\s*\/?>/i).flatMap((line, i) => i ? [html`<br key=${"b" + i}/>`, ...inlineParse(line)] : inlineParse(line));
+}
+function DecisionsChart({ code }) {
+  const d = useMemo(() => decisionsParse(code), [code]);
+  if (!d) return html`<pre className="md-pre"><code data-lang="decisions">${code}</code></pre>`;
+  const tags = d.status.map(decisionTag);
+  return html`<div className="md-decisions"><table>
+    <thead><tr><th></th>${d.cols.map((c, i) => html`<th key=${i} className=${"md-dec-" + tags[i]}>
+      <span>${decisionLines(c)}</span>${d.status[i] && html`<small>${d.status[i]}</small>`}
+    </th>`)}</tr></thead>
+    <tbody>${d.parts.map((p, j) => html`<tr key=${j}>
+      <th>${decisionLines(p.name)}</th>
+      ${decisionBars(p.cells, tags).map((b, k) => b.text
+        ? html`<td key=${k} colSpan=${b.span}><div className=${"md-dec-bar md-dec-c" + b.colour + (b.proposed ? " md-dec-proposed" : "")}>${decisionLines(b.text)}</div></td>`
+        : html`<td key=${k} colSpan=${b.span}></td>`)}
+    </tr>`)}</tbody>
+  </table></div>`;
 }
 
 function Markdown({ text, inline }) {
@@ -23961,6 +24030,9 @@ function Markdown({ text, inline }) {
     if (tk.kind === "code") {
       if (tk.lang === "mermaid") {
         return html`<${MermaidDiagram} key=${i} code=${tk.content}/>`;
+      }
+      if (tk.lang === "decisions") {
+        return html`<${DecisionsChart} key=${i} code=${tk.content}/>`;
       }
       const lower = (tk.lang || "").toLowerCase();
       const previewLangs = ["html", "svg", "xml", "shader", "glsl", "three", "webgl", "p5"];

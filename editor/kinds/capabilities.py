@@ -971,6 +971,15 @@ JEV_FAST_PATH_STUB = typed_judgment_block({"text": "TypeSafe Jev", "image": None
 # no CSS and only groups with `<div>`s. MermaidDiagram colours flow steps
 # marked `+ `, `- `, `~ `, `? ` and draws their legend, so the agent writes no
 # classDef either. Shared by Plan and Triage.
+# Flows fork and carry a Cases table because straight rows hid the cases: on a
+# busy prototype nearly every flow chart was one row, conditions sat inside
+# step labels ("skipped if only one"), and the user, shown one combination of
+# three conditions, took it for the rule. The impact map is there for the same
+# reason: one BEFORE and AFTER of "the most affected place" left the other
+# places only in the prose. Earlier decisions are a `decisions` table that
+# DecisionsChart in app.js draws as a gantt (a column per decision, a row per
+# part of the product), because a row of version boxes could not show which
+# parts stayed put and which went back and forth.
 WIREFRAME_RULES = """HOW TO DRAW A WIREFRAME: the chat shows fenced `html` and `mermaid` blocks as pictures, so draw with those and never with ASCII boxes.
   - A SCREEN is a fenced `html` block of plain tags only: no doctype, `<html>`, `<head>` or `<body>`, no `<style>` or `<script>`, no class, and no style attribute except `style="display:flex;gap:8px"` on a `<div>`.
   - A region is `<fieldset><legend>Region name</legend>...</fieldset>`, nested when one region sits inside another.
@@ -978,9 +987,13 @@ WIREFRAME_RULES = """HOW TO DRAW A WIREFRAME: the chat shows fenced `html` and `
   - A FIELD is one `<div>` holding its `<label>` and then its control (`<div><label>Name *</label><input placeholder="..."></div>`), plus a `<small>` for help text under it; the preview draws the label above the control.
   - The ACTIONS of a form, card or toolbar go together in one `<div>` in their on-screen order, and the main action is `<button type="submit">`.
   - Controls are the real tags with their on-screen labels: `<button>`, `<input placeholder="...">`, `<input type="file">`, `<input type="checkbox">`, `<input type="checkbox" switch>` for an on/off switch, `<input type="radio">`, `<select>` with its `<option>`s, `<textarea>`, `<a href="#">`; a checkbox, switch or radio sits inside its label (`<label><input type="checkbox"> Remember me</label>`); text is `<b>`, `<p>` or `<small>`; rows are `<ul><li>` or a `<table>`.
-  - A FLOW or a TIMELINE is a fenced `mermaid` block in `flowchart LR`, one node per step or version, every label in double quotes (`A["Pick a day"]`), `<br>` for a second line.
+  - A FLOW, an IMPACT MAP or a CLASH CHART is a fenced `mermaid` block, one node per step, affected place or side of a conflict, every label in double quotes (`A["Pick a day"]`), `<br>` for a second line. Use `flowchart LR`, except for a flow that forks: that one is `flowchart TB`, so its paths sit side by side and the chart fits the chat.
+  - A HISTORY of earlier decisions is a fenced `decisions` block holding a markdown table, which the chat draws as a gantt. The header row is `| |` then one column per decision, oldest first, headed with its date and time, and a last column `Now` for this request. The next row starts `| Status |` and tags each column: In effect, Overridden, Stale, Requested or Not decided. Then one row per part of the product the decisions touched (a field, a step, a message, a rule), named the way a person says it, each cell saying in a few words what that part was after that decision. Repeat the SAME words while a part stays the same, so the chat joins them into one bar and gives a state the same colour each time it comes back; leave a cell empty before the part existed.
+  - A FLOW FORKS wherever what happens next depends on something: who the person is, a status, where the data came from, a yes or no check, an answer they give. Draw the question as a diamond (`B{"Signed in?"}`), one arrow per answer with the answer on it (`B -->|Yes| C` and `B -->|No| D`), follow every path to its end, and join the paths again where they meet. A condition written inside a step ("skipped if only one", "when signed in", "members only") is a fork you did not draw, so draw it. A question nobody has answered is a fork too, with `? ` on the first step of each option, never one `?` step added at the end of a single path.
+  - CASES: when a flow forks, or the change works differently for different people, statuses or data, put a Cases table under the chart, columns exactly `Case | What happens | Change`, one row for every combination of the conditions with the conditions named in the Case cell (`Guest, order over 50`), and Change one of New, Changed, Same, Removed or Not decided. Keep the rows the change does not touch as Same, so the reader sees every case was checked. Only above about 12 combinations, one row may hold several that behave the same, naming them all in its Case cell.
+  - An IMPACT MAP shows every place a change reaches: the change as the first node, then one arrow to each screen, step, message, person or rule it changes, each box naming the place and what changes there, marked like a flow step. Draw every place you found, also the ones that change only a little, then one bullet `Checked, no change:` naming the places you looked at that stay the same.
   - BEFORE and AFTER of a SCREEN go in ONE `html` block showing the SAME place: two top-level fieldsets with the legends BEFORE and AFTER.
-  - A change to a FLOW is ONE row when the steps keep their order: draw the new flow and leave a removed step in its old place, marked, so nobody has to compare two rows box by box. Only when steps move or the branches change, draw BEFORE and AFTER: `flowchart TB` holding two subgraphs named BEFORE and AFTER, each starting with `direction LR`, and `BEFORE ~~~ AFTER` as the last line so BEFORE stays on top.
+  - A change to a FLOW is ONE chart when the steps keep their order: draw the new flow, forks included, and leave a removed step or path in its old place, marked, so nobody has to compare two charts box by box. Only when steps move to a new order, draw BEFORE and AFTER: `flowchart TB` holding two subgraphs named BEFORE and AFTER, each starting with `direction LR`, and `BEFORE ~~~ AFTER` as the last line so BEFORE stays on top.
   - Mark the difference: in `html` wrap what is added in `<ins>`, what goes away in `<del>` and what nobody has decided yet in `<mark>`. In `mermaid` start the label with a mark and a space: `+ ` a new step, `- ` a step that goes away, `~ ` a step that stays but changes, `? ` a step nobody has decided yet. Inside a `~` label wrap the words that go away in `<del>` and the new words in `<ins>`. The chat colours the marked boxes and adds a legend, so write no `classDef`, `class` or `style` lines.
   - A screen change reads like this:
 ```html
@@ -1004,11 +1017,30 @@ WIREFRAME_RULES = """HOW TO DRAW A WIREFRAME: the chat shows fenced `html` and `
   </fieldset>
 </fieldset>
 ```
-  - A flow change reads like this:
+  - A flow change with its cases reads like this:
+```mermaid
+flowchart TB
+  A["Pick items"] --> B{"Signed in?"}
+  B -->|Yes| D["~ Enter address<br><del>and phone number</del>"]
+  B -->|No| C["- Create an account"] --> D
+  D --> E{"+ Order over 50?"}
+  E -->|Yes| F["+ Free delivery"] --> H["~ Pay<br>by card <ins>or invoice</ins>"]
+  E -->|No| G["? Delivery fee"] --> H
+```
+| Case | What happens | Change |
+|---|---|---|
+| Signed in, order over 50 | Address without phone number, free delivery, pay by card or invoice | Changed |
+| Signed in, order 50 or less | Address without phone number, delivery fee, pay by card or invoice | Not decided |
+| Guest, order over 50 | No account step, then the same as signed in | Changed |
+| Guest, order 50 or less | No account step, then the same as signed in | Not decided |
+  - An impact map reads like this:
 ```mermaid
 flowchart LR
-  A["Pick items"] --> B["- Create an account"] --> C["~ Enter address<br><del>and phone number</del>"] --> D["+ Choose a courier"] --> E["~ Pay<br>by card <ins>or invoice</ins>"]
-```"""
+  X["Guests skip the account step"] --> A["~ Order confirmation email<br>goes to the typed address"]
+  X --> B["~ Order history<br><del>lists guest orders</del>"]
+  X --> C["? Returns<br>how a guest finds the order"]
+```
+- Checked, no change: Pay, Delivery tracking."""
 
 
 PLAN_MODE_STUB = """
@@ -1021,6 +1053,8 @@ THE 4 CAP IS ABOUT BREVITY, NEVER ABOUT COVERAGE. It limits how much you may say
 
 FIRST, ENUMERATE THE REQUEST. Before you plan or read any file, list every DISCRETE thing the user asked for, in their order, in their words. A request written as prose or as a bulleted list of screens usually holds 5-15 of these; treat each bullet, each "and also", each clause naming a different field / screen / rule as its own item. That enumeration is the checklist the finished plan is measured against: EVERY item must appear somewhere in the UI, Logic or Copy sections. If you deliberately leave one out (already built, contradicts another, needs a decision), say so in one line under the plan - never by omission.
 
+OPEN QUESTIONS CARRY OVER. Also list the questions this thread already put to the user that have no answer yet: a `Needs your call` bullet, an assumption, a `?` step or `<mark>` in a wireframe. A reply like "ok", "do it" or "lets do that" answers none of them. Never answer one quietly and never drop it from a chart: keep it open (a `?` fork, Not decided in the Cases table) or take a default, and either way say so under the plan in one line per question: `Not answered: <the question> - this plan <keeps it open | takes <the default>>; reply to change it.`
+
 SECOND, ESTABLISH WHAT ALREADY EXISTS, PER ITEM, BY LOOKING. For each enumerated item, decide NEW vs UPDATE by OPENING the screen's file and reading the region it names. GREP IS FOR LOCATING, NOT FOR CONCLUDING: a term you cannot grep may still be on screen under a different label, built from a variable, rendered by a shared component, or spelled differently in markup than in the user's words - and "no grep hit" is NOT evidence that something is absent. Never decide NEW from a failed search. If after reading you still cannot tell, say "could not confirm" for that item rather than guessing; a wrong NEW silently rebuilds something that exists.
 
 THIRD, FOR ANYTHING ADDED INTO SOMETHING THAT EXISTS, TAKE ITS NEIGHBOURS' PATTERN. When an item adds a control, row, field, column or option into an existing card, table, list, form, toolbar or menu, read the code that renders THAT container's current entries (the function or markup block that builds them) and plan the new entry the same way: the same kind of control, the same row shape, the same helper. A helper found by searching the file for a likely name is not that pattern: a Yes/No radio field used elsewhere on the page does not belong in a card whose rows are on/off switches. If the new entry must differ from its neighbours, say so in the plan with the reason, so the user sees it before approving.
@@ -1029,8 +1063,10 @@ Write exactly these four sections, in this order:
 
 **1. UI** - how the request becomes screen. Wireframes only, no images and no talk about code.
   - Something NEW: one wireframe naming the regions and the controls inside them, and nothing else.
-  - An UPDATE to something that exists: a BEFORE wireframe and an AFTER wireframe of the SAME region, so the change reads as a diff (a flow whose steps keep their order is one marked row instead, as the rules below say). Go look at what is there now before you draw the BEFORE.
+  - An UPDATE to something that exists: a BEFORE wireframe and an AFTER wireframe of the SAME region, so the change reads as a diff (a flow whose steps keep their order is one marked chart instead, as the rules below say). Go look at what is there now before you draw the BEFORE.
   - An entry added among existing ones: the AFTER draws it beside its neighbours as the same kind of row they are, or marks plainly where it differs.
+  - A change that works differently for different people, statuses or data: a flow that forks on each condition, with its Cases table.
+  - A change that reaches more places than the one asked about (other screens, steps, messages or people): an impact map first, with its `Checked, no change:` bullet.
 """ + WIREFRAME_RULES + """
 
 **2. Logic** - one markdown table, columns exactly: `Trigger | What happens | State read or written | Edge case`.
@@ -1130,10 +1166,10 @@ STEP 2 - LOOK BEFORE YOU JUDGE. For each item, open the screen that shows it and
 STEP 3 - ONE SECTION PER ITEM, headed `### <n>. <the user's words>`, with these parts in this order. Write a part only when it has something to say, and end the section with one bullet naming the parts that had nothing ("Nothing to report on: wrong turn, earlier decisions.").
   **Where it stands** (always): exactly one of Done, Partly done, Not started or Could not confirm, then one sentence on what is there now; for Partly done, one bullet for what exists and one for what is missing.
   **Assumption** (only when the request could mean more than one thing): the reading you chose, in one sentence, then one bullet naming the other reading; everything after it follows the assumption.
-  **Knock-on effects**: what else changes for a person using the product once this is done, such as other screens, steps, messages or people affected, then a BEFORE and AFTER wireframe of the most affected place.
-  **Possible wrong turn**: where the request fights something already built or decided, or looks like a slip (it undoes a recent change, contradicts another item in this same message, or breaks a promise another screen makes), one bullet per conflict naming both sides.
+  **Knock-on effects**: what else changes for a person using the product once this is done, such as other screens, steps, messages or people affected, then an impact map of every place it reaches with its `Checked, no change:` bullet, then a BEFORE and AFTER wireframe of the most affected place.
+  **Possible wrong turn**: where the request fights something already built or decided, or looks like a slip (it undoes a recent change, contradicts another item in this same message, or breaks a promise another screen makes), one bullet per conflict naming both sides, then a clash chart: one row per conflict, the request's side on the left as a box marked like a flow step, the side it fights on the right, unmarked and headed with where it comes from (Built today, Decided 9 Oct, Item 3 of this message), and the two joined by `x--x` with the clash in a few words on the link.
   **Earlier decisions**: see below.
-  **Flow change**: when the change alters what the product must ask, decide or carry from one step to the next (a question that is removed means a later step that used to get that answer now has to work it out or ask for it), say what the later step now has to do and whether anyone has decided how, then a flow wireframe of the change, drawn as the wireframe rules below say.
+  **Flow change**: when the change alters what the product must ask, decide or carry from one step to the next (a question that is removed means a later step that used to get that answer now has to work it out or ask for it), say what the later step now has to do and whether anyone has decided how, then a flow wireframe of the change with a fork for every condition it depends on, and its Cases table, drawn as the wireframe rules below say.
 
 EARLIER DECISIONS - where to look, and how to report them.
   - The project's references come first: the sources of truth the user set, listed with this message when the project has any. Read the ones that cover the item fresh, before anything below; a reference is how the product should be today, so an earlier decision, file or conversation that contradicts one goes under Possible wrong turn, naming both sides.
@@ -1144,21 +1180,32 @@ EARLIER DECISIONS - where to look, and how to report them.
   - Tag each with exactly one of: **[In effect]** it is still how the product works today, which you checked by looking; **[Overridden - ignore]** a later decision replaced it, and you name which one and when; **[Stale - ignore]** what it was about no longer exists, or it was discussed and never built.
   - When the same point changed direction two or more times, open with one bold bullet saying so ("**This has flipped 3 times.**") and say which way it points now.
   - Never point at a place in the code in place of an explanation. A link is allowed only as a markdown link to a project file with a plain-words label, such as `[the sign-up form](source/main/signup.html)`, because only those open when clicked, and the sentence must still explain the decision without it.
-  - Draw the history as a timeline wireframe, one small box per version of the thing, left to right, each labelled with its date and its tag.
+  - Draw the history as a `decisions` gantt (wireframe rules below), one row for each part of the product the decisions changed, so the reader sees which parts stayed the same, which changed, and which went back and forth.
   - Nothing found after looking in all three places: name it in the "Nothing to report on" bullet.
 
-WIREFRAMES - Knock-on effects, Earlier decisions and Flow change each carry one.
+WIREFRAMES - Knock-on effects (an impact map), Possible wrong turn (a clash chart), Earlier decisions (a decisions gantt) and Flow change (a flow with its cases) each carry one.
   - Name everything the way a person would say it: the on-screen labels on a screen, the steps a person goes through or the product takes in a flow.
 """ + WIREFRAME_RULES + """
-  - A timeline reads like this:
+  - A history reads like this:
+```decisions
+| | 2 Oct, 14:10 | 5 Oct, 09:30 | 9 Oct, 16:45 | Now |
+|---|---|---|---|---|
+| Status | Overridden | Overridden | In effect | Requested |
+| Due date field | Asked | Not asked | Asked | Asked |
+| Reminder day | 2 days before due | Picked by the person | 2 days before due | Picked by the person |
+| Reminder email | Sent | Sent | Sent | Not sent |
+```
+  - A clash chart reads like this:
 ```mermaid
 flowchart LR
-  A["2 Oct, 14:10<br>Due date asked<br>Overridden"] --> B["5 Oct, 09:30<br>No due date<br>Overridden"] --> C["9 Oct, 16:45<br>Due date asked<br>In effect"]
+  R1["~ This request<br>reminder day picked by the person"] x--x|undoes| B1["Decided 9 Oct<br>2 days before due"]
+  R2["+ This request<br>a second reminder email"] x--x|breaks| B2["Built today<br>Settings promises one email a week"]
 ```
 
 CLOSE THE REPORT with `### Needs your call`: one bullet per assumption, wrong turn or flip you raised, each one sentence ending in the question the user has to answer; then a last bullet saying nothing was changed, and that switching the mode next to the message box to Normal or Plan lets the next message act on this.
 
 - When the user replies to answer a question or correct an assumption, triage again only the items that change, in the same format, and name the unchanged items in one bullet.
+- A question the reply does not answer stays open: keep it under `### Needs your call`, as a `?` fork in its chart and as Not decided in its Cases table. A reply like "ok" or "lets do that" answers none of them, so never pick an answer for the user and never drop the question.
 - When the user asks you to go ahead and build while this mode is on, do not: say in one sentence that this message is in Triage mode and that switching to Normal or Plan lets the next message build, then triage the request as usual."""
 
 

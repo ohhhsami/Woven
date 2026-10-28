@@ -27162,6 +27162,61 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
 .md-table tbody tr:last-child td { border-bottom: 0; }
 .md-table tbody tr:hover { background: var(--surface-2); }
 .md-table td .md-code { white-space: nowrap; }
+/* Earlier decisions as a gantt (DecisionsChart in app.js): one column per
+   decision, one row per part of the product. A bar spans the decisions a part
+   stayed the same through, and a state keeps its colour each time it returns. */
+.md-decisions {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.md-decisions table {
+  border-collapse: separate;
+  border-spacing: 0 4px;
+  width: 100%;
+  padding: 0 8px 4px;
+  font-size: 12px;
+  line-height: 1.35;
+}
+.md-decisions thead th {
+  min-width: 84px;
+  padding: 6px 3px 0;
+  text-align: left;
+  vertical-align: bottom;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text);
+}
+.md-decisions thead th small { display: block; font-weight: 500; color: var(--text-muted); }
+.md-decisions thead .md-dec-effect small { color: #16a34a; }
+.md-decisions thead .md-dec-req small,
+.md-decisions thead .md-dec-open small { color: #d97706; }
+.md-decisions thead .md-dec-over span,
+.md-decisions thead .md-dec-stale span { color: var(--text-muted); }
+.md-decisions tbody th {
+  max-width: 150px;
+  padding: 0 10px 0 0;
+  text-align: left;
+  vertical-align: middle;
+  font-weight: 600;
+  color: var(--text);
+}
+.md-decisions td { padding: 0 3px; vertical-align: middle; }
+.md-dec-bar {
+  padding: 4px 8px;
+  border: 1px solid var(--dec);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--dec) 16%, var(--surface));
+  color: var(--text);
+}
+.md-dec-proposed { border-style: dashed; }
+.md-dec-c0 { --dec: #6366f1; }
+.md-dec-c1 { --dec: #0d9488; }
+.md-dec-c2 { --dec: #c026d3; }
+.md-dec-c3 { --dec: #ea580c; }
+.md-dec-c4 { --dec: #0284c7; }
+.md-dec-c5 { --dec: #65a30d; }
 
 /* Inline asset / color previews. .md-color wraps a swatch + the literal
    value; the swatch borrows a hairline border for legibility against light
@@ -27362,6 +27417,10 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
   color: #9f5555 !important; fill: #9f5555 !important; text-decoration: line-through;
 }
 .md-mermaid .md-mer-link-removed { stroke-dasharray: 4 3 !important; opacity: .55; }
+/* A clash chart (Triage "Possible wrong turn") joins the two sides of a
+   conflict with `x--x`, drawn red. */
+.md-mermaid path.flowchart-link[marker-end*="cross"] { stroke: #dc2626 !important; stroke-width: 2px !important; }
+.md-mermaid marker[id*="cross"] path { stroke: #dc2626 !important; }
 /* Words that change inside one step: <del>old</del> <ins>new</ins>. No
    padding or weight, so the label keeps the width mermaid measured. */
 .md-mermaid .nodeLabel del { color: #b91c1c; text-decoration: line-through; }
