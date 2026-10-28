@@ -12216,25 +12216,24 @@ function useFixedMenu(open, setOpen, { openUp, width }) {
   return { ref, menuRef, pos, style };
 }
 
-/* Composer "+" menu - the three ways to give the agent a file. They were
-   three bare icons in a row (image / clip / folder) that nobody could tell
-   apart, and the difference between them (bound to one turn vs read in place
-   vs copied into the project) is exactly the thing an icon cannot say. One
-   "+" trigger, three named rows, each with the sentence that distinguishes it.
-   Same perm-* menu shell as the checks picker so the footer reads as one
-   family. A fourth row (composers that pass onScratchpad) opens the
-   scratchpad picker: a board to draw on above the message box. */
-function ChatComposerAddMenu({ busy, attachBusy, pickBusy, uploadBusy, onAttachImage, onAttachRef, onUpload, onScratchpad }) {
+/* Composer "+" menu - the ways to give the agent a file. They were bare
+   icons in a row (image / clip / folder) that nobody could tell apart, and
+   the difference between them (this turn vs copied into the project) is
+   exactly the thing an icon cannot say. One "+" trigger, named rows, each
+   with the sentence that distinguishes it. "Attach files" covers images
+   too: the picker hands an image back as an image pill and any other file
+   as a by-reference chip, so the user never has to know which row an image
+   belongs to. Same perm-* menu shell as the checks picker so the footer
+   reads as one family. A last row (composers that pass onScratchpad) opens
+   the scratchpad picker: a board to draw on above the message box. */
+function ChatComposerAddMenu({ busy, attachBusy, pickBusy, uploadBusy, onAttach, onUpload, onScratchpad }) {
   const [open, setOpen] = useState(false);
   const { ref, menuRef, pos, style } = useFixedMenu(open, setOpen, { openUp: true, width: 340 });
   const anyBusy = attachBusy || pickBusy || uploadBusy;
   const rows = [
-    { key: "image",  icon: Icon.Image,  busy: attachBusy, label: "Attach image",
-      hint: "For vision - the agent looks at it on this turn only. You can also drag or paste one straight into the box.",
-      run: onAttachImage },
-    { key: "ref",    icon: Icon.Clip,   busy: pickBusy,   label: "Attach files by reference",
-      hint: "Pick any file on disk in the OS browser. The agent reads it where it lives - nothing is copied into the project.",
-      run: onAttachRef },
+    { key: "attach", icon: Icon.Clip,   busy: attachBusy || pickBusy, label: "Attach files",
+      hint: "Images go in as pictures the agent looks at this turn. Other files are read where they live, nothing is copied.",
+      run: onAttach },
     { key: "upload", icon: Icon.Folder, busy: uploadBusy, label: "Upload into the project",
       hint: "Multi-file, any type. Copies into source/uploads/ so the build can use it, not just this thread.",
       run: onUpload },
@@ -18437,6 +18436,46 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
   // re-mounts the consumer, which picks up the new events via after=<lastId>.
   const [sseEpoch, setSseEpoch] = useState(0);
   const bodyRef = useRef(null);
+  // Files dragged over any part of this chat attach on release: the drawer
+  // root is the drop target, not just the message box, and an overlay says
+  // so while the drag is held. The composer routes the files (dropRef), so
+  // a read-only chat with no composer takes no drops. Only OS file drags
+  // count; queue reorders and node drags pass through. Visibility rides the
+  // dragover heartbeat (every ~50ms while held) instead of an enter/leave
+  // count, which drifts over nested children and misses an Escape or a drag
+  // off the window. An inner target that keeps its own drops (the mini
+  // scratchpad stops dragover) gets no overlay either.
+  const composerDropRef = useRef(null);
+  const [fileDrag, setFileDrag] = useState(false);
+  const fileDragTimer = useRef(0);
+  useEffect(() => () => clearTimeout(fileDragTimer.current), []);
+  const isFileDrag = (e) => !!composerDropRef.current
+    && Array.from((e.dataTransfer && e.dataTransfer.types) || []).includes("Files");
+  const onFileDragOver = (e) => {
+    if (!isFileDrag(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+    setFileDrag(true);
+    clearTimeout(fileDragTimer.current);
+    fileDragTimer.current = setTimeout(() => setFileDrag(false), 200);
+  };
+  // Leaving for another part of the page hides it at once; a null
+  // relatedTarget (off the window, or a browser that leaves it unset)
+  // waits for the heartbeat so moving between children never flickers.
+  const onFileDragLeave = (e) => {
+    if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) {
+      clearTimeout(fileDragTimer.current);
+      setFileDrag(false);
+    }
+  };
+  const onFileDrop = (e) => {
+    if (!isFileDrag(e)) return;
+    e.preventDefault();
+    clearTimeout(fileDragTimer.current);
+    setFileDrag(false);
+    const files = Array.from(e.dataTransfer.files || []);
+    if (files.length) composerDropRef.current(files);
+  };
   const completedRef = useRef(false);   // fire onRunComplete exactly once per run
   // High-water mark of consumed seq ids. Persists across sseEpoch bumps so
   // re-opening the SSE doesn't replay events we've already shown.
@@ -19463,8 +19502,18 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
   };
 
   return html`
-    <div className=${"chat-drawer" + (variant ? " chat-drawer-" + variant : "") + (embedded ? " chat-drawer-embed" : "")} data-collapsed=${collapsed} data-fullscreen=${fullscreen}>
+    <div className=${"chat-drawer" + (variant ? " chat-drawer-" + variant : "") + (embedded ? " chat-drawer-embed" : "")} data-collapsed=${collapsed} data-fullscreen=${fullscreen}
+      onDragOver=${onFileDragOver} onDragLeave=${onFileDragLeave} onDrop=${onFileDrop}>
       ${!embedded && html`<div className="chat-drawer-resize-handle" onMouseDown=${onResizeStart}/>`}
+      ${fileDrag && html`
+        <div className="chat-drop-overlay" aria-hidden="true">
+          <div className="chat-drop-card">
+            <${Icon.Clip}/>
+            <span className="chat-drop-title">Release to attach</span>
+            <span className="chat-drop-hint">Images go in as pictures for this turn. Other files upload into the project.</span>
+          </div>
+        </div>
+      `}
       <div className="chat-header">
         <div className="chat-title-group">
           <span className="chat-title">${run.title || "Agent run"}</span>
@@ -19611,6 +19660,7 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
         </div>
       `}
       ${readOnly ? null : html`<${ChatComposer}
+        dropRef=${composerDropRef}
         runId=${run?.runId}
         isNew=${isNew}
         chatMode=${effMode}
@@ -20623,7 +20673,7 @@ function PointChipHoverCard({ point, threadKey, rect, onEnter, onLeave }) {
     </div>
   `, document.body);
 }
-function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, onResumed, selectionCount, runStatus, onStop, toolbarLeft, toolbarRight, targetBar, agentId, runtimeDriver, userMsgCount, deliveredQueueIds, interceptSend, chatMode, critic, pointTool }) {
+function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, onResumed, selectionCount, runStatus, onStop, toolbarLeft, toolbarRight, targetBar, agentId, runtimeDriver, userMsgCount, deliveredQueueIds, interceptSend, chatMode, critic, pointTool, dropRef }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -20884,20 +20934,29 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
     }
   }, []);
 
-  // By-reference file pick - opens the OS-native file browser via the
-  // daemon and stages the chosen absolute paths as chips. No bytes move;
-  // the agent Reads the files where they live.
+  // "Attach files" - opens the OS-native file browser via the daemon. An
+  // image comes back already copied into attachments/ (images=attach) and
+  // stages as an image pill for vision; anything else stages as a
+  // by-reference chip the agent Reads where it lives. No native picker
+  // (not macOS) falls back to the browser's image input.
   const pickLocalFiles = useCallback(async () => {
     setPickBusy(true); setError(null);
     try {
-      const resp = await fetch(apiUrl("/__native_file_picker"), { method: "POST" });
+      const resp = await fetch(apiUrl("/__native_file_picker?images=attach"), { method: "POST" });
       const j = await resp.json().catch(() => ({}));
+      if (resp.status === 501) { fileInputRef.current && fileInputRef.current.click(); return; }
       if (!resp.ok) throw new Error(j.error || `HTTP ${resp.status}`);
       if (j.cancelled) return;
-      if (Array.isArray(j.files) && j.files.length) {
+      const picked = Array.isArray(j.files) ? j.files.filter(f => f && f.path) : [];
+      const images = picked.filter(f => f.attachment);
+      if (images.length) {
+        setAttachments(prev => [...prev, ...images.map(f => ({ ...f.attachment, name: f.name || "" }))]);
+      }
+      const refs = picked.filter(f => !f.attachment);
+      if (refs.length) {
         setFileRefs(prev => {
           const seen = new Set(prev.map(r => r.path));
-          return [...prev, ...j.files.filter(f => f && f.path && !seen.has(f.path))];
+          return [...prev, ...refs.filter(f => !seen.has(f.path))];
         });
       }
     } catch (e) {
@@ -20917,21 +20976,19 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
     }
   }, [uploadAttachment]);
 
-  // Drop routing (Phase 5c):
-  //   • exactly one image  → attachment (4d vision flow, chat-turn bound)
-  //   • anything else      → upload   (5c project-asset flow)
-  // Mixed drops route to uploads - the user's intent on a multi-file drop
-  // is "give the agent these as project files", not "look at these images".
-  const onDrop = useCallback((e) => {
-    const files = Array.from(e.dataTransfer?.files || []);
-    if (!files.length) return;
-    e.preventDefault();
-    if (files.length === 1 && files[0].type && files[0].type.startsWith("image/")) {
-      uploadAttachment(files[0]);
-    } else {
-      uploadProjectFiles(files);
-    }
+  // Drop routing, per file: an image becomes an image pill (vision, this
+  // turn), the same as picking it from "Attach files"; anything else
+  // uploads into the project, since a dropped browser File has no path to
+  // reference. The drop target is the whole chat drawer (ChatDrawer owns
+  // the overlay and calls this through dropRef).
+  const dropFiles = useCallback((files) => {
+    const images = files.filter(isComposerImageFile);
+    const rest = files.filter(f => !isComposerImageFile(f));
+    images.forEach(uploadAttachment);
+    if (rest.length) uploadProjectFiles(rest);
   }, [uploadAttachment, uploadProjectFiles]);
+  if (dropRef) dropRef.current = dropFiles;
+  useEffect(() => () => { if (dropRef) dropRef.current = null; }, [dropRef]);
 
   // Builds the preamble + body the daemon sees. Takes attachments/uploads
   // as args (rather than reading state) so a queued envelope can re-use
@@ -21715,7 +21772,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
   // Drag state - `dragQId` is the envelope being dragged; `dropQId` is the
   // hovered drop target plus which side of it the drop would land on. Null
   // when no queue drag is active (so file drops onto the composer still flow
-  // to the existing onDrop image/upload path untouched).
+  // to the chat drawer's drop target untouched).
   const [dragQId, setDragQId] = useState(null);
   const [dropQId, setDropQId] = useState(null);   // { id, after } | null
   const onQDragStart = (e, id) => {
@@ -22086,7 +22143,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
       : `Reply to the agent  ·  ${sendHint}`;
 
   return html`
-    <div className="chat-composer" data-busy=${disabled} data-queued=${queue.length > 0 ? "true" : "false"} onDragOver=${(e) => e.preventDefault()} onDrop=${onDrop}>
+    <div className="chat-composer" data-busy=${disabled} data-queued=${queue.length > 0 ? "true" : "false"}>
       ${queue.length > 0 && html`
         <div className="chat-composer-queue" role="list" aria-label=${`${queue.length} queued message${queue.length === 1 ? "" : "s"}`}>
           ${queue.map((q, i) => {
@@ -22513,8 +22570,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
           attachBusy=${attachBusy}
           pickBusy=${pickBusy}
           uploadBusy=${uploadBusy}
-          onAttachImage=${() => fileInputRef.current && fileInputRef.current.click()}
-          onAttachRef=${pickLocalFiles}
+          onAttach=${pickLocalFiles}
           onUpload=${() => uploadInputRef.current && uploadInputRef.current.click()}
           onScratchpad=${openScratchPick}
         />
@@ -26513,6 +26569,13 @@ function chatAttachmentSrc(path) {
 // The daemon stores an upload as <ms-timestamp>-<slug>.<ext>; show the slug.
 function chatAttachmentLabel(path) {
   return String(path || "").split("/").pop().replace(/^\d{10,}-/, "");
+}
+// The image types a composer stages as an image pill for vision (the same
+// list the image input accepts and the daemon's picker copies); any other
+// dropped file uploads into the project instead.
+const COMPOSER_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif", "image/svg+xml"]);
+function isComposerImageFile(f) {
+  return !!(f && COMPOSER_IMAGE_TYPES.has(f.type));
 }
 // One staged image in a composer tray (ChatComposer and the empty-workflow
 // composer pass their own class prefix): thumbnail plus the name the user
@@ -46303,19 +46366,27 @@ function WorkflowEmptyComposer({ onStartChatWithPrompt }) {
     }
   }, []);
 
-  // Mirrors ChatComposer.pickLocalFiles: OS-native picker, stages absolute
-  // paths as by-reference chips - nothing is copied into the project.
+  // Mirrors ChatComposer.pickLocalFiles: OS-native picker; an image comes
+  // back copied into attachments/ and stages as an image pill, any other
+  // file stages as a by-reference chip - nothing else is copied.
   const pickLocalFiles = useCallback(async () => {
     setPickBusy(true); setError(null);
     try {
-      const resp = await fetch(apiUrl("/__native_file_picker"), { method: "POST" });
+      const resp = await fetch(apiUrl("/__native_file_picker?images=attach"), { method: "POST" });
       const j = await resp.json().catch(() => ({}));
+      if (resp.status === 501) { fileInputRef.current && fileInputRef.current.click(); return; }
       if (!resp.ok) throw new Error(j.error || `HTTP ${resp.status}`);
       if (j.cancelled) return;
-      if (Array.isArray(j.files) && j.files.length) {
+      const picked = Array.isArray(j.files) ? j.files.filter(f => f && f.path) : [];
+      const images = picked.filter(f => f.attachment);
+      if (images.length) {
+        setAttachments(prev => [...prev, ...images.map(f => ({ ...f.attachment, name: f.name || "" }))]);
+      }
+      const refs = picked.filter(f => !f.attachment);
+      if (refs.length) {
         setFileRefs(prev => {
           const seen = new Set(prev.map(r => r.path));
-          return [...prev, ...j.files.filter(f => f && f.path && !seen.has(f.path))];
+          return [...prev, ...refs.filter(f => !seen.has(f.path))];
         });
       }
     } catch (e) {
@@ -46361,17 +46432,15 @@ function WorkflowEmptyComposer({ onStartChatWithPrompt }) {
     }
   }, [uploadAttachment]);
 
-  // Drop routing matches ChatComposer (app.js:8490): exactly one image →
-  // attachment (vision); anything else (including multi-image) → uploads.
+  // Drop routing matches ChatComposer.dropFiles: each image → attachment
+  // (vision), every other file → uploads.
   const onDrop = useCallback((e) => {
     const files = Array.from(e.dataTransfer?.files || []);
     if (!files.length) return;
     e.preventDefault();
-    if (files.length === 1 && files[0].type && files[0].type.startsWith("image/")) {
-      uploadAttachment(files[0]);
-    } else {
-      uploadProjectFiles(files);
-    }
+    files.filter(isComposerImageFile).forEach(uploadAttachment);
+    const rest = files.filter(f => !isComposerImageFile(f));
+    if (rest.length) uploadProjectFiles(rest);
   }, [uploadAttachment, uploadProjectFiles]);
 
   const send = async () => {
@@ -46482,17 +46551,11 @@ function WorkflowEmptyComposer({ onStartChatWithPrompt }) {
           <button
             className="workflow-empty-composer-attach"
             type="button"
-            disabled=${attachBusy || busy}
-            onClick=${() => fileInputRef.current && fileInputRef.current.click()}
-            title="Attach images for vision (drag, paste, or click) - bound to this turn"
-          >${attachBusy ? "…" : html`<${Icon.Image}/>`}</button>
-          <button
-            className="workflow-empty-composer-attach"
-            type="button"
-            disabled=${pickBusy || busy}
+            disabled=${attachBusy || pickBusy || busy}
             onClick=${pickLocalFiles}
-            title="Attach files by reference - pick any file in the OS file browser; the agent reads it in place, nothing is copied"
-          >${pickBusy ? "…" : html`<${Icon.Clip}/>`}</button>
+            title="Attach files"
+            aria-label="Attach files"
+          >${attachBusy || pickBusy ? "…" : html`<${Icon.Clip}/>`}</button>
           <button
             className="workflow-empty-composer-attach"
             type="button"

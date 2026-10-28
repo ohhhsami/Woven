@@ -26826,6 +26826,16 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self._reply(400, {"error": f"base64 decode failed: {e}"})
         if len(raw) > 16 * 1024 * 1024:
             return self._reply(413, {"error": f"attachment too large ({len(raw)} bytes, max 16MB)"})
+        try:
+            return self._reply(200, self._attachment_store(project_root, name_in, raw, mime, ext, branch))
+        except Exception as e:
+            return self._reply(400, {"error": f"attachment write failed: {e}"})
+
+    # Writes one attachment's bytes under <project>/attachments/ (or hands
+    # back a byte-identical existing file) and returns the reply body. Shared
+    # by /__attachment (bytes from the browser) and the native file picker
+    # (an image the user picked on disk, so it lands as an image pill).
+    def _attachment_store(self, project_root, name_in, raw, mime, ext, branch=""):
         # Content dedup - the composer re-sends the same bytes on retries and
         # re-pastes, and every send used to mint a fresh <ts>-<name> copy that
         # then multiplied through branch forks and version snapshots. Reuse a
@@ -26855,25 +26865,20 @@ class H(http.server.SimpleHTTPRequestHandler):
                         for chunk in iter(lambda: ef.read(1 << 20), b""):
                             h.update(chunk)
                     if h.hexdigest() == digest:
-                        return self._reply(200, {"ok": True,
-                                                 "path": f"{rel_dir}/{entry.name}",
-                                                 "size": len(raw), "mime": mime,
-                                                 "deduped": True})
+                        return {"ok": True, "path": f"{rel_dir}/{entry.name}",
+                                "size": len(raw), "mime": mime, "deduped": True}
                 except Exception:
                     continue
         base = _slugify(os.path.splitext(name_in)[0]) or "attachment"
         fname = f"{int(time.time() * 1000)}-{base}.{ext}"
         rel = f"attachments/{fname}"
-        try:
-            abs_path = _safe_join(project_root, rel)
-        except Exception as e:
-            return self._reply(400, {"error": f"path resolution failed: {e}"})
+        abs_path = _safe_join(project_root, rel)
         os.makedirs(os.path.dirname(abs_path), exist_ok=True)
         with _history_bracket(project_root, [rel],
                                kind="asset-gen", label=f"Upload: {fname}",
                                source="asset", extra={"branch": branch, "mime": mime}):
             with open(abs_path, "wb") as f: f.write(raw)
-        return self._reply(200, {"ok": True, "path": rel, "size": len(raw), "mime": mime})
+        return {"ok": True, "path": rel, "size": len(raw), "mime": mime}
 
     # ── POST /__tasks/archive?project=<id> ──────────────────────────────
     # Durable record of harness Task lists when a chat window is closed. The
@@ -27925,6 +27930,12 @@ class H(http.server.SimpleHTTPRequestHandler):
     # copies bytes into the project). Per file: name, size, and a
     # project-relative `rel` when the pick landed inside the active
     # project's root (caller may prefer the rel form for portability).
+    # With ?images=attach a picked image (the kinds the composer's vision
+    # flow takes) is also copied into attachments/ like a pasted one, and
+    # its entry carries `attachment` {path, mime, size}: the composer has
+    # one "Attach files" row, and an image from it shows as an image pill.
+    # An image that cannot be copied stays a plain by-reference entry.
+    _PICKER_IMAGE_EXT = {"png", "jpg", "jpeg", "webp", "gif", "svg"}
     def _native_file_picker(self):
         if sys.platform != "darwin":
             return self._reply(501, {"error": f"native file picker not implemented on {sys.platform}"})
@@ -27955,9 +27966,11 @@ class H(http.server.SimpleHTTPRequestHandler):
         if not paths:
             return self._reply(200, {"ok": True, "cancelled": True})
         project_root = None
+        attach_images = False
         try:
             parsed = urllib.parse.urlparse(self.path)
             qs = urllib.parse.parse_qs(parsed.query)
+            attach_images = (qs.get("images") or [""])[0] == "attach"
             project_root = resolve_project_root(qs)
         except Exception:
             project_root = None
@@ -27978,12 +27991,25 @@ class H(http.server.SimpleHTTPRequestHandler):
                         rel = os.path.relpath(pp, pr).replace(os.sep, "/")
             except Exception:
                 rel = None
-            files.append({
+            entry = {
                 "path": path,
                 "name": os.path.basename(path),
                 "size": size,
                 "rel": rel,
-            })
+            }
+            ext = os.path.splitext(path)[1].lstrip(".").lower()
+            if attach_images and project_root and ext in self._PICKER_IMAGE_EXT \
+                    and 0 < size <= 16 * 1024 * 1024:
+                try:
+                    with open(path, "rb") as f:
+                        raw = f.read()
+                    mime = self._ATTACHMENT_EXT_FALLBACK[ext]
+                    att = self._attachment_store(project_root, entry["name"], raw,
+                                                 mime, self._ATTACHMENT_MIME[mime])
+                    entry["attachment"] = {"path": att["path"], "mime": att["mime"], "size": att["size"]}
+                except Exception:
+                    pass
+            files.append(entry)
         return self._reply(200, {"ok": True, "files": files})
 
     # GET /__export_config[?project=<id>]

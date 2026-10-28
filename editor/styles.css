@@ -26078,6 +26078,44 @@ body:has(.workflow-root[data-fullscreen="true"]) .chat-drawer-dock { display: no
 /* The bottom piece is the composer or the footer, whichever is last. */
 .chat-drawer-embed:not([data-fullscreen="true"]) > :last-child { border-radius: 0 0 14px 14px; }
 
+/* A file dragged over the chat: the whole drawer takes the drop (ChatDrawer
+   onFileDragOver) and this says releasing attaches. Pointer-transparent so
+   the drag keeps reaching the drawer under it. Rendered before the header,
+   never last, so the embed's last-child radius rule still finds the composer. */
+.chat-drop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  border-radius: inherit;
+  background: color-mix(in oklab, var(--surface) 86%, var(--accent));
+  pointer-events: none;
+  animation: chat-drop-in 120ms ease-out;
+}
+/* The wash covers the drawer edge to edge (no divider stubs at the sides);
+   the dashed line sits just inside it. */
+.chat-drop-overlay::before {
+  content: "";
+  position: absolute;
+  inset: 6px;
+  border: 1.5px dashed var(--accent);
+  border-radius: 10px;
+}
+@keyframes chat-drop-in { from { opacity: 0; } to { opacity: 1; } }
+.chat-drop-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  max-width: 260px;
+  padding: 0 16px;
+  text-align: center;
+}
+.chat-drop-card svg { width: 22px; height: 22px; color: var(--accent-text); }
+.chat-drop-title { font-size: 14px; font-weight: 600; color: var(--text); }
+.chat-drop-hint { font-size: 12px; line-height: 1.4; color: var(--text-muted); }
+
 /* Caretaker tab: the chat stays open on the left (sticky, as tall as the
    window below the header) while the page beside it scrolls. Sticky offsets
    already sit inside .landing-main's header padding, so top is just the gap;
