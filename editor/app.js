@@ -24058,30 +24058,33 @@ function DecisionsChart({ code }) {
   </table></div>`;
 }
 
-function Markdown({ text, inline }) {
+// mapInline post-processes every inline run (a sent bubble badges its point
+// numbers with it), so block and inline rendering share one pass.
+function Markdown({ text, inline, mapInline }) {
   if (!text) return null;
-  if (inline) return html`<span className="md-inline">${inlineParse(text)}</span>`;
+  const il = mapInline ? (s) => mapInline(inlineParse(s)) : inlineParse;
+  if (inline) return html`<span className="md-inline">${il(text)}</span>`;
   const tokens = blockTokenize(text);
   return html`<div className="md">${tokens.map((tk, i) => {
-    if (tk.kind === "paragraph") return html`<p className="md-p" key=${i}>${inlineParse(tk.content)}</p>`;
+    if (tk.kind === "paragraph") return html`<p className="md-p" key=${i}>${il(tk.content)}</p>`;
     if (tk.kind === "heading") {
       const Tag = `h${Math.min(6, Math.max(1, tk.level))}`;
-      return h(Tag, { className: "md-h md-h" + tk.level, key: i }, ...inlineParse(tk.content));
+      return h(Tag, { className: "md-h md-h" + tk.level, key: i }, ...il(tk.content));
     }
     if (tk.kind === "hr") return html`<hr className="md-hr" key=${i}/>`;
     if (tk.kind === "blockquote") {
       return html`<blockquote className="md-blockquote" key=${i}>
         ${blockTokenize(tk.content).map((sub, j) =>
           sub.kind === "paragraph"
-            ? html`<p className="md-p" key=${j}>${inlineParse(sub.content)}</p>`
-            : html`<${Markdown} text=${sub.content} key=${j}/>`
+            ? html`<p className="md-p" key=${j}>${il(sub.content)}</p>`
+            : html`<${Markdown} text=${sub.content} mapInline=${mapInline} key=${j}/>`
         )}
       </blockquote>`;
     }
     if (tk.kind === "list") {
       const Tag = tk.ordered ? "ol" : "ul";
       return h(Tag, { className: "md-list", key: i },
-        tk.items.map((item, j) => h("li", { className: "md-li", key: j }, ...inlineParse(item))));
+        tk.items.map((item, j) => h("li", { className: "md-li", key: j }, ...il(item))));
     }
     if (tk.kind === "code") {
       if (tk.lang === "mermaid") {
@@ -24099,8 +24102,8 @@ function Markdown({ text, inline }) {
     }
     if (tk.kind === "table") {
       return html`<div className="md-table-wrap" key=${i}><table className="md-table">
-        <thead><tr>${tk.header.map((c, j) => h("th", { key: j, style: tk.align?.[j] ? { textAlign: tk.align[j] } : undefined }, ...inlineParse(c)))}</tr></thead>
-        <tbody>${tk.rows.map((row, j) => h("tr", { key: j }, row.map((c, k) => h("td", { key: k, style: tk.align?.[k] ? { textAlign: tk.align[k] } : undefined }, ...inlineParse(c)))))}</tbody>
+        <thead><tr>${tk.header.map((c, j) => h("th", { key: j, style: tk.align?.[j] ? { textAlign: tk.align[j] } : undefined }, ...il(c)))}</tr></thead>
+        <tbody>${tk.rows.map((row, j) => h("tr", { key: j }, row.map((c, k) => h("td", { key: k, style: tk.align?.[k] ? { textAlign: tk.align[k] } : undefined }, ...il(c)))))}</tbody>
       </table></div>`;
     }
     return null;
@@ -26900,7 +26903,11 @@ function ChatBlock({ block, runId, answers, onAnswered, processEnded }) {
       })() : [];
       // Images the message carried show as thumbnails, not the vision preamble.
       const sent = splitChatImagePreamble(stripChatPreamble(block.data.text));
-      return html`<div className="chat-bubble chat-bubble-user" data-chat-seq=${block.seq != null ? String(block.seq) : null} data-chat-role="user"><${ChatSentImages} paths=${sent.images}/>${
+      // A message with block markdown (a pasted reply, a list, a table)
+      // renders through the same Markdown as a reply, so it reads the way
+      // the agent laid it out. Plain typed text keeps the inline bubble.
+      const rich = !!sent.text && blockTokenize(sent.text).some(tk => tk.kind !== "paragraph");
+      return html`<div className=${"chat-bubble chat-bubble-user" + (rich ? " is-rich" : "")} data-chat-seq=${block.seq != null ? String(block.seq) : null} data-chat-role="user"><${ChatSentImages} paths=${sent.images}/>${
         mode ? html`<span className="chat-bubble-prefix chat-bubble-mode" title=${modeTip}><${Icon[mode.icon]}/>${auto ? "Auto: " + mode.label : mode.label}</span> ` : ""
       }${
         crit ? html`<span className="chat-bubble-prefix chat-bubble-mode" title=${`Persona critique armed${critNames.length ? ": " + critNames.join(", ") : ""} (${crit.how === "simulate" ? "simulated on the page" : "as text"})`}><${Icon.Critic}/>Critique ${crit.personas.length}</span> ` : ""
@@ -26916,10 +26923,10 @@ function ChatBlock({ block, runId, answers, onAnswered, processEnded }) {
         }
         const shown = sent.text;
         if (!shown) return null;
-        if (!nums.size) return html`<${Markdown} text=${shown} inline=${true}/>`;
+        if (!nums.size) return html`<${Markdown} text=${shown} inline=${!rich}/>`;
         const parsed = __pointsInMessage(block.data.text);
         const pointFor = (n) => (runId && window.WovenPoints && window.WovenPoints.get(runId, n)) || parsed.get(n) || null;
-        return html`<span className="md-inline">${__badgePointNums(inlineParse(shown), nums, pointFor)}</span>`;
+        return html`<${Markdown} text=${shown} inline=${!rich} mapInline=${(nodes) => __badgePointNums(nodes, nums, pointFor)}/>`;
       })()}</div>`;
     }
     case "tool_answer": {

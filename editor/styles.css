@@ -27002,14 +27002,26 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
   color: var(--surface);
   border-bottom-right-radius: 4px;
 }
-.chat-bubble-user .md-link { color: var(--surface); text-decoration-color: color-mix(in oklab, var(--surface) 60%, transparent); }
-.chat-bubble-user .md-link:hover { text-decoration-color: var(--surface); }
-.chat-bubble-user .md-code,
-.chat-bubble-user .md-link-file {
+.chat-bubble-user:not(.is-rich) .md-link { color: var(--surface); text-decoration-color: color-mix(in oklab, var(--surface) 60%, transparent); }
+.chat-bubble-user:not(.is-rich) .md-link:hover { text-decoration-color: var(--surface); }
+.chat-bubble-user:not(.is-rich) .md-code,
+.chat-bubble-user:not(.is-rich) .md-link-file {
   background: color-mix(in oklab, var(--surface) 18%, var(--accent));
   border-color: color-mix(in oklab, var(--surface) 30%, var(--accent));
   color: var(--surface);
 }
+/* A message with block markdown (a pasted reply, a list, a table) renders
+   the reply's own Markdown, whose styles assume the surface: the bubble
+   turns to a light accent tint so headings, tables and code read exactly as
+   they did in the reply. Wide content takes the row like a reply does. */
+.chat-bubble-user.is-rich {
+  max-width: 92%;
+  padding: 8px 12px;
+  background: color-mix(in oklab, var(--accent) 8%, var(--surface));
+  border: 1px solid color-mix(in oklab, var(--accent) 28%, var(--surface));
+  color: var(--text);
+}
+.chat-bubble-user.is-rich:has(.md-table-wrap, .md-pre, .md-preview, .md-mermaid, .md-decisions) { width: 92%; }
 /* Images a sent message carried (ChatSentImages): thumbnails above the text,
    click to open the chat lightbox. */
 .chat-bubble-images {
