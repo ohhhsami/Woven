@@ -89,8 +89,9 @@ function ChatTestHarness() {
     await opt.locator('.chat-direction-title').click({ force: true });
     assert.deepEqual(posts.filter(p => /^\/__(run|decision)\//.test(p)), [], 'clicking an answered option sends nothing');
 
-    // 3. The actions cluster: hidden until hover, expand sits beside copy.
-    const actions = row.locator(':scope > .chat-msg-actions');
+    // 3. The actions cluster (in the sticky rail ahead of the reply): hidden
+    // until hover, expand sits beside copy.
+    const actions = row.locator(':scope > .chat-msg-rail > .chat-msg-actions');
     await page.mouse.move(1300, 860);
     await page.waitForTimeout(250);
     assert.equal(await actions.evaluate(el => getComputedStyle(el).opacity), '0', 'actions hidden at rest');
