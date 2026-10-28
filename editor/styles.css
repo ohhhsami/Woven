@@ -37190,6 +37190,47 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
   text-decoration: underline 2px var(--wf-point-ring);
   text-underline-offset: 3px;
 }
+/* Text point handles, phone style: a caret bar at each end of the words,
+   the knob above the start and below the end. Only the knob takes the
+   pointer, through a hit area wider than it looks. */
+.chat-point-handle {
+  position: absolute;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--wf-point-ring);
+  border-radius: 1px;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+.chat-point-handle[data-show="true"] { opacity: 1; }
+.chat-point-handle-knob {
+  position: absolute;
+  left: -4px;
+  width: 10px;
+  height: 10px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: var(--wf-point-ring);
+  border: 1.5px solid #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  cursor: grab;
+  transform: scale(0.5);
+  transition: transform 0.12s ease;
+}
+.chat-point-handle[data-end="start"] .chat-point-handle-knob { top: -10px; }
+.chat-point-handle[data-end="end"] .chat-point-handle-knob { bottom: -10px; }
+.chat-point-handle-knob::before { content: ""; position: absolute; inset: -8px; border-radius: 50%; }
+.chat-point-handle[data-show="true"] .chat-point-handle-knob { pointer-events: auto; transform: none; }
+.chat-point-handle[data-show="true"] .chat-point-handle-knob:hover { transform: scale(1.2); }
+/* While a handle drags, the caret is found under the pointer: nothing of the
+   layer or a preview frame may catch that hit test. */
+.chat-body[data-point-drag],
+.chat-body[data-point-drag] * { cursor: grabbing !important; }
+.chat-body[data-point-drag] iframe,
+.chat-body[data-point-drag] .chat-point-layer * { pointer-events: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  .chat-point-handle, .chat-point-handle-knob { transition: none; }
+}
 
 
 /* ────────── Persona critique card (chat thread) ──────────

@@ -181,6 +181,64 @@ function ChatPointsHarness() {
     assert.ok(geo2 && (Math.abs(cy2 - tone2.y0) < 3 || Math.abs(cy2 - tone2.y0 - 21) < 3) && geo2.right <= plan2.x0, 'badge 2 in the margin by its line ' + JSON.stringify({ geo2, tone2 }));
     assert.deepEqual(await badgesClearOfText(), [], 'no badge over text (two on one reply)');
 
+    // 4b. Hovering the words shows a handle at each end; they hold while the
+    // pointer slips just off the words, and go a beat after it leaves.
+    const shownHandles = () => page.locator('.chat-point-handle[data-show="true"]').count();
+    const hlText = () => page.evaluate(() => { const h = CSS.highlights.get('woven-point'); return h ? [...h].map(r => r.toString()) : null; });
+    const darker = await phraseBox(1, 'darker');
+    await page.mouse.move((darker.x0 + darker.x1) / 2, darker.y0);
+    await page.waitForTimeout(50);
+    assert.equal(await shownHandles(), 2, 'hover on the words shows both handles');
+    await shot('text-handles');
+    const hs0 = await page.locator('.chat-point-handle[data-end="start"]').boundingBox();
+    const he0 = await page.locator('.chat-point-handle[data-end="end"]').boundingBox();
+    assert.ok(Math.abs(hs0.x + 1 - tone.x0) < 3 && Math.abs(he0.x + 1 - tone.x1) < 3, 'handles stand at the ends of the words ' + JSON.stringify({ hs0, he0, tone }));
+    await page.mouse.move((darker.x0 + darker.x1) / 2, darker.y0 + 22);
+    await page.waitForTimeout(800);
+    assert.equal(await shownHandles(), 2, 'just off the words the handles hold');
+    await page.mouse.move(1000, darker.y0);
+    await page.waitForTimeout(150);
+    assert.equal(await shownHandles(), 2, 'off the transcript they wait a beat');
+    await page.waitForTimeout(700);
+    assert.equal(await shownHandles(), 0, 'then they go');
+    // Drags a knob so its line lands on the middle of a phrase.
+    const dragKnob = async (end, seq, phrase, edge) => {
+      const target = await phraseBox(seq, phrase);
+      const words = await phraseBox(1, (await points())[1].quote.split(' ').slice(end === 'end' ? -1 : 0)[0]);
+      await page.mouse.move((words.x0 + words.x1) / 2, words.y0);
+      await page.waitForTimeout(50);
+      const knob = await page.locator('.chat-point-handle[data-end="' + end + '"][data-show="true"] .chat-point-handle-knob').boundingBox();
+      const bar = await page.locator('.chat-point-handle[data-end="' + end + '"][data-show="true"]').boundingBox();
+      const kx = knob.x + knob.width / 2, ky = knob.y + knob.height / 2;
+      // Move only by the line it stands on: the knob is above or below it.
+      const dy = ky - (bar.y + bar.height / 2);
+      // Slipping off the words on the way to the knob keeps it there.
+      await page.mouse.move(kx + 12, ky + (end === 'end' ? 10 : -10));
+      await page.waitForTimeout(300);
+      await page.mouse.move(kx, ky);
+      await page.mouse.down();
+      const tx = edge === 'start' ? target.x0 + 2 : edge === 'end' ? target.x1 - 2 : (target.x0 + target.x1) / 2;
+      await page.mouse.move(tx, target.y0 + dy, { steps: 10 });
+      await page.mouse.up();
+      await page.waitForTimeout(100);
+    };
+    await dragKnob('end', 1, 'docs', 'mid');
+    pts = await points();
+    assert.equal(pts.length, 2, 'moving a handle makes no new point');
+    assert.deepEqual([pts[1].n, pts[1].quote], [2, 'footer gets a darker tone. See the docs'], 'the end moved to the word under it');
+    assert.deepEqual(await hlText(), ['footer gets a darker tone. See the docs'], 'the highlight follows');
+    assert.equal(context.pages().length, 1, 'releasing on a link does not open it');
+    assert.ok((await ta.inputValue()).includes('[2]'), 'the chip stays');
+    await dragKnob('start', 1, 'details', 'mid');
+    assert.equal((await points())[1].quote, 'docs', 'the start never crosses the end: one word stays');
+    await dragKnob('start', 1, 'footer', 'start');
+    await dragKnob('end', 1, 'tone', 'mid');
+    pts = await points();
+    assert.deepEqual([pts.length, pts[1].quote], [2, 'footer gets a darker tone'], 'handles move both ends back');
+    assert.deepEqual(await hlText(), ['footer gets a darker tone']);
+    await page.mouse.move(1000, 10);
+    await page.waitForTimeout(700);
+
     // 5. A double click on a word makes ONE point (the word), not two.
     const banana = await phraseBox(4, 'banana');
     await page.mouse.dblclick((banana.x0 + banana.x1) / 2, banana.y0);

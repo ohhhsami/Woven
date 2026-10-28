@@ -47663,14 +47663,47 @@ function chatPointSelection(row, sel) {
     if (qStart < 0) qStart = start + a;
     qEnd = start + b;
   }
-  while (qStart >= 0 && qStart < qEnd && /\s/.test(text[qStart])) qStart++;
+  if (qStart < 0) return null;
+  const q = chatPointSnap(text, qStart, qEnd);
+  return q && { ...q, raw: text.slice(q.qStart, q.qEnd), text };
+}
+// Offsets trimmed of white space and widened to whole words: a drag (or a
+// handle) that stops inside a word means the whole word.
+function chatPointSnap(text, qStart, qEnd) {
+  while (qStart < qEnd && /\s/.test(text[qStart])) qStart++;
   while (qEnd > qStart && /\s/.test(text[qEnd - 1])) qEnd--;
-  if (qStart < 0 || qEnd <= qStart) return null;
-  // A drag that stops inside a word means the whole word.
+  if (qEnd <= qStart) return null;
   const word = (c) => !!c && /[\p{L}\p{N}_]/u.test(c);
   while (qStart > 0 && word(text[qStart - 1]) && word(text[qStart])) qStart--;
   while (qEnd < text.length && word(text[qEnd]) && word(text[qEnd - 1])) qEnd++;
-  return { qStart, qEnd, raw: text.slice(qStart, qEnd), text };
+  return { qStart, qEnd };
+}
+// The text offset in a message nearest a DOM position: a position in its own
+// text maps straight across, one elsewhere (an action bar, a gap between
+// blocks, another message) takes the next text boundary.
+function chatPointOffsetAt(row, node, offset) {
+  const { text, nodes } = chatPointText(row);
+  const own = nodes.find(t => t.node === node);
+  if (own) return { text, off: own.start + Math.min(offset, node.data.length) };
+  const at = row.ownerDocument.createRange();
+  try { at.setStart(node, offset); } catch { return null; }
+  for (const t of nodes) {
+    let c = -1;
+    try { c = at.comparePoint(t.node, 0); } catch { c = -1; }
+    if (c >= 0) return { text, off: t.start };
+  }
+  return { text, off: text.length };
+}
+function chatPointCaretAt(doc, x, y) {
+  if (doc.caretPositionFromPoint) {
+    const c = doc.caretPositionFromPoint(x, y);
+    return c && c.offsetNode ? [c.offsetNode, c.offset] : null;
+  }
+  if (doc.caretRangeFromPoint) {
+    const r = doc.caretRangeFromPoint(x, y);
+    return r ? [r.startContainer, r.startOffset] : null;
+  }
+  return null;
 }
 // Store payload for a press on a message: all of it, the selected words,
 // or one part of it (chatPointPartAt / the preview's own pick).
@@ -47926,11 +47959,22 @@ function ChatPointLayer({ bodyRef, points, threadKey, layoutKey }) {
         const rr = row.getBoundingClientRect();
         // The line to sit level with: the quote's first line, the part's
         // top, else the message's first line of text.
-        let line = null;
+        let line = null, handles = null;
         const r = p.quote ? chatPointRange(row, p) : null;
         if (r) {
           ranges.push(r);
           line = r.getClientRects()[0] || null;
+          // The handles stand on the first line's start and the last line's
+          // end; the line boxes are where a hover counts as on the words.
+          const boxes = Array.from(r.getClientRects()).filter(b => b.width > 0.5 && b.height > 0.5);
+          if (boxes.length) {
+            const a = boxes[0], z = boxes[boxes.length - 1];
+            handles = {
+              rects: boxes.map(b => ({ l: b.left - ox, t: b.top - oy, r: b.right - ox, b: b.bottom - oy })),
+              hs: { x: a.left - ox, t: a.top - oy, b: a.bottom - oy },
+              he: { x: z.right - ox, t: z.top - oy, b: z.bottom - oy },
+            };
+          }
         } else if (p.part && p.part.type === "preview-el") {
           // The page reports where its element is (th-point-rects); until
           // it has, the badge waits at the preview's top.
@@ -47967,7 +48011,7 @@ function ChatPointLayer({ bodyRef, points, threadKey, layoutKey }) {
         }
         used.push({ x, y });
         taken.set(row, used);
-        out[p.id] = { x: x - ox, y: y - oy };
+        out[p.id] = { x: x - ox, y: y - oy, ...(handles || {}) };
       }
       if (canHighlight) {
         if (ranges.length) CSS.highlights.set("woven-point", new Highlight(...ranges));
@@ -47991,14 +48035,125 @@ function ChatPointLayer({ bodyRef, points, threadKey, layoutKey }) {
       clearHighlight();
     };
   }, [sig, layoutKey]);
+
+  // A text point shows a handle at each end while the pointer is on its
+  // words (or its handles). A pointer heading for a handle often slips off
+  // the words first, so shown handles hold on a wider margin and only go a
+  // beat after the pointer leaves that too.
+  const geoRef = useRef(geo);
+  geoRef.current = geo;
+  const [hot, setHot] = useState(null);
+  const dragRef = useRef(null);
+  const hoverRef = useRef(null);
+  const hasText = points.some(p => p.quote);
+  useEffect(() => {
+    const body = bodyRef.current;
+    if (!body || !hasText) { setHot(null); return; }
+    let cur = null, hideTimer = 0;
+    const show = (id) => { clearTimeout(hideTimer); hideTimer = 0; if (cur !== id) setHot(cur = id); };
+    const hideSoon = () => {
+      if (!cur || hideTimer || dragRef.current) return;
+      hideTimer = setTimeout(() => { hideTimer = 0; setHot(cur = null); }, CHAT_POINT_HANDLE_GRACE);
+    };
+    const near = (g, pad, reach, x, y) => !!g && !!g.rects
+      && (g.rects.some(r => x >= r.l - pad && x <= r.r + pad && y >= r.t - pad && y <= r.b + pad)
+        || Math.hypot(x - g.hs.x, y - (g.hs.t - CHAT_POINT_KNOB)) <= reach
+        || Math.hypot(x - g.he.x, y - (g.he.b + CHAT_POINT_KNOB)) <= reach);
+    const onMove = (e) => {
+      if (dragRef.current) return;
+      const br = body.getBoundingClientRect();
+      const x = e.clientX - br.left - body.clientLeft + body.scrollLeft;
+      const y = e.clientY - br.top - body.clientTop + body.scrollTop;
+      const all = geoRef.current;
+      if (cur && near(all[cur], 3, 14, x, y)) return show(cur);
+      const hit = Object.keys(all).find(id => near(all[id], 3, 14, x, y));
+      if (hit) return show(hit);
+      if (cur && near(all[cur], 20, 32, x, y)) return show(cur);
+      hideSoon();
+    };
+    hoverRef.current = onMove;
+    body.addEventListener("mousemove", onMove);
+    body.addEventListener("mouseleave", hideSoon);
+    return () => {
+      clearTimeout(hideTimer);
+      hoverRef.current = null;
+      body.removeEventListener("mousemove", onMove);
+      body.removeEventListener("mouseleave", hideSoon);
+    };
+  }, [hasText]);
+
+  // Dragging a handle moves that end of the point to the word under it
+  // (whole words, like the selection that made it). The point keeps its
+  // number and chip; only its words change.
+  const startDrag = (e, p, end) => {
+    const WP = window.WovenPoints;
+    const body = bodyRef.current;
+    const g = geoRef.current[p.id];
+    const row = body && body.querySelector('[data-chat-seq="' + p.seq + '"]');
+    if (e.button !== 0 || !WP || !g || !g.hs || !row) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const doc = row.ownerDocument, win = doc.defaultView || window;
+    // The caret follows the line the handle stands on, not the knob under
+    // the pointer: keep the offset the grab started with.
+    const br = body.getBoundingClientRect();
+    const ox = br.left + body.clientLeft - body.scrollLeft, oy = br.top + body.clientTop - body.scrollTop;
+    const h = end ? g.he : g.hs;
+    const dx = e.clientX - (h.x + ox), dy = e.clientY - ((h.t + h.b) / 2 + oy);
+    dragRef.current = { id: p.id, end };
+    body.setAttribute("data-point-drag", "true");
+    const onMove = (ev) => {
+      const cur = WP.get(threadKey, p.n);
+      if (!cur || cur.sent || !cur.quote) return finish(null);
+      const c = chatPointCaretAt(doc, ev.clientX - dx, ev.clientY - dy);
+      const at = c && chatPointOffsetAt(row, c[0], c[1]);
+      if (!at) return;
+      // An end never crosses the other one: the point keeps a word at least.
+      const q = end
+        ? chatPointSnap(at.text, cur.qStart, Math.max(at.off, cur.qStart + 1))
+        : chatPointSnap(at.text, Math.min(at.off, cur.qEnd - 1), cur.qEnd);
+      if (!q || (q.qStart === cur.qStart && q.qEnd === cur.qEnd)) return;
+      WP.update(threadKey, p.n, { ...q, quote: chatPointClip(chatPointNorm(at.text.slice(q.qStart, q.qEnd)), 1000) });
+    };
+    const finish = (ev) => {
+      win.removeEventListener("pointermove", onMove, true);
+      win.removeEventListener("pointerup", finish, true);
+      win.removeEventListener("pointercancel", finish, true);
+      dragRef.current = null;
+      body.removeAttribute("data-point-drag");
+      // The release's click must not land on a link or card under it.
+      const swallow = (c) => { c.preventDefault(); c.stopPropagation(); };
+      win.addEventListener("click", swallow, true);
+      setTimeout(() => win.removeEventListener("click", swallow, true), 0);
+      if (ev && hoverRef.current) hoverRef.current(ev);
+    };
+    win.addEventListener("pointermove", onMove, true);
+    win.addEventListener("pointerup", finish, true);
+    win.addEventListener("pointercancel", finish, true);
+  };
+
   if (!points.length) return null;
+  const handle = (p, g, end) => {
+    const h = end ? g.he : g.hs;
+    return html`<div key=${p.id + (end ? ":e" : ":s")} className="chat-point-handle" data-end=${end ? "end" : "start"}
+        data-show=${hot === p.id ? "true" : null}
+        style=${{ left: h.x + "px", top: h.t + "px", height: Math.max(h.b - h.t, 8) + "px" }}>
+      <span className="chat-point-handle-knob" aria-label=${(end ? "Move the end of point " : "Move the start of point ") + p.n}
+        onPointerDown=${(e) => startDrag(e, p, end)} onMouseDown=${(e) => e.stopPropagation()}/>
+    </div>`;
+  };
   return html`<div className="chat-point-layer" aria-label="Points">
     <style>${marks.join("\n")}</style>
     ${points.map(p => geo[p.id] && html`
       <${WorkflowPointBadge} key=${p.id} point=${p} x=${geo[p.id].x} y=${geo[p.id].y} scale=${1} threadKey=${threadKey} alignRight=${true}/>
     `)}
+    ${points.map(p => geo[p.id] && geo[p.id].hs && [handle(p, geo[p.id], false), handle(p, geo[p.id], true)])}
   </div>`;
 }
+// Text point handles: knob radius, and how long shown handles wait after
+// the pointer leaves them.
+const CHAT_POINT_KNOB = 5;
+const CHAT_POINT_HANDLE_GRACE = 600;
 
 // Where an element point sits relative to the canvas node showing its page,
 // in world units, so node drag / pan / zoom move the badge with no layout

@@ -238,6 +238,22 @@
     emit({ type: "lost", threadKey: tk, n: n, lost: !!lost });
   }
 
+  // An unsent point names something slightly different (a chat text point's
+  // handles moved): the fields in patch replace its own. Its number, id and
+  // chip stay, so the composer has nothing to redo.
+  function update(tk, n, patch) {
+    var p = get(tk, n);
+    if (!p || p.sent || !patch) return null;
+    var rec = load(tk);
+    var q = {};
+    for (var k in p) if (Object.prototype.hasOwnProperty.call(p, k)) q[k] = p[k];
+    for (var k2 in patch) if (Object.prototype.hasOwnProperty.call(patch, k2)) q[k2] = patch[k2];
+    rec.points = rec.points.map(function (x) { return x.n === n ? q : x; });
+    save(tk);
+    emit({ type: "updated", threadKey: tk, n: n, point: q });
+    return q;
+  }
+
   // The new-chat shell ("draft") became a real run: its points move over,
   // and so does a point mode armed for it. Left on "draft" it kept the
   // canvas pointing for a thread no composer shows, with the button off.
@@ -437,6 +453,7 @@
     markSent: markSent,
     setLost: setLost,
     setPicture: setPicture,
+    update: update,
     migrate: migrate,
     nextN: nextN,
     mode: mode,
