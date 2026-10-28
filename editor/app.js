@@ -81051,6 +81051,10 @@ document.addEventListener("focusin", placeInlineTabTip);
      like the native tip, so sweeping the canvas does not flash bubbles, and
      anchors the tip at the pointer: the region's own top can be far away or
      off-screen.
+   A part of the control that shows its own tip (a HoverTip inside it, like
+   the checks chip's per-check icons) wins while the pointer is on it: the
+   control's tip goes, and comes back only after the pointer rests elsewhere
+   on the control, so sweeping across the parts does not flash it between.
    Like the native tip, none opens while a button is held (drags, marquee,
    wiring), and a shown one closes on press, key, wheel or scroll until the
    pointer leaves. Iframes keep the native title: it is the frame's
@@ -81059,7 +81063,7 @@ document.addEventListener("focusin", placeInlineTabTip);
 const TITLE_TIP_NATIVE_SEL = "iframe";
 const TITLE_TIP_REST_MS = 450;
 const TITLE_TIP_SMALL_W = 200, TITLE_TIP_SMALL_H = 64;
-let _parkedTitle = null;   // { el, obs, bubble, timer, closed, rest, x, y }
+let _parkedTitle = null;   // { el, obs, bubble, timer, closed, rest, under, x, y }
 // The title React currently renders on `el`, or undefined when React does
 // not own it (set imperatively, or not a React element). Restoring from it
 // on leave keeps a title React changed or removed while parked from coming
@@ -81093,9 +81097,22 @@ function releaseParkedTitle() {
   if (title) p.el.setAttribute("title", title);
   else p.el.removeAttribute("title");
 }
+// The pointer is on a part of `el` that opens its own tip (HoverTip marks its
+// anchor data-own-tip).
+function ownTipPartUnder(target, el) {
+  const part = target && target.closest ? target.closest("[data-own-tip]") : null;
+  return !!part && part !== el && el.contains(part) && tipShowsFor(part, part.getAttribute("aria-description"));
+}
+function yieldParkedTitle(p, under) {
+  if (under === p.under) return;
+  p.under = under;
+  clearTimeout(p.timer);
+  if (under) { if (p.bubble) { p.bubble.remove(); p.bubble = null; } return; }
+  if (!p.closed) p.timer = setTimeout(showParkedTitleTip, TITLE_TIP_REST_MS);
+}
 function showParkedTitleTip() {
   const p = _parkedTitle;
-  if (!p || p.closed || p.bubble || !p.el.isConnected) return;
+  if (!p || p.closed || p.under || p.bubble || !p.el.isConnected) return;
   const title = p.el.getAttribute("data-th-title");
   if (!title) return;
   // A large region anchors at the pointer: its x on a wide one, a band
@@ -81126,13 +81143,13 @@ function showParkedTitleTip() {
 }
 function parkHoveredTitle(e) {
   const el = e.target && e.target.closest ? e.target.closest("[title], [data-th-title]") : null;
-  if (_parkedTitle && _parkedTitle.el === el) return;
+  if (_parkedTitle && _parkedTitle.el === el) { yieldParkedTitle(_parkedTitle, ownTipPartUnder(e.target, el)); return; }
   releaseParkedTitle();
   if (!el || !el.getAttribute("title") || el.matches(TITLE_TIP_NATIVE_SEL)) return;
   el.setAttribute("data-th-title", el.getAttribute("title"));
   el.removeAttribute("title");
   const p = {
-    el, obs: null, bubble: null, timer: 0, rest: false, x: e.clientX, y: e.clientY,
+    el, obs: null, bubble: null, timer: 0, rest: false, under: ownTipPartUnder(e.target, el), x: e.clientX, y: e.clientY,
     closed: e.buttons !== 0 || el.matches("[data-tip-host], .tab-icon") || !tipShowsFor(el, el.getAttribute("data-th-title")),
   };
   // React re-sets the title when its value changes (a toggle's label after
@@ -81148,6 +81165,7 @@ function parkHoveredTitle(e) {
   if (p.closed) return;
   const r = el.getBoundingClientRect();
   p.rest = r.width > TITLE_TIP_SMALL_W || r.height > TITLE_TIP_SMALL_H;
+  if (p.under) return;
   if (p.rest) p.timer = setTimeout(showParkedTitleTip, TITLE_TIP_REST_MS);
   else showParkedTitleTip();
 }
@@ -81162,7 +81180,7 @@ document.addEventListener("mousemove", (e) => {
   const p = _parkedTitle;
   if (!p) return;
   if (!p.el.isConnected) { releaseParkedTitle(); return; }
-  if (!p.rest || p.closed || p.bubble) return;
+  if (!p.rest || p.closed || p.under || p.bubble) return;
   p.x = e.clientX; p.y = e.clientY;
   clearTimeout(p.timer);
   p.timer = setTimeout(showParkedTitleTip, TITLE_TIP_REST_MS);
@@ -81220,6 +81238,7 @@ function HoverTip({ tip, className, disabled, onClick, onMouseDown, ariaLabel, a
     return html`
       <span
         ref=${anchorRef}
+        data-own-tip
         className=${className}
         onClick=${onClick}
         onMouseDown=${onMouseDown}
@@ -81241,6 +81260,7 @@ function HoverTip({ tip, className, disabled, onClick, onMouseDown, ariaLabel, a
     return html`
       <label
         ref=${anchorRef}
+        data-own-tip
         className=${className}
         onClick=${onClick}
         onMouseDown=${onMouseDown}
@@ -81269,6 +81289,7 @@ function HoverTip({ tip, className, disabled, onClick, onMouseDown, ariaLabel, a
     return html`
       <span
         ref=${anchorRef}
+        data-own-tip
         className=${(className || "") + " th-disabled-wrap"}
         onMouseEnter=${place}
         onMouseLeave=${clear}
@@ -81293,6 +81314,7 @@ function HoverTip({ tip, className, disabled, onClick, onMouseDown, ariaLabel, a
   return html`
     <button
       ref=${anchorRef}
+      data-own-tip
       className=${className}
       onClick=${onClick}
       onMouseDown=${onMouseDown}
