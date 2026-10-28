@@ -56,6 +56,7 @@ import helper_jobs
 import typed_judge
 import visual_report
 import plan_split
+import btw as _btw
 import caretaker as _caretaker
 _caretaker.bind(_sys.modules[__name__])   # reads serve's globals lazily, at call time
 import datetime as _dt
@@ -10923,9 +10924,9 @@ def _queue_drain_maybe(state, mode: str = "stdin") -> None:
                 except Exception as e:
                     print(f"[queue] stdin deliver failed run={state.run_id}: {e}", flush=True)
             else:
-                ok = _queue_deliver_via_resume(state, text, auto=head.get("auto") or "",
+                ok = _queue_deliver_via_resume(state, head.get("text") or text, auto=head.get("auto") or "",
                                                queue_id=head.get("id") or "", mode=head.get("mode"),
-                                               critic=head.get("critic"))
+                                               critic=head.get("critic"), send=text)
             if ok:
                 _queue_drop(state, head.get("id"))
             # A failed delivery leaves the message at the head: the next turn
@@ -10958,17 +10959,21 @@ def _user_echo(text: str, auto: str = "", queue_id: str = "", mode=None) -> dict
     return d
 
 
-def _queue_deliver_via_resume(state, text: str, auto: str = "", queue_id: str = "", mode=None, critic=None) -> bool:
+def _queue_deliver_via_resume(state, text: str, auto: str = "", queue_id: str = "", mode=None, critic=None,
+                              send: str = "") -> bool:
     """Respawn the run with the queued text as its next message, by POSTing our
     own /resume. Building the resume spawn inline here would mean duplicating
     the tier / prototype / guards / MCP reconstruction that handler owns, and a
     second copy of that is exactly how a resumed thread ends up on a different
-    system prompt (the resume-tier-balloon class of bug)."""
+    system prompt (the resume-tier-balloon class of bug). `send`, when given,
+    is what the agent receives; the thread echoes `text`, as the stdin route
+    does."""
     try:
         import urllib.request
         req = urllib.request.Request(
             f"http://127.0.0.1:{PORT}/__run/{state.run_id}/resume",
             data=json.dumps(dict(_user_echo(text, auto, queue_id, mode),
+                                 **({"send": send} if send and send != text else {}),
                                  **({"critic": critic} if isinstance(critic, dict) else {}))).encode("utf-8"),
             headers={"Content-Type": "application/json"},
             method="POST",
@@ -11044,14 +11049,48 @@ def _split_open_check(body: dict, project_id: str, parent) -> None:
     threading.Thread(target=_work, daemon=True, name="split-check-open").start()
 
 
+def _split_check_in_planner(parent, group: dict, rows: list, project_root) -> None:
+    """Queue the plan check into the planning thread, through the same queue
+    a typed follow-up takes: it waits for a turn the user is in to end, and a
+    parked or exited planner is resumed. The planner already holds the asks
+    and the plan, so this is one more turn there instead of a new thread that
+    loads its whole context from nothing. Normal mode: the check edits, and
+    the thread's last message was the plan."""
+    try:
+        with open(os.path.join(project_root or "", "plan-splits", parent.run_id + ".json"),
+                  "r", encoding="utf-8") as f:
+            current = plan_split.manifest_current(json.load(f), group)
+    except Exception:
+        current = False
+    n = len(group.get("items") or [])
+    entry = {
+        "id": uuid.uuid4().hex[:12],
+        "text": "Plan check: the %d split thread%s finished. Checking the work against the plan."
+                % (n, "" if n == 1 else "s"),
+        "send": plan_split.check_brief(group, rows, group.get("snapshot"),
+                                       in_planner=True, manifest_current=current),
+        "auto": "split-check",
+        "mode": "normal",
+        "meta": {"splitId": group.get("id")},
+        "at": time.time(),
+    }
+    with _QUEUE_LOCK:
+        parent.msg_queue = list(getattr(parent, "msg_queue", None) or []) + [entry]
+    _queue_persist(parent)
+    parent.append("status", {"label": "split-check", "splitId": group.get("id"),
+                             "checkRunId": parent.run_id, "inPlanner": True})
+    _queue_drain_maybe(parent, mode="stdin")
+    _queue_drain_maybe(parent, mode="resume")
+
+
 def _split_join_maybe(state) -> None:
     """Once EVERY thread of a plan split has settled (finished its turn, or
-    was stopped by the user), open a SEPARATE plan-check thread (see
-    plan_split.py). Never the planning thread: the user may have stopped it,
-    and a stop must stay a stop. Called at each turn end and process exit of
-    a split thread; a no-op for everything else, for a group with a thread
-    still working, for a group already checked, and for a group the user
-    stopped entirely."""
+    was stopped by the user), run the plan check (see plan_split.py) in the
+    PLANNING thread. Only when the user stopped the planner, or the daemon
+    no longer holds it, does the check open a separate thread: a stop must
+    stay a stop. Called at each turn end and process exit of a split thread;
+    a no-op for everything else, for a group with a thread still working, for
+    a group already checked, and for a group the user stopped entirely."""
     split = getattr(state, "split", None)
     if not split:
         return
@@ -11080,6 +11119,10 @@ def _split_join_maybe(state) -> None:
         # plan snapshot, and `state` may be the least complete copy.
         group = next((s.split for s in members if (s.split or {}).get("snapshot")),
                      next((s.split for s in members if (s.split or {}).get("items")), split))
+        if parent is not None and getattr(parent, "stop_reason", None) != "user-stop":
+            _split_check_in_planner(parent, group, rows, getattr(parent, "project_root", None)
+                                    or getattr(state, "project_root", None))
+            return
         title = ("Plan check: " + ((getattr(parent, "title", None) or "")
                                    or group["items"][0]["title"]))[:60]
         body = {"kind": "freeform", "title": title, "_splitId": split["id"],
@@ -17541,7 +17584,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             # /__run/<id>/stop · user-message · tool-result · resume · delete
             if parsed.path == "/__runs/delete":
                 return self._runs_delete_bulk(qs)
-            m = re.match(r"^/__run/([0-9a-f]{6,64})/(stop|user-message|tool-result|resume|delete|rename|compact|handoff|enqueue|queue)$", parsed.path)
+            m = re.match(r"^/__run/([0-9a-f]{6,64})/(stop|user-message|tool-result|resume|delete|rename|compact|handoff|enqueue|queue|btw)$", parsed.path)
             if m:
                 run_id, action = m.group(1), m.group(2)
                 if action == "rename":
@@ -17562,6 +17605,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                     return self._run_enqueue(run_id)
                 if action == "queue":
                     return self._run_queue_op(run_id)
+                if action == "btw":
+                    return self._run_btw(run_id, qs)
                 return self._run_user_message(run_id)
         except ValueError as e:
             return self._reply(400, {"error": str(e)})
@@ -38458,6 +38503,58 @@ class H(http.server.SimpleHTTPRequestHandler):
     #   for every runtime - the resume paths are compact-aware via
     #   _transcript_from_run_events. Refuses while a turn is in flight, and
     #   (unless force=1) while a gate card is waiting for the user.
+    # POST /__run/<id>/btw?project=  body: {question}  -> {answer, runtime, model}
+    # A side question on the thread (the composer's `/btw`), answered from the
+    # thread's event log by ONE tool-less call on its runtime's FAST model
+    # (editor/btw.py). It appends nothing to the thread and never reaches the
+    # agent, so it is safe mid-turn and on any runtime. Not a helper job of
+    # the thread either: those gate its turn end, and its Stop cancels them.
+    def _run_btw(self, run_id, qs):
+        body = self._read_json_body()
+        question = str(body.get("question") or "").strip()
+        if not question:
+            return self._reply(400, {"error": "empty question"})
+        with RUNS_LOCK:
+            state = RUNS.get(run_id)
+        if not state:
+            try:
+                state = _rehydrate_run_from_jsonl(run_id, resolve_project_root(qs))
+            except Exception:
+                state = None
+            if not state:
+                try:
+                    state = _rehydrate_system_run(run_id)
+                except Exception:
+                    state = None
+            if not state:
+                return self._reply(404, {"error": "unknown runId", "runId": run_id})
+        with state.lock:
+            events = list(state.events)
+        _proc = state.proc
+        working = bool(_proc is not None and _proc.poll() is None and not state.turn_done)
+        cfg = _compact_config()
+        runtime = getattr(state, "agent_id", None) or _agent_default_runtime()
+        if runtime not in model_routing.RUNTIMES:
+            runtime = "claude"
+        prompt = _btw.prompt(events, question, working=working, title=getattr(state, "title", None))
+        try:
+            profile = model_routing.resolve("fast", runtime, None, cfg, role="summary")
+            with helper_jobs.execution("btw-" + uuid.uuid4().hex[:10], None, profile["runtime"],
+                                       cfg.get("helperConcurrency", {}).get(profile["runtime"], 2)):
+                answer = _assistant_agent_complete(_btw.SYSTEM, prompt, model=profile["model"],
+                                                   runtime=profile["runtime"], execution_profile=profile,
+                                                   tools="none", timeout=150,
+                                                   reasoning=profile.get("reasoning"))
+        except subprocess.TimeoutExpired:
+            return self._reply(504, {"error": "the side question took too long; try again"})
+        except Exception as e:
+            return self._reply(502, {"error": f"could not answer: {str(e)[:300]}"})
+        answer = (answer or "").strip()
+        if not answer:
+            return self._reply(502, {"error": "the model returned an empty answer"})
+        return self._reply(200, {"answer": answer, "runtime": profile["runtime"],
+                                 "model": profile.get("model")})
+
     def _run_compact(self, run_id, qs):
         with RUNS_LOCK:
             state = RUNS.get(run_id)
@@ -39369,8 +39466,10 @@ class H(http.server.SimpleHTTPRequestHandler):
         if state.session_id and _session_retired_by_compact(state):
             state.session_id = None
         # What the agent receives (the mode's rules folded in) vs what the
-        # thread echoes (the user's words, stamped with the mode).
-        send, chat_mode = _mode_send(state, text, body.get("mode"), body.get("critic"))
+        # thread echoes (the user's words, stamped with the mode). A queued
+        # message's composed `send` reaches the agent; `text` is echoed.
+        send, chat_mode = _mode_send(state, (body.get("send") or "").strip() or text,
+                                     body.get("mode"), body.get("critic"))
         # Codex/opencode resume. Neither has Claude's stream-json
         # --resume <session-id> protocol; each `codex exec` / `opencode run`
         # is a fresh session. We fake resume by reconstructing the prior

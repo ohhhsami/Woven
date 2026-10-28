@@ -36235,6 +36235,37 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
   cursor: pointer;
 }
 .chat-guards-note-undo:hover { color: var(--text); }
+/* `/btw` side answer: above the composer, outside the transcript (it is
+   never part of the thread). Dismissed by its X or replaced by the next. */
+.chat-btw {
+  margin: 0 10px 6px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-2);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text);
+}
+.chat-btw-head { display: flex; align-items: center; gap: 6px; padding: 5px 6px 0 9px; min-width: 0; }
+.chat-btw-tag {
+  flex: 0 0 auto;
+  font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.04em; text-transform: uppercase;
+  color: var(--text-muted); padding: 1px 5px; border: 1px solid var(--border); border-radius: 3px;
+  background: var(--surface);
+}
+.chat-btw-q { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
+.chat-btw-x {
+  flex: 0 0 auto; display: flex; border: 0; background: transparent; cursor: pointer;
+  color: var(--text-faint); padding: 2px; border-radius: 5px;
+}
+.chat-btw-x:hover { background: var(--surface); color: var(--text); }
+.chat-btw-x svg { width: 13px; height: 13px; }
+.chat-btw-body { padding: 4px 9px 6px; max-height: 38vh; overflow: auto; overflow-wrap: anywhere; }
+.chat-btw-body > :first-child { margin-top: 0; }
+.chat-btw-body > :last-child { margin-bottom: 0; }
+.chat-btw-wait, .chat-btw-foot { color: var(--text-faint); font-size: 11px; }
+.chat-btw-err { color: var(--danger, var(--text)); font-size: 11.5px; }
+.chat-btw-foot { padding: 0 9px 5px; }
 
 /* ────────── First-run guided tour (GuideTour in app.js) ──────────
    Four shutter strips dim everything except the spotlit hole (the hole is

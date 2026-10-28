@@ -11,6 +11,10 @@ ONE thread because they "share two files"; the plan check ran inside the
 planning thread the user had stopped; a user-stopped duplicate triggered that
 check; and a typed "split" opened a second copy of a still-running item.
 
+The check now goes back into the planning thread (one more turn there, not a
+whole new thread), and opens a separate thread only when the planner was
+stopped or is gone.
+
 Run: python3 -m unittest discover -s editor/tests -p test_plan_split.py -v
 """
 import importlib.util
@@ -340,9 +344,13 @@ class JoinTests(unittest.TestCase):
         self.b = fake_run("b", split(1), turn_done=False, turns=0)
         self.runs = {"plan1": self.parent, "a": self.a, "b": self.b}
         self.opened = []
+        self.drained = []
         patches = [patch.dict(serve.RUNS, self.runs, clear=True),
                    patch.object(serve, "_split_open_check",
-                                lambda body, pid, parent: self.opened.append((body, pid, parent)))]
+                                lambda body, pid, parent: self.opened.append((body, pid, parent))),
+                   patch.object(serve, "_queue_persist", lambda state: None),
+                   patch.object(serve, "_queue_drain_maybe",
+                                lambda state, mode="stdin": self.drained.append((state.run_id, mode)))]
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
@@ -351,12 +359,61 @@ class JoinTests(unittest.TestCase):
         self.b.turn_done, self.b.turns_completed = True, 1
         self.b.append("agent", {"type": "status", "label": "done", "result": result})
 
-    def test_opens_one_separate_check_thread_after_the_last_sibling(self):
+    def queued_check(self):
+        self.assertEqual(len(self.parent.msg_queue), 1)
+        return self.parent.msg_queue[0]
+
+    def test_queues_the_check_into_the_planning_thread_after_the_last_sibling(self):
         serve._split_join_maybe(self.a)
-        self.assertEqual(self.opened, [])
+        self.assertEqual(self.parent.msg_queue, [])
         self.finish_b()
         serve._split_join_maybe(self.b)
         serve._split_join_maybe(self.a)          # a later turn end must not re-fire
+        self.assertEqual(self.opened, [])        # no separate thread
+        entry = self.queued_check()
+        self.assertEqual((entry["auto"], entry["mode"]), ("split-check", "normal"))
+        self.assertTrue(entry["text"].startswith("Plan check: the 2 split threads finished"))
+        self.assertIn("quota built", entry["send"])
+        self.assertIn("The plan you wrote in this thread", entry["send"])
+        # the planner already holds the asks and the plan
+        self.assertNotIn("THE PLAN THEY APPROVED", entry["send"])
+        self.assertNotIn("WHAT THE USER ASKED", entry["send"])
+        # no manifest on disk to match: the briefs ride along
+        self.assertIn("build the quota screen", entry["send"])
+        self.assertEqual(self.drained, [("plan1", "stdin"), ("plan1", "resume")])
+        st = [e["data"] for e in self.parent.events if e["data"].get("label") == "split-check"]
+        self.assertEqual(st, [{"label": "split-check", "splitId": "plan1-abc",
+                               "checkRunId": "plan1", "inPlanner": True}])
+
+    def test_reads_the_briefs_from_the_manifest_it_executed(self):
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, True)
+        os.makedirs(os.path.join(root, "plan-splits"))
+        with open(os.path.join(root, "plan-splits", "plan1.json"), "w") as f:
+            json.dump({"items": [dict(it, brief="b%d" % i) for i, it in enumerate(ITEMS)]}, f)
+        self.parent.project_root = root
+        self.finish_b()
+        serve._split_join_maybe(self.b)
+        send = self.queued_check()["send"]
+        self.assertIn("its brief: items[0].brief in your manifest", send)
+        self.assertNotIn("build the quota screen", send)
+
+    def test_a_re_planned_manifest_sends_the_briefs_again(self):
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, True)
+        os.makedirs(os.path.join(root, "plan-splits"))
+        with open(os.path.join(root, "plan-splits", "plan1.json"), "w") as f:
+            json.dump({"items": [{"title": "A revised item", "brief": "x"}]}, f)
+        self.parent.project_root = root
+        self.finish_b()
+        serve._split_join_maybe(self.b)
+        self.assertIn("build the quota screen", self.queued_check()["send"])
+
+    def test_a_stopped_planning_thread_gets_a_separate_check(self):
+        self.parent.stop_reason, self.parent.done = "user-stop", True
+        self.finish_b()
+        serve._split_join_maybe(self.b)
+        self.assertEqual(self.parent.msg_queue, [])   # a stop stays a stop
         self.assertEqual(len(self.opened), 1)
         body, pid, parent = self.opened[0]
         self.assertEqual((pid, parent, body["parent"]), ("sample", self.parent, "plan1"))
@@ -364,13 +421,6 @@ class JoinTests(unittest.TestCase):
         self.assertIn("quota built", body["prompt"])
         self.assertIn("THE PLAN THEY APPROVED", body["prompt"])
         self.assertTrue(body["title"].startswith("Plan check: "))
-        self.assertEqual(self.parent.msg_queue, [])   # never queued on the planner
-
-    def test_a_stopped_planning_thread_does_not_matter(self):
-        self.parent.stop_reason, self.parent.done = "user-stop", True
-        self.finish_b()
-        serve._split_join_maybe(self.b)
-        self.assertEqual(len(self.opened), 1)
 
     def test_missing_planning_thread_still_gets_a_check(self):
         del serve.RUNS["plan1"]
@@ -384,24 +434,44 @@ class JoinTests(unittest.TestCase):
     def test_a_user_stopped_thread_settles_but_is_not_rebuilt(self):
         self.b.stop_reason, self.b.done = "user-stop", True
         serve._split_join_maybe(self.b)
-        prompt = self.opened[0][0]["prompt"]
-        self.assertIn('"Rename the sidebar entry" - thread b - STOPPED by the user', prompt)
+        self.assertIn('"Rename the sidebar entry" - thread b - STOPPED by the user',
+                      self.queued_check()["send"])
 
     def test_a_fully_stopped_group_opens_nothing(self):
         for r in (self.a, self.b):
             r.stop_reason, r.done = "user-stop", True
         serve._split_join_maybe(self.b)
-        self.assertEqual(self.opened, [])
+        self.assertEqual((self.opened, self.parent.msg_queue), ([], []))
 
     def test_a_restart_does_not_re_fire_a_checked_group(self):
         self.finish_b()
         self.parent.append("status", {"label": "split-check", "splitId": "plan1-abc"})
         serve._split_join_maybe(self.b)
-        self.assertEqual(self.opened, [])
+        self.assertEqual((self.opened, self.parent.msg_queue), ([], []))
 
     def test_ordinary_runs_are_untouched(self):
         serve._split_join_maybe(fake_run("solo"))
-        self.assertEqual(self.opened, [])
+        self.assertEqual((self.opened, self.parent.msg_queue), ([], []))
+
+    def test_a_resumed_delivery_echoes_the_short_line_and_sends_the_brief(self):
+        import urllib.request
+        sent = []
+
+        class Resp:
+            status = 200
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+        def urlopen(req, timeout=None):
+            sent.append(json.loads(req.data.decode("utf-8")))
+            return Resp()
+        with patch.object(urllib.request, "urlopen", urlopen):
+            ok = serve._queue_deliver_via_resume(self.parent, "Plan check: done.", auto="split-check",
+                                                 queue_id="q1", mode="normal", send="PLAN CHECK. full brief")
+        self.assertTrue(ok)
+        self.assertEqual(sent[0], {"text": "Plan check: done.", "auto": "split-check", "queueId": "q1",
+                                   "mode": "normal", "send": "PLAN CHECK. full brief"})
 
     def test_a_second_split_is_refused_while_the_first_is_working(self):
         busy = serve._split_busy_group("plan1", "plan1-new")

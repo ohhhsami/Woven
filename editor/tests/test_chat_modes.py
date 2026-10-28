@@ -55,8 +55,14 @@ class ModeTextTests(unittest.TestCase):
         self.assertIn('(the user picked "Plan" mode for this message)', out)
         self.assertIn("Before you BUILD anything asked for in this message,", out)
         self.assertNotIn('ON for this thread', out)
-        # same rules as the spawn-time stub: everything after its header line
-        self.assertIn(caps.PLAN_MODE_STUB.split("\n", 4)[4], out)
+        # same rules as the spawn-time stub: everything after its header line,
+        # except who runs the plan check (this thread now, a separate one then)
+        self.assertIn("sends THIS thread a plan-check message", out)
+        self.assertNotIn("SEPARATE plan-check thread", out)
+        tail = caps.PLAN_MODE_STUB.split("\n", 4)[4]
+        cut = tail.index("Once every split thread has finished")
+        self.assertIn(tail[:cut], out)
+        self.assertIn(tail[tail.index("- On ANY OTHER REPLY"):], out)
 
     def test_plan_on_an_unbuilt_prototype_runs_the_prototype_pipeline_first(self):
         out = caps.chat_mode_message("plan", "normal", "build a task tracker app", unbuilt=True)

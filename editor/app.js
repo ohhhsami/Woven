@@ -19249,6 +19249,32 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
   const focusTick  = (run && run.focusTick)  || 0;
   const focusDoneRef = useRef(0);
   const [focusMiss, setFocusMiss] = useState(false);
+  // `/btw` side question (ChatComposer catches it): the daemon answers it
+  // from this thread's log (POST /__run/<id>/btw, editor/btw.py) and it is
+  // shown here only. The agent never sees it and the thread never records
+  // it, so it works mid-turn. One at a time: a new one replaces the last.
+  const [btw, setBtw] = useState(null);
+  const btwSeqRef = useRef(0);
+  useEffect(() => { btwSeqRef.current++; setBtw(null); }, [run?.runId]);
+  const dismissBtw = () => { btwSeqRef.current++; setBtw(null); };
+  const askBtw = async (question) => {
+    const runId = run?.runId;
+    if (!runId) return;
+    const id = ++btwSeqRef.current;
+    setBtw({ id, question, status: "pending" });
+    try {
+      const r = await fetch(apiUrl(`/__run/${encodeURIComponent(runId)}/btw`), {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (btwSeqRef.current !== id) return;
+      if (!r.ok || !j.answer) throw new Error(j.error || `HTTP ${r.status}`);
+      setBtw({ id, question, status: "done", answer: j.answer, model: j.model || j.runtime || "" });
+    } catch (e) {
+      if (btwSeqRef.current === id) setBtw({ id, question, status: "error", error: e.message || String(e) });
+    }
+  };
   useEffect(() => {
     if (!focusTick) return;
     setFocusMiss(false);
@@ -19869,8 +19895,24 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
           `}
         </div>
       `}
+      ${btw && !readOnly && html`
+        <div className="chat-btw" role="status" aria-live="polite">
+          <div className="chat-btw-head">
+            <span className="chat-btw-tag">btw</span>
+            <span className="chat-btw-q" title=${btw.question}>${btw.question}</span>
+            <button type="button" className="chat-btw-x" title="Dismiss" aria-label="Dismiss" onClick=${dismissBtw}><${Icon.X}/></button>
+          </div>
+          <div className="chat-btw-body">
+            ${btw.status === "pending" ? html`<span className="chat-btw-wait">Answering from this thread...</span>`
+              : btw.status === "error" ? html`<span className="chat-btw-err">${btw.error}</span>`
+              : html`<${Markdown} text=${btw.answer}/>`}
+          </div>
+          ${btw.status === "done" && html`<div className="chat-btw-foot">Answered from this thread${btw.model ? " by " + btw.model : ""}. The agent does not see it.</div>`}
+        </div>
+      `}
       ${readOnly ? null : html`<${ChatComposer}
         dropRef=${composerDropRef}
+        onBtw=${askBtw}
         runId=${run?.runId}
         isNew=${isNew}
         chatMode=${effMode}
@@ -20444,7 +20486,19 @@ async function __pickerLoadDesignSystems() {
   return out;
 }
 
+// Composer commands: typed words the composer handles itself instead of
+// sending them to the agent (ChatComposer's send()).
+async function __pickerLoadCommands() {
+  return [{
+    ns: "command", kind: "cc", slug: "btw",
+    name: "btw", description: "Ask a side question about this thread. The agent does not see it and keeps working.",
+    token: "/command/btw", insertText: "/btw ",
+    preview: { kind: "glyph" },
+  }];
+}
+
 const PICKER_NAMESPACES = [
+  { trigger: "/", key: "command",      label: "Commands",       hint: "handled by the chat, not the agent",   eager: true,  load: __pickerLoadCommands },
   { trigger: "/", key: "orchestrator", label: "Orchestrators",  hint: "build pipelines the agent dispatches", eager: true,  load: __pickerLoadOrchestrators },
   { trigger: "/", key: "skill",        label: "Skills",         hint: "workspace instruction documents",      eager: true,  load: __pickerLoadSkills },
   { trigger: "/", key: "media",        label: "Media",          hint: "image / video / audio / 3d generation", eager: true, load: __pickerLoadMedia },
@@ -20883,7 +20937,7 @@ function PointChipHoverCard({ point, threadKey, rect, onEnter, onLeave }) {
     </div>
   `, document.body);
 }
-function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, onResumed, selectionCount, runStatus, onStop, toolbarLeft, toolbarRight, targetBar, agentId, runtimeDriver, userMsgCount, deliveredQueueIds, interceptSend, chatMode, critic, pointTool, dropRef }) {
+function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, onResumed, selectionCount, runStatus, onStop, toolbarLeft, toolbarRight, targetBar, agentId, runtimeDriver, userMsgCount, deliveredQueueIds, interceptSend, chatMode, critic, pointTool, dropRef, onBtw }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -21801,6 +21855,20 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
 
   const send = async () => {
     if (!canSend) return;
+    // `/btw <question>`: a side question on this thread, answered beside it
+    // (ChatDrawer's onBtw -> POST /__run/<id>/btw). It never reaches the
+    // agent or the thread, so it goes before the queue: mid-turn is fine.
+    // Attachments and boards stay put for the next real message.
+    const btw = onBtw && /^\/btw(?:\s+([\s\S]*))?$/i.exec(text.trim());
+    if (btw) {
+      const q = (btw[1] || "").trim();
+      if (isNew || !runId) { setError("/btw asks about this thread, so send a first message before asking one."); return; }
+      if (!q) { setError("Type the question after /btw."); return; }
+      setError(null);
+      setText(""); setChips([]);
+      onBtw(q);
+      return;
+    }
     // A board still open above the message box goes with the message, as
     // if its check button had been pressed. A new one with nothing drawn on
     // it is just dropped.
@@ -26147,7 +26215,7 @@ function DecisionRequestCard({ decision, runId, answered, onAnswered, processEnd
     try {
       const opened = await spawnPlanSplitRuns(runId);
       setSplitRetry(false);
-      setSplitNote(`Opened ${opened.length} thread${opened.length === 1 ? "" : "s"}, one per point. When they are all done, a plan-check thread opens and checks the result against the plan.`);
+      setSplitNote(`Opened ${opened.length} thread${opened.length === 1 ? "" : "s"}, one per point. When they are all done, this thread checks the result against the plan.`);
     } catch (e) {
       setSplitRetry(true);
       setWarning(`Could not start the split threads (${e.message || e}). Nothing was built. If the plan is still writing its split manifest, wait for it to finish and try again.`);
@@ -26289,7 +26357,7 @@ async function spawnPlanSplitRuns(parentRunId) {
   // The threads below start at the same moment in the same working tree, so
   // they go out as ONE GROUP (serve.py + plan_split.py): each is told what
   // its siblings claim, and once every one has finished (or been stopped)
-  // the daemon opens a separate plan-check thread. A claim is a whole file
+  // the daemon queues the plan check into this planning thread. A claim is a whole file
   // (`path`) or a region of a shared file (`path#region`): different regions
   // of one file run in parallel, but the same file whole twice, a whole file
   // plus a region of it, or one region twice would overwrite each other, so

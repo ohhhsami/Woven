@@ -16,9 +16,11 @@ So a split is a GROUP:
   - each thread is told its siblings' claims (`sibling_block`);
   - the daemon records the group on every thread (`RunState.split`, persisted
     on the spawned event) and snapshots the approved plan onto item 0;
-  - when every thread has finished or been stopped, the daemon opens a
-    SEPARATE plan-check thread (`check_brief`). Not the planning thread: that
-    one may be stopped, and the user stopping it must stay stopped;
+  - when every thread has finished or been stopped, the daemon queues the
+    plan check (`check_brief`) into the PLANNING thread, which already holds
+    the asks and the plan, so it costs one more turn there instead of a whole
+    new thread. Only when the user stopped the planner does it open a
+    separate plan-check thread: a stop must stay a stop;
   - an item may carry WIREFRAME CHECKS: its AFTER drawings as literal
     questions for the image judge (`check_manifest` validates them). The
     split thread stores them in visual-checks.json with the selectors it
@@ -279,7 +281,7 @@ def sibling_block(split: dict) -> str:
         "`git reset --hard`, `git clean`): they wipe every thread's edits in that path. To "
         "undo your own edit, edit it back.",
         "- If your item needs a change in a sibling's claim, say so in your report instead of "
-        "making it: a plan-check thread runs after every item finishes and picks it up.",
+        "making it: a plan check runs after every item finishes and picks it up.",
         "- A subagent you dispatch (ds-guardian, visual-verifier) works in this same tree. If "
         "it reports touching something outside your claims, report that; never revert it.",
         "- Your brief was written by a planner that read less of the code than you will. If "
@@ -391,34 +393,62 @@ def plan_snapshot(events: List[dict]) -> dict:
     return {"plan": plan, "asks": [a for a in asks if a][-6:]}
 
 
+def manifest_current(doc, split: dict) -> bool:
+    """Is the manifest on disk still the one this group was opened from? The
+    planner rewrites it on every re-plan, so a plan revised while the group
+    ran no longer describes it. Same test as the app's: item titles, in order."""
+    items = doc.get("items") if isinstance(doc, dict) else None
+    if not isinstance(items, list):
+        return False
+    titles = [str((it or {}).get("title") or "Plan item").strip()[:60] or "Plan item"
+              for it in items[:MAX_ITEMS] if isinstance(it, dict)]
+    return titles == [it["title"] for it in split.get("items") or []]
+
+
 def _cap(text: str, n: int) -> str:
     text = (text or "").strip()
     return text if len(text) <= n else text[:n] + " [...]"
 
 
-def check_brief(split: dict, members: List[dict], snapshot: Optional[dict]) -> str:
-    """The first message of the plan-check thread the daemon opens once the
-    group settles. Self-contained: this thread saw neither the plan nor any of
-    the work. `members` rows: {"index", "runId", "status", "stopped", "brief",
-    "report"}."""
+def check_brief(split: dict, members: List[dict], snapshot: Optional[dict],
+                in_planner: bool = False, manifest_current: bool = False) -> str:
+    """The plan-check message the daemon sends once the group settles.
+    `members` rows: {"index", "runId", "status", "stopped", "brief", "report"}.
+
+    `in_planner`: it goes to the planning thread itself, which already holds
+    the user's asks and the plan, so neither is repeated. `manifest_current`:
+    the manifest on disk is still the one that was executed, so the planner
+    reads each item's brief there instead of getting it again. Otherwise the
+    message is self-contained, for a separate thread that saw none of it."""
     snapshot = snapshot or {}
     parent = split.get("parent") or "<planning run id>"
     by_index = {}
     for m in members:
         by_index.setdefault(m.get("index"), m)
     n = len(split["items"])
-    out = [
-        "PLAN CHECK. The user approved a plan and it was split into %d threads that ran at "
-        "the same time in this working tree. You built none of it. Check what is on disk "
-        "NOW against the plan, fix what is missing or was overwritten, and report. Do not "
-        "re-plan and do not wait for the user: do it in this turn." % n,
-        "",
-    ]
-    if snapshot.get("asks"):
-        out.append("WHAT THE USER ASKED (their own words, in order):")
-        out += ["<<<", "\n---\n".join(snapshot["asks"]), ">>>", ""]
-    if snapshot.get("plan"):
-        out += ["THE PLAN THEY APPROVED:", "<<<", snapshot["plan"].strip(), ">>>", ""]
+    if in_planner:
+        out = [
+            "PLAN CHECK. The plan you wrote in this thread, the one the user executed, was "
+            "split into %d threads that ran at the same time in this working tree, and they "
+            "have all finished. You built none of it. Check what is on disk NOW against that "
+            "plan, fix what is missing or was overwritten, and report. Do not re-plan and do "
+            "not wait for the user: do it in this turn." % n,
+            "",
+        ]
+    else:
+        out = [
+            "PLAN CHECK. The user approved a plan and it was split into %d threads that ran at "
+            "the same time in this working tree. You built none of it. Check what is on disk "
+            "NOW against the plan, fix what is missing or was overwritten, and report. Do not "
+            "re-plan and do not wait for the user: do it in this turn." % n,
+            "",
+        ]
+        if snapshot.get("asks"):
+            out.append("WHAT THE USER ASKED (their own words, in order):")
+            out += ["<<<", "\n---\n".join(snapshot["asks"]), ">>>", ""]
+        if snapshot.get("plan"):
+            out += ["THE PLAN THEY APPROVED:", "<<<", snapshot["plan"].strip(), ">>>", ""]
+    brief_on_disk = in_planner and manifest_current
     out.append("THE ITEMS:")
     for i in range(n):
         it = split["items"][i]
@@ -431,7 +461,11 @@ def check_brief(split: dict, members: List[dict], snapshot: Optional[dict]) -> s
             out.append("   The user stopped this thread. Do NOT check it and do NOT build it; "
                        "list it as STOPPED.")
             continue
-        out.append("   its brief: <<<\n%s\n>>>" % _cap(strip_sibling_block(m.get("brief") or ""), BRIEF_CHARS))
+        if brief_on_disk:
+            out.append("   its brief: items[%d].brief in your manifest "
+                       "`$TH_PROJECT_ROOT/plan-splits/%s.json`" % (i, parent))
+        else:
+            out.append("   its brief: <<<\n%s\n>>>" % _cap(strip_sibling_block(m.get("brief") or ""), BRIEF_CHARS))
         out.append("   its closing report: <<<\n%s\n>>>" % (_cap(m.get("report") or "", REPORT_CHARS) or "(none)"))
     out += [
         "",

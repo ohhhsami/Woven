@@ -1207,7 +1207,11 @@ PLAN_MODE_MESSAGE = (
     + (PLAN_MODE_STUB[len(_PLAN_STUB_HEAD):] if PLAN_MODE_STUB.startswith(_PLAN_STUB_HEAD)
        else PLAN_MODE_STUB.lstrip()).replace(
         "Before you BUILD anything asked for in this thread,",
-        "Before you BUILD anything asked for in this message,", 1)
+        "Before you BUILD anything asked for in this message,", 1).replace(
+        "the daemon opens a SEPARATE plan-check thread that verifies the work against this plan; "
+        "you are not part of it.",
+        "the daemon sends THIS thread a plan-check message (in Normal mode) to verify the work "
+        "against this plan; you carry out that check when it arrives.", 1)
 )
 
 
