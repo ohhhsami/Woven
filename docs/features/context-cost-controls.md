@@ -17,10 +17,13 @@ Collapsible groups list MCP servers, memory files, the largest agents and
 skills, and what the messages are made of (tool results, tool calls, assistant,
 user, and per tool). The system prompt group splits the CLI's one figure into
 Claude Code's own prompt and the Woven preamble, then the preamble's largest
-`##` sections: the daemon reads the `--append-system-prompt` text from the
-run's argv and sizes each section by its share of the characters (a heading
-inside a fenced example such as a `checks` block is not a section). These are
-estimates that always add up to the CLI's figure. Message figures are shares, because the CLI counts them
+`##` sections. Claude Code's own prompt is measured once per CLI build and
+model (its size depends on the model) by starting the CLI in an empty folder
+with no preamble, settings or MCP and reading its figure; that takes about two
+seconds and spends no tokens. The rest is the preamble, which the daemon reads
+from the run's `--append-system-prompt` argv and shares out by each section's
+characters (a heading inside a fenced example such as a `checks` block is not a
+section). Until the measurement is in, the preamble is sized from its length. Message figures are shares, because the CLI counts them
 over the whole session transcript, which can exceed the live context. Clicking
 the **Context** title hides or shows the breakdown.
 

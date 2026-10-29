@@ -14560,6 +14560,73 @@ _CTX_PREAMBLE_TOP = 10
 _CTX_HEADING = re.compile(r"^## +(\S.*)$")
 
 
+# Claude Code's own system prompt as the CLI counts it, keyed by CLI build
+# (real path + mtime) and model, which changes its size: None while being
+# measured, False when that failed.
+_CTX_BASE = {}
+_CTX_BASE_LOCK = threading.Lock()
+
+
+def _ctx_cli_base(bin_path, model):
+    """Tokens of Claude Code's own system prompt for this CLI build and
+    model, measured once in the background; None until that has finished."""
+    try:
+        real = os.path.realpath(bin_path)
+        key = (real, os.path.getmtime(real), str(model or ""))
+    except Exception:
+        return None
+    with _CTX_BASE_LOCK:
+        if key in _CTX_BASE:
+            return _CTX_BASE[key] or None
+        _CTX_BASE[key] = None
+    threading.Thread(target=_ctx_measure_base, args=(key,), daemon=True).start()
+    return None
+
+
+def _ctx_measure_base(key):
+    """Start the CLI in an empty folder with no preamble, settings or MCP,
+    read its System prompt figure and quit. Spends no model tokens."""
+    real, _, model = key
+    scratch = os.path.realpath(tempfile.mkdtemp(prefix="woven-ctx-base-"))
+    proc, result = None, False
+    try:
+        proc = subprocess.Popen(
+            [real, "-p", "--input-format", "stream-json", "--output-format", "stream-json",
+             "--verbose", "--no-session-persistence", "--disable-slash-commands",
+             "--strict-mcp-config", "--setting-sources", ""] + (["--model", model] if model else []),
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=scratch)
+        threading.Timer(60, proc.kill).start()
+        proc.stdin.write((json.dumps({
+            "type": "control_request", "request_id": "ctx-base",
+            "request": {"subtype": "get_context_usage"},
+        }) + "\n").encode("utf-8"))
+        proc.stdin.flush()
+        for line in proc.stdout:
+            try:
+                frame = json.loads(line)
+            except ValueError:
+                continue
+            resp = frame.get("response") or {}
+            if frame.get("type") == "control_response" and resp.get("request_id") == "ctx-base":
+                cats = (resp.get("response") or {}).get("categories") or []
+                result = sum(int(c.get("tokens") or 0) for c in cats
+                             if isinstance(c, dict) and c.get("id") == "system_prompt") or False
+                break
+    except Exception as e:
+        print(f"[ctx-usage] base prompt measure failed: {e}", flush=True)
+    finally:
+        if proc:
+            proc.kill()
+        shutil.rmtree(scratch, ignore_errors=True)
+        # The CLI still makes an (empty) project folder for the scratch dir.
+        cfg = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+        left = os.path.join(cfg, "projects", re.sub(r"[^A-Za-z0-9]", "-", scratch))
+        if os.path.isdir(left) and not any(files for _, _, files in os.walk(left)):
+            shutil.rmtree(left, ignore_errors=True)
+    with _CTX_BASE_LOCK:
+        _CTX_BASE[key] = result
+
+
 def _ctx_appended_prompt(proc) -> str:
     """The --append-system-prompt text the run's CLI was started with."""
     args = getattr(proc, "args", None)
@@ -14578,11 +14645,13 @@ def _ctx_heading_name(heading: str) -> str:
     return name.strip(" \t*#✶:").strip() or heading.strip()
 
 
-def _ctx_system_prompt_split(text: str, system_tokens: int):
-    """Split the CLI's System prompt figure into Woven's preamble sections
-    (cut at ## headings) and the rest, which is Claude Code's own prompt.
-    Sections are sized by character share, so they are estimates that always
-    add up to the CLI's figure."""
+def _ctx_system_prompt_split(text: str, system_tokens: int, base=None):
+    """Split the CLI's System prompt figure into Claude Code's own prompt
+    (`base`, measured per CLI build) and Woven's preamble sections (cut at
+    ## headings), sized by character share. Without a measured base the
+    preamble is sized from its length, which a code-heavy section such as a
+    component catalog can push past the whole figure. Either way the rows
+    are estimates that add up to the CLI's figure."""
     if not text or system_tokens <= 0:
         return None
     sections, cur, fence = [], ["", 0], None
@@ -14610,7 +14679,10 @@ def _ctx_system_prompt_split(text: str, system_tokens: int):
     else:
         sections[0][1] += lead[1]
     est = [chars / _CTX_PREAMBLE_CHARS_PER_TOKEN for _, chars in sections]
-    scale = min(1.0, system_tokens / sum(est)) if sum(est) else 0
+    if base and 0 < base < system_tokens:
+        scale = (system_tokens - base) / sum(est) if sum(est) else 0
+    else:
+        scale = min(1.0, system_tokens / sum(est)) if sum(est) else 0
     rows = [{"name": _ctx_heading_name(h), "heading": h.strip(), "tokens": int(round(e * scale))}
             for (h, _), e in zip(sections, est)]
     preamble = sum(r["tokens"] for r in rows)
@@ -14625,7 +14697,7 @@ def _ctx_system_prompt_split(text: str, system_tokens: int):
     }
 
 
-def _ctx_usage_trim(resp: dict, project_root: str, appended: str = "") -> dict:
+def _ctx_usage_trim(resp: dict, project_root: str, appended: str = "", base=None) -> dict:
     """The CLI's answer minus what the popover never shows (the /context
     grid, every agent and skill path), with per-server MCP totals and the
     system prompt split into Woven's preamble sections."""
@@ -14687,7 +14759,7 @@ def _ctx_usage_trim(resp: dict, project_root: str, appended: str = "") -> dict:
                      "assistant": int(mb.get("assistantMessageTokens") or 0),
                      "user": int(mb.get("userMessageTokens") or 0),
                      "byTool": tools[:_CTX_USAGE_TOP]},
-        "systemPrompt": _ctx_system_prompt_split(appended, system_tokens),
+        "systemPrompt": _ctx_system_prompt_split(appended, system_tokens, base),
     }
 
 
@@ -14735,8 +14807,10 @@ def _ctx_usage_take(state: "RunState", frame: dict) -> bool:
         done = state._ctx_usage_waiters.pop(rid)
     if resp.get("subtype") == "success" and isinstance(resp.get("response"), dict):
         try:
-            state._ctx_usage = _ctx_usage_trim(resp["response"], state.project_root,
-                                               _ctx_appended_prompt(state.proc))
+            appended = _ctx_appended_prompt(state.proc)
+            state._ctx_usage = _ctx_usage_trim(resp["response"], state.project_root, appended,
+                                               _ctx_cli_base(state.bin_path, resp["response"].get("model"))
+                                               if appended else None)
         except Exception as e:
             print(f"[ctx-usage] {state.run_id}: {e}", flush=True)
     if done is not None:
