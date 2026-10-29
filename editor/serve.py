@@ -38917,9 +38917,6 @@ class H(http.server.SimpleHTTPRequestHandler):
     #   (unless force=1) while a gate card is waiting for the user.
     # ── Side chats (editor/side_chat.py) ──────────────────────────────
     # GET  /__run/<id>/side?project=                        -> {chats}
-    # POST /__run/<id>/side?project= {op: "create", question}       -> {chat}
-    #      a new, empty side chat named after its first question; the app
-    #      creates it first so it has its tab while the answer is coming
     # POST /__run/<id>/side?project= {op: "ask", chatId?, question}  -> {chat}
     #      no chatId opens a new side chat named after the question
     # POST /__run/<id>/side?project= {op: "rename", chatId, name}    -> {chat}
@@ -38958,12 +38955,6 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self._reply(200, {"chat": chat}) if chat else self._reply(404, {"error": "no such side chat"})
         if op == "delete":
             return self._reply(200, {"ok": _side.delete(root, run_id, chat_id or "")})
-        if op == "create":
-            try:
-                _gitops.ensure_gitignore(root, _GITIGNORE_LOCAL)
-            except Exception:
-                pass
-            return self._reply(200, {"chat": _side.create(root, run_id, _side.default_name(body.get("question")))})
         if op != "ask":
             return self._reply(400, {"error": f"unknown op: {op}"})
         question = str(body.get("question") or "").strip()
