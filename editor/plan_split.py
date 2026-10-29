@@ -331,6 +331,36 @@ def thread_role(guards, split, split_check, mode=None) -> Optional[dict]:
     return None
 
 
+def check_feed(st: Optional[dict], ev_type, data) -> Optional[dict]:
+    """Fold ONE planning-thread event into its plan-check tracker, for the
+    runs list's done / ongoing mark on the plan row. Returns the new value,
+    None until the thread's first plan check. {"group", "state", "newPlan"}:
+    state "queued" (the check waits its turn in this thread), "open" (it
+    went to a separate check thread), "running" (the check turn is under
+    way here), "done", "failed". newPlan: a Plan-mode message came after the
+    check, so the mark belongs to an older plan."""
+    d = data if isinstance(data, dict) else {}
+    if ev_type == "status" and d.get("label") == "split-check" and d.get("splitId"):
+        return {"group": d["splitId"], "state": "queued" if d.get("inPlanner") else "open",
+                "newPlan": False}
+    if not st:
+        return st
+    if ev_type == "user_message":
+        if d.get("auto") == "split-check":
+            return dict(st, state="running") if st.get("state") == "queued" else st
+        if (st.get("state") in ("done", "open") and not d.get("auto")
+                and str(d.get("mode") or "").strip().lower() == "plan"):
+            return dict(st, newPlan=True)
+        return st
+    if (ev_type == "agent" and st.get("state") == "running"
+            and d.get("type") == "status" and not d.get("sidechain")):
+        if d.get("label") == "done":
+            return dict(st, state="done")
+        if d.get("label") == "error":
+            return dict(st, state="failed")
+    return st
+
+
 def strip_sibling_block(text: str) -> str:
     i = (text or "").find(SIBLING_MARK)
     return text[:i] if i >= 0 else (text or "")

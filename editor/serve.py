@@ -11715,6 +11715,8 @@ class _ChatFileIndex:
                     # is scrubbed before the meta leaves this index.
                     "gatePending":    False,
                     "_gateTail":      "",
+                    # the plan row's done / ongoing mark (plan_split.check_feed)
+                    "planCheck":      None,
                     # present on system-thread lines only.
                     "section":        rec.get("section"),
                 }
@@ -11749,6 +11751,7 @@ class _ChatFileIndex:
             gate = {"pending": meta["gatePending"], "tail": meta["_gateTail"]}
             _gate_feed(gate, rec.get("type"), rec.get("data"))
             meta["gatePending"], meta["_gateTail"] = bool(gate["pending"]), gate["tail"]
+            meta["planCheck"] = plan_split.check_feed(meta.get("planCheck"), rec.get("type"), rec.get("data"))
             # Track lifecycle terminators
             if rec.get("type") == "__finish":
                 meta["done"] = True
@@ -12299,6 +12302,8 @@ def _rehydrate_run_from_jsonl(run_id: str, project_root: str,
         state.stop_reason = stop_reason
         state.events = events
         _gate_recompute(state)
+        for ev in events:
+            state.plan_check = plan_split.check_feed(state.plan_check, ev.get("type"), ev.get("data"))
         # Last persisted line wins, the same rule the /__runs index uses, so a
         # rehydrated run reports the activitySeq it had as a historical row.
         for ev in events:
@@ -12646,6 +12651,9 @@ class RunState:
         self._queue_draining = False
         self.split = None   # plan-mode split group; set by _run_create
         self.split_check = None   # set on a plan-check thread by _run_create
+        # A planning thread's latest plan check (plan_split.check_feed), for
+        # the runs list's done / ongoing mark on the plan row.
+        self.plan_check = None
         # prototype slug the scoped preamble was built for; set by _run_create.
         self.prototype = None
         # Chosen default model (Settings > Agent model); set by _run_create.
@@ -12788,6 +12796,7 @@ class RunState:
             gate = {"pending": self.gate_pending, "tail": self.gate_tail}
             _gate_feed(gate, ev_type, data)
             self.gate_pending, self.gate_tail = bool(gate["pending"]), gate["tail"]
+            self.plan_check = plan_split.check_feed(self.plan_check, ev_type, data)
             if not _is_lifecycle_event(ev_type, data):
                 self.activity_seq = seq
             waiters = list(self.waiters)
@@ -36887,6 +36896,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                                                    getattr(s, "split", None),
                                                    getattr(s, "split_check", None),
                                                    _last_message_mode(s)),
+                "planCheck": getattr(s, "plan_check", None),
             })
         # Merge in historical runs that aren't in RUNS. Only runs from the
         # active project - the chat JSONLs live under the project root so this

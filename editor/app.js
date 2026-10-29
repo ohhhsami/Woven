@@ -997,6 +997,10 @@ const Icon = {
   // sits a visible half-unit high in a centred square.
   CheckList: () => html`<svg viewBox="0 0 16 16" width="14" height="14" ...${stroke}><path d="M2.4 4.9l1.5 1.5 2.4-2.7"/><path d="M2.4 10.9l1.5 1.5 2.4-2.7"/><path d="M8.6 5.1h5M8.6 11.1h5"/></svg>`,
   Circle:   () => html`<svg viewBox="0 0 16 16" width="14" height="14" ...${stroke}><circle cx="8" cy="8" r="5.5"/></svg>`,
+  // A plan's progress on its runs-list row: a ring half filled while its
+  // threads build or its check runs, a ring with a tick once checked.
+  PlanGoing: () => html`<svg viewBox="0 0 16 16" width="14" height="14" ...${stroke}><circle cx="8" cy="8" r="5.5"/><path d="M8 5v6a3 3 0 000-6z" fill="currentColor" stroke="none"/></svg>`,
+  PlanDone: () => html`<svg viewBox="0 0 16 16" width="14" height="14" ...${stroke}><circle cx="8" cy="8" r="5.5"/><path d="M5.6 8.2l1.6 1.6 3.2-3.4"/></svg>`,
   Stop:     () => html`<svg viewBox="0 0 16 16" width="14" height="14"><rect x="3.5" y="3.5" width="9" height="9" rx="2" fill="currentColor"/></svg>`,
   Save:     () => html`<svg viewBox="0 0 16 16" width="14" height="14" ...${stroke}><path d="M3 2.5h8.5L13.5 5v8.5a.5.5 0 01-.5.5H3a.5.5 0 01-.5-.5v-11a.5.5 0 01.5-.5z"/><path d="M5 2.5v3.5h5V2.5M5.5 9.5h5"/></svg>`,
   // Package: a box with a seam - the "packaged section → reusable app" mark.
@@ -13417,7 +13421,7 @@ function LeftChatRunsList({ onOpenRun, onStartNewChat, onAfterPick }) {
   // NEWEST member, so a split or check thread opening lifts the whole group,
   // and a re-plan's later items follow the earlier ones. A child whose plan
   // is gone from the list stands on its own.
-  const { ordered, childIds, parentIds } = useMemo(() => {
+  const { ordered, childIds, parentIds, progress } = useMemo(() => {
     const at = (r) => r.startedAt || r.updatedAt || 0;
     const all = runs || [];
     const ids = new Set(all.map(r => r.runId));
@@ -13443,7 +13447,12 @@ function LeftChatRunsList({ onOpenRun, onStartNewChat, onAfterPick }) {
       return { rows: [r, ...list], key: Math.max(at(r), ...list.map(at)) };
     });
     groups.sort((a, b) => b.key - a.key);
-    return { ordered: groups.flatMap(g => g.rows), childIds, parentIds: new Set(kids.keys()) };
+    const progress = new Map();
+    for (const r of all) {
+      const p = kids.has(r.runId) && planProgress(r, kids.get(r.runId));
+      if (p) progress.set(r.runId, p);
+    }
+    return { ordered: groups.flatMap(g => g.rows), childIds, parentIds: new Set(kids.keys()), progress };
   }, [runs]);
 
   /* ── unread BEYOND the scroll ───────────────────────────────────────────
@@ -13700,6 +13709,7 @@ function LeftChatRunsList({ onOpenRun, onStartNewChat, onAfterPick }) {
               `}
               <span className="runs-row-title">${r.title || r.kind}</span>
               ${role && html`<${PlanRoleMark} badge=${role} noCount/>`}
+              ${progress.has(r.runId) && html`<${PlanProgressMark} state=${progress.get(r.runId)}/>`}
               <span className="runs-row-age">${formatRunAge(r.updatedAt || r.startedAt)}</span>
               ${/* The mark (see above). Always in the DOM, blank when there is
                   nothing to say, so rows never reflow as it comes and goes. */ ""}
@@ -36373,6 +36383,49 @@ function PlanRoleMark({ badge, className, noCount }) {
   return html`<span className=${"plan-role plan-role-" + badge.cls + (className ? " " + className : "")}
     title=${badge.title} aria-label=${badge.label} role="img">
     <${badge.icon}/>${badge.count && !noCount && html`<span className="plan-role-n">${badge.count}</span>`}
+  </span>`;
+}
+
+// A plan row's progress, off its LATEST split group (a re-plan's new group
+// takes over): "going" while the group's threads build or its check has
+// not finished, "checked" once the check finished. Nothing when a newer
+// Plan-mode message started another plan in the thread, when the user
+// stopped every item (no check runs), or when the check failed or was
+// stopped. `plan.planCheck` is the daemon's fold (plan_split.check_feed).
+function planProgress(plan, kids) {
+  const splits = kids.filter(k => k.planRole.role === "split");
+  if (!splits.length) return null;
+  const at = (r) => r.startedAt || 0;
+  const group = splits.reduce((a, b) => (at(b) > at(a) ? b : a)).planRole.group;
+  const items = splits.filter(k => k.planRole.group === group);
+  const stopped = (k) => k.stopReason === "user-stop";
+  if (items.some(k => !stopped(k) && !k.done && !(k.turnDone && !k.pendingJobs))) return "going";
+  if (items.every(stopped)) return null;
+  const pc = plan.planCheck;
+  if (!pc || pc.group !== group) {
+    // The daemon queues the check the moment the last item settles, so a
+    // settled group without one is only a moment old - or predates the
+    // check and never gets one.
+    const now = Date.now() / 1000;
+    return items.some(k => !k.historical && now - (k.updatedAt || 0) < 120) ? "going" : null;
+  }
+  if (pc.newPlan) return null;
+  if (pc.state === "done") return "checked";
+  if (pc.state === "queued") return "going";
+  if (pc.state === "running") return plan.done ? null : "going";
+  if (pc.state === "open") {
+    const chk = kids.find(k => k.planRole.role === "check" && k.planRole.group === group);
+    if (chk && stopped(chk)) return null;
+    return chk && (chk.done || chk.turnDone) ? "checked" : "going";
+  }
+  return null;
+}
+
+function PlanProgressMark({ state }) {
+  const done = state === "checked";
+  const label = done ? "Plan - checked" : "Plan - in progress";
+  return html`<span className="plan-progress" data-state=${state} title=${label} aria-label=${label} role="img">
+    ${done ? html`<${Icon.PlanDone}/>` : html`<${Icon.PlanGoing}/>`}
   </span>`;
 }
 

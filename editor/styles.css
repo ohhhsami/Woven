@@ -25881,7 +25881,7 @@ a.ds-badge:hover, button.ds-badge:hover {
 .runs-row-wrap:is(:hover, :has(.runs-row-act:focus-visible)):has(> .runs-row-acts) .runs-row {
   padding-right: 66px;
 }
-.runs-row-wrap:is(:hover, :has(.runs-row-act:focus-visible)):has(> .runs-row-acts) :is(.plan-role, .runs-row-age, .runs-row-new) {
+.runs-row-wrap:is(:hover, :has(.runs-row-act:focus-visible)):has(> .runs-row-acts) :is(.plan-role, .plan-progress, .runs-row-age, .runs-row-new) {
   display: none;
 }
 .runs-row-act {
@@ -36312,6 +36312,15 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
   line-height: 1;
   font-variant-numeric: tabular-nums;
 }
+/* A plan row's progress in the runs list: half-filled ring while its split
+   threads build or its check runs, ticked ring once the check finished. */
+.plan-progress {
+  flex: 0 0 auto;
+  display: inline-flex;
+  color: var(--accent-text);
+}
+.plan-progress[data-state="checked"] { color: var(--success); }
+.plan-progress svg { display: block; width: 13px; height: 13px; }
 
 /* Warning strip above the composer when the open thread is a node-agent
    (pseudo-subagent) run: replies there re-open a one-shot builder context
