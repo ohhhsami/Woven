@@ -12617,6 +12617,9 @@ class RunState:
                  # {group, parent} on the plan-check thread a settled split
                  # group opens; None elsewhere. Drives its runs-list badge.
                  "split_check",
+                 # A planning thread's latest plan check (plan_split.check_feed):
+                 # the runs list's done / ongoing mark on the plan row.
+                 "plan_check",
                  # "waiting on YOU to pick a card" - see _gate_feed. Folded
                  # forward one event at a time by append(); rebuilt wholesale
                  # by _gate_recompute for rehydrated runs. gate_tail is the
