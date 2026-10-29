@@ -37905,10 +37905,12 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
 .composer-chip.composer-chip-point.is-lost .composer-chip-point-n::before { background: oklch(60% 0.02 60); }
 
 /* Chip hover card: preview above, "{n} {label} {where}" below. It stays open
-   while the pointer is on it, so its preview can be clicked to zoom. */
+   while the pointer is on it, so its preview can be clicked to zoom. Above
+   the layers a chat shows in (the floating chat 9550, the wide reader 9800),
+   below the image lightbox (10000) its zoom opens. */
 .wf-point-hover {
   position: fixed;
-  z-index: 8000;
+  z-index: 9900;
   padding: 8px;
   border-radius: 10px;
   background: var(--surface);

@@ -20834,7 +20834,8 @@ function PickerPreview({ item, onOpen }) {
       if (attempt < 2) { setTimeout(() => fitTarget(frame, attempt + 1), 450); return; }
       // A point with no picture names something the fresh page does not
       // show (a closed slideout): the page, said so, beats an empty glyph.
-      if (item.kind === "point") { setUnseen(true); setFit(`scale(${(W / PICKER_PAGE_W).toFixed(4)})`); return; }
+      // Same for a page's own component a chat chip names.
+      if (item.kind === "point" || item.kind === "page-use") { setUnseen(true); setFit(`scale(${(W / PICKER_PAGE_W).toFixed(4)})`); return; }
       setState("noel");
       return;
     }
@@ -21193,8 +21194,8 @@ function PointChipHoverCard({ point, threadKey, rect, onEnter, onLeave }) {
   `, document.body);
 }
 
-// Code chips that name something the project has: a design-system class
-// (".field__label", ".btn.btn--primary") or a page ("x.html",
+// Code chips that name something the project has: a class (".field__label",
+// ".btn.btn--primary", from the design system or a page's own CSS) or a page ("x.html",
 // "<branch>/x.html"). Anything else stays a plain chip. A file extension
 // written as a chip (".html", ".env") is not a class.
 const MD_REF_CLASS_RE = /^(?:\.-?[A-Za-z_][\w-]*)+$/;
@@ -21226,7 +21227,7 @@ async function dsClassUsage(selector) {
     });
     for (const sec of [...used.filter(owns), ...used.filter(s => !owns(s))]) {
       hits.push({
-        dsId: e.ds.id, title: sec.title, slug: e.ds.id + "/" + sec.id, page: e.galleryRel,
+        group: e.ds.id, title: sec.title, slug: e.ds.id + "/" + sec.id, page: e.galleryRel,
         // Scoped to the section: the first match in the whole gallery may sit
         // in another component.
         preview: { kind: "page", src: "/" + e.galleryRel + "#" + sec.id, anchor: sec.id,
@@ -21234,7 +21235,40 @@ async function dsClassUsage(selector) {
       });
     }
   }
-  return { hits, declared, systems: index.length };
+  // A class no DS component carries is the page's own component: show
+  // where the prototype's pages use it instead.
+  const onPages = !hits.length;
+  if (onPages) hits.push(...await pageClassUsage(classes));
+  return { hits, declared, systems: index.length, onPages };
+}
+// The pages of the current prototype whose markup or scripts carry every
+// class (CSS rules in a <style> block do not count). Each page is read once
+// and again only when its mtime moves.
+const __mdPageText = new Map();   // path -> { mtime, promise }
+async function pageClassUsage(classes) {
+  const res = await fetch(apiUrl("/__source_htmls")).catch(() => null);
+  const listed = ((res && res.ok && await res.json().catch(() => null)) || {}).htmls || [];
+  const mine = "source/" + activePrototypeSlug() + "/";
+  let pages = listed.filter(p => p.path && p.path.startsWith("source/") && !/(^|\/)\./.test(p.path));
+  if (pages.some(p => p.path.startsWith(mine))) pages = pages.filter(p => p.path.startsWith(mine));
+  const wants = classes.map(c => new RegExp("(?<![\\w-])" + c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?![\\w-])"));
+  const texts = await Promise.all(pages.map((p) => {
+    let c = __mdPageText.get(p.path);
+    if (!c || c.mtime !== p.mtime) {
+      c = { mtime: p.mtime, promise: fetch(apiUrl("/" + p.path))
+        .then(r => (r.ok ? r.text() : ""))
+        .then(t => t.replace(/<style\b[\s\S]*?<\/style>/gi, ""))
+        .catch(() => "") };
+      __mdPageText.set(p.path, c);
+    }
+    return c.promise;
+  }));
+  const el = classes.map(c => "." + escAttr(c)).join("");
+  return pages.filter((p, i) => wants.every(re => re.test(texts[i]))).map(p => ({
+    group: p.branch || p.path.split("/")[1], title: p.name || p.path.split("/").pop(),
+    slug: "page:" + p.path, page: p.path, onPage: true,
+    preview: { kind: "page", src: "/" + p.path, el },
+  }));
 }
 // Pages a code chip can name: every HTML page under source/ (the @file
 // picker's list) plus design-system templates and shells. Listed again
@@ -21267,10 +21301,12 @@ async function mdPageRef(text) {
 // as a tab, scrolled to `focus.el` (or the Find match `focus.find`) and
 // flashed when given. `kind` "code" opens the source pane instead. The stash
 // covers a viewer that mounts only now (first switch to Preview); from
-// another surface it moves to the workflow surface first.
+// another surface it moves to the workflow surface first. th:preview-open
+// closes what would cover Preview (the wide chat reader).
 function openInPreview(path, focus, kind) {
   const detail = { path, label: null, focus: focus || null, kind: kind || null };
   try { window.__thProtoPendingTab = detail; } catch {}
+  window.dispatchEvent(new CustomEvent("th:preview-open"));
   setWorkflowMainView("proto");
   window.dispatchEvent(new CustomEvent("th:proto-open-tab", { detail }));
   const u = new URL(location.href);
@@ -21330,7 +21366,8 @@ function MdRefCode({ text, kind }) {
   }, text, rect && h(MdRefHoverCard, { text, kind, rect, onEnter: hover.hold, onLeave: hover.drop, onOpened: close }));
 }
 // Class: a preview of one component using it, then every component that
-// does (resting on a row previews it). Page: a preview of the page. Both
+// does (resting on a row previews it); a class no DS component carries lists
+// the prototype's pages that use it instead. Page: a preview of the page. Both
 // load behind the preview skeleton, and a click on the preview or a row
 // opens that page in Preview, at the component.
 function MdRefHoverCard({ text, kind, rect, onEnter, onLeave, onOpened }) {
@@ -21354,27 +21391,27 @@ function MdRefHoverCard({ text, kind, rect, onEnter, onLeave, onOpened }) {
   } else if (kind === "class") {
     const hits = info.hits || [];
     const hit = hits[Math.min(sel, hits.length - 1)];
-    const systems = [...new Set(hits.map(x => x.dsId))];
+    const groups = [...new Set(hits.map(x => x.group))];
+    const noun = info.onPages ? (hits.length === 1 ? " page" : " pages") : (hits.length === 1 ? " component" : " components");
     const open = (x) => { mdRefOpenHit(x); onOpened(); };
     body = hit ? html`
-      <${PickerPreview} key=${hit.slug} item=${{ kind: "ds-class", slug: hit.slug, name: hit.title, preview: hit.preview }}
+      <${PickerPreview} key=${hit.slug} item=${{ kind: hit.onPage ? "page-use" : "ds-class", slug: hit.slug, name: hit.title, preview: hit.preview }}
         onOpen=${() => open(hit)}/>
-      ${foot(hits.length + (hits.length === 1 ? " component" : " components") + (systems.length === 1 ? " · " + systems[0] : ""))}
+      ${foot(hits.length + noun + (groups.length === 1 ? " · " + groups[0] : ""))}
       <div className="md-ref-list">
         ${hits.map((x, i) => html`
           <button type="button" key=${x.slug} className=${"md-ref-row" + (x === hit ? " is-on" : "")}
             onMouseEnter=${() => setSel(i)}
             onClick=${(e) => { e.stopPropagation(); open(x); }}>
             <span className="md-ref-row-name">${x.title}</span>
-            ${systems.length > 1 && html`<span className="md-ref-row-ds">${x.dsId}</span>`}
+            ${groups.length > 1 && html`<span className="md-ref-row-ds">${x.group}</span>`}
           </button>`)}
       </div>
     ` : html`
       ${foot("")}
       <div className="wf-point-hover-lost">${
-        (info.declared || []).length ? "Declared in the " + info.declared.join(", ") + " styles. No gallery component shows it."
-        : info.systems ? "No design system declares this class."
-        : "This project has no design system."}</div>
+        (info.declared || []).length ? "Declared in the " + info.declared.join(", ") + " styles. No component or page shows it."
+        : "No design-system component or page in this prototype uses this class."}</div>
     `;
   } else {
     const path = info.path;
@@ -28235,6 +28272,8 @@ function ChatAssistantText({ copyText, seq, children }) {
 // backdrop because a portal still bubbles React events to the chat's own
 // ancestors, where a canvas node would start a drag. Esc or a click on the
 // backdrop closes; a window listener covers Esc after focus has left it.
+// Opening something in Preview from it (a code chip) closes it too, since
+// it covers Preview.
 function ChatMessageReader({ copyText, onClose, children }) {
   const panelRef = useRef(null);
   useEffect(() => {
@@ -28242,8 +28281,10 @@ function ChatMessageReader({ copyText, onClose, children }) {
     panelRef.current?.focus({ preventScroll: true });
     const onKey = (e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); onClose(); } };
     window.addEventListener("keydown", onKey);
+    window.addEventListener("th:preview-open", onClose);
     return () => {
       window.removeEventListener("keydown", onKey);
+      window.removeEventListener("th:preview-open", onClose);
       try { prev && prev.focus && prev.focus({ preventScroll: true }); } catch {}
     };
   }, []);   // eslint-disable-line react-hooks/exhaustive-deps
