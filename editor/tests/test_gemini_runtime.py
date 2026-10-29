@@ -2,6 +2,7 @@
 resume precondition and the text helper. No CLI or model calls."""
 import json
 import os
+import shutil
 from pathlib import Path
 import sys
 import tempfile
@@ -77,7 +78,7 @@ class GeminiParserTests(unittest.TestCase):
 
 class GeminiSpawnTests(unittest.TestCase):
     def spawn(self, argv, env=None, mode=None):
-        with patch.object(serve, "_ensure_gemini_settings", return_value="/managed/defaults.json"), \
+        with patch.object(serve, "_ensure_gemini_home", return_value="/managed/home"), \
              patch.object(serve, "_resolve_provider_key", return_value=None), \
              patch.object(serve, "_gemini_selected_auth", return_value="oauth-personal"), \
              patch.object(serve, "_compact_config", return_value={"runtimeDrivers": {}}), \
@@ -94,12 +95,16 @@ class GeminiSpawnTests(unittest.TestCase):
         self.assertNotIn(serve.INSTALL_ROOT, argv)              # never a writable workspace root
         self.assertEqual(kw["stdin"], serve.subprocess.DEVNULL)
 
-    def test_env_trusts_the_folder_and_points_at_managed_settings(self):
-        _, kw = self.spawn(["/bin/gemini", "hi"], env={"TH_VISUAL_GUARD": "0", "TH_VISUAL_DENY": "1"})
+    def test_env_trusts_the_folder_and_points_at_the_managed_home(self):
+        _, kw = self.spawn(["/bin/gemini", "hi"], env={"TH_VISUAL_GUARD": "0", "TH_VISUAL_DENY": "1",
+                                                        "GEMINI_CLI_HOME": "/users/own/home"})
         env = kw["env"]
         self.assertEqual(env["GEMINI_CLI_TRUST_WORKSPACE"], "true")
         self.assertEqual(env["GEMINI_CLI_NO_RELAUNCH"], "true")
-        self.assertEqual(env["GEMINI_CLI_SYSTEM_DEFAULTS_PATH"], "/managed/defaults.json")
+        # the managed home mirrors the user's own, so it wins over theirs
+        self.assertEqual(env["GEMINI_CLI_HOME"], "/managed/home")
+        # the CLI skips system files outside a root-owned folder
+        self.assertNotIn("GEMINI_CLI_SYSTEM_DEFAULTS_PATH", env)
         self.assertEqual(env["TH_VISUAL_DENY"], "0")             # guard opt-out reaches MCP children
 
     def test_a_server_driver_setting_never_routes_gemini_to_another_driver(self):
@@ -117,10 +122,10 @@ class GeminiAcpSpawnTests(unittest.TestCase):
     ARGV = ["/bin/gemini", "--output-format", "stream-json", "--approval-mode", "yolo", "--model", "pro", "fix the header"]
 
     def spawn(self, argv=None, mode=None, configured=None, env=None, selected="oauth-personal", key=None, resume_id=None):
-        settings = Mock(return_value="/managed/defaults.json")
+        settings = Mock(return_value="/managed/home")
         with tempfile.TemporaryDirectory() as home, \
              patch.dict(os.environ, {"HOME": home}), \
-             patch.object(serve, "_ensure_gemini_settings", settings), \
+             patch.object(serve, "_ensure_gemini_home", settings), \
              patch.object(serve, "_resolve_provider_key", return_value=key), \
              patch.object(serve, "_gemini_selected_auth", return_value=selected), \
              patch.object(serve, "_compact_config", return_value={"runtimeDrivers": configured or {}}), \
@@ -140,7 +145,9 @@ class GeminiAcpSpawnTests(unittest.TestCase):
         self.assertEqual(args, ["--approval-mode", "yolo", "--model", "pro", "--include-directories", "/tmpdir"])
         self.assertEqual(env["GEMINI_CLI_TRUST_WORKSPACE"], "true")
         self.assertEqual(env["GEMINI_CLI_NO_RELAUNCH"], "true")
-        self.assertEqual(env["GEMINI_CLI_SYSTEM_DEFAULTS_PATH"], "/managed/defaults.json")
+        self.assertEqual(env["GEMINI_CLI_HOME"], "/managed/home")
+        self.assertNotIn("GEMINI_CLI_SYSTEM_DEFAULTS_PATH", env)
+        self.assertNotIn("GEMINI_CLI_AUTH_OVERRIDE", env)
         text = driver.return_value.start.call_args.args[0]
         self.assertTrue(text.startswith("[Gemini CLI runtime]"))
         self.assertTrue(text.endswith("fix the header"))
@@ -168,13 +175,13 @@ class GeminiAcpSpawnTests(unittest.TestCase):
         self.assertEqual(driver.call_args.args[4], "sess-2")
 
     def test_woven_key_names_the_auth_method_for_acp_only(self):
-        _, driver, _, settings = self.spawn(mode="acp", selected="", key="woven-key")
-        settings.assert_called_once_with("gemini-api-key")
-        self.assertEqual(driver.call_args.args[3]["GEMINI_API_KEY"], "woven-key")
-        _, _, _, settings = self.spawn(mode="headless", selected="", key="woven-key")
-        settings.assert_called_once_with(None)
-        _, _, _, settings = self.spawn(mode="acp", env={"GEMINI_API_KEY": "own"})
-        settings.assert_called_once_with(None)                     # the user's own key needs no help
+        _, driver, _, _ = self.spawn(mode="acp", selected="", key="woven-key")
+        env = driver.call_args.args[3]
+        self.assertEqual((env["GEMINI_API_KEY"], env["GEMINI_CLI_AUTH_OVERRIDE"]), ("woven-key", "gemini-api-key"))
+        _, _, popen, _ = self.spawn(mode="headless", selected="", key="woven-key")
+        self.assertNotIn("GEMINI_CLI_AUTH_OVERRIDE", popen.call_args.kwargs["env"])
+        _, driver, _, _ = self.spawn(mode="acp", env={"GEMINI_API_KEY": "own"})
+        self.assertNotIn("GEMINI_CLI_AUTH_OVERRIDE", driver.call_args.args[3])   # the user's own key needs no help
 
     def test_runtime_driver_precedence(self):
         with patch.object(serve, "_compact_config", return_value={"runtimeDrivers": {"gemini": "acp"}}):
@@ -197,41 +204,88 @@ class GeminiAcpSpawnTests(unittest.TestCase):
 
 
 class GeminiSettingsTests(unittest.TestCase):
-    def test_managed_file_carries_servers_redaction_allowance_and_shell_timeout(self):
-        servers = {
-            "chrome": {"command": "npx", "args": ["chrome-devtools-mcp"], "env": {"A": "1"}},
-            "remote": {"url": "https://mcp.example/x", "envHeaders": {"X-Key": "REMOTE_TOKEN"}},
-            "off": {"command": "x", "enabled": False},
-        }
-        with tempfile.TemporaryDirectory() as root, \
-             patch.object(serve, "INSTALL_ROOT", root), \
-             patch.object(serve, "_mcp_servers_for_spawn", return_value=servers):
-            path = serve._ensure_gemini_settings()
-            with open(path, encoding="utf-8") as f:
-                cfg = json.load(f)
+    """Gemini CLI 0.64 skips a system settings file whose folder is not
+    root-owned, so the harness servers live in a managed USER scope: a home
+    of Woven's own (GEMINI_CLI_HOME) mirroring the real one."""
+    SERVERS = {
+        "chrome": {"command": "npx", "args": ["chrome-devtools-mcp"], "env": {"A": "1"}},
+        "remote": {"url": "https://mcp.example/x", "envHeaders": {"X-Key": "REMOTE_TOKEN"}},
+        "mine": {"command": "harness-version"},
+        "off": {"command": "x", "enabled": False},
+    }
+
+    def build(self, real_entries=True, user=None):
+        install, home = tempfile.mkdtemp(), tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, install, True)
+        self.addCleanup(shutil.rmtree, home, True)
+        real = os.path.join(home, ".gemini")
+        if real_entries:
+            os.makedirs(os.path.join(real, "tmp", "proj", "chats"))
+            with open(os.path.join(real, "oauth_creds.json"), "w") as f:
+                f.write("{}")
+            with open(os.path.join(real, "settings.json"), "w") as f:
+                f.write(json.dumps(user if user is not None else {
+                    "ui": {"theme": "Dracula"}, "tools": {"core": ["read_file"]},
+                    "mcpServers": {"mine": {"command": "users-own"}}}))
+            os.makedirs(os.path.join(home, ".agents"))
+        with patch.object(serve, "INSTALL_ROOT", install), \
+             patch.dict(os.environ, {"GEMINI_CLI_HOME": home}), \
+             patch.object(serve, "_mcp_servers_for_spawn", return_value=self.SERVERS):
+            root = serve._ensure_gemini_home()
+        return root, home
+
+    def settings(self, root):
+        with open(os.path.join(root, ".gemini", "settings.json"), encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_user_settings_plus_harness_servers_redaction_and_shell_timeout(self):
+        root, _ = self.build()
+        cfg = self.settings(root)
+        self.assertEqual(cfg["ui"]["theme"], "Dracula")                  # the user's own settings
+        self.assertEqual(cfg["tools"]["core"], ["read_file"])
         mcp = cfg["mcpServers"]
-        self.assertEqual(set(mcp), {"chrome", "remote"})
+        self.assertEqual(set(mcp), {"chrome", "remote", "mine"})
+        self.assertEqual(mcp["mine"], {"command": "users-own"})          # their same-named server wins
         self.assertEqual(mcp["chrome"]["command"], "npx")
         self.assertTrue(mcp["chrome"]["trust"])
         self.assertEqual(mcp["chrome"]["env"]["A"], "1")
-        self.assertNotIn("TH_VISUAL_DENY", mcp["chrome"]["env"])  # inherited per spawn instead
+        self.assertNotIn("TH_VISUAL_DENY", mcp["chrome"]["env"])        # inherited per spawn instead
         self.assertEqual(mcp["remote"], {"url": "https://mcp.example/x", "type": "http",
                                          "headers": {"X-Key": "${REMOTE_TOKEN}"}})
         self.assertEqual(cfg["security"]["environmentVariableRedaction"]["allowed"], ["REMOTE_TOKEN"])
         self.assertEqual(cfg["tools"]["shell"]["inactivityTimeout"], 1800)
 
-    def test_auth_variant_is_a_separate_file_and_never_overrides_a_chosen_method(self):
-        with tempfile.TemporaryDirectory() as root, \
-             patch.object(serve, "INSTALL_ROOT", root), \
+    def test_everything_else_links_back_to_the_real_home(self):
+        root, home = self.build()
+        managed = os.path.join(root, ".gemini")
+        self.assertEqual(os.path.basename(root), ".gemini-home")
+        self.assertFalse(os.path.islink(os.path.join(managed, "settings.json")))
+        for name in ("oauth_creds.json", "tmp"):
+            self.assertEqual(os.readlink(os.path.join(managed, name)), os.path.join(home, ".gemini", name))
+        self.assertEqual(os.readlink(os.path.join(root, ".agents")), os.path.join(home, ".agents"))
+        # nothing written into the real folder
+        self.assertEqual(sorted(os.listdir(os.path.join(home, ".gemini"))), ["oauth_creds.json", "settings.json", "tmp"])
+        with open(os.path.join(home, ".gemini", "settings.json")) as f:
+            self.assertNotIn("chrome", f.read())
+
+    def test_links_follow_the_real_home_and_a_missing_one_is_fine(self):
+        install, home = tempfile.mkdtemp(), tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, install, True)
+        self.addCleanup(shutil.rmtree, home, True)
+        real = os.path.join(home, ".gemini")
+        with patch.object(serve, "INSTALL_ROOT", install), \
+             patch.dict(os.environ, {"GEMINI_CLI_HOME": home}), \
              patch.object(serve, "_mcp_servers_for_spawn", return_value={}):
-            plain = serve._ensure_gemini_settings()
-            variant = serve._ensure_gemini_settings("gemini-api-key")
-            self.assertNotEqual(plain, variant)
-            with open(plain, encoding="utf-8") as f:
-                self.assertNotIn("auth", json.load(f).get("security") or {})
-            with open(variant, encoding="utf-8") as f:
-                self.assertEqual(json.load(f)["security"]["auth"]["selectedType"], "gemini-api-key")
-            self.assertTrue(os.path.basename(variant).startswith(".gemini-system-defaults"))
+            root = serve._ensure_gemini_home()                          # no ~/.gemini at all
+            self.assertEqual(self.settings(root)["mcpServers"], {})
+            os.makedirs(real)
+            with open(os.path.join(real, "google_accounts.json"), "w") as f:
+                f.write("{}")
+            serve._ensure_gemini_home()
+            self.assertTrue(os.path.islink(os.path.join(root, ".gemini", "google_accounts.json")))
+            os.remove(os.path.join(real, "google_accounts.json"))
+            serve._ensure_gemini_home()
+            self.assertFalse(os.path.lexists(os.path.join(root, ".gemini", "google_accounts.json")))
 
     def test_translate_maps_filters_and_timeout(self):
         out = mcp_routing.translate({"url": "https://h/mcp", "type": "sse", "bearerTokenEnvVar": "TOK",
@@ -311,6 +365,14 @@ class GeminiResumeTests(unittest.TestCase):
                 self.assertFalse(serve._gemini_session_file_exists("ffff0000-1111-2222"))
                 self.assertFalse(serve._gemini_session_file_exists("../etc"))
 
+    def test_session_file_lookup_also_reads_the_managed_home(self):
+        with tempfile.TemporaryDirectory() as install, tempfile.TemporaryDirectory() as home:
+            chats = os.path.join(install, ".gemini-home", ".gemini", "tmp", "proj", "chats")
+            os.makedirs(chats)
+            open(os.path.join(chats, "session-2026-10-29T10-00-beef0001.jsonl"), "w").close()
+            with patch.dict(os.environ, {"GEMINI_CLI_HOME": home}), patch.object(serve, "INSTALL_ROOT", install):
+                self.assertTrue(serve._gemini_session_file_exists("beef0001-aaaa"))
+
 
 class GeminiTextHelperTests(unittest.TestCase):
     def test_isolated_one_shot_with_images(self):
@@ -319,7 +381,9 @@ class GeminiTextHelperTests(unittest.TestCase):
         def fake_run(args, **kw):
             seen["args"], seen["kw"] = args, kw
             env = kw["env"]
-            with open(env["GEMINI_CLI_SYSTEM_SETTINGS_PATH"], encoding="utf-8") as f:
+            # workspace scope: the CLI skips system files outside a root-owned folder
+            self.assertNotIn("GEMINI_CLI_SYSTEM_SETTINGS_PATH", env)
+            with open(os.path.join(kw["cwd"], ".gemini", "settings.json"), encoding="utf-8") as f:
                 seen["settings"] = json.load(f)
             with open(env["GEMINI_SYSTEM_MD"], encoding="utf-8") as f:
                 seen["system"] = f.read()
@@ -348,7 +412,8 @@ class GeminiTextHelperTests(unittest.TestCase):
         self.assertEqual(args[args.index("--allowed-mcp-server-names") + 1], "woven_no_mcp")
         self.assertEqual(args[args.index("--model") + 1], "flash")
         self.assertEqual(args[args.index("--approval-mode") + 1], "default")
-        self.assertEqual(seen["settings"]["tools"]["core"], ["woven_no_tools"])
+        self.assertEqual(seen["settings"], {"tools": {"core": ["woven_no_tools"]},
+                                            "context": {"fileName": ["WOVEN_NO_CONTEXT.md"]}, "mcpServers": {}})
         self.assertIn("You are a critic.", seen["system"])
         self.assertTrue(seen["copied"])
         self.assertIn("@woven-image-1.png", seen["kw"]["input"])

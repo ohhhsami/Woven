@@ -4391,11 +4391,13 @@ def _gemini_failed_attempts(log_path):
 
 def _gemini_text_complete(system, prompt, model=None, timeout=300, cwd=None, tools="none", images=None,
                           give_up_after=None):
-    """Gemini CLI's one-shot helper. Isolation comes from a highest-precedence
-    SYSTEM settings file in the scratch cwd: no core tools (tools.core is an
-    allow-list, a name that matches nothing registers none), no context files,
-    and --allowed-mcp-server-names with no real name keeps every MCP server
-    off. GEMINI_SYSTEM_MD replaces the coding-agent system prompt outright, the
+    """Gemini CLI's one-shot helper. Isolation comes from a WORKSPACE settings
+    file in the scratch cwd (cwd/.gemini/settings.json), which outranks the
+    user's own settings: no core tools (tools.core is an allow-list, a name
+    that matches nothing registers none; no merge rule, so the workspace list
+    replaces the user's), no context files, and --allowed-mcp-server-names
+    with no real name keeps every MCP server off. Not the system scope: the
+    CLI skips a system settings file whose folder is not root-owned. GEMINI_SYSTEM_MD replaces the coding-agent system prompt outright, the
     same role swap claude gets from --system-prompt. The prompt goes on stdin
     (read to EOF, 8 MB cap), so long transcripts never hit the argv limit.
     `images` are paths copied into cwd and attached with @name, which the CLI
@@ -4416,11 +4418,9 @@ def _gemini_text_complete(system, prompt, model=None, timeout=300, cwd=None, too
         env = _gemini_spawn_env(dict(_guest_cli_env("gemini") or os.environ))
         settings = {"tools": {"core": ["google_web_search", "web_fetch"] if tools == "web" else ["woven_no_tools"]},
                     "context": {"fileName": ["WOVEN_NO_CONTEXT.md"]}, "mcpServers": {}}
-        settings_path = os.path.join(work, ".woven-gemini-settings.json")
-        with open(settings_path, "w", encoding="utf-8") as f:
+        os.makedirs(os.path.join(work, ".gemini"), exist_ok=True)
+        with open(os.path.join(work, ".gemini", "settings.json"), "w", encoding="utf-8") as f:
             json.dump(settings, f)
-        env["GEMINI_CLI_SYSTEM_SETTINGS_PATH"] = settings_path
-        env["GEMINI_CLI_SYSTEM_DEFAULTS_PATH"] = settings_path
         log_path = os.path.join(work, ".woven-gemini-debug.log")
         env["GEMINI_DEBUG_LOG_FILE"] = log_path
         if system and system.strip():
@@ -8650,10 +8650,15 @@ def _ensure_opencode_mcp_config(visual_deny=False):
 #   • Headless mode refuses to start in an untrusted folder (FatalUntrusted
 #     WorkspaceError) unless GEMINI_CLI_TRUST_WORKSPACE=true, and stdio MCP
 #     servers only start in a trusted folder.
-#   • Settings merge system-defaults < user < workspace < system. MCP servers
-#     shallow-merge across those scopes, so the harness servers go in a managed
-#     SYSTEM-DEFAULTS file (GEMINI_CLI_SYSTEM_DEFAULTS_PATH): lowest precedence,
-#     the user's own same-named server wins, nothing is written to ~/.gemini.
+#   • Settings merge system-defaults < user < workspace < system. The two
+#     system files are SKIPPED unless their folder is root-owned
+#     (isFileAndDirectorySecureSync), so Woven cannot use them. The harness
+#     servers go in a managed USER scope instead: GEMINI_CLI_HOME points the
+#     CLI at <install>/.gemini-home, whose .gemini/settings.json is the user's
+#     own settings plus the harness servers (their same-named server wins) and
+#     whose other entries link back to the real ~/.gemini (_ensure_gemini_home).
+#     Nothing is written to ~/.gemini. GEMINI_CLI_AUTH_OVERRIDE names the auth
+#     method when Woven supplies the key.
 #   • Without GEMINI_CLI_NO_RELAUNCH the CLI re-execs itself in a child node
 #     process for a larger heap; a SIGTERM to our Popen pid would then orphan
 #     the child that is actually talking to the model.
@@ -8661,12 +8666,18 @@ def _ensure_opencode_mcp_config(visual_deny=False):
 #     --include-directories), unlike the shell tool. Those dirs are WRITABLE
 #     too, so the install root is never added (same rule as claude's
 #     --add-dir in _run_create); protocol files are read through the shell.
-GEMINI_SETTINGS_PATH = None  # set lazily by _ensure_gemini_settings
+
+
+def _gemini_real_home():
+    """The home Gemini CLI uses without Woven: the user's own GEMINI_CLI_HOME
+    when the daemon has one, else ~. Woven's managed home only ever goes in a
+    spawn's env, never the daemon's."""
+    return (os.environ.get("GEMINI_CLI_HOME") or "").strip() or os.path.expanduser("~")
 
 
 def _gemini_user_settings():
     try:
-        with open(os.path.join(os.path.expanduser("~"), ".gemini", "settings.json"), encoding="utf-8") as f:
+        with open(os.path.join(_gemini_real_home(), ".gemini", "settings.json"), encoding="utf-8") as f:
             data = mcp_routing.jsonc_loads(f.read())
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
@@ -8722,27 +8733,51 @@ def _gemini_runtime_note():
             "Never write outside the project.\n\n")
 
 
-def _ensure_gemini_settings(selected_auth=None):
-    """Write the managed Gemini CLI system-defaults file carrying the harness
-    MCP servers and return its path (None when the write failed). An existing
-    machine-wide system-defaults.json is folded in so pointing the CLI at our
-    file hides nothing. TH_VISUAL_DENY is NOT baked in: the CLI hands its own
-    environment to stdio servers, so the per-spawn value set by
-    _build_child_env reaches them directly (one file serves chat and nodes).
-    selected_auth writes a separate variant that also names the auth method
-    when no settings scope does: ACP session/load refuses to start without
-    one (headless reads the method from the env instead)."""
-    merged = {}
-    for cand in ("/Library/Application Support/GeminiCli/system-defaults.json",
-                 "/etc/gemini-cli/system-defaults.json"):
-        try:
-            with open(cand, encoding="utf-8") as f:
-                base = mcp_routing.jsonc_loads(f.read())
-            if isinstance(base, dict):
-                merged.update(base)
-                break
-        except (OSError, ValueError):
+_GEMINI_HOME_LOCK = threading.Lock()
+
+
+def _gemini_home_links(real_dir, managed_dir, skip=("settings.json",)):
+    """Link every entry of the user's real Gemini folder into the managed one
+    (credentials, chat history, GEMINI.md, extensions), except `skip`. An
+    entry the CLI created in the managed folder itself is left alone; a link
+    whose source is gone is removed."""
+    try:
+        names = os.listdir(real_dir)
+    except OSError:
+        names = []
+    for name in names:
+        if name in skip:
             continue
+        src, dst = os.path.join(real_dir, name), os.path.join(managed_dir, name)
+        if os.path.islink(dst):
+            if os.readlink(dst) == src:
+                continue
+            os.unlink(dst)
+        elif os.path.exists(dst):
+            continue
+        try:
+            os.symlink(src, dst)
+        except FileExistsError:
+            pass
+    for name in os.listdir(managed_dir):
+        path = os.path.join(managed_dir, name)
+        if os.path.islink(path) and not os.path.exists(path):
+            os.unlink(path)
+
+
+def _ensure_gemini_home():
+    """Build Woven's managed Gemini CLI home and return it for GEMINI_CLI_HOME
+    (None when it could not be written). Its .gemini/settings.json is the
+    user's own settings plus the harness MCP servers (the user's same-named
+    server wins), the redaction allowance their headers need and a long shell
+    timeout; every other entry links back to the real home, so sign-in, chat
+    history (for --resume) and context files are the user's own. The CLI's
+    system scopes would be the natural place, but it skips those files
+    unless their folder is root-owned. TH_VISUAL_DENY is NOT baked in: the
+    CLI hands its own environment to stdio servers, so the per-spawn value
+    set by _build_child_env reaches them directly (one home serves chat and
+    nodes)."""
+    merged = dict(_gemini_user_settings())
     servers = dict(merged.get("mcpServers") or {})
     allowed = []
     for sid, spec in _mcp_servers_for_spawn().items():
@@ -8769,26 +8804,32 @@ def _ensure_gemini_settings(selected_auth=None):
         red["allowed"] = sorted(set(list(red.get("allowed") or []) + allowed))
         sec["environmentVariableRedaction"] = red
         merged["security"] = sec
-    if selected_auth:
-        sec = dict(merged.get("security") or {})
-        auth = dict(sec.get("auth") or {})
-        auth.setdefault("selectedType", selected_auth)
-        sec["auth"] = auth
-        merged["security"] = sec
-    path = os.path.join(INSTALL_ROOT, ".gemini-system-defaults%s.json" % ("-" + selected_auth if selected_auth else ""))
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            if json.load(f) == merged:
-                return path
-    except (OSError, ValueError):
-        pass
-    try:
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(merged, f, indent=2)
-    except OSError as e:
-        print(f"  [mcp] failed to write {path}: {e}", flush=True)
-        return None
-    return path
+    real = _gemini_real_home()
+    root = os.path.join(INSTALL_ROOT, ".gemini-home")
+    managed = os.path.join(root, ".gemini")
+    path = os.path.join(managed, "settings.json")
+    with _GEMINI_HOME_LOCK:
+        try:
+            os.makedirs(managed, exist_ok=True)
+            _gemini_home_links(os.path.join(real, ".gemini"), managed)
+            # The shared skills / agents folder the CLI also reads from home.
+            agents_src, agents_dst = os.path.join(real, ".agents"), os.path.join(root, ".agents")
+            if os.path.isdir(agents_src) and not os.path.lexists(agents_dst):
+                os.symlink(agents_src, agents_dst)
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    current = json.load(f)
+            except (OSError, ValueError):
+                current = None
+            if current != merged:
+                tmp = path + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(merged, f, indent=2)
+                os.replace(tmp, path)
+        except OSError as e:
+            print(f"  [mcp] failed to build the Gemini home {root}: {e}", flush=True)
+            return None
+    return root
 
 
 def _gemini_spawn_env(env):
@@ -9015,11 +9056,14 @@ def _spawn_runtime_process(agent_id, argv, resume_id=None, driver_mode=None, **k
         had_key = bool(env.get("GEMINI_API_KEY"))
         _gemini_spawn_env(env)
         # The Woven key stands in for a CLI with no auth at all; ACP must
-        # then be told the method by settings (see _ensure_gemini_settings).
+        # then be told the method (session/load refuses without one), which
+        # the CLI's own override does without touching any settings file.
         woven_key = mode == "acp" and not had_key and bool(env.get("GEMINI_API_KEY"))
-        settings_path = _ensure_gemini_settings("gemini-api-key" if woven_key else None)
-        if settings_path:
-            env.setdefault("GEMINI_CLI_SYSTEM_DEFAULTS_PATH", settings_path)
+        if woven_key:
+            env.setdefault("GEMINI_CLI_AUTH_OVERRIDE", "gemini-api-key")
+        home = _ensure_gemini_home()
+        if home:
+            env["GEMINI_CLI_HOME"] = home
         kwargs["env"] = env
         if mode == "acp":
             return _gemini_acp_driver(argv, resume_id, kwargs["cwd"], env)
@@ -9084,9 +9128,13 @@ def _gemini_session_file_exists(session_id):
     makes `--resume` exit 42 with no stream output, so check first."""
     if not re.fullmatch(r"[A-Za-z0-9_-]{8,}", session_id or ""):
         return False
-    home = (os.environ.get("GEMINI_CLI_HOME") or "").strip() or os.path.expanduser("~")
-    pattern = os.path.join(home, ".gemini", "tmp", "*", "chats", "session-*" + session_id[:8] + ".json*")
-    return bool(glob.glob(pattern))
+    # Woven's managed home links tmp/ to the real one, but a CLI that ran
+    # before the real folder had a tmp/ wrote its own there: look in both.
+    for home in (_gemini_real_home(), os.path.join(INSTALL_ROOT, ".gemini-home")):
+        pattern = os.path.join(home, ".gemini", "tmp", "*", "chats", "session-*" + session_id[:8] + ".json*")
+        if glob.glob(pattern):
+            return True
+    return False
 
 
 def _gemini_argv(argv):
