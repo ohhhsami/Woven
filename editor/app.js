@@ -21841,11 +21841,29 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
   const markPointsSent = (pts) => {
     if (WP && pointThreadKey && pts && pts.length) WP.markSent(pointThreadKey, pts.map(p => p.n));
   };
+  // The points of a send in flight, { tk, ns }, held from before its first
+  // await until it ends. The picture can take seconds, and a thread switch
+  // or a closed drawer in that time would prune them, so the send went out
+  // without its <pointed-targets> block.
+  const sendingPointsRef = useRef(null);
+  const heldPointsFor = (tk) => {
+    const h = sendingPointsRef.current;
+    return h && h.tk === tk ? h.ns : null;
+  };
+  const releaseSendPoints = () => {
+    const h = sendingPointsRef.current;
+    sendingPointsRef.current = null;
+    // The composer moved on while the send was out: a point it did not
+    // send (the send failed) has no chip left to live in.
+    if (h && WP && pointLiveRef.current.threadKey !== h.tk) WP.pruneUnsent(h.tk, null);
+  };
   // One picture of the points this message names (wfPointPicture), stamped
   // on them before any send path composes the block. A failure only costs
   // the picture: the message still goes.
   const pointPictureForSend = async () => {
-    const pts = pointsForSend().filter(p => !p.sent && !p.picture);
+    const held = pointsForSend();
+    if (held.length) sendingPointsRef.current = { tk: pointThreadKey, ns: new Set(held.map(p => p.n)) };
+    const pts = held.filter(p => !p.sent && !p.picture);
     if (!pts.length) return;
     setBusy(true);
     try {
@@ -22055,8 +22073,8 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
     if (ns.size && stripPointChipsRef.current(ns)) skipPointPruneRef.current = true;
     // The thread we left loses its unsent points with its chips; the one we
     // arrived in starts with an empty draft, so it keeps none either.
-    if (prev) WP.pruneUnsent(prev, null);
-    if (pointThreadKey) WP.pruneUnsent(pointThreadKey, null);
+    if (prev) WP.pruneUnsent(prev, heldPointsFor(prev));
+    if (pointThreadKey) WP.pruneUnsent(pointThreadKey, heldPointsFor(pointThreadKey));
     if (WP.mode().armed) WP.disarm();
   }, [pointThreadKey]);
   // A point chip that leaves the message by ANY edit (Backspace, a
@@ -22093,7 +22111,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
     return () => {
       if (!WP) return;
       if (WP.mode().armed) WP.disarm();
-      if (pointKeyRef.current) WP.pruneUnsent(pointKeyRef.current, null);
+      if (pointKeyRef.current) WP.pruneUnsent(pointKeyRef.current, heldPointsFor(pointKeyRef.current));
     };
   }, [WP]);
   const togglePointMode = () => {
@@ -22406,10 +22424,17 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
   const startSideChat = async () => {
     if (!onSide || side) return;
     const q = text.trim().replace(/^\/(?:side|btw)\b\s*/i, "");
-    if (!(await sendToSide(q, true))) { setError("Wait for the answer in the side chat first."); return; }
+    try {
+      if (!(await sendToSide(q, true))) { setError("Wait for the answer in the side chat first."); return; }
+    } finally {
+      releaseSendPoints();
+    }
     setError(null);
   };
   const send = async () => {
+    try { await sendNow(); } finally { releaseSendPoints(); }
+  };
+  const sendNow = async () => {
     if (!canSend) return;
     // A side chat (ChatDrawer's onSide -> POST /__run/<id>/side): a send while
     // one is open goes there, and `/side <question>` (or `/btw`) opens a new
