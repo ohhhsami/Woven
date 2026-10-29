@@ -6,7 +6,11 @@
    in a side chat go to /__run/<id>/side with its id (never /user-message,
    /resume or /enqueue), "Thread" switches back, "+" starts another, and the
    open side chat renames and deletes from its own tab. A failed reply shows
-   in the side chat. Set SHOTS=<dir> to save screenshots (light and dark). */
+   in the side chat. On the thread, the bare icon left of Send (and
+   ⌥/Alt+Enter) opens a side chat with what is typed, or a blank one; inside
+   a side chat it is not there. A working agent's Stop sits small on the row
+   above the box, over Send. Set SHOTS=<dir> to save screenshots (light and
+   dark). */
 const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
@@ -57,9 +61,18 @@ const server = http.createServer((req, res) => {
 const HARNESS = `
 function ChatSideHarness() {
   const [run] = useState(() => ({ runId: 'run1', title: 'Fixture chat', historical: true }));
-  return html\`<div style=\${{ width: '460px', height: '900px', display: 'flex', flexDirection: 'column' }}>
-    <\${ChatDrawer} run=\${run} variant="tile" embedded=\${true}
-      onClose=\${() => {}} onStop=\${() => {}} onStartNewChat=\${async () => run}/>
+  const target = html\`<div className="chat-target chat-target-locked"><span className="chat-target-label">Editing</span><span className="chat-target-chip" data-kind="prototype"><span className="chat-target-chip-tag">prototype</span><span className="chat-target-chip-name">prototype</span></span></div>\`;
+  return html\`<div style=\${{ display: 'flex', gap: '30px', alignItems: 'flex-start' }}>
+    <div style=\${{ width: '460px', height: '900px', display: 'flex', flexDirection: 'column' }}>
+      <\${ChatDrawer} run=\${run} variant="tile" embedded=\${true}
+        onClose=\${() => {}} onStop=\${() => {}} onStartNewChat=\${async () => run}/>
+    </div>
+    <div className="probe" style=\${{ width: '460px', marginTop: '200px' }}>
+      <\${ChatComposer} runId="run2" isNew=\${false} disabled=\${true} locked=\${false} runStatus="streaming"
+        onStop=\${() => { window.__stopped = (window.__stopped || 0) + 1; }}
+        onSide=\${(q, o) => { window.__probeSide = [q, o]; return true; }} side=\${false}
+        targetBar=\${target}/>
+    </div>
   </div>\`;
 }`;
 (async () => {
@@ -83,7 +96,8 @@ function ChatSideHarness() {
     await page.addScriptTag({ content: app });
     await page.locator('[data-chat-seq="1"]').waitFor();
     const shot = async name => { if (shots) { await page.waitForTimeout(200); await page.screenshot({ path: path.join(shots, name + '.png'), clip: { x: 0, y: 0, width: 470, height: 900 } }); } };
-    const ta = page.locator('.chat-composer-input');
+    const ta = page.locator('.chat-drawer .chat-composer-input');
+    const sideBtn = page.locator('.chat-drawer .chat-composer-side');
     const row = page.locator('.chat-side-tabs');
     const tab = (name) => row.locator('.chat-active-tab', { hasText: name });
     const sidePosts = () => posts.filter(p => p.path === '/__run/run1/side').map(p => JSON.parse(p.body));
@@ -104,8 +118,8 @@ function ChatSideHarness() {
 
     // 2. A bare /side asks for the question.
     await page.keyboard.press('Control+Enter');
-    await page.locator('.chat-composer-error').waitFor();
-    assert.match(await page.locator('.chat-composer-error').textContent(), /question after \/side/);
+    await page.locator('.chat-drawer .chat-composer-error').waitFor();
+    assert.match(await page.locator('.chat-drawer .chat-composer-error').textContent(), /question after \/side/);
     assert.equal(sidePosts().length, 0);
 
     // 3. A question opens a side chat named after it, and the view switches.
@@ -179,6 +193,63 @@ function ChatSideHarness() {
     });
     assert.equal(r.overflowY, false, 'one row');
     assert.ok(r.height < 34, 'compact row: ' + r.height);
+
+    // 9. On the thread, the bare icon left of Send and ⌥/Alt+Enter open side chats.
+    assert.equal(await sideBtn.count(), 1, 'side chat button on the thread');
+    assert.equal(await sideBtn.getAttribute('title'), 'New side chat  ⌥/Alt+Enter');
+    const btnLook = await sideBtn.evaluate(el => {
+      const cs = getComputedStyle(el), send = el.parentElement.querySelector('.chat-composer-send').getBoundingClientRect(), r = el.getBoundingClientRect();
+      return { border: cs.borderTopStyle, bg: cs.backgroundColor, leftOfSend: r.right <= send.left + 1, sameRow: Math.abs((r.top + r.bottom) / 2 - (send.top + send.bottom) / 2) < 3,
+               pad: getComputedStyle(document.querySelector('.chat-drawer .chat-composer-input')).paddingRight };
+    });
+    assert.deepEqual(btnLook, { border: 'none', bg: 'rgba(0, 0, 0, 0)', leftOfSend: true, sameRow: true, pad: '72px' });
+    const before = sidePosts().length;
+    await ta.click();
+    await page.keyboard.type('is it responsive?');
+    await page.keyboard.press('Alt+Enter');
+    await tab('is it responsive?').waitFor();
+    assert.deepEqual(sidePosts()[before], { op: 'ask', chatId: null, question: 'is it responsive?' });
+    assert.equal(await ta.inputValue(), '', 'cleared');
+    assert.equal(await sideBtn.count(), 0, 'not inside a side chat');
+    await page.locator('.chat-body strong').first().waitFor();
+    await ta.click();
+    await page.keyboard.type('x');
+    await page.keyboard.press('Alt+Enter');
+    await page.waitForTimeout(300);
+    assert.equal(sidePosts().length, before + 1, 'Alt+Enter does nothing inside a side chat');
+    await ta.fill('');
+    await tab('Thread').click();
+    await sideBtn.click();
+    assert.equal(await tab('New side chat').getAttribute('data-active'), 'true', 'an empty box opens a blank side chat');
+    assert.equal(sidePosts().length, before + 1, 'without asking anything');
+    await tab('Thread').click();
+
+    // 10. A working agent's Stop: small, on the editing row, above Send.
+    const probe = page.locator('.probe');
+    const stop = probe.locator('.chat-composer-top .chat-composer-stop');
+    await stop.waitFor();
+    const place = await probe.evaluate(el => {
+      const s = el.querySelector('.chat-composer-stop').getBoundingClientRect();
+      const send = el.querySelector('.chat-composer-send').getBoundingClientRect();
+      const box = el.querySelector('.chat-composer-input-wrap').getBoundingClientRect();
+      const target = el.querySelector('.chat-composer-top .chat-target').getBoundingClientRect();
+      return { inBox: !!el.querySelector('.chat-composer-inbox-actions .chat-composer-stop'),
+               overSend: Math.abs((s.left + s.right) / 2 - (send.left + send.right) / 2) < 8,
+               aboveBox: s.bottom <= box.top, sameRowAsTarget: Math.abs((s.top + s.bottom) / 2 - (target.top + target.bottom) / 2) < 4,
+               small: s.width < send.width };
+    });
+    assert.deepEqual(place, { inBox: false, overSend: true, aboveBox: true, sameRowAsTarget: true, small: true });
+    await stop.click();
+    assert.equal(await page.evaluate(() => window.__stopped), 1, 'Stop still stops');
+    if (shots) {
+      await page.waitForTimeout(200);
+      const b = await probe.boundingBox();
+      await page.screenshot({ path: path.join(shots, 'composer-working.png'), clip: { x: b.x - 4, y: b.y - 4, width: b.width + 8, height: b.height + 8 } });
+      await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
+      await page.waitForTimeout(200);
+      await page.screenshot({ path: path.join(shots, 'composer-working-dark.png'), clip: { x: b.x - 4, y: b.y - 4, width: b.width + 8, height: b.height + 8 } });
+      await page.evaluate(() => document.documentElement.removeAttribute('data-theme'));
+    }
 
     assert.deepEqual(errors, [], 'no page errors');
     console.log('ok: side chats');

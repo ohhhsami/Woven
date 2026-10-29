@@ -892,6 +892,8 @@ const Icon = {
   // Round speech bubble whose tail is the sharp bottom-right corner (miter
   // join on purpose - the rest of the set rounds joins) + ellipsis dots.
   CommentDots: () => html`<svg viewBox="0 0 16 16" width="14" height="14" ...${stroke}><path strokeLinejoin="miter" d="M13.4 9A5.5 5.5 0 1 0 9 13.4L13.6 13.6Z"/><circle cx="5.5" cy="8" r=".9" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r=".9" fill="currentColor" stroke="none"/><circle cx="10.5" cy="8" r=".9" fill="currentColor" stroke="none"/></svg>`,
+  // Side chat: a speech bubble with a small question mark at its bottom right.
+  ChatQuestion: () => html`<svg viewBox="0 0 16 16" width="14" height="14" ...${stroke}><path d="M2 3.5a1 1 0 011-1h7.5a1 1 0 011 1V7M7.5 9.5H5.5l-2.5 2.5v-2.5H3a1 1 0 01-1-1v-5"/><path d="M10 10.9a1.6 1.6 0 113.2.1c0 1-1.6 1.2-1.6 2.1"/><circle cx="11.6" cy="14.8" r=".75" fill="currentColor" stroke="none"/></svg>`,
   Text:     () => html`<svg viewBox="0 0 16 16" width="14" height="14" ...${stroke}><path d="M3 4h10M8 4v9M5.5 13h5"/></svg>`,
   Pen:      () => html`<svg viewBox="0 0 16 16" width="14" height="14" ...${stroke}><path d="M2 14l3-1 7-7-2-2-7 7-1 3z M9 4l3 3"/></svg>`,
   Move:     () => html`<svg viewBox="0 0 16 16" width="14" height="14" ...${stroke}><path d="M8 2v12M2 8h12M8 2l-2 2M8 2l2 2M2 8l2 2M2 8l2-2M14 8l-2 2M14 8l-2-2M8 14l-2-2M8 14l2-2"/></svg>`,
@@ -19341,9 +19343,11 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
     setSideChats(cs => (cs.some(c => c.id === chat.id) ? cs.map(c => (c.id === chat.id ? chat : c)) : [...cs, chat]));
   };
   // The composer's send in a side chat, or a `/side <question>` anywhere
-  // (newChat). False while that side chat still waits for its answer.
+  // (newChat). No question opens a blank side chat. False while that side
+  // chat still waits for its answer.
   const sideSend = (question, opts = {}) => {
     if (!sideRunId) return false;
+    if (!question) { setSideView("new"); setSideError(null); return true; }
     const target = opts.newChat ? null : (sideView && sideView !== "new" ? sideView : null);
     const key = target || "new";
     if (sidePending && sidePending.key === key) return false;
@@ -22194,6 +22198,16 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
   // already in flight. Belt-and-braces with the busy/queue checks below.
   const drainingRef = useRef(false);
 
+  // The new-side-chat button and ⌥/Alt+Enter, on the thread only: what is
+  // typed becomes the side chat's first question (a leading /side or /btw
+  // dropped), and an empty box opens a blank one. Attachments stay put.
+  const startSideChat = () => {
+    if (!onSide || side) return;
+    const q = text.trim().replace(/^\/(?:side|btw)\b\s*/i, "");
+    if (onSide(q, { newChat: true }) === false) { setError("Wait for the answer in the side chat first."); return; }
+    setError(null);
+    if (q) { setText(""); setChips([]); }
+  };
   const send = async () => {
     if (!canSend) return;
     // A side chat (ChatDrawer's onSide -> POST /__run/<id>/side): a send while
@@ -22747,6 +22761,11 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
         return;
       }
     }
+    if (e.key === "Enter" && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && onSide && !side) {
+      e.preventDefault();
+      startSideChat();
+      return;
+    }
     if (e.key === "Enter") {
       const mod = e.metaKey || e.ctrlKey;
       if (sendOnEnter) {
@@ -22760,6 +22779,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
   };
 
   const sendHint = sendOnEnter ? "Enter to send" : "⌘/Ctrl+Enter to send";
+  const showStop = !isNew && (runStatus === "streaming" || runStatus === "connecting") && !!onStop;
   const placeholder = side
     ? `Ask in this side chat  ·  ${sendHint}`
     : isResuming
@@ -22774,6 +22794,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
     <div
       className="chat-composer"
       data-busy=${disabled}
+      data-side-btn=${onSide && !side ? "true" : null}
       data-queued=${queue.length > 0 ? "true" : "false"}
       onFocusCapture=${capture ? capture.focus : undefined}
       onPointerDownCapture=${capture ? capture.focus : undefined}
@@ -22918,7 +22939,20 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
         onMaterialized=${onMiniMaterialized} onEmptyDraft=${setMiniEmptyDraft}/>`}
       ${scratchPick && html`<${ScratchPadPicker} pos=${scratchPick} onClose=${closeScratchPick}
         onPick=${(pad) => { setScratchPick(null); setMiniPad({ id: pad.id, name: pad.name }); }}/>`}
-      ${targetBar}
+      ${(targetBar || showStop) && html`
+        <div className="chat-composer-top">
+          ${targetBar}
+          ${showStop && html`
+            <button
+              className="chat-composer-stop"
+              type="button"
+              onClick=${onStop}
+              title="Stop the agent"
+              aria-label="Stop the agent"
+            ><${Icon.Stop}/></button>
+          `}
+        </div>
+      `}
       <div ref=${wrapRef} className="chat-composer-input-wrap" style=${{ position: "relative", minWidth: 0 }}>
         ${chips.length > 0 && html`
           <div ref=${mirrorRef} className="chat-composer-mirror" aria-hidden="true">
@@ -23159,14 +23193,14 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
           </div>
         `, document.body)}
         <div className="chat-composer-inbox-actions">
-          ${!isNew && (runStatus === "streaming" || runStatus === "connecting") && onStop && html`
+          ${onSide && !side && html`
             <button
-              className="chat-composer-stop"
+              className="chat-composer-side"
               type="button"
-              onClick=${onStop}
-              title="Stop the agent"
-              aria-label="Stop the agent"
-            ><${Icon.Stop}/></button>
+              onClick=${startSideChat}
+              title="New side chat  ⌥/Alt+Enter"
+              aria-label="New side chat"
+            ><${Icon.ChatQuestion}/></button>
           `}
           <button
             className=${"chat-composer-send" + (wouldQueue ? " chat-composer-send-queue" : "")}

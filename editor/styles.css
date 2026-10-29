@@ -26487,11 +26487,11 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
 .chat-composer[data-busy="true"] .chat-composer-input-wrap {
   border-color: color-mix(in oklab, var(--accent) 25%, var(--border));
 }
-/* Mid-turn the Stop button joins Send inside the box (two 28px buttons +
-   6px gap + 7px inset). The default 44px right padding only clears one, so
-   typed text slid under Stop - widen the gutter to clear both. */
-.chat-composer[data-busy="true"] .chat-composer-input {
-  padding-right: 78px;
+/* On a thread the new-side-chat icon (24px) joins Send (28px) inside the
+   box, 6px apart and 7px in. The default 44px right padding only clears
+   Send, so the gutter widens to clear both. Stop sits above the box. */
+.chat-composer[data-side-btn="true"] .chat-composer-input {
+  padding-right: 72px;
 }
 .chat-composer-input {
   resize: none;
@@ -26543,7 +26543,7 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
   pointer-events: none;
   border-radius: var(--radius-lg);
 }
-.chat-composer[data-busy="true"] .chat-composer-mirror { padding-right: 78px; }
+.chat-composer[data-side-btn="true"] .chat-composer-mirror { padding-right: 72px; }
 .composer-chip {
   padding: 1px 3px;
   margin: 0 -3px;
@@ -26621,6 +26621,21 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
 }
 .chat-composer-stop svg { width: 13px; height: 13px; }
 .chat-composer-stop:hover { background: var(--surface-3); border-color: var(--text-faint); }
+/* The row above the message box: what the chat edits on the left, the
+   agent's Stop on the right, small, above Send. */
+.chat-composer-top { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 0 2px 6px; }
+.chat-composer-top > .chat-target { flex: 1 1 auto; min-width: 0; margin: 0; }
+.chat-composer-top > .chat-composer-stop { margin: 0 8px 0 auto; width: 22px; height: 22px; }   /* centred over Send (7px inset, 28px wide) */
+.chat-composer-top > .chat-composer-stop svg { width: 10px; height: 10px; }
+/* New side chat, left of Send: a bare icon, no box. */
+.chat-composer-side {
+  height: 28px; width: 24px; padding: 0; flex-shrink: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 0; background: transparent; cursor: pointer;
+  color: var(--text-faint);
+}
+.chat-composer-side:hover { color: var(--text); }
+.chat-composer-side svg { width: 16px; height: 16px; }
 .chat-composer-send:hover:not([disabled]) { filter: brightness(1.05); }
 .chat-composer-send[disabled] {
   background: var(--surface-3);
