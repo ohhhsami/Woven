@@ -21998,6 +21998,67 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
     if (el && document.activeElement === el) lastCaretRef.current = el.selectionStart;
     WP.arm({ threadKey: pointThreadKey, oneShot: false });
   };
+  // "=" outside any text field points once, like "=" typed in the box: the
+  // next press on the canvas / Preview / a message makes the point (its chip
+  // lands at the last caret) and the mode ends with that gesture. "=" while
+  // pointing turns it off. A focused page (Preview, a canvas page) keeps its
+  // keys on its own window, so that window is listened to as well.
+  useEffect(() => {
+    if (!WP || !pointThreadKey) return;
+    const typing = (t) => {
+      const tag = t && t.tagName ? t.tagName.toLowerCase() : "";
+      return tag === "input" || tag === "textarea" || tag === "select" || !!(t && t.isContentEditable);
+    };
+    const onKey = (e) => {
+      if (e.key !== "=" || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+      if (e.defaultPrevented || typing(e.target)) return;
+      e.preventDefault();
+      if (e.repeat) return;
+      if (WP.mode().armed) WP.disarm();
+      else WP.arm({ threadKey: pointThreadKey, oneShot: true });
+    };
+    let frame = null;   // { el, win } of the focused same-origin page
+    const unhookFrame = () => {
+      if (!frame) return;
+      try { frame.win.removeEventListener("keydown", onKey, true); } catch {}
+      try { frame.win.removeEventListener("blur", onFrameBlur); } catch {}
+      frame.el.removeEventListener("load", hookFrame);
+      frame = null;
+    };
+    // The deepest focused page we can reach. Re-hooked on its load, since
+    // a page that navigates gets a new window with focus still inside.
+    function hookFrame() {
+      unhookFrame();
+      let el = null, win = null;
+      for (let ae = document.activeElement; ae && ae.tagName === "IFRAME"; ) {
+        let doc = null;
+        try { doc = ae.contentDocument; } catch {}
+        if (!doc || !doc.defaultView) break;
+        el = ae; win = doc.defaultView;
+        ae = doc.activeElement;
+      }
+      if (!win) return;
+      try {
+        win.addEventListener("keydown", onKey, true);
+        win.addEventListener("blur", onFrameBlur);
+      } catch { return; }
+      el.addEventListener("load", hookFrame);
+      frame = { el, win };
+    }
+    // Focus moving into a page, or from one page to another (the focused
+    // element is not always settled while blur runs, so look again after).
+    function onFrameBlur() { hookFrame(); setTimeout(hookFrame, 0); }
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("blur", onFrameBlur);
+    window.addEventListener("focus", unhookFrame);
+    hookFrame();
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("blur", onFrameBlur);
+      window.removeEventListener("focus", unhookFrame);
+      unhookFrame();
+    };
+  }, [WP, pointThreadKey]);
   // Hovering a point chip: the mirror under the textarea is pointer-events
   // none, so hit-test its point spans against the pointer (layout reads on
   // mousemove only, never per frame).
