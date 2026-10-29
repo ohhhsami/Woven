@@ -1039,6 +1039,52 @@ button {
 .newproj-ds-choice { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
 .newproj-ds-choice .newproj-ds-toggle { margin-top: 0; }
 .newproj-ds-choice-label { font: 600 11px/1.3 var(--font-sans); letter-spacing: 0.04em; text-transform: uppercase; opacity: 0.6; }
+/* Orchestrators: one input-style box, the picks as small chips, the list
+   portalled below it (OrchestratorPickField). */
+.newproj-orch-field {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px;
+  min-height: 42px; padding: 6px 8px; cursor: text;
+  border: 1px solid var(--border, rgba(0,0,0,0.18)); border-radius: 4px;
+  background: var(--surface-2); color: var(--text, #1a1a1a);
+}
+.newproj-orch-field:focus-within { outline: 2px solid var(--accent, #2c5fff); outline-offset: 1px; }
+.newproj-orch-field.is-disabled { opacity: 0.6; cursor: default; }
+.newproj-orch-chip {
+  display: inline-flex; align-items: center; gap: 2px;
+  padding: 1px 2px 1px 7px; border-radius: 3px;
+  font: 500 12px/18px var(--font-sans);
+  background: var(--surface); border: 1px solid var(--border, rgba(0,0,0,0.12));
+}
+.newproj-orch-chip-x {
+  display: inline-flex; padding: 3px; border: 0; border-radius: 2px;
+  background: transparent; color: var(--text-muted); cursor: pointer;
+}
+.newproj-orch-chip-x:hover { color: var(--text); background: color-mix(in srgb, currentColor 10%, transparent); }
+.newproj-orch-chip-x svg { width: 10px; height: 10px; }
+.newproj-orch-field .newproj-orch-input {
+  flex: 1 1 80px; min-width: 80px; padding: 3px 2px;
+  border: 0; outline: none; background: transparent;
+  font: 400 14px/1.4 var(--font-sans); color: inherit;
+}
+.newproj-orch-menu {
+  position: fixed; z-index: 260; overflow-y: auto; padding: 4px;
+  background: var(--bg, #f7f4ec); color: var(--text, #1a1a1a);
+  border: 1px solid var(--border, rgba(0,0,0,0.12)); border-radius: 6px;
+  box-shadow: 0 12px 32px rgba(0,0,0,0.2);
+}
+.newproj-orch-opt {
+  display: flex; align-items: baseline; gap: 8px; width: 100%;
+  padding: 6px 8px; border: 0; border-radius: 4px;
+  background: transparent; color: inherit; text-align: left; cursor: pointer;
+  font: 400 13px/1.3 var(--font-sans);
+}
+.newproj-orch-opt.is-hi { background: color-mix(in srgb, var(--accent, #2c5fff) 10%, transparent); }
+.newproj-orch-opt-label { flex: 0 0 auto; font-weight: 500; }
+.newproj-orch-opt-sub {
+  flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 12px; color: var(--text-muted);
+}
+.newproj-orch-empty { padding: 6px 8px; font-size: 12px; color: var(--text-muted); }
 /* The open template option is one card: its row heads the group and the two
    kinds sit inside it, so only the chosen kind reads as selected. */
 .newproj-ds-group.is-open {

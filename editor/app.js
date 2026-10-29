@@ -30157,6 +30157,125 @@ const DS_TEMPLATE_KINDS = [
     sub: "Strict: each component is its own code that pages place directly. Screens always match." },
 ];
 
+/* New-project Orchestrators field: one input-style box holding the picks as
+   small removable chips, with a list to add more. "All" is its own pick: the
+   project starts with every family and its first build plan keeps the ones it
+   picks. Picking one family while All is set starts a specific set. The list
+   is portalled + position:fixed from the field's rect (re-measured on scroll
+   and resize, never per frame) so the scrolling form body cannot clip it. */
+function OrchestratorPickField({ families, value, onChange, disabled }) {
+  const fieldRef = useRef(null);
+  const inputRef = useRef(null);
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [hi, setHi] = useState(0);
+  const [pos, setPos] = useState(null);
+  const isAll = value === "all";
+  const picked = isAll ? [] : (value || []);
+  const byId = useMemo(() => new Map(families.map(o => [o.id, o])), [families]);
+  const q = query.trim().toLowerCase();
+  const rows = [
+    ...(isAll ? [] : [{ id: "all", label: "All", tagline: "Not sure what the project needs" }]),
+    ...families.filter(o => !picked.includes(o.id)),
+  ].filter(o => !q || (o.label || o.id).toLowerCase().includes(q));
+  const hiC = Math.min(hi, rows.length - 1);
+
+  const add = (id) => {
+    onChange(id === "all" ? "all" : [...picked, id]);
+    setQuery(""); setHi(0);
+    if (inputRef.current) inputRef.current.focus();
+  };
+  const remove = (id) => onChange(id === "all" ? [] : picked.filter(x => x !== id));
+  const measure = () => {
+    const el = fieldRef.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const below = window.innerHeight - r.bottom - 8, above = r.top - 8;
+    const up = below < 200 && above > below;
+    setPos({
+      left: r.left, width: r.width,
+      maxHeight: Math.max(120, Math.min(260, (up ? above : below) - 4)),
+      // 6px clears the field's focus ring (2px outline, 1px offset).
+      ...(up ? { bottom: window.innerHeight - r.top + 6 } : { top: r.bottom + 6 }),
+    });
+  };
+  // The chips change the field's height, so re-measure when the picks do.
+  useLayoutEffect(() => { if (open) measure(); }, [open, value]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e) => {
+      const t = e.target;
+      if (fieldRef.current && fieldRef.current.contains(t)) return;
+      if (t && t.closest && t.closest(".newproj-orch-menu")) return;
+      setOpen(false);
+    };
+    const onMove = (e) => {
+      const t = e && e.target;
+      if (t && t.closest && t.closest(".newproj-orch-menu")) return;
+      measure();
+    };
+    document.addEventListener("mousedown", onDown, true);
+    document.addEventListener("scroll", onMove, true);
+    window.addEventListener("resize", onMove);
+    return () => {
+      document.removeEventListener("mousedown", onDown, true);
+      document.removeEventListener("scroll", onMove, true);
+      window.removeEventListener("resize", onMove);
+    };
+  }, [open]);   // eslint-disable-line react-hooks/exhaustive-deps
+
+  const onKey = (e) => {
+    if (e.key === "ArrowDown") { e.preventDefault(); setOpen(true); setHi(h => Math.min(h + 1, rows.length - 1)); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); setHi(h => Math.max(h - 1, 0)); }
+    else if (e.key === "Enter") { e.preventDefault(); if (open && rows[hiC]) add(rows[hiC].id); else setOpen(true); }
+    // Esc closes the list only; the form's own Esc closes the dialog.
+    else if (e.key === "Escape" && open) { e.preventDefault(); e.stopPropagation(); setOpen(false); }
+    else if (e.key === "Backspace" && !query) {
+      if (isAll) remove("all");
+      else if (picked.length) remove(picked[picked.length - 1]);
+    }
+  };
+  const chip = (id, label) => html`
+    <span key=${id} className="newproj-orch-chip">${label}
+      ${!disabled && html`<button type="button" className="newproj-orch-chip-x" title="Remove" aria-label=${"Remove " + label}
+        onMouseDown=${(e) => e.preventDefault()}
+        onClick=${(e) => { e.stopPropagation(); remove(id); }}><${Icon.X}/></button>`}
+    </span>`;
+
+  return html`
+    <div className="newproj-orch">
+      <div ref=${fieldRef} className=${"newproj-orch-field" + (disabled ? " is-disabled" : "")}
+        onMouseDown=${(e) => {
+          if (disabled || e.target !== fieldRef.current) return;
+          e.preventDefault();
+          if (inputRef.current) inputRef.current.focus();
+          setOpen(true);
+        }}>
+        ${isAll && chip("all", "All")}
+        ${picked.map(id => chip(id, (byId.get(id) || {}).label || id))}
+        <input ref=${inputRef} className="newproj-orch-input" value=${query} disabled=${disabled}
+          role="combobox" aria-expanded=${open} aria-label="Add orchestrator"
+          placeholder=${isAll || picked.length ? "" : "None. Type to add"}
+          onFocus=${() => setOpen(true)} onClick=${() => setOpen(true)}
+          onInput=${(e) => { setQuery(e.target.value); setHi(0); setOpen(true); }}
+          onKeyDown=${onKey}/>
+      </div>
+      ${open && pos && !disabled && createPortal(html`
+        <div className="newproj-orch-menu" role="listbox"
+          style=${{ left: pos.left, width: pos.width, top: pos.top, bottom: pos.bottom, maxHeight: pos.maxHeight }}
+          onMouseDown=${(e) => e.preventDefault()}>
+          ${rows.length ? rows.map((o, i) => html`
+            <button type="button" key=${o.id} role="option" aria-selected=${i === hiC}
+              className=${"newproj-orch-opt" + (i === hiC ? " is-hi" : "")}
+              onMouseEnter=${() => setHi(i)} onClick=${() => add(o.id)}>
+              <span className="newproj-orch-opt-label">${o.label || o.id}</span>
+              <span className="newproj-orch-opt-sub">${o.tagline || ""}</span>
+            </button>`)
+            : html`<div className="newproj-orch-empty">${q ? "No match" : "All added"}</div>`}
+        </div>`, document.body)}
+    </div>`;
+}
+
 /* ────────── New-project form ──────────
    Simple modal: name input + Create button (Step 1). When the user opts into
    the bundled design system, a second, wider step (DsCustomizerStep) lets
@@ -30183,10 +30302,10 @@ function NewProjectWizard({ workspaceProjects, onClose, onCreated }) {
   const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
   // Orchestrators the project starts with: the plan families (publish and
   // other `directionImpact: none` ones never ride a plan), pre-picked from
-  // the workspace default. null = not loaded, so the daemon applies the
-  // default itself.
+  // the workspace default. orchPick is "all" or an array of ids. null
+  // families = not loaded, so the daemon applies the default itself.
   const [orchFamilies, setOrchFamilies] = useState(null);
-  const [orchPick, setOrchPick] = useState(() => new Set());
+  const [orchPick, setOrchPick] = useState("all");
 
   // Workspace scope on purpose (no ?project=): the default, not whichever
   // project happens to be open.
@@ -30198,18 +30317,12 @@ function NewProjectWizard({ workspaceProjects, onClose, onCreated }) {
         if (dead || !j) return;
         const fams = (j.orchestrators || []).filter(o => o && o.id && o.directionImpact !== "none");
         setOrchFamilies(fams);
-        setOrchPick(new Set(fams.filter(o => o.enabled !== false).map(o => o.id)));
+        const on = fams.filter(o => o.enabled !== false).map(o => o.id);
+        setOrchPick(on.length === fams.length ? "all" : on);
       })
       .catch(() => {});
     return () => { dead = true; };
   }, []);
-  const orchAll = !!orchFamilies && orchFamilies.every(o => orchPick.has(o.id));
-  const toggleOrch = (id) => setOrchPick(prev => {
-    if (id === "__all") return orchAll ? new Set() : new Set(orchFamilies.map(o => o.id));
-    const next = new Set(prev);
-    if (next.has(id)) next.delete(id); else next.add(id);
-    return next;
-  });
 
   // Global DS library - the option row only renders when the workspace has
   // promoted design systems (single-project daemons 400 → empty list).
@@ -30271,7 +30384,7 @@ function NewProjectWizard({ workspaceProjects, onClose, onCreated }) {
     setBusy(true); setErr(null);
     try {
       const payload = { id: slugId, label: name.trim() };
-      if (orchFamilies) payload.orchestrators = orchAll ? "all" : [...orchPick];
+      if (orchFamilies) payload.orchestrators = orchPick;
       if (useDefaultDs) {
         const dsLabel = name.trim() ? (name.trim() + " - design system")
           : (dsKind === "component" ? "Template Component System" : "Template Design System");
@@ -30440,13 +30553,8 @@ function NewProjectWizard({ workspaceProjects, onClose, onCreated }) {
           ${orchFamilies && orchFamilies.length > 0 && html`
             <div className="newproj-ds-choice" role="group" aria-label="Orchestrators">
               <span className="newproj-ds-choice-label">Orchestrators</span>
-              <${ChipToggleRow}
-                options=${[{ id: "__all", label: "All" }, ...orchFamilies.map(o => ({ id: o.id, label: o.label || o.id }))]}
-                selected=${orchAll ? new Set(["__all", ...orchPick]) : orchPick}
-                onToggle=${(id) => { if (!busy) toggleOrch(id); }}/>
-              <span className="newproj-hint">
-                Not sure? Keep All. The first build plan turns off the ones it does not pick. Change them later in Settings > Orchestrators.
-              </span>
+              <${OrchestratorPickField} families=${orchFamilies} value=${orchPick} onChange=${setOrchPick} disabled=${busy}/>
+              <span className="newproj-hint">Not sure? Keep All: the first build plan keeps only the ones it picks.</span>
             </div>`}
 
           ${err && html`<div className="newproj-error">${err}</div>`}
