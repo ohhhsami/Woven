@@ -22561,6 +22561,19 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
     if (e.key === "ArrowUp" || e.key === "ArrowLeft") { e.preventDefault(); moveQueued(id, -1); }
     else if (e.key === "ArrowDown" || e.key === "ArrowRight") { e.preventDefault(); moveQueued(id, +1); }
   };
+  // A queued row shows one truncated line: resting on it opens its whole text
+  // and the images it carries in a card above the row. It waits a beat so
+  // sweeping down the queue does not flash cards.
+  const [qPeek, setQPeek] = useState(null);   // { id, pos } | null
+  const qPeekTimer = useRef(0);
+  const showQPeek = (e, id) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    clearTimeout(qPeekTimer.current);
+    qPeekTimer.current = setTimeout(() => setQPeek({ id, pos: portalTipPos(r) }), QUEUE_PEEK_REST_MS);
+  };
+  const hideQPeek = () => { clearTimeout(qPeekTimer.current); setQPeek(null); };
+  useEffect(() => () => clearTimeout(qPeekTimer.current), []);
+  const peekedQ = qPeek ? queue.find(q => q.id === qPeek.id) : null;
 
   // ── Picker navigation ──────────────────────────────────────────────────
   // The query splits at the FIRST "/": everything before it names a
@@ -22936,7 +22949,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
                 draggable=${true}
                 data-dragging=${dragQId === q.id ? "true" : null}
                 data-drop=${dropQId && dropQId.id === q.id ? (dropQId.after ? "after" : "before") : null}
-                onDragStart=${(e) => onQDragStart(e, q.id)}
+                onDragStart=${(e) => { hideQPeek(); onQDragStart(e, q.id); }}
                 onDragOver=${(e) => onQDragOver(e, q.id)}
                 onDrop=${(e) => onQDrop(e, q.id)}
                 onDragEnd=${onQDragEnd}
@@ -22951,7 +22964,10 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
                 <button
                   type="button"
                   className="chat-composer-queue-body"
-                  title=${titleParts.join("\n\n")}
+                  aria-description=${titleParts.join("\n\n")}
+                  onMouseEnter=${(e) => showQPeek(e, q.id)}
+                  onMouseLeave=${hideQPeek}
+                  onPointerDown=${hideQPeek}
                   onClick=${() => pullQueuedIntoComposer(q.id)}
                 ><span className="chat-composer-queue-preview">${preview}</span>${q.attachments.length ? html`<span className="chat-composer-queue-meta"><${Icon.Image}/>${q.attachments.length}</span>` : null}${q.uploads.length ? html`<span className="chat-composer-queue-meta"><${Icon.Folder}/>${q.uploads.length}</span>` : null}${qRefs.length ? html`<span className="chat-composer-queue-meta"><${Icon.Clip}/>${qRefs.length}</span>` : null}</button>
                 ${(!disabled || runSteerable) && html`<button
@@ -22973,6 +22989,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
               </span>
             `;
           })}
+          ${peekedQ && html`<${QueuedMessagePeek} q=${peekedQ} pos=${qPeek.pos}/>`}
         </div>
       `}
       ${(attachments.length > 0 || uploads.length > 0 || fileRefs.length > 0 || scratchpads.length > 0) && html`
@@ -27804,6 +27821,36 @@ function ComposerImageChip({ att, cls, onRemove }) {
     </button>
     <button type="button" className=${cls + "-rm"} onClick=${onRemove} title="Remove"><${Icon.Close}/></button>
   </span>`;
+}
+// The card over a resting queued-message row: the full text, thumbnails of
+// its images and the names of its uploads and file references. Placed like a
+// tooltip (above, never below) but it is a preview, so it shows the whole
+// text rather than a label. Screen readers get the row's aria-description.
+const QUEUE_PEEK_REST_MS = 250;
+function QueuedMessagePeek({ q, pos }) {
+  const ref = useRef(null);
+  const text = (q.text || "").trim();
+  const files = [
+    ...(q.uploads || []).map(u => ({ icon: Icon.Folder, name: u.name || chatAttachmentLabel(u.path) })),
+    ...(q.fileRefs || []).map(r => ({ icon: Icon.Clip, name: r.name || r.path })),
+  ];
+  return createPortal(html`
+    <div
+      ref=${(el) => { ref.current = el; fitTipBubble(el); }}
+      className=${"th-portal-tip chat-queue-peek th-portal-tip-" + pos.placement}
+      style=${portalTipStyle(pos)}
+      aria-hidden="true"
+    >
+      ${text ? html`<div className="chat-queue-peek-text">${text}</div>` : null}
+      ${q.attachments.length ? html`<div className="chat-queue-peek-images">
+        ${q.attachments.map((a, i) => html`<img key=${i + ":" + a.path} src=${chatAttachmentSrc(a.path)} alt=""
+          onLoad=${() => fitTipBubble(ref.current)}/>`)}
+      </div>` : null}
+      ${files.length ? html`<div className="chat-queue-peek-files">
+        ${files.map((f, i) => html`<div key=${i}><${f.icon}/><span>${f.name}</span></div>`)}
+      </div>` : null}
+    </div>
+  `, document.body);
 }
 // An image a sent message carried: a thumbnail in the bubble, click to zoom.
 // A file deleted since falls back to its name.

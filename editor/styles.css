@@ -14544,6 +14544,51 @@ body:not([data-wf-no-simplify]) .workflow-node-fmttext[data-quiet="bare"]:not(:h
   line-height: 1;
 }
 .chat-composer-queue-rm:hover { background: var(--surface); color: var(--text); }
+/* Hover card over a queued row (QueuedMessagePeek): the tooltip bubble,
+   wider, carrying the full text, image thumbnails and file names. */
+.th-portal-tip.chat-queue-peek {
+  max-width: min(440px, 60ch, calc(100vw - 16px));
+  z-index: 2147483000;
+}
+.chat-queue-peek > * + * { margin-top: 6px; }
+.chat-queue-peek-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 14;
+  overflow: hidden;
+}
+.chat-queue-peek-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.chat-queue-peek-images img {
+  height: 64px;
+  max-width: 128px;
+  object-fit: cover;
+  border-radius: 3px;
+  background: oklch(32% 0.01 250);
+}
+.chat-queue-peek-files {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  opacity: .8;
+}
+.chat-queue-peek-files > div {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.chat-queue-peek-files span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-queue-peek-files svg { flex: none; width: 12px; height: 12px; }
 .chat-composer-attachment {
   display: inline-flex;
   align-items: center;
