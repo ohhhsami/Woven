@@ -23452,10 +23452,106 @@ function chatRunCost(events) {
   }
   return total + cur;
 }
-function contextWindowFor(runModel, agentId) {
+function contextWindowFor(runModel, agentId, ctx) {
   if (runModel && String(runModel).includes("[1m]")) return 1_000_000;
-  if (agentId === "claude" || !agentId) return 200_000;
+  // The 1M models no longer carry the [1m] tag, so a Claude session past 200k
+  // is on a 1M window. The breakdown's maxTokens replaces this guess.
+  if (agentId === "claude" || !agentId) return ctx > 200_000 ? 1_000_000 : 200_000;
   return null; // codex / opencode: window varies by model - show absolute only
+}
+
+/* Per-category breakdown (claude only): GET /__run/<id>/context relays the
+   CLI's own get_context_usage answer, the numbers behind Claude Code's
+   context view. Kept per run so a reopen draws at once while it refreshes,
+   and so the ring uses the real window. Category ids are the CLI's; colours
+   are --ctx-c-<id> in styles.css, neutral for anything else. */
+const _ctxBreakdownCache = new Map();
+const CTX_CAT_NAMES = { system_prompt: "System prompt + preamble", mcp_instructions: "MCP server instructions" };
+const ctxCatColor = id => `var(--ctx-c-${id}, var(--ctx-c-other))`;
+
+function ctxBreakdownGroups(bd) {
+  // The CLI counts message kinds over the whole session transcript, which
+  // can be several times the live context once it has been compacted, so
+  // they read as shares of the message tokens, never as absolute sizes.
+  const m = bd.messages || {};
+  const kinds = [
+    { name: "Tool results", tokens: m.toolResults }, { name: "Tool calls", tokens: m.toolCalls },
+    { name: "Assistant", tokens: m.assistant }, { name: "User", tokens: m.user },
+  ].filter(i => i.tokens > 0);
+  const kindSum = kinds.reduce((n, i) => n + i.tokens, 0);
+  const share = rows => kindSum ? rows.map(r => ({ name: r.name, share: r.tokens / kindSum })) : [];
+  const byTool = share((m.byTool || []).filter(t => t.tokens > 0));
+  const more = (shown, count) => count > shown.length ? [{ name: `+${count - shown.length} more`, more: true }] : [];
+  const agents = bd.agents?.top || [], skills = bd.skills?.top || [];
+  return [
+    { key: "messages", label: "Messages", count: null,
+      items: kindSum ? [{ name: "Share of message tokens", heading: true }, ...share(kinds)] : [],
+      sub: byTool.length ? { label: "By tool", items: byTool } : null },
+    { key: "mcp", label: "MCP tools", count: (bd.mcpServers || []).reduce((n, s) => n + s.tools, 0),
+      items: (bd.mcpServers || []).map(s => ({ name: s.name, note: `${s.tools} tools`, tokens: s.tokens, deferred: !s.tokens })) },
+    { key: "memory", label: "Memory files", count: (bd.memoryFiles || []).length,
+      items: (bd.memoryFiles || []).map(f => {
+        const parts = String(f.path || "").split("/");
+        return { name: parts.length > 2 ? "…/" + parts.slice(-2).join("/") : f.path, title: f.path, note: f.type, tokens: f.tokens };
+      }) },
+    { key: "agents", label: "Custom agents", count: bd.agents?.count || 0, items: [...agents, ...more(agents, bd.agents?.count || 0)] },
+    { key: "skills", label: "Skills", count: bd.skills?.count || 0, items: [...skills, ...more(skills, bd.skills?.count || 0)] },
+    { key: "mcpInstr", label: "MCP server instructions", count: (bd.mcpInstructions || []).length, items: bd.mcpInstructions || [] },
+  ].filter(g => g.items.length);
+}
+
+function ChatContextBreakdown({ bd, win }) {
+  const [openGroups, setOpenGroups] = useState(() => new Set());
+  const cats = bd.categories || [];
+  const used = cats.filter(c => c.kind === "used" && c.tokens > 0).sort((a, b) => b.tokens - a.tokens);
+  const deferred = cats.filter(c => c.kind === "deferred" && c.tokens > 0);
+  const pctOf = t => win ? `${(t / win * 100).toFixed(1)}%` : "";
+  const free = win ? Math.max(0, win - (bd.totalTokens || 0)) : null;
+  const toggle = key => setOpenGroups(s => { const n = new Set(s); n.has(key) ? n.delete(key) : n.add(key); return n; });
+  const itemRow = (it, i) => it.heading
+    ? html`<div className="chat-ctx-item-sub" key=${i}>${it.name}</div>`
+    : html`<div className="chat-ctx-item" key=${i} data-more=${it.more ? "true" : null}>
+        <span className="chat-ctx-item-name" title=${it.title || it.name}>${it.name}</span>
+        ${it.note && html`<span className="chat-ctx-item-note">${it.note}</span>`}
+        ${!it.more && html`<span className="chat-ctx-item-tok">${
+          it.share != null ? (it.share < 0.01 ? "<1%" : `${Math.round(it.share * 100)}%`)
+          : it.deferred ? "deferred" : fmtTokens(it.tokens || 0)}</span>`}
+      </div>`;
+  return html`<div className="chat-ctx-breakdown">
+    <div className="chat-ctx-rows">
+      ${used.map(c => html`<div className="chat-ctx-row" key=${c.id}>
+        <span className="chat-ctx-sw" style=${{ background: ctxCatColor(c.id) }}/>
+        <span className="chat-ctx-row-name">${CTX_CAT_NAMES[c.id] || c.name}</span>
+        <span className="chat-ctx-row-tok">${fmtTokens(c.tokens)}</span>
+        <span className="chat-ctx-row-pct">${pctOf(c.tokens)}</span>
+      </div>`)}
+      ${free != null && html`<div className="chat-ctx-row" data-kind="free">
+        <span className="chat-ctx-sw"/>
+        <span className="chat-ctx-row-name">Free space</span>
+        <span className="chat-ctx-row-tok">${fmtTokens(free)}</span>
+        <span className="chat-ctx-row-pct">${pctOf(free)}</span>
+      </div>`}
+      ${deferred.map(c => html`<div className="chat-ctx-row" data-kind="deferred" key=${c.id}>
+        <span className="chat-ctx-sw"/>
+        <span className="chat-ctx-row-name">${c.name}</span>
+        <span className="chat-ctx-row-tok">${fmtTokens(c.tokens)}</span>
+        <span className="chat-ctx-row-pct">-</span>
+      </div>`)}
+    </div>
+    <div className="chat-ctx-groups">
+      ${ctxBreakdownGroups(bd).map(g => html`<div className="chat-ctx-group" key=${g.key}>
+        <button type="button" className="chat-ctx-group-head" aria-expanded=${openGroups.has(g.key)} onClick=${() => toggle(g.key)}>
+          <${Icon.Chev}/>
+          <span className="chat-ctx-row-name">${g.label}</span>
+          ${g.count != null && html`<span className="chat-ctx-row-tok">${g.count}</span>`}
+        </button>
+        ${openGroups.has(g.key) && html`<div className="chat-ctx-group-body">
+          ${g.items.map(itemRow)}
+          ${g.sub && html`<div className="chat-ctx-item-sub">${g.sub.label}</div>${g.sub.items.map(itemRow)}`}
+        </div>`}
+      </div>`)}
+    </div>
+  </div>`;
 }
 
 function ChatContextGauge({ run, events, runModel }) {
@@ -23465,10 +23561,47 @@ function ChatContextGauge({ run, events, runModel }) {
   const [note, setNote] = useState(null);         // last action feedback
   const btnRef = useRef(null);
   const [, setTick] = useState(0);                // re-measure on resize
+  const runId = run?.runId;
+  const [bd, setBd] = useState(() => (runId && _ctxBreakdownCache.get(runId)) || null);
+  const [bdLoading, setBdLoading] = useState(false);
+  const [bdOpen, setBdOpen] = useState(() => {
+    try { return localStorage.getItem("woven.ctxBreakdownOpen") !== "0"; } catch { return true; }
+  });
+  const bdFetch = useRef({ busy: false, again: false });
+  const [bdAgain, setBdAgain] = useState(0);
 
   const { ctx, compacted } = useMemo(() => chatContextInfo(events), [events]);
   const cost = useMemo(() => chatRunCost(events), [events]);
-  const win = contextWindowFor(runModel, run?.agentId);
+  const hasBreakdown = !run?.agentId || run.agentId === "claude";
+  const win = bd?.maxTokens || contextWindowFor(runModel, run?.agentId, ctx);
+
+  useEffect(() => { setBd((runId && _ctxBreakdownCache.get(runId)) || null); }, [runId]);
+
+  // Refetch on open and whenever the context moves while open; a change
+  // that lands mid-fetch is fetched again once that one returns.
+  useEffect(() => {
+    if (!open || !runId || !hasBreakdown) return;
+    const f = bdFetch.current;
+    if (f.busy) { f.again = true; return; }
+    f.busy = true; setBdLoading(true);
+    fetch(apiUrl(`/__run/${encodeURIComponent(runId)}/context`))
+      .then(r => r.json())
+      .then(j => {
+        if (j && j.available) _ctxBreakdownCache.set(runId, j);
+        else _ctxBreakdownCache.delete(runId);
+        setBd(j && j.available ? j : null);
+      })
+      .catch(() => {})
+      .finally(() => {
+        f.busy = false; setBdLoading(false);
+        if (f.again) { f.again = false; setBdAgain(n => n + 1); }
+      });
+  }, [open, runId, ctx, compacted, bdAgain]);
+
+  const toggleBd = () => setBdOpen(v => {
+    try { localStorage.setItem("woven.ctxBreakdownOpen", v ? "0" : "1"); } catch {}
+    return !v;
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -23545,25 +23678,39 @@ function ChatContextGauge({ run, events, runModel }) {
       // Right-anchored to the gauge, but clamped so the pop's left edge
       // (280px wide + borders) never leaves the viewport when the panel
       // sits near the screen's left edge.
-      const POP_W = 282;
+      const POP_W = 302;
       const style = !r ? {} : {
         position: "fixed", top: (r.bottom + 6) + "px",
         right: Math.max(8, Math.min(window.innerWidth - r.right,
                                     window.innerWidth - POP_W - 8)) + "px",
+        maxHeight: Math.max(200, window.innerHeight - r.bottom - 14) + "px",
         zIndex: 8000,
       };
+      // 100k ticks; on a 1M window that is a tick every 10%.
       const tickPct = win ? (100000 / win) * 100 : null;
+      const segs = bd && bdOpen ? (bd.categories || []).filter(c => c.kind === "used" && c.tokens > 0)
+                                       .sort((a, b) => b.tokens - a.tokens) : null;
       return createPortal(html`
         <div className="chat-ctx-pop" style=${style}>
           <div className="chat-ctx-head">
-            <span className="chat-ctx-title">Context</span>
+            ${hasBreakdown
+              ? html`<button type="button" className="chat-ctx-title chat-ctx-title-toggle" aria-expanded=${bdOpen} onClick=${toggleBd}>
+                  Context <${Icon.Chev}/>
+                </button>`
+              : html`<span className="chat-ctx-title">Context</span>`}
             <span className="chat-ctx-figure">${label}${cost > 0.005 ? ` · $${cost.toFixed(2)} this thread` : ""}</span>
           </div>
           ${pct != null && html`
             <div className="chat-ctx-bar" style=${tickPct ? { "--ctx-tick": tickPct + "%" } : {}}>
-              <div className="chat-ctx-bar-fill" data-level=${level} style=${{ width: pct + "%" }}/>
+              ${segs
+                ? html`<div className="chat-ctx-segs">${segs.map(c => html`<div key=${c.id} className="chat-ctx-seg"
+                        style=${{ width: (c.tokens / win * 100) + "%", background: ctxCatColor(c.id) }}/>`)}</div>`
+                : html`<div className="chat-ctx-bar-fill" data-level=${level} style=${{ width: pct + "%" }}/>`}
               ${win && html`<div className="chat-ctx-thr" style=${{ left: Math.min(100, thr / win * 100) + "%" }} title=${`auto-compact threshold ${fmtTokens(thr)}`}/>`}
             </div>`}
+          ${hasBreakdown && bdOpen && (bd
+            ? html`<${ChatContextBreakdown} bd=${bd} win=${win}/>`
+            : html`<div className="chat-ctx-hint">${bdLoading ? "Reading the breakdown..." : "No breakdown yet. It appears after the agent's next turn."}</div>`)}
           <div className="chat-ctx-actions">
             <button className="chat-ctx-compact-btn" disabled=${busy || ctx == null} onClick=${doCompact}>
               ${busy ? "Compacting…" : "Compact now"}

@@ -12652,6 +12652,12 @@ class RunState:
                  # until the turn ends. Applying it there and then would kill
                  # the agent mid-tool-call.
                  "_compact_pending",
+                 # Last per-category context breakdown the claude CLI sent
+                 # back for a get_context_usage control request (trimmed by
+                 # _ctx_usage_trim), and the request ids still waiting for
+                 # theirs. Kept so the gauge popover still has a breakdown
+                 # once the process is parked. Cleared by a compact.
+                 "_ctx_usage", "_ctx_usage_waiters",
                  # Follow-ups typed while a turn was in flight, delivered one
                  # per turn boundary by _queue_drain_maybe, plus its re-entry
                  # guard. Daemon-owned so the queue drains whether or not the
@@ -12723,6 +12729,8 @@ class RunState:
         self._compact_inflight = False
         self._compact_epoch = 0
         self._compact_pending = None
+        self._ctx_usage = None
+        self._ctx_usage_waiters = {}
         self.title = title
         # Phase 6 - remember which project this run was spawned in so /resume
         # can rebuild the same env + cwd, and so /__runs can group by project.
@@ -14507,6 +14515,137 @@ def _run_context_tokens(state: "RunState"):
     return None
 
 
+# ── Context breakdown (claude only) ─────────────────────────────────────────
+# Claude Code answers a `get_context_usage` control request on stdin with the
+# per-category breakdown its own /context view shows: system prompt (which
+# includes our --append-system-prompt preamble), tools, MCP, custom agents,
+# memory files, skills and messages. With an API usage on hand its total is
+# the real context size and `messages` is the remainder. Local and quick
+# (~0.3s), works mid-turn. The drain loop catches the control_response, so a
+# request is one stdin line and an Event. Other runtimes have no equivalent.
+_CTX_USAGE_TIMEOUT = 8.0
+_CTX_USAGE_TOP = 8
+
+
+def _ctx_usage_supported(state: "RunState") -> bool:
+    return (state.agent_id == "claude" and state.is_live
+            and not isinstance(state.proc, runtime_drivers.ProcessDriver))
+
+
+def _ctx_usage_trim(resp: dict, project_root: str) -> dict:
+    """The CLI's answer minus what the popover never shows (the /context
+    grid, every agent and skill path), with per-server MCP totals."""
+    def short(p):
+        p = str(p or "")
+        try:
+            rel = os.path.relpath(p, project_root)
+            if not rel.startswith(".."):
+                return rel
+        except Exception:
+            pass
+        home = os.path.expanduser("~")
+        return "~" + p[len(home):] if p.startswith(home) else p
+
+    def top(rows, name_key):
+        rows = [r for r in rows if isinstance(r, dict)]
+        rows.sort(key=lambda r: -int(r.get("tokens") or 0))
+        return [{"name": r.get(name_key) or "?", "tokens": int(r.get("tokens") or 0)}
+                for r in rows[:_CTX_USAGE_TOP]]
+
+    servers = {}
+    for t in resp.get("mcpTools") or []:
+        if not isinstance(t, dict):
+            continue
+        s = servers.setdefault(t.get("serverName") or "?",
+                               {"name": t.get("serverName") or "?", "tools": 0, "tokens": 0, "deferredTokens": 0})
+        s["tools"] += 1
+        s["tokens" if t.get("isLoaded") else "deferredTokens"] += int(t.get("tokens") or 0)
+    agents = [a for a in resp.get("agents") or [] if isinstance(a, dict)]
+    skills = resp.get("skills") or {}
+    mb = resp.get("messageBreakdown") or {}
+    tools = []
+    for t in mb.get("toolCallsByType") or []:
+        if isinstance(t, dict):
+            tools.append({"name": t.get("name") or "?",
+                          "tokens": int(t.get("callTokens") or 0) + int(t.get("resultTokens") or 0)})
+    tools.sort(key=lambda r: -r["tokens"])
+    return {
+        "at": time.time(),
+        "model": resp.get("model"),
+        "totalTokens": int(resp.get("totalTokens") or 0),
+        "maxTokens": int(resp.get("maxTokens") or 0) or None,
+        "categories": [{"id": c.get("id"), "name": c.get("name"),
+                        "tokens": int(c.get("tokens") or 0), "kind": c.get("kind")}
+                       for c in resp.get("categories") or [] if isinstance(c, dict)],
+        "memoryFiles": [{"path": short(m.get("path")), "type": m.get("type"),
+                         "tokens": int(m.get("tokens") or 0)}
+                        for m in resp.get("memoryFiles") or [] if isinstance(m, dict)],
+        "mcpServers": sorted(servers.values(), key=lambda s: -(s["tokens"] + s["deferredTokens"])),
+        "mcpInstructions": top([{"name": i.get("serverName"), "tokens": i.get("tokens")}
+                                for i in resp.get("mcpInstructions") or [] if isinstance(i, dict)], "name"),
+        "agents": {"count": len(agents), "top": top(agents, "agentType")},
+        "skills": {"count": int(skills.get("includedSkills") or 0),
+                   "top": top(skills.get("skillFrontmatter") or [], "name")},
+        "messages": {"toolCalls": int(mb.get("toolCallTokens") or 0),
+                     "toolResults": int(mb.get("toolResultTokens") or 0),
+                     "assistant": int(mb.get("assistantMessageTokens") or 0),
+                     "user": int(mb.get("userMessageTokens") or 0),
+                     "byTool": tools[:_CTX_USAGE_TOP]},
+    }
+
+
+def _ctx_usage_request(state: "RunState", wait: bool):
+    """Ask the live claude process for its context breakdown. With wait,
+    block until the drain loop has the answer (or the timeout) and return
+    the fresh breakdown or None; without, fire and forget (the answer still
+    lands in state._ctx_usage)."""
+    if not _ctx_usage_supported(state):
+        return None
+    rid = "ctx-" + uuid.uuid4().hex[:12]
+    done = threading.Event() if wait else None
+    with state.lock:
+        state._ctx_usage_waiters[rid] = done
+    try:
+        state.proc.stdin.write((json.dumps({
+            "type": "control_request", "request_id": rid,
+            "request": {"subtype": "get_context_usage", "detail": "full"},
+        }) + "\n").encode("utf-8"))
+        state.proc.stdin.flush()
+    except Exception:
+        with state.lock:
+            state._ctx_usage_waiters.pop(rid, None)
+        return None
+    if not wait:
+        return None
+    asked = time.time()
+    done.wait(_CTX_USAGE_TIMEOUT)
+    with state.lock:
+        state._ctx_usage_waiters.pop(rid, None)
+    snap = state._ctx_usage
+    return snap if snap and snap.get("at", 0) >= asked else None
+
+
+def _ctx_usage_take(state: "RunState", frame: dict) -> bool:
+    """Drain-loop hook: True when `frame` answers one of our context
+    requests (cached, waiter woken), so it is not appended as a raw event."""
+    if frame.get("type") != "control_response":
+        return False
+    resp = frame.get("response") or {}
+    rid = resp.get("request_id")
+    with state.lock:
+        if rid not in state._ctx_usage_waiters:
+            return False
+        done = state._ctx_usage_waiters.pop(rid)
+    if resp.get("subtype") == "success" and isinstance(resp.get("response"), dict):
+        try:
+            state._ctx_usage = _ctx_usage_trim(resp["response"], state.project_root)
+        except Exception as e:
+            print(f"[ctx-usage] {state.run_id}: {e}", flush=True)
+    if done is not None:
+        done.set()
+    return True
+
+
 def _compact_gate_pending(state: "RunState") -> bool:
     """True when the run's LAST agent output (since the user last replied)
     contains an interactive gate card - compacting now could orphan the pick.
@@ -14644,6 +14783,7 @@ def _compact_commit(state: "RunState", summary: str, ctx_before, reason: str, co
     })
     state.session_id = None
     state.context_tokens = None
+    state._ctx_usage = None
     return {"ok": True, "deferred": False, "reason": reason,
             "contextTokensBefore": ctx_before,
             "summaryChars": len(summary)}
@@ -14752,6 +14892,13 @@ def _drain_stdout(state: "RunState") -> None:
     try:
         _drain_stdout_body(state)
     finally:
+        # No answer is coming from a process that has gone: wake its waiters.
+        with state.lock:
+            waiters = list(state._ctx_usage_waiters.values())
+            state._ctx_usage_waiters.clear()
+        for w in waiters:
+            if w is not None:
+                w.set()
         if settled is not None:
             settled.set()
 
@@ -14815,6 +14962,8 @@ def _drain_stdout_body(state: "RunState") -> None:
                 # Some CLIs print non-JSON header lines. Keep them as raw text
                 # so the user can see something even if the parser is wrong.
                 state.append("agent", {"type": "raw", "text": line})
+                continue
+            if state.agent_id == "claude" and _ctx_usage_take(state, frame):
                 continue
             _events = _oc_parser.feed(frame) if _oc_parser else _normalize_frame(state.agent_id, frame)
             _stale = (state._compact_epoch != _epoch)
@@ -14885,6 +15034,10 @@ def _drain_stdout_body(state: "RunState") -> None:
                                 _auto_compact_maybe(state)
                             except Exception:
                                 pass
+                            # Refresh the cached breakdown while the process
+                            # is still here: an idle park kills it, and the
+                            # popover should still show the last turn's.
+                            _ctx_usage_request(state, wait=False)
                         # Hand the agent the next follow-up the user queued
                         # while it was working. Same boundary as auto-compact
                         # and for the same reason: mid-turn is never safe.
@@ -17943,6 +18096,9 @@ class H(http.server.SimpleHTTPRequestHandler):
         m_q = re.match(r"^/__run/([0-9a-f]{6,64})/queue$", url_path)
         if m_q:
             return self._run_queue_get(m_q.group(1))
+        m_ctx = re.match(r"^/__run/([0-9a-f]{6,64})/context$", url_path)
+        if m_ctx:
+            return self._run_context_get(m_ctx.group(1))
         if url_path == "/__chat":
             return self._chat_history(urllib.parse.parse_qs(parsed.query))
         if url_path == "/__chat_search":
@@ -38783,6 +38939,23 @@ class H(http.server.SimpleHTTPRequestHandler):
                              {"role": "agent", "text": error, "error": True, "model": model} if error
                              else {"role": "agent", "text": answer, "model": model})
         return self._reply(200, {"chat": saved or _side.find(root, run_id, chat["id"])})
+
+    # GET /__run/<id>/context
+    #   Per-category context breakdown for the gauge popover (claude only, see
+    #   _ctx_usage_request). Asks the live process for a fresh one; a parked
+    #   or exited run answers with the last cached one, `live: false`.
+    #   {available: false} when there is neither (other runtimes, a run from
+    #   before the daemon restarted, or a fresh session after a compact).
+    def _run_context_get(self, run_id):
+        with RUNS_LOCK:
+            state = RUNS.get(run_id)
+        if not state:
+            return self._reply(200, {"available": False})
+        fresh = _ctx_usage_request(state, wait=True)
+        snap = fresh or state._ctx_usage
+        if not snap:
+            return self._reply(200, {"available": False})
+        return self._reply(200, dict(snap, available=True, live=fresh is not None))
 
     def _run_compact(self, run_id, qs):
         with RUNS_LOCK:

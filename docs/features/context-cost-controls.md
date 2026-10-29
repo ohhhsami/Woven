@@ -5,6 +5,28 @@ components, typography, colors, and controls. Its preferences persist through th
 daemon and apply across this installation. The context popover retains a quick
 compaction control and points here for model settings.
 
+## The context popover
+
+The ring in the chat header opens the popover. On Claude threads it shows
+where the context goes, the same categories as Claude Code's own context view:
+messages, system prompt (with the Woven preamble), system tools, MCP tools,
+custom agents, memory files, skills and MCP server instructions. Each has a
+segment in the bar and a row with its tokens and share of the window, then free
+space and the deferred tools (not loaded until a tool search asks for them).
+Collapsible groups list MCP servers, memory files, the largest agents and
+skills, and what the messages are made of (tool results, tool calls, assistant,
+user, and per tool). Message figures are shares, because the CLI counts them
+over the whole session transcript, which can exceed the live context. Clicking
+the **Context** title hides or shows the breakdown.
+
+The daemon asks the live CLI with a `get_context_usage` control request (local,
+under a second) through `GET /__run/<id>/context`, and refreshes its copy at
+every turn end so a parked thread still shows its last breakdown. A compact
+clears it. The window comes from the CLI's own figure, so 1M sessions no longer
+read as over 100% of 200k. Codex, OpenCode and Gemini have no equivalent: their
+popover shows the total only. Compact now, auto-compact, the threshold slider
+and **Continue the thread afterwards** are unchanged below the breakdown.
+
 ## Which task uses which model
 
 | Work | Behavior |
