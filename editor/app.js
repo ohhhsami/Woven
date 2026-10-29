@@ -20716,7 +20716,7 @@ const PICKER_FIT_MIN_W = 300;
 // that carries the title and the first demo row.
 const PICKER_FIT_MIN_SCALE = 0.55;
 const __clamp = (v, lo, hi) => Math.max(lo, Math.min(v, hi <= lo ? lo : hi));
-function PickerPreview({ item }) {
+function PickerPreview({ item, onOpen }) {
   const kind = (item.preview && item.preview.kind) || "glyph";
   const src  = (item.preview && item.preview.src) || null;
   const [state, setState] = useState(src ? "loading" : "ready");
@@ -20816,20 +20816,23 @@ function PickerPreview({ item }) {
   // Click a loaded preview to open it in the zoomable lightbox: a page opens
   // live at full size, framed on the same element. Mousedown keeps the
   // composer focused, so the menu (or hover card) is still there after.
-  const zoomable = state === "ready" && (kind === "image" || !!fit);
+  // With onOpen (a chat chip's hover card) a click opens it in Preview
+  // instead, loaded or not.
+  const zoomable = !!onOpen || (state === "ready" && (kind === "image" || !!fit));
   const zoomProps = zoomable ? {
-    title: "Click to zoom",
+    title: onOpen ? "Open in Preview" : "Click to zoom",
     onMouseDown: (e) => e.preventDefault(),
     onClick: (e) => {
       e.preventDefault();
       e.stopPropagation();
-      if (kind === "page") dispatchPageZoom({ src, el: (item.preview && item.preview.el) || null, anchor }, item.name);
+      if (onOpen) onOpen();
+      else if (kind === "page") dispatchPageZoom({ src, el: (item.preview && item.preview.el) || null, anchor }, item.name);
       else dispatchChatImageZoom(apiUrl(src), item.name);
     },
   } : {};
   if (kind === "page" && src && state !== "noel") {
     return html`
-      <div className=${"chat-slash-detail-frame" + (zoomable ? " is-zoomable" : "")} ref=${holderRef} data-state=${state} data-kind="page" ...${zoomProps}>
+      <div className=${"chat-slash-detail-frame" + (zoomable ? " is-zoomable" : "") + (onOpen ? " is-opens" : "")} ref=${holderRef} data-state=${state} data-kind="page" ...${zoomProps}>
         ${armed && html`<iframe
           className="chat-slash-detail-iframe"
           src=${apiUrl(src)}
@@ -21157,7 +21160,7 @@ async function dsClassUsage(selector) {
     });
     for (const sec of [...used.filter(owns), ...used.filter(s => !owns(s))]) {
       hits.push({
-        dsId: e.ds.id, title: sec.title, slug: e.ds.id + "/" + sec.id,
+        dsId: e.ds.id, title: sec.title, slug: e.ds.id + "/" + sec.id, page: e.galleryRel,
         // Scoped to the section: the first match in the whole gallery may sit
         // in another component.
         preview: { kind: "page", src: "/" + e.galleryRel + "#" + sec.id, anchor: sec.id,
@@ -21194,19 +21197,58 @@ async function mdPageRef(text) {
   hits.sort((a, b) => b.startsWith(mine) - a.startsWith(mine) || a.length - b.length);
   return { path: hits[0] || null, more: Math.max(0, hits.length - 1) };
 }
+// Open a project page in Preview (the workflow surface's prototype viewer)
+// as a tab, scrolled to `focus.el` and flashed when given. The stash covers
+// a viewer that mounts only now (first switch to Preview); from another
+// surface it moves to the workflow surface first.
+function openInPreview(path, focus) {
+  const detail = { path, label: null, focus: focus || null };
+  try { window.__thProtoPendingTab = detail; } catch {}
+  setWorkflowMainView("proto");
+  window.dispatchEvent(new CustomEvent("th:proto-open-tab", { detail }));
+  const u = new URL(location.href);
+  if (u.searchParams.get("view") !== "workflow") {
+    u.searchParams.set("view", "workflow");
+    u.searchParams.delete("utproto");
+    thNavigate(u.toString());
+  }
+}
+// What a chip opens in Preview: the page it names, or the first component
+// using its class, scrolled to the element. False when it names nothing.
+async function mdRefOpen(text, kind) {
+  if (kind === "page") {
+    const r = await mdPageRef(text);
+    if (r.path) openInPreview(r.path);
+    return !!r.path;
+  }
+  const hit = (await dsClassUsage(text)).hits[0];
+  if (hit) mdRefOpenHit(hit);
+  return !!hit;
+}
+function mdRefOpenHit(hit) {
+  openInPreview(hit.page, { el: hit.preview.el, anchor: hit.preview.anchor });
+}
 // A code chip naming a design-system class or a page. Resting on it opens
 // the point chip's hover card: the components that use the class, or the
 // page itself. It waits a beat first, so reading past a chip opens nothing.
+// A click opens the same thing in Preview.
 const MD_REF_OPEN_MS = 260;
 function MdRefCode({ text, kind }) {
   const [rect, setRect] = useState(null);
   const hover = useHoverHold(() => setRect(null));
   const openTimer = useRef(0);
   useEffect(() => () => clearTimeout(openTimer.current), []);
+  const close = () => { clearTimeout(openTimer.current); setRect(null); };
   // The card is a React child (portalled), so entering it also fires this
   // chip's onMouseEnter: only the chip itself arms the card.
   return h("code", {
     className: "md-code md-code-ref",
+    onClick: (e) => {
+      // A drag that selected text is a copy, not an open.
+      if (!e.currentTarget.contains(e.target) || String(window.getSelection() || "")) return;
+      close();
+      mdRefOpen(text, kind);
+    },
     onMouseEnter: (e) => {
       hover.hold();
       if (rect || !e.currentTarget.contains(e.target)) return;
@@ -21218,12 +21260,13 @@ function MdRefCode({ text, kind }) {
       }, MD_REF_OPEN_MS);
     },
     onMouseLeave: () => { clearTimeout(openTimer.current); hover.drop(); },
-  }, text, rect && h(MdRefHoverCard, { text, kind, rect, onEnter: hover.hold, onLeave: hover.drop }));
+  }, text, rect && h(MdRefHoverCard, { text, kind, rect, onEnter: hover.hold, onLeave: hover.drop, onOpened: close }));
 }
 // Class: a preview of one component using it, then every component that
-// does (resting on a row previews it, a click opens it large). Page: a
-// preview of the page. Both load behind the preview skeleton.
-function MdRefHoverCard({ text, kind, rect, onEnter, onLeave }) {
+// does (resting on a row previews it). Page: a preview of the page. Both
+// load behind the preview skeleton, and a click on the preview or a row
+// opens that page in Preview, at the component.
+function MdRefHoverCard({ text, kind, rect, onEnter, onLeave, onOpened }) {
   const { cardRef, style } = useHoverCardPlace(rect, 300);
   const [info, setInfo] = useState(null);
   const [sel, setSel] = useState(0);
@@ -21245,15 +21288,16 @@ function MdRefHoverCard({ text, kind, rect, onEnter, onLeave }) {
     const hits = info.hits || [];
     const hit = hits[Math.min(sel, hits.length - 1)];
     const systems = [...new Set(hits.map(x => x.dsId))];
-    const zoom = (x) => dispatchPageZoom({ src: x.preview.src, el: x.preview.el, anchor: x.preview.anchor }, x.title);
+    const open = (x) => { mdRefOpenHit(x); onOpened(); };
     body = hit ? html`
-      <${PickerPreview} key=${hit.slug} item=${{ kind: "ds-class", slug: hit.slug, name: hit.title, preview: hit.preview }}/>
+      <${PickerPreview} key=${hit.slug} item=${{ kind: "ds-class", slug: hit.slug, name: hit.title, preview: hit.preview }}
+        onOpen=${() => open(hit)}/>
       ${foot(hits.length + (hits.length === 1 ? " component" : " components") + (systems.length === 1 ? " · " + systems[0] : ""))}
       <div className="md-ref-list">
         ${hits.map((x, i) => html`
           <button type="button" key=${x.slug} className=${"md-ref-row" + (x === hit ? " is-on" : "")}
             onMouseEnter=${() => setSel(i)}
-            onClick=${(e) => { e.stopPropagation(); zoom(x); }}>
+            onClick=${(e) => { e.stopPropagation(); open(x); }}>
             <span className="md-ref-row-name">${x.title}</span>
             ${systems.length > 1 && html`<span className="md-ref-row-ds">${x.dsId}</span>`}
           </button>`)}
@@ -21268,7 +21312,8 @@ function MdRefHoverCard({ text, kind, rect, onEnter, onLeave }) {
   } else {
     const path = info.path;
     body = path ? html`
-      <${PickerPreview} key=${path} item=${{ kind: "file", slug: path, name: path.split("/").pop(), preview: { kind: "page", src: "/" + path } }}/>
+      <${PickerPreview} key=${path} item=${{ kind: "file", slug: path, name: path.split("/").pop(), preview: { kind: "page", src: "/" + path } }}
+        onOpen=${() => { openInPreview(path); onOpened(); }}/>
       ${foot(path.replace(/^source\//, "").split("/").slice(0, -1).join("/") + (info.more ? " · " + info.more + " more" : ""))}
     ` : html`
       ${foot("")}
@@ -66584,13 +66629,69 @@ function ProtoViewerPointLayer({ stageRef, activeId, zoom, deviceVp, visible }) 
   `;
 }
 
-function ProtoViewerFrame({ tab, src, isActive, zoom = 1, deviceVp = null, registerNav }) {
+// The element a viewer tab was opened for, in its loaded page: the selector,
+// else the section anchor holding it (a demo hidden by default has no box).
+function protoFocusTarget(doc, focus) {
+  const seeable = (sel) => {
+    let n = null;
+    try { n = sel ? doc.querySelector(sel) : null; } catch { return null; }
+    const r = n && n.getBoundingClientRect();
+    return r && r.width && r.height ? n : null;
+  };
+  return seeable(focus.el) || (focus.anchor ? seeable("#" + escAttr(focus.anchor)) : null);
+}
+// Centre `el` in its own page and ring it for a moment. Every scrolling
+// ancestor is set directly: scrollIntoView in a child document also scrolls
+// the editor's containers around the iframe. The ring is a separate fixed
+// box, so the element itself is never restyled.
+function protoFlashElement(el) {
+  const doc = el.ownerDocument, win = doc.defaultView;
+  const mid = (r) => r.top + r.height / 2;
+  for (let p = el.parentElement; p && p !== doc.body && p !== doc.documentElement; p = p.parentElement) {
+    if (p.scrollHeight > p.clientHeight + 1 && /auto|scroll/.test(win.getComputedStyle(p).overflowY))
+      p.scrollTop += mid(el.getBoundingClientRect()) - mid(p.getBoundingClientRect());
+  }
+  const sc = doc.scrollingElement || doc.documentElement;
+  sc.scrollTop += mid(el.getBoundingClientRect()) - win.innerHeight / 2;
+  const r = el.getBoundingClientRect();
+  const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#e8590c";
+  const ring = doc.createElement("div");
+  ring.setAttribute("data-th-flash", "");
+  ring.style.cssText = "position:fixed;pointer-events:none;z-index:2147483647;border-radius:6px;transition:opacity .4s ease;"
+    + "left:" + (r.left - 4) + "px;top:" + (r.top - 4) + "px;width:" + (r.width + 8) + "px;height:" + (r.height + 8) + "px;"
+    + "box-shadow:0 0 0 2px " + accent + ",0 0 0 7px color-mix(in srgb," + accent + " 25%,transparent)";
+  doc.body.append(ring);
+  setTimeout(() => { ring.style.opacity = "0"; }, 1600);
+  setTimeout(() => ring.remove(), 2100);
+}
+function ProtoViewerFrame({ tab, src, isActive, zoom = 1, deviceVp = null, registerNav, focus = null }) {
   const iframeRef = useRef(null);
   const navHistRef = useRef({ past: [], future: [], current: null });
   const suppressNavTrackRef = useRef(false);
   const NAV_HISTORY_LIMIT = 30;
   const [navHistTick, setNavHistTick] = useState(0);
   const bumpNavHistTick = useCallback(() => setNavHistTick(t => (t + 1) | 0), []);
+  // Opened for one element (a chat chip's DS class): once the page has
+  // loaded and laid out, bring it into view and flash it. Pages that paint
+  // from JS, and a viewer still switching in, get a few more tries.
+  useEffect(() => {
+    const f = iframeRef.current;
+    if (!focus || !focus.el || !f) return;
+    let timer = 0, done = false;
+    const attempt = (n) => {
+      if (done) return;
+      clearTimeout(timer);
+      let doc = null;
+      try { doc = f.contentDocument; } catch {}
+      const el = doc && doc.readyState === "complete" && doc.location.href !== "about:blank" ? protoFocusTarget(doc, focus) : null;
+      if (el) { done = true; protoFlashElement(el); return; }
+      if (n < 12) timer = setTimeout(() => attempt(n + 1), 400);
+    };
+    const onLoad = () => attempt(0);
+    f.addEventListener("load", onLoad);
+    attempt(0);
+    return () => { done = true; clearTimeout(timer); f.removeEventListener("load", onLoad); };
+  }, [focus]);
 
   useEffect(() => {
     const f = iframeRef.current;
@@ -69082,7 +69183,11 @@ function WorkflowProtoViewer({ active, onEditTab, onActivePathChange, awaitingFi
   }, [tabs]);
   // kind: undefined/"page" = rendered iframe; "code" = source editor pane.
   // The same path can be open once per kind (page tab + code tab side by side).
-  const addTab = useCallback((path, label, kind) => {
+  // The element a page tab was last opened FOR (a chat chip's DS class), by
+  // page path: its frame scrolls to it and flashes it. Kept out of `state`,
+  // so a reload does not flash it again.
+  const [focusReq, setFocusReq] = useState({});
+  const addTab = useCallback((path, label, kind, focus) => {
     setState(s => {
       const existing = s.tabs.find(t => t.path === path && (t.kind || "page") === (kind || "page"));
       if (existing) return { ...s, activeId: existing.id };
@@ -69092,6 +69197,7 @@ function WorkflowProtoViewer({ active, onEditTab, onActivePathChange, awaitingFi
       if (kind === "code") tab.kind = "code";
       return { tabs: [...s.tabs, tab], activeId: id };
     });
+    if (focus && focus.el) setFocusReq(m => ({ ...m, [path]: { el: focus.el, anchor: focus.anchor || null, n: Date.now() } }));
     setPickerOpen(false);
   }, []);
   const closeTab = useCallback((id) => {
@@ -69123,7 +69229,7 @@ function WorkflowProtoViewer({ active, onEditTab, onActivePathChange, awaitingFi
       const d = (e && e.detail) || {};
       if (!d.path || typeof d.path !== "string") return;
       try { delete window.__thProtoPendingTab; } catch {}
-      addTab(d.path, d.label || null, d.kind || null);
+      addTab(d.path, d.label || null, d.kind || null, d.focus || null);
     };
     window.addEventListener("th:proto-open-tab", onOpenTab);
     // Drain a pending open that fired before this viewer mounted (first
@@ -69132,7 +69238,7 @@ function WorkflowProtoViewer({ active, onEditTab, onActivePathChange, awaitingFi
       const pending = window.__thProtoPendingTab;
       if (pending && pending.path) {
         delete window.__thProtoPendingTab;
-        addTab(pending.path, pending.label || null, pending.kind || null);
+        addTab(pending.path, pending.label || null, pending.kind || null, pending.focus || null);
       }
     } catch {}
     return () => window.removeEventListener("th:proto-open-tab", onOpenTab);
@@ -69376,6 +69482,7 @@ function WorkflowProtoViewer({ active, onEditTab, onActivePathChange, awaitingFi
             zoom=${zoom}
             deviceVp=${deviceVp}
             registerNav=${registerNav}
+            focus=${(t.kind || "page") === "page" ? focusReq[t.path] || null : null}
           />
         `)}
         <${ProtoViewerPointLayer} stageRef=${stageRef} activeId=${activeId} zoom=${zoom} deviceVp=${deviceVp} visible=${!!active}/>

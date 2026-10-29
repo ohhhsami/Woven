@@ -37623,7 +37623,9 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
 .wf-point-hover-lost { margin-top: 4px; font-size: 11px; color: var(--text-faint); }
 /* A code chip naming a design-system class or a page opens the same card:
    the components that use the class (one row each), or the page itself. */
+.md-code-ref { cursor: pointer; }
 .md-code-ref:hover { border-color: var(--text-faint); }
+.chat-slash-detail-frame.is-zoomable.is-opens { cursor: pointer; }
 .md-ref-list {
   display: flex;
   flex-direction: column;
@@ -37644,7 +37646,7 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
   font-size: 12px;
   color: var(--text-muted);
   text-align: left;
-  cursor: zoom-in;
+  cursor: pointer;
 }
 .md-ref-row.is-on { background: var(--surface-2); color: var(--text); }
 .md-ref-row-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
