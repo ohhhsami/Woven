@@ -26058,6 +26058,10 @@ a.ds-badge:hover, button.ds-badge:hover {
   color: var(--text-faint);
   white-space: nowrap;
   flex-shrink: 0;
+  /* Fixed slot ("23h ago" is 7 mono chars), right-aligned, so the status
+     icons to its left line up across rows whatever the age reads. */
+  min-width: 7ch;
+  text-align: right;
 }
 
 /* === Chat drawer ========================================================
