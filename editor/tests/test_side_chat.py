@@ -290,6 +290,40 @@ class RouteTests(unittest.TestCase):
         self.assertEqual([m["role"] for m in followed["chat"]["messages"]], ["user", "agent"])
         self.assertEqual(len(btw.chats(self.root, "abc123")), 1)
 
+    def test_a_message_with_pictures_shows_them_to_the_model(self):
+        os.makedirs(os.path.join(self.root, "attachments"))
+        shot = os.path.join(self.root, "attachments", "1-shot.png")
+        with open(shot, "wb") as f:
+            f.write(b"\x89PNG")
+        state = fake_state(runtime="gemini", root=self.root)
+        packed = ("User attached 1 image for vision:\n  \u2022 attachments/1-shot.png\n"
+                  "Use the Read tool on the path(s) above to inspect them before responding.\n\nwhat is this?")
+        seen = []
+
+        def multimodal(profile, system, blocks, timeout=300, give_up_after=None):
+            seen.append((profile, system, blocks, timeout, give_up_after))
+            return "A pricing table."
+        with patch.object(serve, "_multimodal_complete", multimodal):
+            got = self.post(state, {"op": "ask", "question": "what is this?", "send": packed,
+                                    "images": ["attachments/1-shot.png", "../secret.png", "/etc/passwd"]})
+        self.assertEqual(self.calls, [])                       # not the text-only call
+        profile, system, blocks, timeout, give_up = seen[0]
+        self.assertEqual((profile["runtime"], system, timeout, give_up),
+                         ("gemini", btw.SYSTEM, btw.TIMEOUT, btw.GIVE_UP_AFTER))
+        self.assertEqual(blocks[1:], [{"type": "image", "path": os.path.realpath(shot)}])
+        self.assertIn("what is this?", blocks[0]["text"])
+        self.assertIn("User attached 1 image", blocks[0]["text"])
+        chat = got["chat"]
+        self.assertEqual(chat["name"], "what is this?")         # the typed words name it
+        self.assertEqual(chat["messages"][0]["text"], packed)   # the whole message is kept
+        self.assertEqual(chat["messages"][1]["text"], "A pricing table.")
+
+    def test_a_message_without_typed_words_still_goes(self):
+        got = self.post(fake_state(root=self.root), {"op": "ask", "question": "",
+                                                     "send": "User uploaded 1 project file: brief.pdf"})
+        self.assertEqual(got["_code"], 200)
+        self.assertIn("brief.pdf", self.calls[0][1])
+
     def test_rename_delete_and_list(self):
         state = fake_state(root=self.root)
         chat = self.ask(state)["chat"]
@@ -320,6 +354,27 @@ class RouteTests(unittest.TestCase):
 
 
 class StoreTests(unittest.TestCase):
+    def test_image_paths_stay_inside_the_project(self):
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, True)
+        os.makedirs(os.path.join(root, "attachments"))
+        for name in ("a.png", "b.JPG", "c.svg", "notes.txt"):
+            with open(os.path.join(root, "attachments", name), "w") as f:
+                f.write("x")
+        outside = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, outside, True)
+        with open(os.path.join(outside, "x.png"), "w") as f:
+            f.write("x")
+        os.symlink(os.path.join(outside, "x.png"), os.path.join(root, "attachments", "link.png"))
+        got = btw.image_paths(root, ["attachments/a.png", "attachments/b.JPG", "attachments/a.png",
+                                     "attachments/c.svg", "attachments/notes.txt", "attachments/missing.png",
+                                     "../" + os.path.basename(outside) + "/x.png", os.path.join(outside, "x.png"),
+                                     "attachments/link.png", 5, None])
+        self.assertEqual(got, [os.path.realpath(os.path.join(root, "attachments", n)) for n in ("a.png", "b.JPG")])
+        self.assertEqual(btw.image_paths(root, "attachments/a.png"), [])
+        many = ["attachments/a.png"] * 3 + ["attachments/b.JPG"]
+        self.assertLessEqual(len(btw.image_paths(root, many)), btw.MAX_IMAGES)
+
     def test_names_cut_at_a_word(self):
         self.assertEqual(btw.default_name("what did it just change on the pricing page and why"),
                          "what did it just change on the...")

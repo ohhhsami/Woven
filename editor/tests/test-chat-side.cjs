@@ -6,7 +6,8 @@
    in a side chat go to /__run/<id>/side with its id (never /user-message,
    /resume or /enqueue), "Thread" switches back, "+" starts another, and the
    open side chat renames and deletes from its own tab. A failed reply shows
-   in the side chat. On the thread, the bare icon left of Send (and
+   in the side chat, and a side chat takes the whole message (a picture is
+   shown to the model and as a thumbnail). On the thread, the bare icon left of Send (and
    ⌥/Alt+Enter) opens a side chat with what is typed, or a blank one; inside
    a side chat it is not there. A working agent's Stop sits small on the row
    above the box, over Send. Set SHOTS=<dir> to save screenshots (light and
@@ -22,6 +23,7 @@ const HISTORY = [
   { seq: 0, type: 'user_message', data: { text: 'Add a pricing table to the landing page.' } },
   { seq: 1, type: 'agent', data: { type: 'text_delta', delta: 'Added a three-tier pricing table under the hero.' } },
 ];
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const posts = [];
 const gets = [];
 let chats = [];
@@ -37,6 +39,11 @@ const server = http.createServer((req, res) => {
     req.on('end', () => {
       posts.push({ path: u.pathname, search: u.search, body });
       res.setHeader('content-type', 'application/json');
+      if (u.pathname === '/__native_file_picker') {
+        return res.end(JSON.stringify({ ok: true, files: [
+          { path: '/Users/me/Desktop/shot.png', name: 'shot.png', size: 68, rel: null,
+            attachment: { path: 'attachments/1-shot.png', mime: 'image/png', size: 68 } }] }));
+      }
       if (u.pathname === '/__run/run1/side') {
         const b = JSON.parse(body);
         if (b.op === 'create' && b.question.includes('legacy')) {
@@ -51,7 +58,7 @@ const server = http.createServer((req, res) => {
         if (b.op === 'ask') {
           let chat = b.chatId ? chats.find(c => c.id === b.chatId) : null;
           if (!chat) { chat = { id: 'c' + nextId++, name: b.question.slice(0, 40), messages: [] }; chats.push(chat); }
-          chat.messages.push({ role: 'user', text: b.question });
+          chat.messages.push({ role: 'user', text: b.send || b.question });
           // Slow enough that the waiting state is on screen for a moment
           // (a "slow" question long enough to leave it mid-answer).
           return setTimeout(() => { chat.messages.push(answerFor(b.question)); res.end(JSON.stringify({ chat })); },
@@ -64,6 +71,7 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
+  if (u.pathname.startsWith('/attachments/')) { res.setHeader('content-type', 'image/png'); return res.end(PNG); }
   if (u.pathname === '/__run/run1/side') { gets.push(u.pathname); res.setHeader('content-type', 'application/json'); return res.end(JSON.stringify({ chats })); }
   if (u.pathname === '/__chat') { res.setHeader('content-type', 'application/json'); return res.end(JSON.stringify({ events: HISTORY })); }
   if (u.pathname.startsWith('/__')) { res.setHeader('content-type', 'application/json'); return res.end('{}'); }
@@ -146,7 +154,8 @@ function ChatSideHarness() {
     await page.locator('.chat-body strong', { hasText: 'three-tier pricing table' }).waitFor();
     // created (and named) first, then asked
     assert.deepEqual(sidePosts().slice(0, 2), [{ op: 'create', question: 'what did it just add?' },
-                                               { op: 'ask', chatId: 'c1', question: 'what did it just add?' }]);
+                                               { op: 'ask', chatId: 'c1', question: 'what did it just add?',
+                                                 send: 'what did it just add?', images: [] }]);
     assert.equal(await tab('what did it just add?').getAttribute('data-active'), 'true');
     assert.equal(await ta.inputValue(), '', 'composer cleared');
     assert.match(await ta.getAttribute('placeholder'), /^Ask in this side chat/);
@@ -157,7 +166,7 @@ function ChatSideHarness() {
     // 4. A follow-up stays in the same side chat.
     await send('where is it?');
     await page.locator('.chat-body strong', { hasText: 'under the hero' }).waitFor();
-    assert.deepEqual(asks()[1], { op: 'ask', chatId: 'c1', question: 'where is it?' });
+    assert.deepEqual(asks()[1], { op: 'ask', chatId: 'c1', question: 'where is it?', send: 'where is it?', images: [] });
     assert.equal(await page.locator('.chat-body .chat-bubble-user').count(), 2, 'both questions in the side chat');
     assert.equal(await tab('').count(), 2, 'Thread + one side chat');
     await shot('side-chat');
@@ -224,7 +233,7 @@ function ChatSideHarness() {
     await page.keyboard.type('is it responsive?');
     await page.keyboard.press('Alt+Enter');
     await tab('is it responsive?').waitFor();
-    assert.deepEqual(asks()[before], { op: 'ask', chatId: 'c4', question: 'is it responsive?' });
+    assert.deepEqual(asks()[before], { op: 'ask', chatId: 'c4', question: 'is it responsive?', send: 'is it responsive?', images: [] });
     assert.equal(await ta.inputValue(), '', 'cleared');
     assert.equal(await sideBtn.count(), 0, 'not inside a side chat');
     await page.locator('.chat-body strong').first().waitFor();
@@ -268,6 +277,37 @@ function ChatSideHarness() {
     assert.equal(asks().slice(-1)[0].chatId, null, 'asked without a chat id');
     await page.locator('.chat-body strong').first().waitFor();
     assert.equal(await page.locator('.chat-side-err').count(), 0, 'no error shown');
+    await tab('Thread').click();
+
+    // 9d. Side chats take the whole message: a picture alone opens one, and
+    // a picture plus words goes into the open one; the box empties.
+    const pills = page.locator('.chat-drawer .chat-composer-attachments .chat-composer-attachment.is-image');
+    const attach = async () => {
+      await page.locator('.chat-drawer .composer-add-trigger').click();
+      await page.locator('.composer-add-menu .perm-item', { hasText: 'Attach files' }).click();
+      await pills.first().waitFor();
+    };
+    await attach();
+    await sideBtn.click();
+    await tab('Attached image').waitFor();
+    let last = asks().slice(-1)[0];
+    assert.equal(last.question, '', 'no typed words');
+    assert.deepEqual(last.images, ['attachments/1-shot.png'], 'the picture goes to the model');
+    assert.match(last.send, /^User attached 1 image for vision:\n {2}• attachments\/1-shot\.png/);
+    assert.equal(await pills.count(), 0, 'the box let go of it');
+    await page.locator('.chat-body .chat-bubble-user img').first().waitFor();
+    await page.locator('.chat-body strong').first().waitFor();
+    const imageChat = last.chatId;
+    await attach();
+    await ta.click();
+    await page.keyboard.type('and what about this one?');
+    await page.keyboard.press('Control+Enter');
+    await page.waitForFunction(() => document.querySelectorAll('.chat-body .chat-bubble-user img').length >= 2);
+    last = asks().slice(-1)[0];
+    assert.deepEqual([last.chatId, last.question, last.images], [imageChat, 'and what about this one?', ['attachments/1-shot.png']]);
+    assert.ok(last.send.endsWith('and what about this one?'), 'words after the packed parts');
+    assert.equal(await pills.count(), 0);
+    assert.equal(await page.locator('.chat-drawer .chat-composer-error').count(), 0, 'no "text only" error');
     await tab('Thread').click();
 
     // 10. A working agent's Stop: small, on the editing row, above Send.

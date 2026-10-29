@@ -4597,14 +4597,15 @@ def _assistant_agent_complete(system, prompt, model=None, tools="none", timeout=
         shutil.rmtree(scratch, ignore_errors=True)
 
 
-def _multimodal_complete(profile, system, blocks, timeout=300):
+def _multimodal_complete(profile, system, blocks, timeout=300, give_up_after=None):
     """One-shot with NO tools, NO MCP, NO settings and an empty cwd: text and
     images in, text out. The persona critique's isolation boundary - what a
     persona knows is exactly `system` + `blocks`, nothing it could go and read.
     `blocks` is [{"type": "text", "text"} | {"type": "image", "path"}].
     Claude takes the images inline (stream-json); Codex attaches them with -i;
     Gemini attaches them with @file; OpenCode has no image input here, so its
-    images are named and dropped."""
+    images are named and dropped. `give_up_after` stops a Gemini call once
+    that many attempts failed (see _gemini_text_complete)."""
     runtime, model = profile["runtime"], profile["model"]
     scratch = tempfile.mkdtemp(prefix="woven-persona-")
     try:
@@ -4658,7 +4659,8 @@ def _multimodal_complete(profile, system, blocks, timeout=300):
             return _opencode_text_complete(system, prompt, model=None if model == "opencode-default" else model,
                                            timeout=timeout, cwd=scratch)
         if runtime == "gemini":
-            return _gemini_text_complete(system, prompt, model=model, timeout=timeout, cwd=scratch, images=images)
+            return _gemini_text_complete(system, prompt, model=model, timeout=timeout, cwd=scratch, images=images,
+                                         give_up_after=give_up_after)
         # Images go FIRST: -i takes several values, and the isolation flags
         # after it end the list before the prompt can be read as a file.
         extra = []
@@ -39135,9 +39137,13 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self._reply(200, {"chat": _side.create(root, run_id, _side.default_name(body.get("question")))})
         if op != "ask":
             return self._reply(400, {"error": f"unknown op: {op}"})
-        question = str(body.get("question") or "").strip()
+        # `send` is the whole packed message (attachments, references, boards,
+        # points), `question` the typed words that name a new side chat, and
+        # `images` the project-relative pictures in it, shown to the model.
+        question = str(body.get("send") or body.get("question") or "").strip()
         if not question:
             return self._reply(400, {"error": "empty question"})
+        images = _side.image_paths(root, body.get("images"))
         if state is None:
             try:
                 state = _rehydrate_run_from_jsonl(run_id, root)
@@ -39155,7 +39161,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             if chat is None:
                 return self._reply(404, {"error": "no such side chat"})
         else:
-            chat = _side.create(root, run_id, _side.default_name(question))
+            chat = _side.create(root, run_id, _side.default_name(body.get("question") or question))
         try:
             _gitops.ensure_gitignore(root, _GITIGNORE_LOCAL)
         except Exception:
@@ -39177,11 +39183,19 @@ class H(http.server.SimpleHTTPRequestHandler):
             profile = model_routing.resolve("fast", runtime, None, cfg, role="summary")
             with helper_jobs.execution("side-" + uuid.uuid4().hex[:10], None, profile["runtime"],
                                        cfg.get("helperConcurrency", {}).get(profile["runtime"], 2)):
-                answer = _assistant_agent_complete(_side.SYSTEM, prompt, model=profile["model"],
-                                                   runtime=profile["runtime"], execution_profile=profile,
-                                                   tools="none", timeout=_side.TIMEOUT,
-                                                   reasoning=profile.get("reasoning"),
-                                                   give_up_after=_side.GIVE_UP_AFTER)
+                if images:
+                    # Pictures go to the model itself, on every runtime that
+                    # takes them (OpenCode is told they could not be shown).
+                    answer = _multimodal_complete(profile, _side.SYSTEM,
+                                                  [{"type": "text", "text": prompt}]
+                                                  + [{"type": "image", "path": p} for p in images],
+                                                  timeout=_side.TIMEOUT, give_up_after=_side.GIVE_UP_AFTER)
+                else:
+                    answer = _assistant_agent_complete(_side.SYSTEM, prompt, model=profile["model"],
+                                                       runtime=profile["runtime"], execution_profile=profile,
+                                                       tools="none", timeout=_side.TIMEOUT,
+                                                       reasoning=profile.get("reasoning"),
+                                                       give_up_after=_side.GIVE_UP_AFTER)
             answer = (answer or "").strip()
             if not answer:
                 error = _side.failure_text(runtime, profile.get("model"), "the model returned an empty answer")

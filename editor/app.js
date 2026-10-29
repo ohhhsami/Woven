@@ -19374,11 +19374,15 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
     setSideChats(cs => (cs.some(c => c.id === chat.id) ? cs.map(c => (c.id === chat.id ? chat : c)) : [...cs, chat]));
   };
   // The composer's send in a side chat, or a `/side <question>` anywhere
-  // (newChat). No question opens a blank side chat. False while that side
-  // chat still waits for its answer.
+  // (newChat): `question` is the typed words, `opts.send` the whole packed
+  // message (what the side chat shows and is asked), `opts.images` the
+  // pictures in it. Nothing at all opens a blank side chat. False while that
+  // side chat still waits for its answer.
   const sideSend = (question, opts = {}) => {
     if (!sideRunId) return false;
-    if (!question) { setSideView("new"); setSideError(null); return true; }
+    const body = opts.send || question;
+    const images = Array.isArray(opts.images) ? opts.images : [];
+    if (!body) { setSideView("new"); setSideError(null); return true; }
     const existing = opts.newChat ? null : (sideView && sideView !== "new" ? sideView : null);
     if (existing && sidePending[existing] != null) return false;
     const seq = sideSeqRef.current;
@@ -19386,7 +19390,7 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
     setSideError(null);
     stickRef.current = true;
     setSideView(existing || "new");
-    setSidePending(p => ({ ...p, [existing || "new"]: question }));
+    setSidePending(p => ({ ...p, [existing || "new"]: body }));
     (async () => {
       let chatId = existing;
       try {
@@ -19394,17 +19398,17 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
         // keeps its tab while the answer is coming, wherever the user goes.
         if (!chatId) {
           let made = null;
-          try { made = await sidePost({ op: "create", question }); }
+          try { made = await sidePost({ op: "create", question: question || (images.length ? "Attached image" : "Side chat") }); }
           catch (e) { if (!/unknown op/i.test(e.message || "")) throw e; }   // a daemon from before "create": the ask opens it
           if (sideSeqRef.current !== seq) return;
           if (made && made.chat) {
             chatId = made.chat.id;
             putSideChat(made.chat);
             setSideView(v => (v === "new" ? chatId : v));
-            setSidePending(p => { const n = { ...p, [chatId]: question }; delete n.new; return n; });
+            setSidePending(p => { const n = { ...p, [chatId]: body }; delete n.new; return n; });
           }
         }
-        const j = await sidePost({ op: "ask", chatId, question });
+        const j = await sidePost({ op: "ask", chatId, question, send: body, images });
         if (sideSeqRef.current === seq && j.chat) {
           putSideChat(j.chat);
           if (!chatId) setSideView(v => (v === "new" ? j.chat.id : v));
@@ -22359,27 +22363,56 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
   // The new-side-chat button and ⌥/Alt+Enter, on the thread only: what is
   // typed becomes the side chat's first question (a leading /side or /btw
   // dropped), and an empty box opens a blank one. Attachments stay put.
-  const startSideChat = () => {
+  // The whole message to a side chat (ChatDrawer's onSide), packed the way
+  // a thread send packs it: images, uploads, references, boards and points
+  // ride along, and `images` names the pictures the side model is shown.
+  // `typed` is the user's own words (the side chat's name). False when the
+  // side chat is still waiting for its last answer.
+  const sendToSide = async (typed, newChat) => {
+    let pads = scratchpads;
+    if (miniPad && miniEmptyDraft) setMiniPad(null);
+    else if (miniPad && miniCommitRef.current) {
+      const d = await miniCommitRef.current();
+      if (d) pads = [...scratchpads.filter(p => p.id !== d.id), d];
+    }
+    await pointPictureForSend();
+    const pts = pointsForSend();
+    const refs = sendRefs();
+    if (!typed && !attachments.length && !uploads.length && !refs.length && !pads.length && !pts.length) {
+      return onSide("", { newChat }) !== false;
+    }
+    const images = [...new Set([...attachments.map(a => a.path), ...pads.map(p => p.image), ...pts.map(p => p.picture)]
+      .filter(Boolean))];
+    const send = composeWithAttachments(typed, attachments, uploads, refs, pads, pts);
+    if (onSide(typed, { newChat, send, images }) === false) return false;
+    markPointsSent(pts);
+    setText(""); setAttachments([]); setUploads([]); setFileRefs([]); setScratchpads([]); setChips([]);
+    return true;
+  };
+  // The new-side-chat button and ⌥/Alt+Enter, on the thread only: the
+  // whole message opens a side chat (a leading /side or /btw dropped), and
+  // an empty box opens a blank one.
+  const startSideChat = async () => {
     if (!onSide || side) return;
     const q = text.trim().replace(/^\/(?:side|btw)\b\s*/i, "");
-    if (onSide(q, { newChat: true }) === false) { setError("Wait for the answer in the side chat first."); return; }
+    if (!(await sendToSide(q, true))) { setError("Wait for the answer in the side chat first."); return; }
     setError(null);
-    if (q) { setText(""); setChips([]); }
   };
   const send = async () => {
     if (!canSend) return;
     // A side chat (ChatDrawer's onSide -> POST /__run/<id>/side): a send while
     // one is open goes there, and `/side <question>` (or `/btw`) opens a new
     // one from anywhere. Never the agent or the thread, so it goes before
-    // the queue: mid-turn is fine. Attachments and boards stay put.
+    // the queue: mid-turn is fine.
     const sideCmd = /^\/(?:side|btw)(?:\s+([\s\S]*))?$/i.exec(text.trim());
     if (sideCmd && !onSide) { setError("A side chat is about a thread, so send a first message before opening one."); return; }
     if (sideCmd || (side && onSide)) {
       const q = (sideCmd ? sideCmd[1] || "" : text).trim();
-      if (!q) { setError(sideCmd ? "Type the question after /side." : "Side chats take text only; attachments stay here for the thread."); return; }
-      if (onSide(q, { newChat: !!sideCmd }) === false) { setError("Wait for the answer in this side chat first."); return; }
+      if (sideCmd && !q && !attachments.length && !uploads.length && !fileRefs.length && !scratchpads.length) {
+        setError("Type the question after /side."); return;
+      }
+      if (!(await sendToSide(q, !!sideCmd))) { setError("Wait for the answer in this side chat first."); return; }
       setError(null);
-      setText(""); setChips([]);
       return;
     }
     // A board still open above the message box goes with the message, as
