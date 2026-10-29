@@ -2270,7 +2270,9 @@ async function wovenFindRead(path) {
   if (!r.ok) throw new Error('could not be read (' + r.status + ')');
   return { text: await r.text(), version: null };
 }
-async function wovenFindSearch(root, query, matchCase) {
+// `cache` (optional Map path -> { text, version }) keeps the files read, so a
+// caller searching as the user types reads each file once.
+async function wovenFindSearch(root, query, matchCase, cache = null) {
   const r = await fetch(apiUrl('/__list_files?root=' + root.split('/').map(encodeURIComponent).join('/') + '&exts=' + WOVEN_FIND_EXTS.join(',')));
   const listing = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(listing.error || 'Could not list the prototype files (' + r.status + ')');
@@ -2285,7 +2287,9 @@ async function wovenFindSearch(root, query, matchCase) {
     while (next < paths.length) {
       const path = paths[next++];
       try {
-        const { text, version } = await wovenFindRead(path);
+        let read = cache && cache.get(path);
+        if (!read) { read = await wovenFindRead(path); if (cache) cache.set(path, read); }
+        const { text, version } = read;
         if (!/\.json$/i.test(path)) refs[path] = wovenFindRefs(path, text, known);
         const found = wovenFindInSource(path, text, query, matchCase);
         if (found.hits.length) files.push({ path, text, version, ...found });

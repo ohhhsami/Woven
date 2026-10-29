@@ -21251,11 +21251,12 @@ async function mdPageRef(text) {
   return { path: hits[0] || null, more: Math.max(0, hits.length - 1) };
 }
 // Open a project page in Preview (the workflow surface's prototype viewer)
-// as a tab, scrolled to `focus.el` and flashed when given. The stash covers
-// a viewer that mounts only now (first switch to Preview); from another
-// surface it moves to the workflow surface first.
-function openInPreview(path, focus) {
-  const detail = { path, label: null, focus: focus || null };
+// as a tab, scrolled to `focus.el` (or the Find match `focus.find`) and
+// flashed when given. `kind` "code" opens the source pane instead. The stash
+// covers a viewer that mounts only now (first switch to Preview); from
+// another surface it moves to the workflow surface first.
+function openInPreview(path, focus, kind) {
+  const detail = { path, label: null, focus: focus || null, kind: kind || null };
   try { window.__thProtoPendingTab = detail; } catch {}
   setWorkflowMainView("proto");
   window.dispatchEvent(new CustomEvent("th:proto-open-tab", { detail }));
@@ -48351,7 +48352,7 @@ function WorkflowEmptyComposer({ onStartChatWithPrompt }) {
 }
 
 // ── Cmd+F / Cmd+K canvas search palette ──────────────────────────────────
-// One overlay, three tabs that the user flips with the Tab key:
+// One overlay, four tabs that the user flips with the Tab key:
 //   "Navigation"           (Cmd+K) - jump to a section (a "navigation" on
 //                          this canvas). From the preview a pick returns to
 //                          the canvas first.
@@ -48364,6 +48365,12 @@ function WorkflowEmptyComposer({ onStartChatWithPrompt }) {
 //                          fetch against /__chat_search with its own loading
 //                          state. Picking a hit opens that run's thread and
 //                          scrolls to the matching message.
+//   "Pages"                (Cmd+F in the preview) - find text in the current
+//                          prototype's pages, scripts and data, read the way
+//                          edit mode's Find reads them (wovenFindSearch). A
+//                          pick opens the page in the preview and flashes the
+//                          match; a script or data hit opens the first page
+//                          that loads the file, else the file's source.
 //   "Canvas text & nodes"  (Cmd+F) - find ANY text on the canvas (whiteboard
 //                          text / textbox / sticky items, node titles, prompt
 //                          node bodies), jump to a node, or ADD a new node of
@@ -48436,9 +48443,9 @@ function paletteFirstLine(s, max = 90) {
 }
 
 // The palette's tab ladder, in Tab-cycle order. The preview has no canvas to
-// search, so it keeps only the first two.
-const WF_PAL_TABS = ["nav", "runs", "canvas"];
-const WF_PAL_TABS_PREVIEW = ["nav", "runs"];
+// search, so it drops the last one.
+const WF_PAL_TABS = ["nav", "runs", "pages", "canvas"];
+const WF_PAL_TABS_PREVIEW = ["nav", "runs", "pages"];
 // Badge glyph per transcript-hit role. Same register as the catalog glyphs
 // above - a mono mark, never an emoji.
 const PAL_ROLE_BADGE = {
@@ -48486,11 +48493,11 @@ function palMark(text, q) {
   return out;
 }
 
-function WorkflowSearchPalette({ open, initialTab, preview, onClose, nodes, wb, onFocusNode, onFocusWb, onAddNode, onOpenRun }) {
+function WorkflowSearchPalette({ open, initialTab, preview, pagesRoot, onClose, nodes, wb, onFocusNode, onFocusWb, onAddNode, onOpenRun, onOpenPage }) {
   const tabs = preview ? WF_PAL_TABS_PREVIEW : WF_PAL_TABS;
   const [tabPick, setTab] = useState(initialTab || "nav");
-  // A tab the current view lacks (Cmd+F in the preview) lands on Navigation.
-  const tab = tabs.includes(tabPick) ? tabPick : "nav";
+  // The preview has no canvas tab: Cmd+F there finds on the pages instead.
+  const tab = tabs.includes(tabPick) ? tabPick : tabPick === "canvas" ? "pages" : "nav";
   const [q, setQ] = useState("");
   const [active, setActive] = useState(0);
   const inputRef = useRef(null);
@@ -48561,6 +48568,40 @@ function WorkflowSearchPalette({ open, initialTab, preview, onClose, nodes, wb, 
     return () => clearTimeout(t);
   }, [open, tab, query, q, toolRes, toolCalls]);
 
+  // ── Pages tab: the prototype's files, searched like edit mode's Find ────
+  // Each file is read once per open (the cache), so later keystrokes cost one
+  // listing request and a local scan. Same sequence stamp as the chats tab.
+  const [pageRes, setPageRes] = useState(null);     // null = nothing searched yet
+  const [pageBusy, setPageBusy] = useState(false);
+  const [pageErr, setPageErr] = useState(null);
+  const pageCacheRef = useRef(new Map());
+  const pageReqRef = useRef(0);
+  useEffect(() => { if (open) pageCacheRef.current = new Map(); }, [open]);
+  useEffect(() => {
+    if (!open || tab !== "pages") return;
+    if (query.length < 2 || !pagesRoot || typeof wovenFindSearch !== "function") {
+      pageReqRef.current++;
+      setPageRes(null); setPageBusy(false); setPageErr(null);
+      return;
+    }
+    const term = q.trim();
+    const seq = ++pageReqRef.current;
+    setPageBusy(true);
+    const t = setTimeout(async () => {
+      try {
+        const res = await wovenFindSearch(pagesRoot, term, false, pageCacheRef.current);
+        if (seq !== pageReqRef.current) return;
+        setPageRes({ ...res, query: term }); setPageErr(null);
+      } catch (e) {
+        if (seq !== pageReqRef.current) return;
+        setPageRes(null); setPageErr(e.message || String(e));
+      } finally {
+        if (seq === pageReqRef.current) setPageBusy(false);
+      }
+    }, 200);
+    return () => clearTimeout(t);
+  }, [open, tab, query, q, pagesRoot]);
+
   const results = useMemo(() => {
     if (!open) return [];
     const out = [];
@@ -48611,6 +48652,43 @@ function WorkflowSearchPalette({ open, initialTab, preview, onClose, nodes, wb, 
       }
       return out;
     }
+    if (tab === "pages") {
+      // One header row per file (pages first), then its matches beneath. A
+      // script or data file shows on the first page that loads it; with none,
+      // the pick opens its source.
+      if (!pageRes) return [];
+      const isPage = (p) => /\.html?$/i.test(p);
+      const files = [...pageRes.files].sort((a, b) => isPage(b.path) - isPage(a.path) || a.path.localeCompare(b.path));
+      for (const file of files) {
+        const shownOn = isPage(file.path) ? file.path : (wovenFindPagesFor(file.path, pageRes.refs)[0] || null);
+        // Identical text (repeated rows) is told apart by source order, as
+        // edit mode's Find does.
+        const like = (h) => wovenFindContext(h) + "|" + JSON.stringify(wovenFindTagAt(file.text, h));
+        const open = (hit) => () => {
+          if (!onOpenPage) return;
+          if (!shownOn) { onOpenPage(file.path, null, "code"); return; }
+          const nth = file.hits.slice(0, file.hits.indexOf(hit)).filter(h => like(h) === like(hit)).length;
+          onOpenPage(shownOn, { find: { hit, query: pageRes.query, matchCase: false, nth, tag: wovenFindTagAt(file.text, hit) } });
+        };
+        const n = file.hits.length;
+        out.push({
+          key: "page:" + file.path, kind: "page", badge: (file.path.split(".").pop() || "f").charAt(0),
+          label: file.path.slice(pagesRoot.length + 1),
+          meta: `${n} match${n === 1 ? "" : "es"}`
+                + (isPage(file.path) ? "" : shownOn ? " · on " + shownOn.split("/").pop() : " · source"),
+          run: open(file.hits[0]),
+        });
+        for (const h of file.hits.slice(0, 8)) {
+          out.push({
+            key: "phit:" + h.id, kind: "hit", badge: h.record != null ? "D" : "·",
+            label: "Line " + h.line + (h.record != null ? " · linked data" : ""),
+            snippet: h.before + h.match + h.after,
+            meta: "", run: open(h),
+          });
+        }
+      }
+      return out.slice(0, 80);
+    }
     // tab === "canvas": whiteboard text, then nodes (title, kind or body),
     // then "Add <kind>" entries from the library catalog. Sections are on the
     // Navigation tab, so they are skipped here.
@@ -48647,7 +48725,7 @@ function WorkflowSearchPalette({ open, initialTab, preview, onClose, nodes, wb, 
       }
     }
     return found.slice(0, 60);
-  }, [open, tab, query, q, nodes, wb, chatRes, onFocusNode, onFocusWb, onAddNode, onOpenRun]);
+  }, [open, tab, query, q, nodes, wb, chatRes, pageRes, pagesRoot, onFocusNode, onFocusWb, onAddNode, onOpenRun, onOpenPage]);
 
   useEffect(() => { setActive(0); }, [tab, query]);
   // Keep the highlight on a row that still exists as async results land.
@@ -48688,6 +48766,17 @@ function WorkflowSearchPalette({ open, initialTab, preview, onClose, nodes, wb, 
          + (toolCalls ? "" : " Tool calls are excluded - turn them back on to search commands and file paths.")
          + (toolRes ? "" : " Turn on Tool output to search file dumps and command output too.");
   };
+  const pagesSlug = String(pagesRoot || "").replace(/^source\//, "");
+  const pagesNote = () => {
+    if (!pagesRoot) return "No prototype to search yet.";
+    if (pageErr) return "Could not read the prototype: " + pageErr;
+    if (query.length < 2) return "Type at least 2 characters to search the pages, scripts and data of " + pagesSlug + ".";
+    if (pageBusy) return null;                      // the spinner speaks for it
+    const skipped = (pageRes && pageRes.skipped && pageRes.skipped.length) || 0;
+    return `Nothing in ${pagesSlug} matches "${q.trim()}".`
+         + (skipped ? ` ${skipped} file${skipped === 1 ? " was" : "s were"} not searched (too large or unreadable).` : "");
+  };
+  const busyHere = (tab === "runs" && chatBusy) || (tab === "pages" && pageBusy);
 
   return createPortal(html`
     <div className="wf-pal-scrim" onMouseDown=${(e) => { if (e.target === e.currentTarget) onClose(); }}>
@@ -48700,17 +48789,19 @@ function WorkflowSearchPalette({ open, initialTab, preview, onClose, nodes, wb, 
             type="text"
             placeholder=${tab === "nav" ? "Go to a section…"
                         : tab === "runs" ? "Search everything said in your agent runs…"
+                        : tab === "pages" ? "Find text on the pages of " + (pagesSlug || "the prototype") + "…"
                         : "Find text or a node on the canvas, or add a node…"}
             value=${q}
             spellcheck="false"
             onInput=${(e) => setQ(e.target.value)}
           />
-          ${tab === "runs" && chatBusy && html`<span className="wf-pal-spinner" aria-label="Searching"/>`}
+          ${busyHere && html`<span className="wf-pal-spinner" aria-label="Searching"/>`}
           <button title="Close" className="wf-pal-x" onClick=${onClose} aria-label="Close"><${Icon.X}/></button>
         </div>
         <div className="wf-pal-tabs" role="tablist">
           <button className="wf-pal-tab" role="tab" data-active=${tab === "nav" ? "true" : "false"} onClick=${() => setTab("nav")}>Navigation</button>
           <button className="wf-pal-tab" role="tab" data-active=${tab === "runs" ? "true" : "false"} onClick=${() => setTab("runs")}>Agent chats</button>
+          <button className="wf-pal-tab" role="tab" data-active=${tab === "pages" ? "true" : "false"} onClick=${() => setTab("pages")}>Pages</button>
           ${!preview && html`<button className="wf-pal-tab" role="tab" data-active=${tab === "canvas" ? "true" : "false"} onClick=${() => setTab("canvas")}>Canvas text & nodes</button>`}
           ${tab === "runs" && html`
             <button
@@ -48750,12 +48841,20 @@ function WorkflowSearchPalette({ open, initialTab, preview, onClose, nodes, wb, 
               <span>Reading every conversation in this project…</span>
             </div>
           `}
-          ${results.length === 0 && !(tab === "runs" && chatBusy) && html`
+          ${tab === "pages" && pageBusy && results.length === 0 && html`
+            <div className="wf-pal-loading">
+              <span className="wf-pal-spinner" aria-hidden="true"/>
+              <span>Reading the files of ${pagesSlug}…</span>
+            </div>
+          `}
+          ${results.length === 0 && !busyHere && html`
             <div className="wf-pal-empty">
               ${tab === "nav"
                 ? (query ? "No section matches." : "No sections on this canvas yet.")
                 : tab === "runs"
                 ? runsNote()
+                : tab === "pages"
+                ? pagesNote()
                 : (query ? "Nothing on the canvas matches - keep typing to add a node." : "Type to find text or a node on the canvas, or add a node.")}
             </div>
           `}
@@ -48785,7 +48884,7 @@ function WorkflowSearchPalette({ open, initialTab, preview, onClose, nodes, wb, 
         <div className="wf-pal-foot">
           <span><kbd>Tab</kbd> switch tab</span>
           <span><kbd>↑</kbd><kbd>↓</kbd> move</span>
-          <span><kbd>↵</kbd> ${tab === "runs" ? "open thread" : "go"}</span>
+          <span><kbd>↵</kbd> ${tab === "runs" ? "open thread" : tab === "pages" ? "open page" : "go"}</span>
           <span><kbd>esc</kbd> close</span>
         </div>
       </div>
@@ -50767,7 +50866,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
 
   // ── Cmd+F / Cmd+K search palette ──────────────────────────────────────
   // Cmd+K opens the palette on the "navigation" tab; Cmd+F on the "canvas
-  // text & nodes" tab (Navigation in the preview, which has no canvas tab);
+  // text & nodes" tab (Pages in the preview, which has no canvas tab);
   // Cmd+Shift+F on the "agent chats" tab (same find gesture, the other
   // haystack). Capture-phase + preventDefault so we beat the browser's native
   // find. The palette itself owns Tab/arrow/Enter/Esc.
@@ -64791,6 +64890,8 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
         open=${paletteOpen}
         initialTab=${paletteTab}
         preview=${mainView === "proto"}
+        pagesRoot=${"source/" + ((mainView === "proto" && /^source\/([^/]+)\//.exec(protoViewerPath || "") || [])[1] || activePrototypeSlug())}
+        onOpenPage=${openInPreview}
         onClose=${() => setPaletteOpen(false)}
         nodes=${data.nodes || []}
         wb=${wbItems}
@@ -67535,13 +67636,20 @@ function ProtoViewerPointLayer({ stageRef, activeId, zoom, deviceVp, visible }) 
 
 // The element a viewer tab was opened for, in its loaded page: the selector,
 // else the section anchor holding it (a demo hidden by default has no box).
+// A Find match (`focus.find`, from the search palette's Pages tab) is placed
+// the way edit mode's Find places it.
 function protoFocusTarget(doc, focus) {
+  const boxed = (n) => { const r = n && n.getBoundingClientRect(); return r && r.width && r.height ? n : null; };
   const seeable = (sel) => {
     let n = null;
     try { n = sel ? doc.querySelector(sel) : null; } catch { return null; }
-    const r = n && n.getBoundingClientRect();
-    return r && r.width && r.height ? n : null;
+    return boxed(n);
   };
+  if (focus.find) {
+    const f = focus.find;
+    try { return typeof wovenFindLocate === "function" ? boxed(wovenFindLocate(doc, f.hit, f.query, f.matchCase, f.nth, f.tag)) : null; }
+    catch { return null; }
+  }
   return seeable(focus.el) || (focus.anchor ? seeable("#" + escAttr(focus.anchor)) : null);
 }
 // Centre `el` in its own page and ring it for a moment. Every scrolling
@@ -67580,7 +67688,7 @@ function ProtoViewerFrame({ tab, src, isActive, zoom = 1, deviceVp = null, regis
   // from JS, and a viewer still switching in, get a few more tries.
   useEffect(() => {
     const f = iframeRef.current;
-    if (!focus || !focus.el || !f) return;
+    if (!focus || !(focus.el || focus.find) || !f) return;
     let timer = 0, done = false;
     const attempt = (n) => {
       if (done) return;
@@ -70102,7 +70210,7 @@ function WorkflowProtoViewer({ active, onEditTab, onActivePathChange, awaitingFi
       if (kind === "code") tab.kind = "code";
       return { tabs: [...s.tabs, tab], activeId: id };
     });
-    if (focus && focus.el) setFocusReq(m => ({ ...m, [path]: { el: focus.el, anchor: focus.anchor || null, n: Date.now() } }));
+    if (focus && (focus.el || focus.find)) setFocusReq(m => ({ ...m, [path]: { el: focus.el || null, anchor: focus.anchor || null, find: focus.find || null, n: Date.now() } }));
     setPickerOpen(false);
   }, []);
   const closeTab = useCallback((id) => {

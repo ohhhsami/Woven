@@ -36305,12 +36305,12 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
 .wf-pal-row[data-kind="nav"] .wf-pal-row-badge {
   background: color-mix(in oklab, var(--accent) 18%, var(--surface)); color: var(--accent);
 }
-/* Agent-chats tab: a conversation header row, then its matching messages
-   indented beneath it. The header carries the thread; the message rows carry
-   the snippet that matched. */
-.wf-pal-row[data-kind="run"] { margin-top: 6px; }
-.wf-pal-row[data-kind="run"] .wf-pal-row-label { font-weight: 600; }
-.wf-pal-row[data-kind="run"] .wf-pal-row-badge {
+/* Agent-chats and Pages tabs: a conversation (or file) header row, then its
+   matches indented beneath it. The header carries the thread or file; the
+   match rows carry the snippet that matched. */
+.wf-pal-row[data-kind="run"], .wf-pal-row[data-kind="page"] { margin-top: 6px; }
+.wf-pal-row[data-kind="run"] .wf-pal-row-label, .wf-pal-row[data-kind="page"] .wf-pal-row-label { font-weight: 600; }
+.wf-pal-row[data-kind="run"] .wf-pal-row-badge, .wf-pal-row[data-kind="page"] .wf-pal-row-badge {
   background: color-mix(in oklab, var(--accent) 18%, var(--surface)); color: var(--accent);
 }
 .wf-pal-row[data-kind="hit"] { padding-left: 26px; align-items: flex-start; }
