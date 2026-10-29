@@ -1,11 +1,12 @@
-"""Side questions on a chat thread: the composer's `/btw <question>`.
+"""Side chats on a chat thread (editor/side_chat.py).
 
-The daemon answers from the thread's own event log with one tool-less call on
-the thread runtime's FAST model, so it works the same on every CLI and never
-touches the thread: nothing is appended, nothing reaches the agent, and a
-running turn goes on.
+A side chat is talk ABOUT a thread: the daemon answers each message from the
+thread's event log plus the side chat so far, with one tool-less call on the
+thread runtime's FAST model, so it works the same on every CLI and never
+touches the thread: nothing is appended, nothing reaches the agent, a running
+turn goes on, and side chats live in their own gitignored file.
 
-Run: python3 -m unittest discover -s editor/tests -p test_btw.py -v
+Run: python3 -m unittest discover -s editor/tests -p test_side_chat.py -v
 """
 import json
 import os
@@ -20,7 +21,7 @@ from unittest.mock import patch
 
 EDITOR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(EDITOR))
-import btw
+import side_chat as btw
 import serve
 
 
@@ -86,8 +87,8 @@ class ExcerptTests(unittest.TestCase):
         self.assertTrue(p.rstrip().endswith("what changed?"))
 
 
-def fake_state(working=False, runtime="codex"):
-    state = SimpleNamespace(run_id="abc123", title="Pricing", agent_id=runtime,
+def fake_state(working=False, runtime="codex", root="/fixture/sample"):
+    state = SimpleNamespace(run_id="abc123", title="Pricing", agent_id=runtime, project_root=root,
                             lock=threading.Lock(), events=list(THREAD), turn_done=not working,
                             proc=SimpleNamespace(poll=lambda: None) if working else None)
     state.appended = []
@@ -198,73 +199,131 @@ class FailureTests(unittest.TestCase):
 
 
 class RouteTests(unittest.TestCase):
-    def call(self, state, question="what did it just add?", answer="A pricing table."):
-        got, calls = {}, []
-        fake = SimpleNamespace(
-            _read_json_body=lambda **kw: {"question": question},
-            _reply=lambda code, body: got.update(body, _code=code))
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.calls = []
+        self.answer = "A pricing table."
+
+    def post(self, state, body, run_id="abc123"):
+        got = {}
+        fake = SimpleNamespace(_read_json_body=lambda **kw: body,
+                               _reply=lambda code, payload: got.update(payload, _code=code))
+        fake._run_side_root = lambda rid, qs: serve.H._run_side_root(fake, rid, qs)
 
         def complete(system, prompt, **kw):
-            calls.append((system, prompt, kw))
-            if isinstance(answer, Exception):
-                raise answer
-            return answer
-        with patch.dict(serve.RUNS, {"abc123": state}, clear=True), \
+            self.calls.append((system, prompt, kw))
+            if isinstance(self.answer, BaseException):
+                raise self.answer
+            return self.answer
+        runs = {run_id: state} if state is not None else {}
+        with patch.dict(serve.RUNS, runs, clear=True), \
              patch.object(serve, "_assistant_agent_complete", complete), \
-             patch.object(serve, "_compact_config", lambda: {}):
-            serve.H._run_btw(fake, "abc123", {"project": ["sample"]})
-        return got, calls
+             patch.object(serve, "_compact_config", lambda: {}), \
+             patch.object(serve, "resolve_project_root", lambda qs: self.root), \
+             patch.object(serve._gitops, "ensure_gitignore", lambda root, lines: None):
+            serve.H._run_side_post(fake, run_id, {"project": ["sample"]})
+        return got
 
-    def test_answers_on_the_threads_runtime_fast_model_and_leaves_the_thread_alone(self):
-        state = fake_state(working=True)
-        got, calls = self.call(state)
-        self.assertEqual((got["_code"], got["answer"], got["runtime"]), (200, "A pricing table.", "codex"))
-        system, prompt, kw = calls[0]
+    def ask(self, state, question="what did it just add?", chat_id=None):
+        return self.post(state, {"op": "ask", "question": question, "chatId": chat_id})
+
+    def test_a_first_message_opens_a_named_side_chat_and_leaves_the_thread_alone(self):
+        state = fake_state(working=True, root=self.root)
+        got = self.ask(state)
+        self.assertEqual(got["_code"], 200)
+        chat = got["chat"]
+        self.assertEqual(chat["name"], "what did it just add?")
+        self.assertEqual([(m["role"], m["text"]) for m in chat["messages"]],
+                         [("user", "what did it just add?"), ("agent", "A pricing table.")])
+        system, prompt, kw = self.calls[0]
         self.assertEqual(system, btw.SYSTEM)
-        self.assertEqual((kw["tools"], kw["runtime"]), ("none", "codex"))
+        self.assertEqual((kw["tools"], kw["runtime"], kw["timeout"], kw["give_up_after"]),
+                         ("none", "codex", btw.TIMEOUT, btw.GIVE_UP_AFTER))
         self.assertEqual(kw["execution_profile"]["model"], kw["model"])
         self.assertIn("WORKING ON THE LATEST MESSAGE", prompt)
-        self.assertIn("what did it just add?", prompt)
-        self.assertEqual(state.appended, [])            # nothing enters the thread
+        self.assertNotIn("THIS SIDE CHAT SO FAR", prompt)
+        self.assertEqual(state.appended, [])                  # nothing enters the thread
         self.assertEqual(len(state.events), len(THREAD))
+        with open(os.path.join(self.root, "editor", "side-chats.json")) as f:
+            self.assertEqual(list(json.load(f)), ["abc123"])  # its own file
+        self.assertIn("editor/side-chats.json", serve._GITIGNORE_LOCAL)
+
+    def test_a_follow_up_carries_the_side_chat_so_far(self):
+        state = fake_state(root=self.root)
+        first = self.ask(state)["chat"]
+        self.answer = "Under the hero."
+        got = self.ask(state, "where is it?", chat_id=first["id"])
+        self.assertEqual(len(got["chat"]["messages"]), 4)
+        prompt = self.calls[1][1]
+        self.assertIn("THIS SIDE CHAT SO FAR:\n<<<\nUSER: what did it just add?\n\nYOU: A pricing table.\n>>>", prompt)
+        self.assertTrue(prompt.rstrip().endswith("THE USER'S NEW MESSAGE:\nwhere is it?"))
 
     def test_every_runtime_routes_to_its_own_cli(self):
         for runtime in ("claude", "codex", "opencode", "gemini"):
-            got, calls = self.call(fake_state(runtime=runtime))
-            self.assertEqual((got["_code"], calls[0][2]["runtime"]), (200, runtime), runtime)
+            self.calls = []
+            got = self.ask(fake_state(runtime=runtime, root=self.root))
+            self.assertEqual((got["_code"], self.calls[0][2]["runtime"]), (200, runtime), runtime)
 
-    def test_a_timeout_says_which_model_sent_nothing(self):
+    def test_a_failed_call_is_kept_as_a_failed_reply(self):
+        self.answer = RuntimeError("codex exited 1")
+        last = self.ask(fake_state(root=self.root))["chat"]["messages"][-1]
+        self.assertEqual((last["role"], last["error"], last["text"]), ("agent", True, "Could not answer: codex exited 1"))
+        self.answer = RuntimeError(serve._gemini_api_reason(GEMINI_503))
+        last = self.ask(fake_state(runtime="gemini", root=self.root))["chat"]["messages"][-1]
+        self.assertTrue(last["text"].startswith("Gemini's flash model is overloaded right now"))
         import subprocess as _sp
-        got, calls = self.call(fake_state(runtime="gemini"), answer=_sp.TimeoutExpired(["gemini"], btw.TIMEOUT))
-        self.assertEqual(got["_code"], 504)
-        self.assertEqual(calls[0][2]["timeout"], btw.TIMEOUT)
-        self.assertTrue(got["error"].startswith("Gemini's flash model sent no reply in 60 seconds."))
+        self.answer = _sp.TimeoutExpired(["gemini"], btw.TIMEOUT)
+        last = self.ask(fake_state(runtime="gemini", root=self.root))["chat"]["messages"][-1]
+        self.assertTrue(last["text"].startswith("Gemini's flash model sent no reply in 60 seconds."))
+        # a failed reply is not fed back as history
+        self.assertNotIn("Could not answer", btw.prompt([], "q", history=btw.chats(self.root, "abc123")[0]["messages"]))
 
-    def test_an_empty_question_is_refused(self):
-        got, calls = self.call(fake_state(), question="  ")
-        self.assertEqual((got["_code"], calls), (400, []))
+    def test_rename_delete_and_list(self):
+        state = fake_state(root=self.root)
+        chat = self.ask(state)["chat"]
+        got = self.post(state, {"op": "rename", "chatId": chat["id"], "name": "  Pricing   questions "})
+        self.assertEqual(got["chat"]["name"], "Pricing questions")
+        listed = {}
+        fake = SimpleNamespace(_reply=lambda code, payload: listed.update(payload, _code=code))
+        fake._run_side_root = lambda rid, qs: serve.H._run_side_root(fake, rid, qs)
+        with patch.dict(serve.RUNS, {"abc123": state}, clear=True):
+            serve.H._run_side_get(fake, "abc123", {})
+        self.assertEqual([c["name"] for c in listed["chats"]], ["Pricing questions"])
+        self.assertEqual(self.post(state, {"op": "delete", "chatId": chat["id"]}), {"ok": True, "_code": 200})
+        self.assertEqual(btw.chats(self.root, "abc123"), [])
 
-    def test_a_failed_call_is_an_error_not_an_answer(self):
-        got, calls = self.call(fake_state(), answer=RuntimeError("codex exited 1"))
-        self.assertEqual(got["_code"], 502)
-        self.assertEqual(got["error"], "Could not answer: codex exited 1")
-        self.assertEqual(calls[0][2]["give_up_after"], btw.GIVE_UP_AFTER)
-        got, _ = self.call(fake_state(runtime="gemini"),
-                           answer=RuntimeError(serve._gemini_api_reason(GEMINI_503)))
-        self.assertTrue(got["error"].startswith("Gemini's flash model is overloaded right now"))
-        got, _ = self.call(fake_state(), answer="   ")
-        self.assertEqual(got["_code"], 502)
+    def test_bad_requests(self):
+        state = fake_state(root=self.root)
+        self.assertEqual(self.ask(state, question="  ")["_code"], 400)
+        self.assertEqual(self.ask(state, chat_id="nope")["_code"], 404)
+        self.assertEqual(self.post(state, {"op": "rename", "chatId": "nope", "name": "x"})["_code"], 404)
+        self.assertEqual(self.post(state, {"op": "explode"})["_code"], 400)
+        self.assertEqual(self.calls, [])
 
     def test_an_unknown_thread_is_a_404(self):
-        got = {}
-        fake = SimpleNamespace(_read_json_body=lambda **kw: {"question": "q"},
-                               _reply=lambda code, body: got.update(body, _code=code))
-        with patch.dict(serve.RUNS, {}, clear=True), \
-             patch.object(serve, "_rehydrate_run_from_jsonl", lambda rid, root: None), \
-             patch.object(serve, "_rehydrate_system_run", lambda rid: None), \
-             patch.object(serve, "resolve_project_root", lambda qs: "/fixture"):
-            serve.H._run_btw(fake, "abc123", {})
+        with patch.object(serve, "_rehydrate_run_from_jsonl", lambda rid, root: None), \
+             patch.object(serve, "_rehydrate_system_run", lambda rid: None):
+            got = self.ask(None)
         self.assertEqual(got["_code"], 404)
+
+
+class StoreTests(unittest.TestCase):
+    def test_names_cut_at_a_word(self):
+        self.assertEqual(btw.default_name("what did it just change on the pricing page and why"),
+                         "what did it just change on the pricing...")
+        self.assertEqual(btw.default_name("  short   q "), "short q")
+        self.assertEqual(btw.default_name(""), "Side chat")
+
+    def test_old_chats_and_messages_roll_off(self):
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, True)
+        ids = [btw.create(root, "r", "c%d" % i)["id"] for i in range(btw.MAX_CHATS + 2)]
+        self.assertEqual([c["id"] for c in btw.chats(root, "r")], ids[2:])
+        for i in range(btw.MAX_MESSAGES + 3):
+            btw.append(root, "r", ids[-1], {"role": "user", "text": str(i)})
+        msgs = btw.find(root, "r", ids[-1])["messages"]
+        self.assertEqual((len(msgs), msgs[0]["text"]), (btw.MAX_MESSAGES, "3"))
 
 
 if __name__ == "__main__":

@@ -56,7 +56,7 @@ import helper_jobs
 import typed_judge
 import visual_report
 import plan_split
-import btw as _btw
+import side_chat as _side
 import caretaker as _caretaker
 _caretaker.bind(_sys.modules[__name__])   # reads serve's globals lazily, at call time
 import datetime as _dt
@@ -178,6 +178,7 @@ _GITIGNORE_LOCAL = [
     "plan-splits/",             # one split manifest per planning run (<runId>.json) - per-thread scratch, see spawnPlanSplitRuns
     "editor/chat.jsonl",        # local chat transcript - large, machine-local, never sync
     "editor/chat-queues.json",  # pending follow-ups per run - machine-local, same lifecycle as chat.jsonl
+    "editor/side-chats.json",   # side chats per run (side_chat.py) - machine-local, same lifecycle as chat.jsonl
     "editor/.chat-trash.jsonl", # LEGACY deleted-chat log, no longer written (see _chat_jsonl_purge_run); listed so projects that already committed one untrack it
     ".history/",                # undo stack - transient (matches duplicate's skip set)
     ".trash/",                  # transient scratch
@@ -17638,7 +17639,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             # /__run/<id>/stop · user-message · tool-result · resume · delete
             if parsed.path == "/__runs/delete":
                 return self._runs_delete_bulk(qs)
-            m = re.match(r"^/__run/([0-9a-f]{6,64})/(stop|user-message|tool-result|resume|delete|rename|compact|handoff|enqueue|queue|btw)$", parsed.path)
+            m = re.match(r"^/__run/([0-9a-f]{6,64})/(stop|user-message|tool-result|resume|delete|rename|compact|handoff|enqueue|queue|side)$", parsed.path)
             if m:
                 run_id, action = m.group(1), m.group(2)
                 if action == "rename":
@@ -17659,8 +17660,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                     return self._run_enqueue(run_id)
                 if action == "queue":
                     return self._run_queue_op(run_id)
-                if action == "btw":
-                    return self._run_btw(run_id, qs)
+                if action == "side":
+                    return self._run_side_post(run_id, qs)
                 return self._run_user_message(run_id)
         except ValueError as e:
             return self._reply(400, {"error": str(e)})
@@ -17840,6 +17841,9 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self._dispatch_planner_result(urllib.parse.parse_qs(parsed.query))
         if url_path == "/__system_runs":
             return self._system_runs_list(urllib.parse.parse_qs(parsed.query))
+        m_side = re.match(r"^/__run/([0-9a-f]{6,64})/side$", url_path)
+        if m_side:
+            return self._run_side_get(m_side.group(1), qs)
         m_q = re.match(r"^/__run/([0-9a-f]{6,64})/queue$", url_path)
         if m_q:
             return self._run_queue_get(m_q.group(1))
@@ -38557,22 +38561,54 @@ class H(http.server.SimpleHTTPRequestHandler):
     #   for every runtime - the resume paths are compact-aware via
     #   _transcript_from_run_events. Refuses while a turn is in flight, and
     #   (unless force=1) while a gate card is waiting for the user.
-    # POST /__run/<id>/btw?project=  body: {question}  -> {answer, runtime, model}
-    # A side question on the thread (the composer's `/btw`), answered from the
-    # thread's event log by ONE tool-less call on its runtime's FAST model
-    # (editor/btw.py). It appends nothing to the thread and never reaches the
-    # agent, so it is safe mid-turn and on any runtime. Not a helper job of
-    # the thread either: those gate its turn end, and its Stop cancels them.
-    def _run_btw(self, run_id, qs):
+    # ── Side chats (editor/side_chat.py) ──────────────────────────────
+    # GET  /__run/<id>/side?project=                        -> {chats}
+    # POST /__run/<id>/side?project= {op: "ask", chatId?, question}  -> {chat}
+    #      no chatId opens a new side chat named after the question
+    # POST /__run/<id>/side?project= {op: "rename", chatId, name}    -> {chat}
+    # POST /__run/<id>/side?project= {op: "delete", chatId}          -> {ok}
+    # A side chat is talk ABOUT the thread: each message is answered from the
+    # thread's event log as it is now plus the side chat so far, by ONE
+    # tool-less call on the runtime's FAST model. Nothing is appended to the
+    # thread and nothing reaches the agent, so it is safe mid-turn and on any
+    # runtime. Not a helper job of the thread either: those gate its turn
+    # end, and its Stop cancels them.
+    def _run_side_root(self, run_id, qs):
+        with RUNS_LOCK:
+            state = RUNS.get(run_id)
+        if state is not None and getattr(state, "project_root", None):
+            return state.project_root, state
+        try:
+            return resolve_project_root(qs), None
+        except Exception:
+            return None, None
+
+    def _run_side_get(self, run_id, qs):
+        root, _ = self._run_side_root(run_id, qs)
+        if not root:
+            return self._reply(404, {"error": "unknown project"})
+        return self._reply(200, {"chats": _side.chats(root, run_id)})
+
+    def _run_side_post(self, run_id, qs):
         body = self._read_json_body()
+        op = str(body.get("op") or "ask")
+        chat_id = str(body.get("chatId") or "").strip() or None
+        root, state = self._run_side_root(run_id, qs)
+        if not root:
+            return self._reply(404, {"error": "unknown project"})
+        if op == "rename":
+            chat = _side.rename(root, run_id, chat_id or "", body.get("name"))
+            return self._reply(200, {"chat": chat}) if chat else self._reply(404, {"error": "no such side chat"})
+        if op == "delete":
+            return self._reply(200, {"ok": _side.delete(root, run_id, chat_id or "")})
+        if op != "ask":
+            return self._reply(400, {"error": f"unknown op: {op}"})
         question = str(body.get("question") or "").strip()
         if not question:
             return self._reply(400, {"error": "empty question"})
-        with RUNS_LOCK:
-            state = RUNS.get(run_id)
-        if not state:
+        if state is None:
             try:
-                state = _rehydrate_run_from_jsonl(run_id, resolve_project_root(qs))
+                state = _rehydrate_run_from_jsonl(run_id, root)
             except Exception:
                 state = None
             if not state:
@@ -38582,6 +38618,18 @@ class H(http.server.SimpleHTTPRequestHandler):
                     state = None
             if not state:
                 return self._reply(404, {"error": "unknown runId", "runId": run_id})
+        if chat_id:
+            chat = _side.find(root, run_id, chat_id)
+            if chat is None:
+                return self._reply(404, {"error": "no such side chat"})
+        else:
+            chat = _side.create(root, run_id, _side.default_name(question))
+        try:
+            _gitops.ensure_gitignore(root, _GITIGNORE_LOCAL)
+        except Exception:
+            pass
+        history = list(chat.get("messages") or [])
+        _side.append(root, run_id, chat["id"], {"role": "user", "text": question})
         with state.lock:
             events = list(state.events)
         _proc = state.proc
@@ -38590,27 +38638,31 @@ class H(http.server.SimpleHTTPRequestHandler):
         runtime = getattr(state, "agent_id", None) or _agent_default_runtime()
         if runtime not in model_routing.RUNTIMES:
             runtime = "claude"
-        prompt = _btw.prompt(events, question, working=working, title=getattr(state, "title", None))
-        profile = None
+        prompt = _side.prompt(events, question, working=working, title=getattr(state, "title", None),
+                              history=history)
+        profile, answer, error = None, "", None
         try:
             profile = model_routing.resolve("fast", runtime, None, cfg, role="summary")
-            with helper_jobs.execution("btw-" + uuid.uuid4().hex[:10], None, profile["runtime"],
+            with helper_jobs.execution("side-" + uuid.uuid4().hex[:10], None, profile["runtime"],
                                        cfg.get("helperConcurrency", {}).get(profile["runtime"], 2)):
-                answer = _assistant_agent_complete(_btw.SYSTEM, prompt, model=profile["model"],
+                answer = _assistant_agent_complete(_side.SYSTEM, prompt, model=profile["model"],
                                                    runtime=profile["runtime"], execution_profile=profile,
-                                                   tools="none", timeout=_btw.TIMEOUT,
+                                                   tools="none", timeout=_side.TIMEOUT,
                                                    reasoning=profile.get("reasoning"),
-                                                   give_up_after=_btw.GIVE_UP_AFTER)
+                                                   give_up_after=_side.GIVE_UP_AFTER)
+            answer = (answer or "").strip()
+            if not answer:
+                error = _side.failure_text(runtime, profile.get("model"), "the model returned an empty answer")
         except subprocess.TimeoutExpired:
-            return self._reply(504, {"error": _btw.failure_text(runtime, (profile or {}).get("model"),
-                                                                "no reply in %d seconds" % _btw.TIMEOUT)})
+            error = _side.failure_text(runtime, (profile or {}).get("model"),
+                                       "no reply in %d seconds" % _side.TIMEOUT)
         except Exception as e:
-            return self._reply(502, {"error": _btw.failure_text(runtime, (profile or {}).get("model"), e)})
-        answer = (answer or "").strip()
-        if not answer:
-            return self._reply(502, {"error": "the model returned an empty answer"})
-        return self._reply(200, {"answer": answer, "runtime": profile["runtime"],
-                                 "model": profile.get("model")})
+            error = _side.failure_text(runtime, (profile or {}).get("model"), e)
+        model = (profile or {}).get("model")
+        saved = _side.append(root, run_id, chat["id"],
+                             {"role": "agent", "text": error, "error": True, "model": model} if error
+                             else {"role": "agent", "text": answer, "model": model})
+        return self._reply(200, {"chat": saved or _side.find(root, run_id, chat["id"])})
 
     def _run_compact(self, run_id, qs):
         with RUNS_LOCK:

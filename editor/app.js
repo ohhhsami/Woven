@@ -19307,31 +19307,79 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
   const focusTick  = (run && run.focusTick)  || 0;
   const focusDoneRef = useRef(0);
   const [focusMiss, setFocusMiss] = useState(false);
-  // `/btw` side question (ChatComposer catches it): the daemon answers it
-  // from this thread's log (POST /__run/<id>/btw, editor/btw.py) and it is
-  // shown here only. The agent never sees it and the thread never records
-  // it, so it works mid-turn. One at a time: a new one replaces the last.
-  const [btw, setBtw] = useState(null);
-  const btwSeqRef = useRef(0);
-  useEffect(() => { btwSeqRef.current++; setBtw(null); }, [run?.runId]);
-  const dismissBtw = () => { btwSeqRef.current++; setBtw(null); };
-  const askBtw = async (question) => {
-    const runId = run?.runId;
-    if (!runId) return;
-    const id = ++btwSeqRef.current;
-    setBtw({ id, question, status: "pending" });
+  // Side chats (editor/side_chat.py): talk ABOUT this thread without
+  // talking TO it. Each is a small thread of its own, answered by the daemon
+  // from this thread's log as it is now plus the side chat so far, on the
+  // runtime's economy model. None of it reaches the agent or the transcript,
+  // so it works mid-turn. The row under the header switches the view: null
+  // is the thread, an id is a side chat, "new" one not asked yet.
+  const [sideChats, setSideChats] = useState([]);
+  const [sideView, setSideView] = useState(null);
+  const [sidePending, setSidePending] = useState(null);   // { key, question }
+  const [sideError, setSideError] = useState(null);       // { key, text }
+  const sideSeqRef = useRef(0);
+  const sideRunId = !isNew && run && run.runId ? run.runId : null;
+  useEffect(() => {
+    const seq = ++sideSeqRef.current;
+    setSideView(null); setSidePending(null); setSideError(null); setSideChats([]);
+    if (!sideRunId) return;
+    fetch(apiUrl(`/__run/${encodeURIComponent(sideRunId)}/side`))
+      .then(r => (r.ok ? r.json() : {}))
+      .then(j => { if (sideSeqRef.current === seq) setSideChats(Array.isArray(j.chats) ? j.chats : []); })
+      .catch(() => {});
+  }, [sideRunId]);
+  const sidePost = async (body) => {
+    const r = await fetch(apiUrl(`/__run/${encodeURIComponent(sideRunId)}/side`), {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+    return j;
+  };
+  const putSideChat = (chat) => {
+    if (!chat || !chat.id) return;
+    setSideChats(cs => (cs.some(c => c.id === chat.id) ? cs.map(c => (c.id === chat.id ? chat : c)) : [...cs, chat]));
+  };
+  // The composer's send in a side chat, or a `/side <question>` anywhere
+  // (newChat). False while that side chat still waits for its answer.
+  const sideSend = (question, opts = {}) => {
+    if (!sideRunId) return false;
+    const target = opts.newChat ? null : (sideView && sideView !== "new" ? sideView : null);
+    const key = target || "new";
+    if (sidePending && sidePending.key === key) return false;
+    const seq = sideSeqRef.current;
+    setSideView(key); setSidePending({ key, question }); setSideError(null);
+    stickRef.current = true;
+    sidePost({ op: "ask", chatId: target, question })
+      .then(j => {
+        if (sideSeqRef.current !== seq) return;
+        putSideChat(j.chat);
+        if (j.chat && key === "new") setSideView(v => (v === "new" ? j.chat.id : v));
+      })
+      .catch(e => { if (sideSeqRef.current === seq) setSideError({ key, text: e.message || String(e) }); })
+      .finally(() => { if (sideSeqRef.current === seq) setSidePending(p => (p && p.key === key ? null : p)); });
+    return true;
+  };
+  // Same stick-to-bottom as the thread: a side chat opens at its newest
+  // message and follows its answers in.
+  useLayoutEffect(() => {
+    const el = bodyRef.current;
+    if (!el || !stickRef.current) return;
+    el.scrollTop = el.scrollHeight;
+  }, [sideView, sideChats, sidePending]);
+  const renameSide = async (chat) => {
+    const name = await uiPrompt("Rename side chat", chat.name || "");
+    if (!name || !name.trim() || name.trim() === chat.name) return;
+    try { putSideChat((await sidePost({ op: "rename", chatId: chat.id, name: name.trim() })).chat); }
+    catch (e) { setSideError({ key: chat.id, text: e.message || String(e) }); }
+  };
+  const deleteSide = async (chat) => {
+    if (!(await uiConfirm(`Delete the side chat "${chat.name}"? The thread is not affected.`, { okLabel: "Delete", danger: true }))) return;
     try {
-      const r = await fetch(apiUrl(`/__run/${encodeURIComponent(runId)}/btw`), {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question }),
-      });
-      const j = await r.json().catch(() => ({}));
-      if (btwSeqRef.current !== id) return;
-      if (!r.ok || !j.answer) throw new Error(j.error || `HTTP ${r.status}`);
-      setBtw({ id, question, status: "done", answer: j.answer, model: j.model || j.runtime || "" });
-    } catch (e) {
-      if (btwSeqRef.current === id) setBtw({ id, question, status: "error", error: e.message || String(e) });
-    }
+      await sidePost({ op: "delete", chatId: chat.id });
+      setSideChats(cs => cs.filter(c => c.id !== chat.id));
+      setSideView(v => (v === chat.id ? null : v));
+    } catch (e) { setSideError({ key: chat.id, text: e.message || String(e) }); }
   };
   useEffect(() => {
     if (!focusTick) return;
@@ -19742,7 +19790,7 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
   // thread's unsent chat points draw their badges over the messages.
   useWovenPointsRev(!!pointTool);
   const chatWP = pointTool && typeof window !== "undefined" ? (window.WovenPoints || null) : null;
-  const chatPointKey = chatWP && !isNew && run && run.runId ? run.runId : null;
+  const chatPointKey = chatWP && !isNew && run && run.runId && !sideView ? run.runId : null;
   const chatPointMode = chatWP ? chatWP.mode() : null;
   const chatPointArmed = !!(chatPointKey && chatPointMode.armed && chatPointMode.threadKey === chatPointKey);
   const chatPoints = chatPointKey ? chatWP.list(chatPointKey).filter(p => p.kind === "chat" && !p.sent) : [];
@@ -19824,6 +19872,26 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
           ${!embedded && html`<button className="chat-action chat-action-close" onClick=${handleClose} title="Close (run keeps going)"><${Icon.X}/></button>`}
         </div>
       </div>
+      ${!collapsed && sideRunId && (sideChats.length > 0 || sideView) && html`
+        <div className="chat-side-tabs" role="tablist" aria-label="Thread and side chats">
+          <button type="button" role="tab" className="chat-active-tab" data-active=${!sideView}
+            aria-selected=${!sideView} onClick=${() => setSideView(null)}>
+            ${status === "streaming" && html`<span className="chat-side-spin" aria-label="working"/>`}Thread</button>
+          ${sideChats.map(c => html`
+            <span className="chat-side-tab" key=${c.id}>
+              <button type="button" role="tab" className="chat-active-tab" data-active=${sideView === c.id}
+                aria-selected=${sideView === c.id} onClick=${() => setSideView(c.id)} onDoubleClick=${() => renameSide(c)}>
+                ${sidePending && sidePending.key === c.id && html`<span className="chat-side-spin" aria-label="answering"/>`}${c.name}</button>
+              ${sideView === c.id && html`
+                <button type="button" className="chat-side-act" title="Rename" aria-label="Rename side chat" onClick=${() => renameSide(c)}><${Icon.Pen}/></button>
+                <button type="button" className="chat-side-act" title="Delete side chat" aria-label="Delete side chat" onClick=${() => deleteSide(c)}><${Icon.Trash}/></button>`}
+            </span>`)}
+          ${sideView === "new" && html`
+            <button type="button" role="tab" className="chat-active-tab" data-active=${true} aria-selected=${true}>
+              ${sidePending && sidePending.key === "new" && html`<span className="chat-side-spin" aria-label="answering"/>`}New side chat</button>`}
+          <button type="button" className="chat-side-act" title="New side chat" aria-label="New side chat" onClick=${() => setSideView("new")}><${Icon.Plus}/></button>
+        </div>
+      `}
       ${!collapsed && html`
         <div className="chat-body" ref=${bodyRef} onScroll=${onBodyScroll}
           data-point-mode=${chatPointArmed ? "true" : null}
@@ -19845,6 +19913,24 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
               <button title="Dismiss" type="button" onClick=${() => setFocusMiss(false)} aria-label="Dismiss"><${Icon.X}/></button>
             </div>
           `}
+          ${sideView ? (() => {
+            const chat = sideChats.find(c => c.id === sideView);
+            const msgs = (chat && chat.messages) || [];
+            const pending = sidePending && sidePending.key === sideView ? sidePending : null;
+            const err = sideError && sideError.key === sideView ? sideError : null;
+            const model = [...msgs].reverse().find(m => m.role === "agent" && m.model && !m.error)?.model;
+            return html`
+              <div className="chat-side-intro">Side chat about this thread${model ? ", answered by " + model : ""}. The agent does not see it and nothing here is added to the thread.</div>
+              ${msgs.map((m, i) => m.role === "user"
+                ? html`<${ChatBlock} key=${"su" + i} block=${{ kind: "user_message", data: { text: m.text } }} runId=${null} answers=${{}} onAnswered=${() => {}} processEnded=${true}/>`
+                : m.error
+                  ? html`<div key=${"se" + i} className="chat-side-err" role="status">${m.text}</div>`
+                  : html`<${ChatBlock} key=${"sa" + i} block=${{ kind: "text", text: m.text, key: "sa" + i }} runId=${null} answers=${{}} onAnswered=${() => {}} processEnded=${true}/>`)}
+              ${pending && html`
+                <${ChatBlock} block=${{ kind: "user_message", data: { text: pending.question } }} runId=${null} answers=${{}} onAnswered=${() => {}} processEnded=${true}/>
+                <div className="chat-side-wait" role="status">Answering from the thread...</div>`}
+              ${err && html`<div className="chat-side-err" role="status">${err.text}</div>`}`;
+          })() : html`
           <${ChatOpenRunContext.Provider} value=${onOpenRun || null}>
           ${displayBlocks.map((bl) => html`<${ChatBlock}
                 key=${bl.key}
@@ -19854,7 +19940,7 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
                 onAnswered=${answerFor(run?.runId)}
                 processEnded=${processEnded}
               />`)}
-          <//>
+          <//>`}
           ${chatPointKey && html`<${ChatPointLayer} bodyRef=${bodyRef} points=${chatPoints} threadKey=${chatPointKey}
             layoutKey=${events.length + ":" + displayBlocks.length + ":" + viewMode}/>`}
           ${!isNew && (status === "streaming" || status === "connecting") && html`
@@ -19953,24 +20039,10 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
           `}
         </div>
       `}
-      ${btw && !readOnly && html`
-        <div className="chat-btw" role="status" aria-live="polite">
-          <div className="chat-btw-head">
-            <span className="chat-btw-tag">btw</span>
-            <span className="chat-btw-q" title=${btw.question}>${btw.question}</span>
-            <button type="button" className="chat-btw-x" title="Dismiss" aria-label="Dismiss" onClick=${dismissBtw}><${Icon.X}/></button>
-          </div>
-          <div className="chat-btw-body">
-            ${btw.status === "pending" ? html`<span className="chat-btw-wait">Answering from this thread...</span>`
-              : btw.status === "error" ? html`<span className="chat-btw-err">${btw.error}</span>`
-              : html`<${Markdown} text=${btw.answer}/>`}
-          </div>
-          ${btw.status === "done" && html`<div className="chat-btw-foot">Answered from this thread${btw.model ? " by " + btw.model : ""}. The agent does not see it.</div>`}
-        </div>
-      `}
       ${readOnly ? null : html`<${ChatComposer}
         dropRef=${composerDropRef}
-        onBtw=${askBtw}
+        onSide=${sideRunId ? sideSend : null}
+        side=${!!sideView}
         runId=${run?.runId}
         isNew=${isNew}
         chatMode=${effMode}
@@ -19987,7 +20059,7 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
         pointTool=${!!pointTool}
         runStatus=${status}
         onStop=${stopRun}
-        toolbarLeft=${html`
+        toolbarLeft=${sideView ? null : html`
           ${variant !== "system" && html`
             <${ChatGuardsPicker}
               value=${effGuards}
@@ -20548,9 +20620,9 @@ async function __pickerLoadDesignSystems() {
 // sending them to the agent (ChatComposer's send()).
 async function __pickerLoadCommands() {
   return [{
-    ns: "command", kind: "cc", slug: "btw",
-    name: "btw", description: "Ask a side question about this thread. The agent does not see it and keeps working.",
-    token: "/command/btw", insertText: "/btw ",
+    ns: "command", kind: "cc", slug: "side",
+    name: "side", description: "Open a side chat about this thread. The agent does not see it and keeps working.",
+    token: "/command/side", insertText: "/side ",
     preview: { kind: "glyph" },
   }];
 }
@@ -21019,7 +21091,7 @@ function PointChipHoverCard({ point, threadKey, rect, onEnter, onLeave }) {
     </div>
   `, document.body);
 }
-function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, onResumed, selectionCount, runStatus, onStop, toolbarLeft, toolbarRight, targetBar, agentId, runtimeDriver, userMsgCount, deliveredQueueIds, interceptSend, chatMode, critic, pointTool, dropRef, onBtw }) {
+function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, onResumed, selectionCount, runStatus, onStop, toolbarLeft, toolbarRight, targetBar, agentId, runtimeDriver, userMsgCount, deliveredQueueIds, interceptSend, chatMode, critic, pointTool, dropRef, onSide, side }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -21937,18 +22009,18 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
 
   const send = async () => {
     if (!canSend) return;
-    // `/btw <question>`: a side question on this thread, answered beside it
-    // (ChatDrawer's onBtw -> POST /__run/<id>/btw). It never reaches the
-    // agent or the thread, so it goes before the queue: mid-turn is fine.
-    // Attachments and boards stay put for the next real message.
-    const btw = onBtw && /^\/btw(?:\s+([\s\S]*))?$/i.exec(text.trim());
-    if (btw) {
-      const q = (btw[1] || "").trim();
-      if (isNew || !runId) { setError("/btw asks about this thread, so send a first message before asking one."); return; }
-      if (!q) { setError("Type the question after /btw."); return; }
+    // A side chat (ChatDrawer's onSide -> POST /__run/<id>/side): a send while
+    // one is open goes there, and `/side <question>` (or `/btw`) opens a new
+    // one from anywhere. Never the agent or the thread, so it goes before
+    // the queue: mid-turn is fine. Attachments and boards stay put.
+    const sideCmd = /^\/(?:side|btw)(?:\s+([\s\S]*))?$/i.exec(text.trim());
+    if (sideCmd && !onSide) { setError("A side chat is about a thread, so send a first message before opening one."); return; }
+    if (sideCmd || (side && onSide)) {
+      const q = (sideCmd ? sideCmd[1] || "" : text).trim();
+      if (!q) { setError(sideCmd ? "Type the question after /side." : "Side chats take text only; attachments stay here for the thread."); return; }
+      if (onSide(q, { newChat: !!sideCmd }) === false) { setError("Wait for the answer in this side chat first."); return; }
       setError(null);
       setText(""); setChips([]);
-      onBtw(q);
       return;
     }
     // A board still open above the message box goes with the message, as
@@ -22501,7 +22573,9 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
   };
 
   const sendHint = sendOnEnter ? "Enter to send" : "⌘/Ctrl+Enter to send";
-  const placeholder = isResuming
+  const placeholder = side
+    ? `Ask in this side chat  ·  ${sendHint}`
+    : isResuming
     ? `Continue the conversation - replies resume the same session  ·  ${sendHint}`
     : isNew
       ? `Ask the agent anything  ·  ${sendHint}`

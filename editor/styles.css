@@ -26049,6 +26049,11 @@ a.ds-badge:hover, button.ds-badge:hover {
 .chat-drawer[data-collapsed="true"] {
   grid-template-rows: auto auto auto;   /* header · composer · footer */
 }
+/* The side-chat row (.chat-side-tabs) sits between the header and the body,
+   so the body's 1fr moves down one track. */
+.chat-drawer:has(> .chat-side-tabs) {
+  grid-template-rows: auto auto 1fr auto auto;   /* header · side chats · body · composer · footer */
+}
 /* CRITICAL responsiveness rule: the drawer is a grid and grid items
    default to min-width:auto - a long run title / unbreakable code line
    makes a row's min-content width EXCEED the drawer, and since the
@@ -36321,37 +36326,43 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
   cursor: pointer;
 }
 .chat-guards-note-undo:hover { color: var(--text); }
-/* `/btw` side answer: above the composer, outside the transcript (it is
-   never part of the thread). Dismissed by its X or replaced by the next. */
-.chat-btw {
-  margin: 0 10px 6px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--surface-2);
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--text);
-}
-.chat-btw-head { display: flex; align-items: center; gap: 6px; padding: 5px 6px 0 9px; min-width: 0; }
-.chat-btw-tag {
+/* Side chats (ChatDrawer, editor/side_chat.py): the row under the header
+   switches between the thread and its side chats. Same tab look as the
+   Tasks / Agents strip; the open side chat carries its rename and delete. */
+.chat-side-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  scrollbar-width: none;
   flex: 0 0 auto;
-  font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.04em; text-transform: uppercase;
-  color: var(--text-muted); padding: 1px 5px; border: 1px solid var(--border); border-radius: 3px;
-  background: var(--surface);
 }
-.chat-btw-q { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
-.chat-btw-x {
-  flex: 0 0 auto; display: flex; border: 0; background: transparent; cursor: pointer;
-  color: var(--text-faint); padding: 2px; border-radius: 5px;
+.chat-side-tabs::-webkit-scrollbar { display: none; }
+.chat-side-tabs .chat-active-tab {
+  display: inline-flex; align-items: center; gap: 5px;
+  flex: 0 0 auto; max-width: 180px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.chat-btw-x:hover { background: var(--surface); color: var(--text); }
-.chat-btw-x svg { width: 13px; height: 13px; }
-.chat-btw-body { padding: 4px 9px 6px; max-height: 38vh; overflow: auto; overflow-wrap: anywhere; }
-.chat-btw-body > :first-child { margin-top: 0; }
-.chat-btw-body > :last-child { margin-bottom: 0; }
-.chat-btw-wait, .chat-btw-foot { color: var(--text-faint); font-size: 11px; }
-.chat-btw-err { color: var(--danger, var(--text)); font-size: 11.5px; }
-.chat-btw-foot { padding: 0 9px 5px; }
+.chat-side-tab { display: inline-flex; align-items: center; flex: 0 0 auto; min-width: 0; }
+.chat-side-act {
+  flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
+  border: 0; background: transparent; cursor: pointer;
+  color: var(--text-muted); padding: 3px; border-radius: 5px;
+}
+.chat-side-tab > .chat-active-tab + .chat-side-act { margin-left: 4px; }
+.chat-side-act:hover { background: var(--surface-2); color: var(--text); }
+.chat-side-act svg { width: 12px; height: 12px; }
+.chat-side-spin {
+  width: 10px; height: 10px; flex: 0 0 auto; border-radius: 50%;
+  border: 1.5px solid color-mix(in oklab, currentColor 28%, transparent);
+  border-top-color: currentColor;
+  animation: chat-active-agent-spin 0.7s linear infinite;
+}
+.chat-side-intro, .chat-side-wait { color: var(--text-faint); font-size: 11px; line-height: 1.45; }
+.chat-side-intro { padding: 2px 0 6px; }
+.chat-side-err { color: var(--danger, var(--text)); font-size: 11.5px; line-height: 1.45; overflow-wrap: anywhere; }
 
 /* ────────── First-run guided tour (GuideTour in app.js) ──────────
    Four shutter strips dim everything except the spotlit hole (the hole is

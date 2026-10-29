@@ -1,0 +1,189 @@
+/* Side chats, against an isolated fixture (a full ChatDrawer, history and
+   side chats served by a stub, every POST captured, no daemon). `/side
+   <question>` (the "/" menu lists it under Commands; `/btw` still works)
+   opens a side chat: a row under the header appears with "Thread" and the
+   side chat, named after the question, and the view switches to it. Sends
+   in a side chat go to /__run/<id>/side with its id (never /user-message,
+   /resume or /enqueue), "Thread" switches back, "+" starts another, and the
+   open side chat renames and deletes from its own tab. A failed reply shows
+   in the side chat. Set SHOTS=<dir> to save screenshots (light and dark). */
+const fs = require('node:fs');
+const path = require('node:path');
+const http = require('node:http');
+const assert = require('node:assert/strict');
+const { chromium } = require('../tools/node_modules/playwright');
+const root = path.join(__dirname, '..');
+const shots = process.env.SHOTS || '';
+const HISTORY = [
+  { seq: 0, type: 'user_message', data: { text: 'Add a pricing table to the landing page.' } },
+  { seq: 1, type: 'agent', data: { type: 'text_delta', delta: 'Added a three-tier pricing table under the hero.' } },
+];
+const posts = [];
+const gets = [];
+let chats = [];
+let nextId = 1;
+const answerFor = (q) => q.includes('fail')
+  ? { role: 'agent', text: "Gemini's flash model is over its quota or rate limit (429). Wait for it to reset, or pick another Gemini model.", error: true, model: 'flash' }
+  : { role: 'agent', text: q.includes('where') ? 'It sits **under the hero**.' : 'It added a **three-tier pricing table**.', model: 'claude-haiku-4-5' };
+const server = http.createServer((req, res) => {
+  const u = new URL(req.url, 'http://fixture');
+  if (req.method !== 'GET') {
+    let body = '';
+    req.on('data', c => { body += c; });
+    req.on('end', () => {
+      posts.push({ path: u.pathname, search: u.search, body });
+      res.setHeader('content-type', 'application/json');
+      if (u.pathname === '/__run/run1/side') {
+        const b = JSON.parse(body);
+        if (b.op === 'ask') {
+          let chat = b.chatId ? chats.find(c => c.id === b.chatId) : null;
+          if (!chat) { chat = { id: 'c' + nextId++, name: b.question.slice(0, 40), messages: [] }; chats.push(chat); }
+          chat.messages.push({ role: 'user', text: b.question });
+          // Slow enough that the waiting state is on screen for a moment.
+          return setTimeout(() => { chat.messages.push(answerFor(b.question)); res.end(JSON.stringify({ chat })); }, 400);
+        }
+        if (b.op === 'rename') { const c = chats.find(x => x.id === b.chatId); c.name = b.name; return res.end(JSON.stringify({ chat: c })); }
+        if (b.op === 'delete') { chats = chats.filter(x => x.id !== b.chatId); return res.end('{"ok":true}'); }
+      }
+      res.end('{"ok":true}');
+    });
+    return;
+  }
+  if (u.pathname === '/__run/run1/side') { gets.push(u.pathname); res.setHeader('content-type', 'application/json'); return res.end(JSON.stringify({ chats })); }
+  if (u.pathname === '/__chat') { res.setHeader('content-type', 'application/json'); return res.end(JSON.stringify({ events: HISTORY })); }
+  if (u.pathname.startsWith('/__')) { res.setHeader('content-type', 'application/json'); return res.end('{}'); }
+  res.setHeader('content-type', 'text/html'); res.end('<!doctype html><html><head></head><body><div id="root"></div></body></html>');
+});
+const HARNESS = `
+function ChatSideHarness() {
+  const [run] = useState(() => ({ runId: 'run1', title: 'Fixture chat', historical: true }));
+  return html\`<div style=\${{ width: '460px', height: '900px', display: 'flex', flexDirection: 'column' }}>
+    <\${ChatDrawer} run=\${run} variant="tile" embedded=\${true}
+      onClose=\${() => {}} onStop=\${() => {}} onStartNewChat=\${async () => run}/>
+  </div>\`;
+}`;
+(async () => {
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const context = await browser.newContext({ viewport: { width: 1000, height: 950 } });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', e => { errors.push(e.message); console.error(e.message); });
+    await page.route('https://fonts.googleapis.com/**', route => route.fulfill({ status: 200, contentType: 'text/css', body: '' }));
+    await page.goto('http://127.0.0.1:' + server.address().port + '/?project=fixture');
+    for (const url of ['https://unpkg.com/react@18.3.1/umd/react.development.js', 'https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js', 'https://unpkg.com/htm@3.1.1/dist/htm.umd.js']) await page.addScriptTag({ url });
+    await page.addStyleTag({ content: fs.readFileSync(path.join(root, 'styles.css'), 'utf8') });
+    await page.evaluate(() => { window.EDITOR_DATA = { meta: { project: 'Fixture', prototype: 'demo' }, frames: [], entities: [], tokens: [], primitives: [], library: [] }; });
+    for (const name of ['edit-engine.js', 'edit-components.js', 'edit-controls.js', 'context-policy.js', 'kinds/logic_nodes.js', 'points.js', 'caretaker.js']) await page.addScriptTag({ path: path.join(root, name) });
+    let app = fs.readFileSync(process.env.APP_JS || path.join(root, 'app.js'), 'utf8');
+    const boot = 'createRoot(document.getElementById("root")).render(html`<${React.Fragment}><${Root}/><${DialogHost}/><//>`);';
+    assert.ok(app.includes(boot), 'app.js boot line found');
+    app = app.replace(boot, 'createRoot(document.getElementById("root")).render(html`<${React.Fragment}><${ChatSideHarness}/><${DialogHost}/><//>`);') + HARNESS;
+    await page.addScriptTag({ content: app });
+    await page.locator('[data-chat-seq="1"]').waitFor();
+    const shot = async name => { if (shots) { await page.waitForTimeout(200); await page.screenshot({ path: path.join(shots, name + '.png'), clip: { x: 0, y: 0, width: 470, height: 900 } }); } };
+    const ta = page.locator('.chat-composer-input');
+    const row = page.locator('.chat-side-tabs');
+    const tab = (name) => row.locator('.chat-active-tab', { hasText: name });
+    const sidePosts = () => posts.filter(p => p.path === '/__run/run1/side').map(p => JSON.parse(p.body));
+    const toAgent = () => posts.filter(p => /^\/__run\/run1\/(user-message|resume|enqueue)$/.test(p.path) || p.path === '/__run');
+    const send = async (text) => { await ta.click(); await page.keyboard.type(text); await page.keyboard.press('Escape'); await page.keyboard.press('Control+Enter'); };
+
+    // 0. The drawer asked for this thread's side chats; none yet, so no row.
+    assert.ok(gets.length >= 1, 'side chats listed on open');
+    assert.equal(await row.count(), 0, 'no row without side chats');
+
+    // 1. The "/" menu offers /side under Commands.
+    await ta.click();
+    await page.keyboard.type('/side');
+    const item = page.locator('.chat-slash-item', { hasText: 'side' }).first();
+    await item.waitFor();
+    await item.click();
+    assert.match(await ta.inputValue(), /^\/side $/, 'picking it inserts "/side "');
+
+    // 2. A bare /side asks for the question.
+    await page.keyboard.press('Control+Enter');
+    await page.locator('.chat-composer-error').waitFor();
+    assert.match(await page.locator('.chat-composer-error').textContent(), /question after \/side/);
+    assert.equal(sidePosts().length, 0);
+
+    // 3. A question opens a side chat named after it, and the view switches.
+    await page.keyboard.type('what did it just add?');
+    await page.keyboard.press('Control+Enter');
+    await row.waitFor();
+    await page.locator('.chat-side-wait').waitFor();
+    assert.equal(await tab('New side chat').count(), 1, 'a new side chat tab while it answers');
+    await shot('side-waiting');
+    await tab('what did it just add?').waitFor();
+    await page.locator('.chat-body strong', { hasText: 'three-tier pricing table' }).waitFor();
+    assert.deepEqual(sidePosts()[0], { op: 'ask', chatId: null, question: 'what did it just add?' });
+    assert.equal(await tab('what did it just add?').getAttribute('data-active'), 'true');
+    assert.equal(await ta.inputValue(), '', 'composer cleared');
+    assert.match(await ta.getAttribute('placeholder'), /^Ask in this side chat/);
+    assert.match(await page.locator('.chat-side-intro').textContent(), /answered by claude-haiku-4-5\. The agent does not see it/);
+    assert.equal(await page.locator('[data-chat-seq="1"]').count(), 0, 'the thread is not shown in a side chat');
+    assert.deepEqual(toAgent(), [], 'nothing reached the agent');
+
+    // 4. A follow-up stays in the same side chat.
+    await send('where is it?');
+    await page.locator('.chat-body strong', { hasText: 'under the hero' }).waitFor();
+    assert.deepEqual(sidePosts()[1], { op: 'ask', chatId: 'c1', question: 'where is it?' });
+    assert.equal(await page.locator('.chat-body .chat-bubble-user').count(), 2, 'both questions in the side chat');
+    assert.equal(await tab('').count(), 2, 'Thread + one side chat');
+    await shot('side-chat');
+    if (shots) {
+      await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
+      await shot('side-chat-dark');
+      await page.evaluate(() => document.documentElement.removeAttribute('data-theme'));
+    }
+
+    // 5. "Thread" switches back; a send there still goes to the agent.
+    await tab('Thread').click();
+    await page.locator('[data-chat-seq="1"]').waitFor();
+    assert.equal(await page.locator('.chat-side-intro').count(), 0);
+    await send('thanks');
+    await page.waitForTimeout(500);
+    assert.equal(toAgent().length, 1, 'a thread send reaches the agent');
+    assert.equal(sidePosts().length, 2, 'and not the side chat');
+    await shot('thread-with-row');
+
+    // 6. `/btw` from the thread opens a SECOND side chat; "+" starts a blank one.
+    await send('/btw is anything waiting on me?');
+    await tab('is anything waiting on me?').waitFor();
+    assert.equal(sidePosts()[2].chatId, null, 'a new side chat');
+    await row.locator('.chat-side-act[aria-label="New side chat"]').click();
+    assert.equal(await tab('New side chat').getAttribute('data-active'), 'true');
+    assert.equal(await page.locator('.chat-body .chat-bubble-user').count(), 0, 'blank');
+
+    // 7. A failed reply shows inside its side chat.
+    await send('please fail');
+    await page.locator('.chat-side-err').waitFor();
+    assert.match(await page.locator('.chat-side-err').textContent(), /over its quota/);
+
+    // 8. Rename and delete from the open side chat's own tab.
+    await tab('what did it just add?').click();
+    await row.locator('.chat-side-act[aria-label="Rename side chat"]').click();
+    await page.locator('.modal-input').fill('Pricing questions');
+    await page.locator('.modal-foot .tbtn-primary').click();
+    await tab('Pricing questions').waitFor();
+    assert.deepEqual(sidePosts().find(b => b.op === 'rename'), { op: 'rename', chatId: 'c1', name: 'Pricing questions' });
+    await row.locator('.chat-side-act[aria-label="Delete side chat"]').click();
+    await page.locator('.modal-foot .tbtn-danger').click();
+    await page.waitForTimeout(300);
+    assert.equal(await tab('Pricing questions').count(), 0, 'deleted');
+    assert.equal(await tab('Thread').getAttribute('data-active'), 'true', 'back on the thread');
+    const r = await page.evaluate(() => {
+      const el = document.querySelector('.chat-side-tabs');
+      return { overflowY: el.scrollHeight > el.clientHeight + 1, height: el.getBoundingClientRect().height };
+    });
+    assert.equal(r.overflowY, false, 'one row');
+    assert.ok(r.height < 34, 'compact row: ' + r.height);
+
+    assert.deepEqual(errors, [], 'no page errors');
+    console.log('ok: side chats');
+  } finally {
+    await browser.close();
+    server.close();
+  }
+})().catch(e => { console.error(e); process.exit(1); });
