@@ -22085,47 +22085,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
       if (WP.mode().armed) WP.disarm();
       else WP.arm({ threadKey: pointThreadKey, oneShot: true });
     };
-    let frame = null;   // { el, win } of the focused same-origin page
-    const unhookFrame = () => {
-      if (!frame) return;
-      try { frame.win.removeEventListener("keydown", onKey, true); } catch {}
-      try { frame.win.removeEventListener("blur", onFrameBlur); } catch {}
-      frame.el.removeEventListener("load", hookFrame);
-      frame = null;
-    };
-    // The deepest focused page we can reach. Re-hooked on its load, since
-    // a page that navigates gets a new window with focus still inside.
-    function hookFrame() {
-      unhookFrame();
-      let el = null, win = null;
-      for (let ae = document.activeElement; ae && ae.tagName === "IFRAME"; ) {
-        let doc = null;
-        try { doc = ae.contentDocument; } catch {}
-        if (!doc || !doc.defaultView) break;
-        el = ae; win = doc.defaultView;
-        ae = doc.activeElement;
-      }
-      if (!win) return;
-      try {
-        win.addEventListener("keydown", onKey, true);
-        win.addEventListener("blur", onFrameBlur);
-      } catch { return; }
-      el.addEventListener("load", hookFrame);
-      frame = { el, win };
-    }
-    // Focus moving into a page, or from one page to another (the focused
-    // element is not always settled while blur runs, so look again after).
-    function onFrameBlur() { hookFrame(); setTimeout(hookFrame, 0); }
-    window.addEventListener("keydown", onKey, true);
-    window.addEventListener("blur", onFrameBlur);
-    window.addEventListener("focus", unhookFrame);
-    hookFrame();
-    return () => {
-      window.removeEventListener("keydown", onKey, true);
-      window.removeEventListener("blur", onFrameBlur);
-      window.removeEventListener("focus", unhookFrame);
-      unhookFrame();
-    };
+    return listenKeysWithFocusedFrame(onKey, true);
   }, [WP, pointThreadKey]);
   // Hovering a point chip: the mirror under the textarea is pointer-events
   // none, so hit-test its point spans against the pointer (layout reads on
@@ -48992,6 +48952,58 @@ function wfOwnsInput(idRef) {
    the scratchpad tile never leaves the keyboard pointed at a dead board. */
 function wfReleaseSurface(id) { if (_wfActiveSurface === id) _wfActiveSurface = "main"; }
 
+/* Keydown on this window AND on the deepest focused same-origin page inside
+   it (Preview, a canvas node's page): a focused page keeps its keys on its
+   own window, so a window listener alone never hears them. `frameCapture`
+   false listens on the page's window after the page's own handlers, so a
+   caller can leave alone a key the page handled (defaultPrevented). Returns
+   the unsubscribe. */
+function listenKeysWithFocusedFrame(onKey, frameCapture) {
+  let frame = null, stopped = false;   // frame: { el, win } of the focused page
+  const unhookFrame = () => {
+    if (!frame) return;
+    try { frame.win.removeEventListener("keydown", onKey, frameCapture); } catch {}
+    try { frame.win.removeEventListener("blur", onFrameBlur); } catch {}
+    frame.el.removeEventListener("load", hookFrame);
+    frame = null;
+  };
+  // The deepest focused page we can reach. Re-hooked on its load, since
+  // a page that navigates gets a new window with focus still inside.
+  function hookFrame() {
+    unhookFrame();
+    if (stopped) return;
+    let el = null, win = null;
+    for (let ae = document.activeElement; ae && ae.tagName === "IFRAME"; ) {
+      let doc = null;
+      try { doc = ae.contentDocument; } catch {}
+      if (!doc || !doc.defaultView) break;
+      el = ae; win = doc.defaultView;
+      ae = doc.activeElement;
+    }
+    if (!win) return;
+    try {
+      win.addEventListener("keydown", onKey, frameCapture);
+      win.addEventListener("blur", onFrameBlur);
+    } catch { return; }
+    el.addEventListener("load", hookFrame);
+    frame = { el, win };
+  }
+  // Focus moving into a page, or from one page to another (the focused
+  // element is not always settled while blur runs, so look again after).
+  function onFrameBlur() { hookFrame(); setTimeout(hookFrame, 0); }
+  window.addEventListener("keydown", onKey, true);
+  window.addEventListener("blur", onFrameBlur);
+  window.addEventListener("focus", unhookFrame);
+  hookFrame();
+  return () => {
+    stopped = true;
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("blur", onFrameBlur);
+    window.removeEventListener("focus", unhookFrame);
+    unhookFrame();
+  };
+}
+
 /* ── Point tool: canvas + preview helpers (store: editor/points.js) ─────────
    Hit-testing reads the node iframes' documents directly (same-origin); it
    never isolates them, so the live page is what gets pointed at. Browser
@@ -50935,17 +50947,19 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
   // ── Cmd+F / Cmd+K search palette ──────────────────────────────────────
   // Cmd+K, Cmd+F and Cmd+Shift+F all open the palette, always on its
   // Navigation tab. Capture-phase + preventDefault so we beat the browser's
-  // native find. The palette itself owns Tab/arrow/Enter/Esc.
+  // native find. A focused page (a canvas node's page, Preview) is heard too;
+  // a key the page handled itself (its own Cmd+K) stays the page's. The
+  // palette itself owns Tab/arrow/Enter/Esc.
   const [paletteOpen, setPaletteOpen] = useState(false);
   useEffect(() => {
     const onKey = (e) => {
       if (!wfOwnsInput(surfaceIdRef)) return;   // input arbiter: one canvas surface at a time
       if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+      if (e.currentTarget !== window && e.defaultPrevented) return;   // the page's own shortcut
       const k = (e.key || "").toLowerCase();
       if (k === "f" || k === "k") { e.preventDefault(); setPaletteOpen(true); }
     };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
+    return listenKeysWithFocusedFrame(onKey, false);
   }, []);
   // Palette → chat: open the matched run's thread and hand the drawer the
   // query so it can scroll to (and flash) the message that matched. The focus
