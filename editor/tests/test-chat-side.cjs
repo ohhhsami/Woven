@@ -39,6 +39,10 @@ const server = http.createServer((req, res) => {
       res.setHeader('content-type', 'application/json');
       if (u.pathname === '/__run/run1/side') {
         const b = JSON.parse(body);
+        if (b.op === 'create' && b.question.includes('legacy')) {
+          res.statusCode = 400;   // a daemon from before the create op
+          return res.end(JSON.stringify({ error: 'unknown op: create' }));
+        }
         if (b.op === 'create') {
           const chat = { id: 'c' + nextId++, name: b.question.slice(0, 40), messages: [] };
           chats.push(chat);
@@ -253,6 +257,17 @@ function ChatSideHarness() {
     await tab('a slow question').click();
     assert.equal(await page.locator('.chat-body .chat-bubble-user').count(), 1, 'its question');
     assert.equal(await page.locator('.chat-body strong').count(), 1, 'and its answer');
+    await tab('Thread').click();
+
+    // 9c. A daemon from before the create op: the ask opens the side chat.
+    await ta.click();
+    await page.keyboard.type('/side a legacy daemon question');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Control+Enter');
+    await tab('a legacy daemon question').waitFor();
+    assert.equal(asks().slice(-1)[0].chatId, null, 'asked without a chat id');
+    await page.locator('.chat-body strong').first().waitFor();
+    assert.equal(await page.locator('.chat-side-err').count(), 0, 'no error shown');
     await tab('Thread').click();
 
     // 10. A working agent's Stop: small, on the editing row, above Send.

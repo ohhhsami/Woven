@@ -19372,15 +19372,22 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
         // A new side chat is created (and named) before it is asked, so it
         // keeps its tab while the answer is coming, wherever the user goes.
         if (!chatId) {
-          const made = await sidePost({ op: "create", question });
+          let made = null;
+          try { made = await sidePost({ op: "create", question }); }
+          catch (e) { if (!/unknown op/i.test(e.message || "")) throw e; }   // a daemon from before "create": the ask opens it
           if (sideSeqRef.current !== seq) return;
-          chatId = made.chat.id;
-          putSideChat(made.chat);
-          setSideView(v => (v === "new" ? chatId : v));
-          setSidePending(p => { const n = { ...p, [chatId]: question }; delete n.new; return n; });
+          if (made && made.chat) {
+            chatId = made.chat.id;
+            putSideChat(made.chat);
+            setSideView(v => (v === "new" ? chatId : v));
+            setSidePending(p => { const n = { ...p, [chatId]: question }; delete n.new; return n; });
+          }
         }
         const j = await sidePost({ op: "ask", chatId, question });
-        if (sideSeqRef.current === seq) putSideChat(j.chat);
+        if (sideSeqRef.current === seq && j.chat) {
+          putSideChat(j.chat);
+          if (!chatId) setSideView(v => (v === "new" ? j.chat.id : v));
+        }
       } catch (e) {
         if (sideSeqRef.current === seq) setSideError({ key: chatId || "new", text: e.message || String(e) });
       } finally {
