@@ -21643,7 +21643,8 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
   // Screen capture: a screenshot taken anywhere stages here as an image
   // pill when this is the composer the user last worked in.
   const capture = useScreenCaptureIntake(
-    (att) => setAttachments(prev => [...prev, att]),
+    // The daemon stores identical bytes once, so a repeat has the same path.
+    (att) => setAttachments(prev => prev.some(a => a.path === att.path) ? prev : [...prev, att]),
     (msg) => setError(msg),
   );
 

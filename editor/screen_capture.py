@@ -17,6 +17,7 @@ touches goes stale, so a killed daemon never leaves an osascript loop reading
 the clipboard. Nothing in this module runs until the first poll.
 """
 
+import hashlib
 import os
 import plistlib
 import shutil
@@ -33,6 +34,7 @@ HOLD_MAX = 6          # at most this many unclaimed pictures in memory
 MAX_BYTES = 16 * 1024 * 1024
 BEAT_S = 5            # keeper tick: heartbeat touch + expiry + lease check
 RETRY_S = 15          # after a watcher that died at once, wait before retrying
+RECENT_MAX = 32       # pictures remembered so a re-copy of one is not a new capture
 BOOT = uuid.uuid4().hex[:8]   # seq restarts at 0 with the daemon; clients reset on a new boot
 
 # The watcher. argv[0] is the private temp dir, argv[1] an optional pasteboard
@@ -87,6 +89,7 @@ _state = {
     "proc": None, "dir": None, "started": 0.0, "error": "",
     "polls": 0, "last_poll": 0.0, "seq": 0, "keeper": None,
     "pasteboard": "",   # tests only: watch a named pasteboard
+    "recent": [],       # sha256 of the last RECENT_MAX pictures taken, kept across watcher restarts
 }
 _held = []   # [{id, seq, at, raw}], oldest first
 
@@ -118,7 +121,15 @@ def _reader(proc, d):
             except OSError: pass
         if not raw or len(raw) > MAX_BYTES:
             continue
+        digest = hashlib.sha256(raw).hexdigest()
         with _lock:
+            # The clipboard can be rewritten with a picture already taken,
+            # with no new screenshot (seen each time the user switched back
+            # to the editor window): the change count moves, the bytes do
+            # not. That is not a capture.
+            if digest in _state["recent"]:
+                continue
+            _state["recent"] = (_state["recent"] + [digest])[-RECENT_MAX:]
             _state["seq"] += 1
             _held.append({"id": uuid.uuid4().hex[:12], "seq": _state["seq"],
                           "at": time.time(), "raw": raw})

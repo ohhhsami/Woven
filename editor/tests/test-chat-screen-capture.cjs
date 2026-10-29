@@ -25,7 +25,7 @@ const HISTORY = [
 ];
 
 // The stub feed: captures the test pushes, held until claimed.
-const feed = { seq: 0, held: [], waiters: [], polls: 0, claims: [], stops: 0, error: '', takenElsewhere: new Set(), shortcut: '⌃⇧⌘4' };
+const feed = { seq: 0, held: [], waiters: [], polls: 0, claims: [], stops: 0, error: '', takenElsewhere: new Set(), shortcut: '⌃⇧⌘4', fixedPath: '' };
 function push() {
   const c = { id: 'c' + (feed.seq + 1), seq: ++feed.seq, at: Date.now() / 1000, size: PNG.length };
   feed.held.push(c);
@@ -55,7 +55,7 @@ const server = http.createServer((req, res) => {
         const i = feed.held.findIndex(c => c.id === id);
         if (i < 0 || feed.takenElsewhere.has(id)) return json(410, { error: 'screenshot already taken or expired' });
         feed.held.splice(i, 1);
-        return json(200, { ok: true, path: 'attachments/' + id + '-screenshot.png', mime: 'image/png', size: PNG.length });
+        return json(200, { ok: true, path: feed.fixedPath || ('attachments/' + id + '-screenshot.png'), mime: 'image/png', size: PNG.length });
       }
       if (u.pathname === '/__screen_capture/stop') { feed.stops++; feed.held = []; }
       json(200, { ok: true });
@@ -166,6 +166,17 @@ function ChatCaptureHarness() {
     // Focusing this tab makes it the owner again.
     await page.locator('#chatA .chat-composer-input').click();
     assert.notEqual(await page.evaluate(() => localStorage.getItem('th.screenCapture.owner')), 'another-tab');
+
+    // 6b. The same picture claimed twice (the daemon stores identical bytes
+    //     once, so both claims return one path) stays one pill.
+    feed.fixedPath = 'attachments/same-screenshot.png';
+    const c5 = push();
+    await waitFor(async () => (await pills('chatA').count()) === 3, 'the first copy');
+    const c6 = push();
+    await waitFor(() => feed.claims.some(c => c.id === c6.id), 'the repeat claim');
+    await page.waitForTimeout(300);
+    assert.equal(await pills('chatA').count(), 3, 'a repeat of the same picture adds no pill');
+    feed.fixedPath = '';
 
     // 7. A feed error shows in the switch row and in the composer.
     feed.error = 'the clipboard watcher stopped';

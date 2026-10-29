@@ -29,6 +29,11 @@ every editor tab. It only appears on a Mac.
   private temp dir, read by the daemon, deleted, and held in memory (at most
   6, for 2 minutes) until claimed. Images copied out of web pages or design
   tools (they carry HTML) and files copied in Finder (file URL) are ignored.
+  A picture whose bytes match one of the last 32 taken is skipped too: the
+  clipboard can be rewritten with a picture already taken, with no new
+  screenshot (seen each time the user switched back to the editor window),
+  and that is not a capture. A composer also never stages two pills with one
+  path (identical bytes are stored once, so a repeat claim has the same path).
 - **Lease**: the watcher starts on the first feed poll and stops 40s after the
   last poll ends, so nothing reads the clipboard unless an editor tab with the
   switch on is open. Turning the switch off stops it at once. It also exits by
