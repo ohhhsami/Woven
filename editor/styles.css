@@ -25012,6 +25012,92 @@ a.ds-badge:hover, button.ds-badge:hover {
 }
 .composer-capture-row .share-switch { align-self: center; padding: 0; }
 .composer-capture-row .perm-item-hint[data-error="true"] { color: var(--danger); }
+.composer-capture-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.composer-capture-how {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.composer-capture-how:hover { color: var(--text); }
+
+/* "Change shortcut" dialog: the steps, then a DRAWN copy of System Settings >
+   Keyboard Shortcuts > Screenshots (never a capture, so nobody's own account
+   or settings show) with the clipboard row the capture rides on outlined. */
+.capture-help { display: grid; gap: 12px; }
+.capture-help-steps {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text);
+}
+.capture-help-shot {
+  display: grid;
+  grid-template-columns: 140px minmax(0, 1fr);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface-2);
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+.capture-help-side {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  padding: 8px 6px;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+}
+.capture-help-side-item {
+  padding: 3px 8px;
+  border-radius: 5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.capture-help-side-item[data-on="true"] { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
+.capture-help-list { display: grid; align-content: start; gap: 2px; padding: 8px 10px; }
+.capture-help-row {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  color: var(--text-muted);
+}
+.capture-help-row[data-ours="true"] {
+  color: var(--text);
+  background: var(--surface);
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.capture-help-check {
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--surface);
+}
+.capture-help-check[data-on="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+/* Shortcut turned off: the empty box is the thing to fix, so it carries the accent. */
+.capture-help-row[data-ours="true"] .capture-help-check[data-on="false"] { border: 1.5px solid var(--accent); }
+.capture-help-check svg { width: 10px; height: 10px; }
+.capture-help-keys { white-space: nowrap; }
+.capture-help-row[data-ours="true"] .capture-help-keys { font-weight: 600; }
+.capture-help-note { font-size: 12px; color: var(--text-faint); }
 .composer-add-icon {
   display: inline-flex;
   align-items: center;

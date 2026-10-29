@@ -12281,8 +12281,55 @@ function screenCaptureLoadShortcut() {
 }
 function screenCaptureHint() {
   return screenCapture.shortcut
-    ? `Press ${screenCapture.shortcut} anywhere on your Mac and the screenshot lands in this chat. Nothing is saved to your desktop.`
-    : "Turn on \"Copy picture of selected area to the clipboard\" in System Settings > Keyboard > Keyboard Shortcuts > Screenshots, then press it anywhere and the screenshot lands here.";
+    ? `Uses your Mac's screenshot-to-clipboard shortcut, ${screenCapture.shortcut}. Press it anywhere and the picture lands in this chat, with no file saved.`
+    : "Uses your Mac's screenshot-to-clipboard shortcut, which is turned off.";
+}
+// The rows of System Settings > Keyboard > Keyboard Shortcuts > Screenshots,
+// drawn (not captured, so no one's own settings or account ever show). The
+// clipboard row is the one the capture rides on.
+const SCREEN_CAPTURE_SETTINGS_ROWS = [
+  { label: "Save picture of screen as a file", keys: "\u21e7\u23183" },
+  { label: "Copy picture of screen to the clipboard", keys: "\u2303\u21e7\u23183" },
+  { label: "Save picture of selected area as a file", keys: "\u21e7\u23184" },
+  { label: "Copy picture of selected area to the clipboard", keys: null, ours: true },
+  { label: "Screenshot and recording options", keys: "\u21e7\u23185" },
+];
+const SCREEN_CAPTURE_SETTINGS_SIDEBAR = ["Mission Control", "Keyboard", "Input Sources", "Screenshots", "Presenter Overlay", "Services", "Spotlight"];
+function ScreenCaptureHelp({ shortcut }) {
+  return html`
+    <div className="capture-help">
+      <ol className="capture-help-steps">
+        <li>Open <b>System Settings</b>, then <b>Keyboard</b>.</li>
+        <li>Click <b>Keyboard Shortcuts…</b>, then <b>Screenshots</b>.</li>
+        <li>Make sure <b>Copy picture of selected area to the clipboard</b> is ticked. To change its keys, double-click them and press the new ones.</li>
+      </ol>
+      <div className="capture-help-shot" role="img"
+        aria-label="System Settings, Keyboard Shortcuts, Screenshots: the row Copy picture of selected area to the clipboard is highlighted">
+        <div className="capture-help-side" aria-hidden="true">
+          ${SCREEN_CAPTURE_SETTINGS_SIDEBAR.map(n => html`<div key=${n} className="capture-help-side-item" data-on=${n === "Screenshots" ? "true" : "false"}>${n}</div>`)}
+        </div>
+        <div className="capture-help-list" aria-hidden="true">
+          ${SCREEN_CAPTURE_SETTINGS_ROWS.map(r => html`
+            <div key=${r.label} className="capture-help-row" data-ours=${r.ours ? "true" : "false"}>
+              <span className="capture-help-check" data-on=${!r.ours || shortcut ? "true" : "false"}>${!r.ours || shortcut ? html`<${Icon.Check}/>` : null}</span>
+              <span className="capture-help-label">${r.label}</span>
+              <span className="capture-help-keys">${r.ours ? (shortcut || "\u2303\u21e7\u23184") : r.keys}</span>
+            </div>
+          `)}
+        </div>
+      </div>
+      <div className="capture-help-note">The menu shows your new keys the next time you open it.</div>
+    </div>
+  `;
+}
+function showScreenCaptureHelp() {
+  screenCaptureLoadShortcut();
+  uiAlert("", {
+    title: screenCapture.shortcut ? "Change the screenshot shortcut" : "Turn on the screenshot shortcut",
+    body: html`<${ScreenCaptureHelp} shortcut=${screenCapture.shortcut}/>`,
+    okLabel: "Done",
+    wide: true,
+  });
 }
 function screenCaptureSleep(ms, signal) {
   return new Promise(res => {
@@ -12376,7 +12423,8 @@ function useScreenCaptureIntake(take, fail) {
     screenCapture.targets = [...ts.filter(t => t !== entry), entry];
   }, [entry]);
   if (!screenCaptureAvailable) return null;
-  return { on: loadScreenCapture(), setOn: saveScreenCapture, error: screenCapture.error, hint: screenCaptureHint(), focus };
+  return { on: loadScreenCapture(), setOn: saveScreenCapture, error: screenCapture.error,
+           hint: screenCaptureHint(), shortcut: screenCapture.shortcut, focus };
 }
 
 /* Composer "+" menu - the ways to give the agent a file. They were bare
@@ -12442,24 +12490,34 @@ function ChatComposerAddMenu({ busy, attachBusy, pickBusy, uploadBusy, onAttach,
             </button>
           `)}
           ${capture && html`
-            <button
+            <div
               className="perm-item composer-capture-row"
-              type="button"
               role="menuitemcheckbox"
+              tabIndex=${0}
               aria-checked=${capture.on ? "true" : "false"}
               onClick=${() => capture.setOn(!capture.on)}
+              onKeyDown=${(e) => {
+                if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
+                e.preventDefault();
+                capture.setOn(!capture.on);
+              }}
             >
               <span className="composer-add-icon" aria-hidden="true"><${Icon.ScreenCapture}/></span>
               <span className="perm-item-body">
                 <span className="perm-item-label">Screen capture</span>
-                <span className="perm-item-hint" data-error=${capture.on && capture.error ? "true" : "false"}>${capture.on && capture.error
-                  ? capture.error
-                  : capture.hint}</span>
+                <span className="perm-item-hint" data-error=${capture.on && capture.error ? "true" : "false"}>
+                  ${capture.on && capture.error ? capture.error : capture.hint}
+                  ${" "}<button
+                    type="button"
+                    className="composer-capture-how"
+                    onClick=${(e) => { e.stopPropagation(); setOpen(false); showScreenCaptureHelp(); }}
+                  >${capture.shortcut ? "Change shortcut" : "Turn it on"}</button>
+                </span>
               </span>
               <span className=${"share-switch" + (capture.on ? " is-on" : "")} aria-hidden="true">
                 <span className="share-switch-track"><span className="share-switch-knob"/></span>
               </span>
-            </button>
+            </div>
           `}
         </div>
       `, document.body)}
@@ -117925,7 +117983,8 @@ function Root() {
      uiAlert(message, opts?)            → Promise<void>
      uiConfirm(message, opts?)          → Promise<boolean>   (true = confirmed)
      uiPrompt(message, default?, opts?) → Promise<string|null> (null = cancelled)
-   opts: { title, okLabel, cancelLabel, danger, placeholder, multiline }
+   opts: { title, okLabel, cancelLabel, danger, placeholder, multiline,
+           body (rendered under the message), wide (full modal width) }
    Dialogs queue FIFO and show one at a time, mirroring native blocking order. */
 const _dlgListeners = new Set();
 let _dlgQueue = [];
@@ -117964,11 +118023,15 @@ function DialogModal({ desc }) {
   const isAlert  = desc.type === "alert";
   const [val, setVal] = useState(isPrompt ? (desc.defaultValue || "") : "");
   const inputRef = useRef(null);
+  const okRef = useRef(null);
   useEffect(() => {
     if (isPrompt && inputRef.current) {
       inputRef.current.focus();
       try { inputRef.current.select(); } catch {}
     }
+    // An alert has one button and nothing to confirm by accident: focus it,
+    // so Escape / Enter work when it opened from the keyboard or a menu.
+    else if (isAlert && okRef.current) okRef.current.focus();
   }, [isPrompt]);
   const ok     = () => _dlgResolve(desc.id, isPrompt ? val : true);
   const cancel = () => _dlgResolve(desc.id, isPrompt ? null : false);
@@ -117979,7 +118042,7 @@ function DialogModal({ desc }) {
   const title = desc.title || (isAlert ? "Notice" : isPrompt ? "" : "Please confirm");
   return html`
     <div className="modal-scrim" onMouseDown=${(e) => { if (e.target === e.currentTarget) cancel(); }}>
-      <div className="modal modal-narrow" role=${isAlert ? "alertdialog" : "dialog"} aria-modal="true" onKeyDown=${onKeyDown}>
+      <div className=${"modal" + (desc.wide ? "" : " modal-narrow")} role=${isAlert ? "alertdialog" : "dialog"} aria-modal="true" onKeyDown=${onKeyDown}>
         <div className="modal-head">
           <div>
             ${title ? html`<div className="modal-title">${title}</div>` : null}
@@ -117988,6 +118051,7 @@ function DialogModal({ desc }) {
         </div>
         <div className="modal-body">
           ${desc.message ? html`<div className="modal-dialog-message">${desc.message}</div>` : null}
+          ${desc.body || null}
           ${isPrompt ? (desc.multiline
             ? html`<textarea className="modal-textarea" ref=${inputRef} value=${val}
                 placeholder=${desc.placeholder || ""}
@@ -117999,6 +118063,7 @@ function DialogModal({ desc }) {
         <div className="modal-foot">
           ${!isAlert ? html`<button className="tbtn" onClick=${cancel}>${desc.cancelLabel || "Cancel"}</button>` : null}
           <button
+            ref=${okRef}
             className=${"tbtn " + (desc.danger ? "tbtn-danger" : "tbtn-primary")}
             onClick=${ok}
           >${desc.okLabel || (isAlert ? "OK" : isPrompt ? "Save" : "Confirm")}</button>

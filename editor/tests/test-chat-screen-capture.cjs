@@ -7,7 +7,9 @@
    won (410) attaches nothing; when another tab is the owner this one waits
    before claiming. A feed error shows in the switch row and in the composer.
    Turning the switch off tells the daemon to stop and the feed goes quiet.
-   The hint names the shortcut bound in System Settings.
+   The hint says the capture rides on the Mac's screenshot-to-clipboard
+   shortcut and names its keys; its link opens a how-to with a drawn copy of
+   the Screenshots settings.
    Set SHOTS=<dir> to save screenshots. */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -113,14 +115,15 @@ function ChatCaptureHarness() {
     await row.waitFor();
     assert.equal(await row.getAttribute('aria-checked'), 'false');
     assert.equal(await row.locator('.perm-item-label').textContent(), 'Screen capture');
-    assert.match(await row.locator('.perm-item-hint').textContent(), /⌃⇧⌘4/);
+    assert.match(await row.locator('.perm-item-hint').textContent(), /Uses your Mac's screenshot-to-clipboard shortcut, ⌃⇧⌘4\./);
+    assert.equal(await row.locator('.composer-capture-how').textContent(), 'Change shortcut');
     assert.equal(await trigger('chatA').getAttribute('data-capture'), 'false');
     await page.waitForTimeout(300);
     assert.equal(feed.polls, 0, 'no feed while the switch is off');
 
     // 2. On: the menu stays open, the "+" lights in BOTH composers, the
     //    setting persists and the feed starts.
-    await row.click();
+    await row.locator('.perm-item-label').click();
     assert.equal(await row.getAttribute('aria-checked'), 'true');
     assert.ok(await row.isVisible(), 'menu stays open after the switch');
     await shot('menu-on');
@@ -184,7 +187,7 @@ function ChatCaptureHarness() {
     feed.error = '';
 
     // 8. Off: the daemon is told to stop, the "+" goes dark, the feed goes quiet.
-    await row.click();
+    await row.locator('.perm-item-label').click();
     assert.equal(await row.getAttribute('aria-checked'), 'false');
     await waitFor(() => feed.stops === 1, 'the stop POST');
     assert.equal(await trigger('chatB').getAttribute('data-capture'), 'false');
@@ -198,11 +201,65 @@ function ChatCaptureHarness() {
     //    and says where to turn the shortcut on when it is off.
     feed.shortcut = '⇧⌘2';
     await trigger('chatA').click();
-    await waitFor(async () => /Press ⇧⌘2 anywhere/.test(await row.locator('.perm-item-hint').textContent()), 'the custom shortcut');
+    await waitFor(async () => /shortcut, ⇧⌘2\. Press it anywhere/.test(await row.locator('.perm-item-hint').textContent()), 'the custom shortcut');
+
+    // 10. "Change shortcut" closes the menu, leaves the switch alone and opens
+    //     the how-to: steps plus the drawn Screenshots settings, with the
+    //     clipboard row outlined and showing the current keys. Done closes it.
+    const dialog = page.locator('.modal[role="alertdialog"]');
+    await row.locator('.composer-capture-how').click();
+    await dialog.waitFor();
+    assert.equal(await row.count(), 0, 'menu closed');
+    assert.equal(await dialog.locator('.modal-title').textContent(), 'Change the screenshot shortcut');
+    assert.match(await dialog.locator('.capture-help-steps').textContent(), /Keyboard Shortcuts….*Screenshots/);
+    const ours = dialog.locator('.capture-help-row[data-ours="true"]');
+    assert.equal(await ours.locator('.capture-help-label').textContent(), 'Copy picture of selected area to the clipboard');
+    assert.equal(await ours.locator('.capture-help-keys').textContent(), '⇧⌘2');
+    assert.equal(await ours.locator('.capture-help-check').getAttribute('data-on'), 'true');
+    assert.equal(await dialog.locator('.capture-help-row').count(), 5);
+    assert.equal(await dialog.locator('.capture-help-side-item[data-on="true"]').textContent(), 'Screenshots');
+    const fit = await dialog.evaluate(el => {
+      const over = [...el.querySelectorAll('.capture-help-shot *')].filter(n => n.scrollWidth > n.clientWidth + 1);
+      const r = el.getBoundingClientRect();
+      return { over: over.map(n => n.className), inView: r.right <= innerWidth && r.bottom <= innerHeight };
+    });
+    assert.deepEqual(fit, { over: [], inView: true }, 'the drawn settings fit the dialog');
+    await shot('help');
+    await dialog.locator('.modal-foot .tbtn-primary').click();
+    await dialog.waitFor({ state: 'detached' });
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('th.editor.settings.v1')).screenCapture), false, 'the link did not flip the switch');
+
+    // 11. Keyboard: Space on the row flips the switch; Enter on the link opens
+    //     the how-to without flipping it.
+    await trigger('chatA').click();
+    await row.focus();
+    await page.keyboard.press(' ');
+    assert.equal(await row.getAttribute('aria-checked'), 'true', 'Space flips it on');
+    await page.keyboard.press(' ');
+    assert.equal(await row.getAttribute('aria-checked'), 'false', 'Space flips it off');
+    await row.locator('.composer-capture-how').focus();
+    await page.keyboard.press('Enter');
+    await dialog.waitFor();
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('th.editor.settings.v1')).screenCapture), false, 'Enter on the link did not flip it');
     await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+
+    // 12. Shortcut turned off: the hint says so and the link and the dialog
+    //     say how to turn it on, with the row's box shown unticked.
     feed.shortcut = '';
     await trigger('chatA').click();
-    await waitFor(async () => /Keyboard Shortcuts > Screenshots/.test(await row.locator('.perm-item-hint').textContent()), 'the turned-off hint');
+    await waitFor(async () => /which is turned off/.test(await row.locator('.perm-item-hint').textContent()), 'the turned-off hint');
+    assert.equal(await row.locator('.composer-capture-how').textContent(), 'Turn it on');
+    await row.locator('.composer-capture-how').click();
+    await dialog.waitFor();
+    assert.equal(await dialog.locator('.modal-title').textContent(), 'Turn on the screenshot shortcut');
+    assert.equal(await ours.locator('.capture-help-check').getAttribute('data-on'), 'false');
+    await shot('help-off');
+    if (shots) {
+      await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
+      await shot('help-off-dark');
+      await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'));
+    }
     await page.keyboard.press('Escape');
 
     assert.deepEqual(errors, [], 'no page errors');

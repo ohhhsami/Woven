@@ -11,8 +11,12 @@ or press Space and click a window) and the picture appears in the composer
 you last worked in, as if you had pasted it. The shortcut can be rebound in
 System Settings > Keyboard > Keyboard Shortcuts > Screenshots ("Copy picture
 of selected area to the clipboard"), for example to a three-key ⇧⌘2. The
-switch's hint names whatever keys are bound there (re-read each time the "+"
-menu opens), and says where to turn the shortcut on when it is off.
+switch's hint says the capture uses the Mac's screenshot-to-clipboard
+shortcut and names whatever keys are bound there (re-read each time the "+"
+menu opens). Its "Change shortcut" link ("Turn it on" when the shortcut is
+off) opens a how-to dialog: the steps plus a drawn copy of the Screenshots
+settings (`ScreenCaptureHelp`, HTML, never a capture of the user's screen)
+with the clipboard row outlined.
 
 The switch is a sticky preference (settings blob, `screenCapture`), shared by
 every editor tab. It only appears on a Mac.
