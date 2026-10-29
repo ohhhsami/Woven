@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120" fill="none" stroke="oklch(40% 0.15 140)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Sound orchestrator - a cheerful speaker box humming a music note">
+  <!-- spark -->
+  <path d="M30 28v8M26 32h8" stroke-width="2.5" stroke="oklch(72% 0.13 60)"/>
+  <!-- music note -->
+  <path d="M127 40V21l10 4" stroke-width="2.5" stroke="oklch(72% 0.13 60)"/>
+  <ellipse cx="123" cy="41" rx="4.5" ry="3.4" transform="rotate(-20 123 41)" fill="oklch(72% 0.13 60)" stroke="none"/>
+  <!-- sound waves -->
+  <path d="M117 64a12 12 0 0 1 0 18M125 58a20 20 0 0 1 0 30" stroke="oklch(70% 0.10 230)" stroke-width="2.5"/>
+  <path d="M43 64a12 12 0 0 0 0 18M35 58a20 20 0 0 0 0 30" stroke="oklch(70% 0.10 230)" stroke-width="2.5"/>
+  <!-- speaker cabinet body -->
+  <rect x="54" y="28" width="52" height="64" rx="12" fill="#fff"/>
+  <!-- woofer belly -->
+  <circle cx="80" cy="74" r="12" fill="oklch(94% 0.05 140)"/>
+  <circle cx="80" cy="74" r="4.5" fill="#fff"/>
+  <!-- face -->
+  <circle cx="72" cy="45" r="2.4" fill="oklch(40% 0.15 140)" stroke="none"/>
+  <circle cx="88" cy="45" r="2.4" fill="oklch(40% 0.15 140)" stroke="none"/>
+  <path d="M74 52q6 5 12 0"/>
+  <ellipse cx="64" cy="52" rx="3" ry="1.8" fill="oklch(88% 0.07 25)" stroke="none"/>
+  <ellipse cx="96" cy="52" rx="3" ry="1.8" fill="oklch(88% 0.07 25)" stroke="none"/>
+  <!-- legs -->
+  <path d="M70 92v7M70 99h6M90 92v7M90 99h6"/>
+</svg>
