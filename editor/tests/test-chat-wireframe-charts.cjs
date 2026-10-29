@@ -11,7 +11,10 @@
      the head), `& ` parts drawn as one card cut into pieces, a `= ` card as a
      stack, and the legend naming what is in use;
    - a `scenarios` block is a grid: the corner names both conditions, each
-     cell takes its status, and the legend counts the statuses.
+     cell takes its status, and the legend counts the statuses;
+   - an impact map is a mermaid chart whose every arrow carries its reason as
+     a label, an effect of an effect hangs off that box, the place is bold
+     and the `~ ` / `? ` marks come off the words onto the box colour.
    Set SHOTS=<dir> to save screenshots (light and dark). */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -27,7 +30,7 @@ const fence = (lang, starts) => {
   for (const m of rules.matchAll(re)) if (m[1].startsWith(starts)) return m[1];
   throw new Error('no ' + lang + ' example starting ' + starts);
 };
-const REPLY = '### Order and timing\n\n```timeline\n' + fence('timeline', '| | Saves') + '\n```\n\n```timeline\n' + fence('timeline', '| | Day 1') + '\n```\n\n### Gaps\n\n```scenarios\n' + fence('scenarios', '|') + '\n```';
+const REPLY = '### Knock-on effects\n\n```mermaid\n' + fence('mermaid', 'flowchart LR\n  X[') + '\n```\n\n### Order and timing\n\n```timeline\n' + fence('timeline', '| | Saves') + '\n```\n\n```timeline\n' + fence('timeline', '| | Day 1') + '\n```\n\n### Gaps\n\n```scenarios\n' + fence('scenarios', '|') + '\n```';
 const server = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://fixture');
   if (req.method !== 'GET' || u.pathname.startsWith('/__')) { res.setHeader('content-type', 'application/json'); return res.end('{}'); }
@@ -59,6 +62,7 @@ function ChatTestHarness() {
     await page.addScriptTag({ content: app });
     await page.locator('.md-tl').first().waitFor();
     await page.locator('.md-scen').waitFor();
+    await page.locator('.md-mermaid[data-ready="true"]').waitFor();
 
     const r = await page.evaluate(() => {
       const tl = document.querySelector('.md-tl');
@@ -141,6 +145,27 @@ function ChatTestHarness() {
     assert.match(gap.bg, /repeating-linear-gradient/, 'a gap is hatched');
     assert.deepEqual(r.scenLegend, ['Gap 1', 'Changed 3', 'Same 2']);
     assert.ok(r.overflow <= 0, 'the grid fits a 640px chat');
+
+    // Impact map: every arrow says why the change reaches that place, and the
+    // returns box hangs off order history, the effect that causes it.
+    const im = await page.evaluate(() => {
+      const m = document.querySelector('.md-mermaid');
+      const node = (id) => m.querySelector('g.node[id*="flowchart-' + id + '-"]');
+      return {
+        links: [...m.querySelectorAll('path.flowchart-link')].map(p => (/L[-_](\w+)[-_](\w+)[-_]\d+$/.exec(p.id) || []).slice(1).join('>')).sort(),
+        reasons: [...m.querySelectorAll('g.edgeLabel')].map(e => e.textContent.trim()).filter(Boolean),
+        marks: ['A', 'B', 'C'].map(id => [...node(id).classList].find(c => c.startsWith('md-mer-')) || ''),
+        place: node('B').querySelector('b')?.textContent,
+        words: node('C').textContent.trim(),
+        legend: [...m.querySelectorAll('.md-mermaid-key')].map(k => k.textContent.trim()),
+      };
+    });
+    assert.deepEqual(im.links, ['B>C', 'X>A', 'X>B']);
+    assert.deepEqual(im.reasons, ['the guest typesan email address', 'no account tosave the order to', 'returns startfrom order history']);
+    assert.deepEqual(im.marks, ['md-mer-changed', 'md-mer-changed', 'md-mer-undecided']);
+    assert.equal(im.place, 'Order history', 'the place is bold');
+    assert.ok(im.words.startsWith('Returns'), 'the mark comes off the words: ' + im.words);
+    assert.deepEqual(im.legend, ['Changed', 'Undecided']);
 
     // Loose agent writing still parses: bold status words, a bare status, the `/` corner, a third condition.
     const loose = await page.evaluate(() => scenariosParse('On a phone\n| Person / Moment | Later |\n|---|---|\n| Guest | **Breaks**: dead end |\n| Member | Same |\n\nOn a computer\n| Person / Moment | Later |\n|---|---|\n| Guest | Fine |'));

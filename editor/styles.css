@@ -28080,6 +28080,11 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
    conflict with `x--x`, drawn red. */
 .md-mermaid path.flowchart-link[marker-end*="cross"] { stroke: #dc2626 !important; stroke-width: 2px !important; }
 .md-mermaid marker[id*="cross"] path { stroke: #dc2626 !important; }
+/* Words on a link (an impact map's reason, a fork's answer) sit on the line
+   as quieter text than the boxes, on the sheet's white instead of mermaid's
+   grey chip. Colour only: mermaid measured the label at its own size. */
+.md-mermaid :is(.edgeLabel, .edgeLabel p, .labelBkg) { background-color: #fff !important; }
+.md-mermaid .edgeLabel { color: #475569 !important; }
 /* Words that change inside one step: <del>old</del> <ins>new</ins>. No
    padding or weight, so the label keeps the width mermaid measured. */
 .md-mermaid .nodeLabel del { color: #b91c1c; text-decoration: line-through; }

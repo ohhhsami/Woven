@@ -1014,8 +1014,12 @@ JEV_FAST_PATH_STUB = typed_judgment_block({"text": "TypeSafe Jev", "image": None
 # step labels ("skipped if only one"), and the user, shown one combination of
 # three conditions, took it for the rule. The impact map is there for the same
 # reason: one BEFORE and AFTER of "the most affected place" left the other
-# places only in the prose. Earlier decisions are a `decisions` table that
-# DecisionsChart in app.js draws as a gantt (a column per decision, a row per
+# places only in the prose. Its arrows carry their reason and chain cause by
+# cause because a fan of bare lines from the change said nothing about why
+# each box was new or changed, nor that one effect came from another (an
+# error on a row, then Save blocked by that error). Earlier decisions are a
+# `decisions` table that DecisionsChart in app.js draws as a gantt (a column
+# per decision, a row per
 # part of the product), because a row of version boxes could not show which
 # parts stayed put and which went back and forth.
 # A flow shows the steps but not when each lands for the other people and
@@ -1038,7 +1042,7 @@ WIREFRAME_RULES ="""HOW TO DRAW A WIREFRAME: the chat shows fenced `html` and `m
   - A FLOW FORKS wherever what happens next depends on something: who the person is, a status, where the data came from, a yes or no check, an answer they give. Draw the question as a diamond (`B{"Signed in?"}`), one arrow per answer with the answer on it (`B -->|Yes| C` and `B -->|No| D`), follow every path to its end, and join the paths again where they meet. A condition written inside a step ("skipped if only one", "when signed in", "members only") is a fork you did not draw, so draw it. A question nobody has answered is a fork too, with `? ` on the first step of each option, never one `?` step added at the end of a single path.
   - CASES: when a flow forks, or the change works differently for different people, statuses or data, put a Cases table under the chart, columns exactly `Case | What happens | Change`, one row for every combination of the conditions with the conditions named in the Case cell (`Guest, order over 50`), and Change one of New, Changed, Same, Removed or Not decided. Keep the rows the change does not touch as Same, so the reader sees every case was checked. Only above about 12 combinations, one row may hold several that behave the same, naming them all in its Case cell.
   - A SCENARIO GRID finds the GAPS. A Cases table follows the forks of one flow; a scenario grid looks around the change for the cases nobody drew, by crossing two conditions that change what happens so every combination gets a cell. Take at least one condition the request does not name: who the person is or what they may do, the state of their data (none, one, many, wrong), the moment (before, during or after another step, coming back later, doing it twice), where they come from. It is a fenced `scenarios` block holding a markdown table, which the chat draws as a grid: the first header cell names the two conditions as `<rows> \\ <columns>` (`Person \\ Moment`), the other header cells are the values of the column condition, and each row starts with one value of the row condition. Each cell starts with one word and a colon, then what happens there in a few words: Same, New, Changed, Removed, Not decided, Gap (nothing in the product or the request covers this case: no screen, step or message for it) or Breaks (it goes wrong: a dead end, a wrong message, lost work). Two yes or no conditions make a quadrant. A third condition gets one table per value inside the same block, each under a line naming that value.
-  - An IMPACT MAP shows every place a change reaches: the change as the first node, then one arrow to each screen, step, message, person or rule it changes, each box naming the place and what changes there, marked like a flow step. Draw every place you found, also the ones that change only a little, then one bullet `Checked, no change:` naming the places you looked at that stay the same.
+  - An IMPACT MAP shows every place a change reaches and WHY it reaches it: the change as the first node, then one arrow to each screen, step, message, person or rule it changes. Each box starts with its mark like a flow step, then the place in bold, then what changes there (`B["~ <b>Order history</b><br>no guest orders"]`). Each arrow carries the reason the change reaches that place, in a few words: the rule, the data or the step that links the two (`X -->|"no account to save it to"| B`). A bare line does not tell the reader why a box is new or changed, so never leave an arrow without its reason. An effect that another effect causes hangs off THAT box, not off the change, so the map reads cause by cause (an error on a row, then Save blocked while that error shows). Draw every place you found, also the ones that change only a little, then one bullet `Checked, no change:` naming the places you looked at that stay the same.
   - BEFORE and AFTER of a SCREEN go in ONE `html` block showing the SAME place: two top-level fieldsets with the legends BEFORE and AFTER.
   - A change to a FLOW is ONE chart when the steps keep their order: draw the new flow, forks included, and leave a removed step or path in its old place, marked, so nobody has to compare two charts box by box. Only when steps move to a new order, draw BEFORE and AFTER: `flowchart TB` holding two subgraphs named BEFORE and AFTER, each starting with `direction LR`, and `BEFORE ~~~ AFTER` as the last line so BEFORE stays on top.
   - Mark the difference: in `html` wrap what is added in `<ins>`, what goes away in `<del>` and what nobody has decided yet in `<mark>`. In `mermaid` start the label with a mark and a space: `+ ` a new step, `- ` a step that goes away, `~ ` a step that stays but changes, `? ` a step nobody has decided yet. Inside a `~` label wrap the words that go away in `<del>` and the new words in `<ins>`. The chat colours the marked boxes and adds a legend, so write no `classDef`, `class` or `style` lines.
@@ -1083,9 +1087,9 @@ flowchart TB
   - An impact map reads like this:
 ```mermaid
 flowchart LR
-  X["Guests skip the account step"] --> A["~ Order confirmation email<br>goes to the typed address"]
-  X --> B["~ Order history<br><del>lists guest orders</del>"]
-  X --> C["? Returns<br>how a guest finds the order"]
+  X["Guests skip the account step"] -->|"the guest types<br>an email address"| A["~ <b>Order confirmation email</b><br>goes to the typed address"]
+  X -->|"no account to<br>save the order to"| B["~ <b>Order history</b><br><del>lists guest orders</del>"]
+  B -->|"returns start<br>from order history"| C["? <b>Returns</b><br>how a guest finds the order"]
 ```
 - Checked, no change: Pay, Delivery tracking.
   - A timing chart reads like this:
