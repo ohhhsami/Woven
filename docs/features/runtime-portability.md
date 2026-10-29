@@ -311,7 +311,8 @@ runs, planners, summaries and persona critiques run on `gemini`.
 - **Not supported:** ACP model listing, subscription usage rows and hooks.
 
 Ramble's live voice partner can also run on the **Gemini Live API**
-(`editor/ramble-live-gemini.js`): pick **Gemini voice** in the Ramble toolbar.
+(`editor/ramble-live-gemini.js`): pick **Gemini voice** in Ramble's Controls
+(Ramble opens from the wave icon left of Send in the chat composer).
 `POST /__voice/gemini/session` mints a single-use ephemeral token from the
 Gemini key; the page opens the Live WebSocket with it, streams 16 kHz PCM from
 an AudioWorklet, plays the 24 kHz reply, runs the same tools, shows canvas

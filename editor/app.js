@@ -22433,6 +22433,29 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
     if (ok) { setText(""); setAttachments([]); setUploads([]); setFileRefs([]); setScratchpads([]); setChips([]); }
   };
 
+  // Ramble (the wave icon left of Send) opens its popup at the app root
+  // (RambleHost). Its Send to chat lands here: the prompt joins whatever is
+  // typed, the board picture joins the attachments, and the message goes out
+  // through send() once it is in state (queued while the agent works). With
+  // this composer gone, onSend answers false and the popup stays open.
+  const rambleMountedRef = useRef(true);
+  useEffect(() => { rambleMountedRef.current = true; return () => { rambleMountedRef.current = false; }; }, []);
+  const rambleSendRef = useRef(false);
+  const openRamble = () => {
+    window.dispatchEvent(new CustomEvent("th:ramble-open", { detail: { onSend: ({ text: t, attachments: atts }) => {
+      if (!rambleMountedRef.current) return false;
+      setText((prev) => (prev.trim() ? prev.replace(/\s+$/, "") + "\n\n" : "") + t);
+      if (atts && atts.length) setAttachments((prev) => [...prev, ...atts]);
+      rambleSendRef.current = true;
+      return true;
+    } } }));
+  };
+  useEffect(() => {
+    if (!rambleSendRef.current) return;
+    rambleSendRef.current = false;
+    send();
+  });
+
   // External programmatic send - a Refine / Fork / regen action targeting the
   // ALREADY-OPEN conversation rather than spawning a new chat. Routes through
   // the SAME path as a user-typed Send: agent mid-turn → enqueue (drains when
@@ -22924,7 +22947,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
     <div
       className="chat-composer"
       data-busy=${disabled}
-      data-side-btn=${onSide && !side ? "true" : null}
+      data-inbox-btns=${1 + (onSide && !side ? 1 : 0) + (side ? 0 : 1)}
       data-queued=${queue.length > 0 ? "true" : "false"}
       onFocusCapture=${capture ? capture.focus : undefined}
       onPointerDownCapture=${capture ? capture.focus : undefined}
@@ -23335,6 +23358,15 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
               title="New side chat  ⌥/Alt+Enter"
               aria-label="New side chat"
             ><${Icon.ChatQuestion}/></button>
+          `}
+          ${!side && html`
+            <button
+              className="chat-composer-ramble"
+              type="button"
+              onClick=${openRamble}
+              title="Ramble"
+              aria-label="Ramble"
+            ><${Icon.Wave}/></button>
           `}
           <button
             className=${"chat-composer-send" + (wouldQueue ? " chat-composer-send-queue" : "")}
@@ -64536,7 +64568,6 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
         <div className="workflow-bar-spacer"/>
         <${ModelStatusIndicator} onOpenSettings=${() => setSettingsOpen(true)}/>
         <${SettingsGearButton} onClick=${() => setSettingsOpen(true)}/>
-        <${RambleButton}/>
         <${PublishButton}/>
         <${ShareMenuButton}/>
         <${SurfaceNav}/>
@@ -112616,7 +112647,6 @@ function Toolbar({ view, setView, editsCount, onSubmit, defaultFrame, canvasGap,
           <${Icon.Spark}/>
           <span className="tab-tip">${runActive ? "Run active" : "Update from source"}</span>
         </button>
-        <${RambleButton}/>
         <${PublishButton}/>
         <${ShareMenuButton}/>
       </div>
@@ -113151,26 +113181,6 @@ function rambleDeleteAsset(path) {
   }).then((r) => r.ok).catch(() => false);
 }
 
-function RambleButton() {
-  const goRamble = () => {
-    try {
-      const u = new URL(location.href);
-      u.searchParams.set("view", "ramble");
-      u.searchParams.delete("utproto");
-      thNavigate(u.toString());
-    } catch {}
-  };
-  return html`
-    <button type="button" className="go-live-btn ramble-btn"
-      style=${{ background: "var(--bg)", borderColor: "var(--border)", color: "var(--text)" }}
-      title="Ramble - think out loud with a live voice partner that draws diagrams, notes and images while you sketch with your hand; saved back as a section"
-      onClick=${goRamble}>
-      <${Icon.Wave}/>
-      <span className="go-live-label">Ramble</span>
-    </button>
-  `;
-}
-
 // Resolve a whiteboard color token to a concrete canvas-drawable color (the
 // overlay is a <canvas>; CSS vars don't resolve there). Cached per token and
 // editor theme.
@@ -113314,15 +113324,15 @@ function useRambleDebugDriver(enabled, wrapRef, emit, mainHandRef) {
       emit({ t: performance.now(), [mainSide]: main, [offSide]: off, source: "debug" });
     };
     raf = requestAnimationFrame(tick);
-    window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("keyup", onKeyUp, true);
     window.addEventListener("mousemove", onMouse);
     window.addEventListener("resize", onResize);
     return () => {
       run = false;
       cancelAnimationFrame(raf);
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("keyup", onKeyUp, true);
       window.removeEventListener("mousemove", onMouse);
       window.removeEventListener("resize", onResize);
     };
@@ -113865,8 +113875,8 @@ function RambleSetup({ tapRef, streamRef, streamGen, visionStatus, devices, devi
       e.preventDefault();
       enterRef.current();
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, []);
   const redo = () => {
     resultRef.current = { swapped: false, flippedH: false, flippedV: false, fist: false, fistOther: false };
@@ -114213,14 +114223,6 @@ function RambleCamThumb({ streamRef, streamGen, flipH, flipV, handRef, mainHand,
 // preview grows from the window's corner as the hand drags). Under 10% of
 // the window either way, or dragged up or left, asks for it again.
 const RAMBLE_DRAWCAL_AREA_MIN = 0.1;
-// The icon rails float over the stage's left and right edges, so "the window"
-// for the area step is the stage between them.
-function rambleRailInset() {
-  try {
-    const v = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--th-right-rail-w"));
-    return isFinite(v) && v > 0 ? v : 44;
-  } catch { return 44; }
-}
 function RambleDrawCal({ hostRef, mapRef, getCorr, onApply, onFinish, onCancel, onTool, thumb }) {
   const [round, setRound] = useState(1);
   const [idx, setIdx] = useState(0);
@@ -114240,7 +114242,6 @@ function RambleDrawCal({ hostRef, mapRef, getCorr, onApply, onFinish, onCancel, 
   const size = mapRef.current;
   const W = size.w || 1, H = size.h || 1;
   const shapes = useMemo(() => rambleDrawcalShapes(W, H), [W, H]);
-  const inset = useMemo(() => rambleRailInset(), []);
   const s = shapes[idx];
   // The pen glyph shows the tool the current shape uses.
   useEffect(() => { if (onTool) onTool(phase === "draw" && s ? s.tool : null); }, [phase, s, onTool]);
@@ -114333,11 +114334,11 @@ function RambleDrawCal({ hostRef, mapRef, getCorr, onApply, onFinish, onCancel, 
   const confirmArea = () => {
     const a = areaDone;
     if (!a) return;
-    // Raw rectangle -> the visible window between the rails (scale +
-    // offset per axis): u' = uL + (u - u0) * (uR - uL) / du.
+    // Raw rectangle -> the whole stage (scale + offset per axis):
+    // u' = (u - u0) / du.
     const du = a.u - a.u0, dv = a.v - a.v0;
-    const uL = inset / W, uR = 1 - inset / W, sx = (uR - uL) / du, sy = 1 / dv;
-    onApply([sx, 0, uL - a.u0 * sx, 0, sy, -a.v0 * sy, 0, 0]);
+    const sx = 1 / du, sy = 1 / dv;
+    onApply([sx, 0, -a.u0 * sx, 0, sy, -a.v0 * sy, 0, 0]);
     setAreaDone(null);
     setPhase("draw");
   };
@@ -114361,8 +114362,8 @@ function RambleDrawCal({ hostRef, mapRef, getCorr, onApply, onFinish, onCancel, 
       e.preventDefault();
       enterRef.current();
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, []);
   const again = () => {
     pairsRef.current = [];
@@ -114393,11 +114394,11 @@ function RambleDrawCal({ hostRef, mapRef, getCorr, onApply, onFinish, onCancel, 
     <div className="ramble-drawcal" data-phase=${phase}>
       ${phase === "area" && html`
         <svg className="ramble-drawcal-svg" width=${W} height=${H} viewBox=${"0 0 " + W + " " + H}>
-          <path d=${"M " + (inset + 8) + " 48 L " + (inset + 8) + " 8 L " + (inset + 48) + " 8"} className="ramble-drawcal-corner"/>
+          <path d="M 8 48 L 8 8 L 48 8" className="ramble-drawcal-corner"/>
           ${(() => {
             const a = area || areaDone;
             return a && a.u > a.u0 && a.v > a.v0 && html`
-              <rect x=${inset + 8} y="8" width=${Math.max(0, (a.u - a.u0) * W)} height=${Math.max(0, (a.v - a.v0) * H)}
+              <rect x="8" y="8" width=${Math.max(0, (a.u - a.u0) * W)} height=${Math.max(0, (a.v - a.v0) * H)}
                 rx="8" className="ramble-drawcal-area" data-done=${areaDone ? "true" : "false"}/>`;
           })()}
         </svg>`}
@@ -114471,14 +114472,19 @@ function RambleDrawCal({ hostRef, mapRef, getCorr, onApply, onFinish, onCancel, 
 // each N back to the item id. Returns { url, labels } with a JPEG data URL,
 // or null for an empty canvas.
 const rambleImgFor = (id) => document.querySelector('[data-ramble-item="' + id + '"] img');
+// World box of a ramble item (either family), null when it has none.
+function rambleItemBox(it) {
+  if (!it) return null;
+  if (it.kind === "wb") { try { return wbItemBBox(it.wb); } catch { return null; } }
+  return it.node ? { x: it.node.x, y: it.node.y, w: it.node.w || 320, h: it.node.h || 240 } : null;
+}
 // view: a world rect to picture (what the user sees) instead of every item.
 // Items marked gone (ink that faded lately) are drawn faint, without a tag.
-function rambleSnapshot(items, imgFor, view) {
+// opts.badges false leaves the #n tags off (the picture sent to the chat).
+function rambleSnapshot(items, imgFor, view, opts) {
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  const boxOf = (it) => {
-    if (it.kind === "wb") { try { return wbItemBBox(it.wb); } catch { return null; } }
-    return it.node ? { x: it.node.x, y: it.node.y, w: it.node.w || 320, h: it.node.h || 240 } : null;
-  };
+  const boxOf = rambleItemBox;
+  const tagged = !(opts && opts.badges === false);
   if (view) {
     minX = view.x; minY = view.y; maxX = view.x + view.w; maxY = view.y + view.h;
     items = items.filter((it) => {
@@ -114523,7 +114529,7 @@ function rambleSnapshot(items, imgFor, view) {
   ctx.font = "700 11px sans-serif";
   const badgeW = (n) => Math.ceil(ctx.measureText("#" + n).width) + 8;
   const badge = (it, x, y) => {
-    if (it.gone) return 0;
+    if (it.gone || !tagged) return 0;
     const n = badges.length + 1;
     labels[n] = it.id;
     badges.push({ n, x, y });
@@ -114665,7 +114671,152 @@ function rambleMatchPrototype(list, name) {
   return bestScore >= 10 ? best : null;
 }
 
-function RambleView({ info }) {
+/* ── The prompt column ──────────────────────────────────────────────────
+   Beside the stage, the popup keeps the message the person would send
+   their build agent about this session. It is rewritten from the talk and
+   the board a moment after either changes: a vision model reads the board
+   picture (its #n badges match the BOARD lines, so hand sketches count),
+   and without an OpenAI key a text-only call falls back to a signed-in CLI.
+   Once the person edits the text it stays theirs until they ask for a
+   rewrite. */
+const RAMBLE_PROMPT_IDLE_MS = 2500;
+const RAMBLE_TALK_KEEP = 80;        // talk turns kept for the writer and the draft
+const RAMBLE_TALK_CHARS = 9000;     // of which the writer reads the newest this much
+const RAMBLE_PROMPT_RULES = [
+  "You write the chat message a person sends to their design and build agent after a whiteboard session.",
+  "The person talked out loud with a voice partner. Together they put diagrams, notes, images, prototypes and web pages on a board, and the person may have sketched by hand. The picture shows the board; each item has a #number badge that matches the BOARD lines.",
+  "Write the message in the person's own voice, as a direct request: what to make or change, and the details they settled on.",
+  "Tie each part to the board item that shows it, by a short plain name (\"the sign-up flow diagram\", \"the dashboard sketch\"), never by badge number, id or position. The agent gets the same picture without badges.",
+  "When a diagram carries structure (a flow, steps, a site map), restate that structure in plain lines so the agent does not have to read the picture.",
+  "Decisions come from the talk. Where the talk changed its mind, the later word wins. Leave out small talk, questions nobody answered, and how the board was made.",
+  "Shape: one short line with the goal, then the specifics as \"- \" lines, one point each. Plain text: no headings, no preamble, no sign-off. Under 180 words.",
+  "When a CURRENT MESSAGE is given, keep its wording where it still holds and change only what the talk or the board changed.",
+  "When there is nothing to act on yet, reply with nothing at all.",
+].join("\n");
+
+// The board as lines for the prompt writer, numbered the way rambleSnapshot
+// badges the same items. An arrow names the items its ends rest on.
+function rambleBoardLines(items) {
+  const num = new Map();
+  for (const it of items) if (rambleItemBox(it)) num.set(it.id, num.size + 1);
+  const solid = items.filter((it) => !(it.kind === "wb" && it.wb.type === "arrow"));
+  const at = (x, y) => {
+    const hit = rambleHitItem(solid, x, y, 28, rambleItemBox);
+    return hit && num.has(hit.id) ? "#" + num.get(hit.id) : "";
+  };
+  const q = (s, n) => JSON.stringify(String(s || "").replace(/\s+/g, " ").trim().slice(0, n));
+  const lines = [];
+  for (const it of items) {
+    const n = num.get(it.id);
+    if (!n) continue;
+    let line = "#" + n + " ";
+    if (it.kind === "wb") {
+      const w = it.wb;
+      if (w.type === "ink") line += "hand sketch";
+      else if (w.type === "arrow") {
+        const a = at(w.x1, w.y1), b = at(w.x2, w.y2);
+        line += (w.arrowEnd === false ? "line" : "arrow") + (a ? " from " + a : "") + (b ? " to " + b : "");
+        const lb = (w.labels || [])[0];
+        if (lb && lb.text) line += ", labelled " + q(lb.text, 120);
+      } else if (w.type === "shape") line += "rectangle" + (w.text ? " " + q(w.text, 200) : "");
+      else line += (w.type === "sticky" ? "sticky note " : w.type === "textbox" ? "text box " : "text ") + q(w.text, 600);
+    } else {
+      const nd = it.node;
+      if (nd.kind === "mermaid") {
+        line += "diagram (mermaid):\n" + String(nd.code || "").trim().slice(0, 2500).split("\n").map((l) => "    " + l).join("\n");
+      } else if (nd.kind === "asset") {
+        line += "image " + q(nd.title, 120) + (nd.prompt && nd.prompt !== nd.title ? ", generated from " + q(nd.prompt, 400) : "")
+          + (nd.runStatus === "pending" ? " (still generating)" : nd.runStatus === "error" ? " (failed)" : "");
+      } else if (nd.kind === "prototype") line += "prototype " + q(nd.prototype, 80);
+      else if (nd.kind === "browser") line += "web page " + nd.url;
+      else line += nd.kind;
+    }
+    lines.push(line);
+  }
+  return lines;
+}
+
+// One rewrite of the prompt from the board (items without the fading ink)
+// and the talk. current: the text to update rather than start over. Throws
+// when no model answers.
+async function rambleWritePrompt(items, talk, current) {
+  const said = [];
+  let chars = 0;
+  for (let i = talk.length - 1; i >= 0 && chars < RAMBLE_TALK_CHARS; i--) {
+    const t = talk[i];
+    const line = (t.who === "user" ? "Person: " : "Partner: ") + t.text;
+    said.unshift(line);
+    chars += line.length;
+  }
+  const lines = rambleBoardLines(items);
+  const text = RAMBLE_PROMPT_RULES
+    + "\n\nTALK (oldest first):\n" + (said.length ? said.join("\n") : "(nothing said yet)")
+    + "\n\nBOARD:\n" + (lines.length ? lines.join("\n") : "(empty)")
+    + (current ? "\n\nCURRENT MESSAGE:\n" + current : "");
+  const run = async (body) => {
+    const r = await fetch(apiUrl("/__llm_run"), {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ provider: "openai", model: "gpt-4o-mini", options: { temperature: 0.3, max_tokens: 700 }, prompt: text, ...body }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
+    return String(j.text || "");
+  };
+  const snap = lines.length ? rambleSnapshot(items, rambleImgFor) : null;
+  let out = null;
+  if (snap && snap.url) { try { out = await run({ skill: "describe", input_data_uri: snap.url }); } catch {} }
+  if (out == null) out = await run({ skill: "llm" });
+  out = out.trim().replace(/^```[a-z]*\s*\n?/i, "").replace(/\n?```\s*$/, "").trim();
+  return /^\(?(nothing|empty|none|n\/a)\b[^\n]{0,24}$/i.test(out) ? "" : out;
+}
+
+// Ramble items as workflow-doc nodes and whiteboard items, moved by (dx, dy).
+// sec { id, x, y } binds every one to that section. Node ids are minted
+// fresh; wb ids are kept unless dropWbIds (the canvas save assigns its own).
+function rambleBoardToDoc(arr, dx, dy, sec, dropWbIds) {
+  const nodes = [], wb = [];
+  const bind = (x, y) => (sec ? { sec: { sectionId: sec.id, ox: x - sec.x, oy: y - sec.y } } : null);
+  for (const it of arr) {
+    if (it.kind === "node") {
+      const n = it.node;
+      const id = workflowNewNodeId();
+      const nx = Math.round(n.x + dx), ny = Math.round(n.y + dy);
+      const base = { id, x: nx, y: ny, w: n.w, h: n.h, ...bind(nx, ny) };
+      if (n.kind === "prototype") nodes.push({ ...base, kind: "prototype", prototype: n.prototype, instanceId: id });
+      else if (n.kind === "browser") nodes.push({ ...base, kind: "browser", url: n.url });
+      else if (n.kind === "mermaid") nodes.push({ ...base, kind: "mermaid", code: n.code || "", diagramType: _mermaidTypeFromSource(String(n.code || "").trim()) });
+      else if (n.runStatus !== "error") nodes.push({ ...base, kind: "asset", assetKind: "image", path: n.path, title: n.title || "Ramble image" });
+    } else {
+      const copy = { ...it.wb };
+      if (dropWbIds) delete copy.id;
+      if (copy.type === "arrow") {
+        copy.x1 = Math.round(copy.x1 + dx); copy.y1 = Math.round(copy.y1 + dy);
+        copy.x2 = Math.round(copy.x2 + dx); copy.y2 = Math.round(copy.y2 + dy);
+        if (Array.isArray(copy.mids)) copy.mids = copy.mids.map((v, i) => Math.round(v + (i % 2 === 0 ? dx : dy)));
+        const bb = wbItemBBox(it.wb);
+        Object.assign(copy, bind(Math.round(bb.x + dx), Math.round(bb.y + dy)));
+      } else {
+        copy.x = Math.round(copy.x + dx); copy.y = Math.round(copy.y + dy);
+        Object.assign(copy, bind(copy.x, copy.y));
+      }
+      wb.push(copy);
+    }
+  }
+  return { nodes, wb };
+}
+
+// The prompt as a text box beside the board it describes, so a board saved
+// to the canvas or a scratchpad says what it is for.
+function rambleNoteItem(text, x, y) {
+  const w = 380;
+  const rows = String(text).split("\n").reduce((n, l) => n + Math.max(1, Math.ceil((l.length * 7.4) / (w - 28))), 0);
+  return { id: "note", kind: "wb", wb: wbMakeItem("textbox", { x, y, w, h: Math.max(100, rows * 20 + 36), text }) };
+}
+
+// Ramble opens from the chat composer as a popup over everything (the icon
+// left of Send). onSendToChat({ text, attachments }) hands the prompt and a
+// picture of the board to that composer, which sends them.
+function RambleView({ onClose, onSendToChat }) {
   const [camState, setCamState] = useState("idle"); // idle | starting | on | error
   const [camError, setCamError] = useState("");
   const [camSkipped, setCamSkipped] = useState(() => { try { return localStorage.getItem(RAMBLE_START_KEY) === "voice"; } catch { return false; } }); // "Voice only" (saved)
@@ -114702,6 +114853,27 @@ function RambleView({ info }) {
   setupOpenRef.current = setupOpen;
   const [ccOpen, setCcOpen] = useState(false);
   const ccBtnRef = useRef(null);
+  const ccOpenRef = useRef(false);
+  ccOpenRef.current = ccOpen;
+  // While open the popup has the keyboard: focus moves into it, and no
+  // canvas surface behind it takes keys (the input arbiter). Esc closes it
+  // unless Controls, the hand setup, the drawing check or a dialog is up.
+  const popRef = useRef(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    wfClaimSurface("ramble");
+    try { if (popRef.current) popRef.current.focus({ preventScroll: true }); } catch {}
+    const onKey = (e) => {
+      if (e.key !== "Escape" || ccOpenRef.current || setupOpenRef.current || drawcalOpenRef.current) return;
+      if (document.querySelector(".modal-scrim")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      closeRef.current();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => { window.removeEventListener("keydown", onKey, true); wfReleaseSurface("ramble"); };
+  }, []);
   // The drawing key held right now (see the key handler) and its tool.
   const heldKeyRef = useRef(null);
   const heldToolRef = useRef(null);
@@ -114979,16 +115151,104 @@ function RambleView({ info }) {
   });
   const itemsRef = useRef(items);
   useEffect(() => { itemsRef.current = items; }, [items]);
+  // The talk so far (final captions, both sides) and the prompt column. They
+  // ride the draft with the board, so closing the popup loses nothing.
+  const talkRef = useRef((draftRef.current && Array.isArray(draftRef.current.talk)) ? draftRef.current.talk : []);
+  const [talkRev, setTalkRev] = useState(0);
+  const addTalk = useCallback((who, text) => {
+    const t = String(text || "").trim();
+    if (!t) return;
+    const arr = talkRef.current;
+    arr.push({ who, text: t });
+    if (arr.length > RAMBLE_TALK_KEEP) arr.splice(0, arr.length - RAMBLE_TALK_KEEP);
+    setTalkRev((n) => n + 1);
+  }, []);
+  const [prompt, setPrompt] = useState(() => (draftRef.current && draftRef.current.prompt) || "");
+  // true once the person typed in the column: live rewrites stop until Update.
+  const [promptEdited, setPromptEdited] = useState(() => !!(draftRef.current && draftRef.current.promptEdited));
+  const promptRef = useRef(prompt);
+  promptRef.current = prompt;
+  const promptEditedRef = useRef(promptEdited);
+  promptEditedRef.current = promptEdited;
+  // What the last rewrite was written from (board lines + newest talk), so
+  // reopening the popup on an unchanged board makes no call.
+  const promptSigRef = useRef((draftRef.current && draftRef.current.promptSig) || "");
+  const saveDraftRef = useRef(null);
+  saveDraftRef.current = () => {
+    try {
+      localStorage.setItem(rambleDraftKey(), JSON.stringify({
+        items: itemsRef.current.filter((x) => !x.temp), cam: { x: pan.x, y: pan.y, z: zoom },
+        talk: talkRef.current, prompt: promptRef.current, promptEdited: promptEditedRef.current,
+        promptSig: promptSigRef.current, savedAt: Date.now(),
+      }));
+    } catch {}
+  };
   useEffect(() => {
-    const t = setTimeout(() => {
-      try {
-        localStorage.setItem(rambleDraftKey(), JSON.stringify({
-          items: items.filter((x) => !x.temp), cam: { x: pan.x, y: pan.y, z: zoom }, savedAt: Date.now(),
-        }));
-      } catch {}
-    }, 800);
+    const t = setTimeout(() => saveDraftRef.current(), 800);
     return () => clearTimeout(t);
-  }, [items, pan, zoom]);
+  }, [items, pan, zoom, talkRev, prompt, promptEdited]);
+  // Closing inside that wait keeps the latest too.
+  useEffect(() => () => saveDraftRef.current(), []);
+
+  // The prompt column follows the board and the talk: RAMBLE_PROMPT_IDLE_MS
+  // after either last changed, it is rewritten (one call at a time), unless
+  // the person edited it. Update (force) rewrites from the text as it stands
+  // and turns the live rewrites back on.
+  const [promptBusy, setPromptBusy] = useState(false);
+  const [promptErr, setPromptErr] = useState("");
+  const boardSig = useMemo(() => rambleBoardLines(items.filter((x) => !x.temp)).join("\n"), [items]);
+  const promptJobRef = useRef({ busy: false, again: false });
+  const writePromptRef = useRef(null);
+  writePromptRef.current = async (force) => {
+    const job = promptJobRef.current;
+    if (job.busy) { job.again = true; return; }
+    const arr = itemsRef.current.filter((x) => !x.temp);
+    const talk = talkRef.current;
+    const last = talk[talk.length - 1];
+    const sig = rambleBoardLines(arr).join("\n") + "\n--\n" + talk.length + ":" + (last ? last.text : "");
+    if (!force && (promptEditedRef.current || sig === promptSigRef.current)) return;
+    if (!arr.length && !talk.length) { promptSigRef.current = sig; return; }
+    job.busy = true;
+    setPromptBusy(true);
+    setPromptErr("");
+    try {
+      const text = await rambleWritePrompt(arr, talk, promptRef.current.trim());
+      // Typing while it was out wins over what came back.
+      if (force || !promptEditedRef.current) {
+        promptSigRef.current = sig;
+        setPrompt(text);
+        setPromptEdited(false);
+      }
+    } catch (e) {
+      setPromptErr(String((e && e.message) || e || "The prompt could not be written").slice(0, 220));
+    } finally {
+      job.busy = false;
+      setPromptBusy(false);
+      if (job.again) { job.again = false; setTimeout(() => writePromptRef.current(false), 0); }
+    }
+  };
+  useEffect(() => {
+    if (promptEdited) return;
+    const t = setTimeout(() => writePromptRef.current(false), RAMBLE_PROMPT_IDLE_MS);
+    return () => clearTimeout(t);
+  }, [boardSig, talkRev, promptEdited]);
+  // Saving the board elsewhere starts the next ramble on a clean slate.
+  const resetBoard = useCallback(() => {
+    itemsRef.current = [];
+    setItems([]);
+    addedStackRef.current = [];
+    talkRef.current = [];
+    setTalkRev((n) => n + 1);
+    // Refs too: the popup may close before the next render, and its
+    // closing draft save reads them.
+    promptRef.current = "";
+    promptEditedRef.current = false;
+    setPrompt("");
+    setPromptEdited(false);
+    setPromptErr("");
+    promptSigRef.current = "";
+    try { localStorage.removeItem(rambleDraftKey()); } catch {}
+  }, []);
 
   // Undo history: every add (a drawn stroke or anything the partner placed)
   // pushes the ids it created; undo removes the newest group still present.
@@ -115060,11 +115320,7 @@ function RambleView({ info }) {
     });
   }, []);
 
-  const itemBox = useCallback((it) => {
-    if (!it) return null;
-    if (it.kind === "wb") { try { return wbItemBBox(it.wb); } catch { return null; } }
-    return it.node ? { x: it.node.x, y: it.node.y, w: it.node.w || 320, h: it.node.h || 240 } : null;
-  }, []);
+  const itemBox = rambleItemBox;
 
   // QA tap (debug only): live getters over the interaction internals so the
   // harness can assert on ground truth instead of sampling the DOM.
@@ -115620,7 +115876,6 @@ function RambleView({ info }) {
     const ctx = cvs.getContext("2d");
     let raf = 0, run = true;
     let lastVis = null, lastDown = null, lastTool = null, lastFlip = null;
-    const railInset = rambleRailInset();
     // Sparkle pool (RAMBLE_SPARK_MAX), reused round-robin.
     const sparks = [];
     for (let i = 0; i < RAMBLE_SPARK_MAX; i++) sparks.push({ x: 0, y: 0, vx: 0, vy: 0, life: 0, max: 1, r: 0 });
@@ -115818,7 +116073,7 @@ function RambleView({ info }) {
           el.style.transform = "translate(" + dispX.toFixed(1) + "px, " + dispY.toFixed(1) + "px)";
           // Near the stage's right edge the glyph swaps to the pen's left so
           // the rail never clips it (the tool strip lives there).
-          const flip = dispX > m.w - railInset - 52;
+          const flip = dispX > m.w - 52;
           if (flip !== lastFlip) { el.setAttribute("data-flip", flip ? "true" : "false"); lastFlip = flip; }
           if (c.down !== lastDown) { el.setAttribute("data-pinch", c.down ? "true" : "false"); lastDown = c.down; }
         }
@@ -116118,8 +116373,10 @@ function RambleView({ info }) {
       }
     } else if (evt.type === "user") {
       if (evt.text) setLiveCaption({ who: "user", text: evt.text });
+      if (evt.final) addTalk("user", evt.text);
     } else if (evt.type === "assistant") {
       if (evt.text) setLiveCaption({ who: "assistant", text: evt.text });
+      if (evt.final) addTalk("assistant", evt.text);
     } else if (evt.type === "listening") {
       setLiveListening(!!evt.on);
       if (evt.on) liveActivityRef.current = Date.now();
@@ -116421,37 +116678,49 @@ function RambleView({ info }) {
     return await fn(args || {});
   };
 
-  const backToWorkflow = () => {
-    try {
-      const u = new URL(location.href);
-      u.searchParams.set("view", "workflow");
-      thNavigate(u.toString());
-    } catch {}
-  };
-
-  // Done: pack the whole ramble canvas into a date-time-named section on the
-  // workflow canvas (section + node children via /__workflow/nodes/add, wb
-  // children with sec bindings via /__workflow/wb - section rides the first
-  // batch so the binding reconcile never sees orphans), clear the draft, and
-  // land on the canvas focused on the new section.
-  const [saving, setSaving] = useState(false);
-  const rambleSaveAsSection = useCallback(async () => {
+  // The three ways out of a ramble (the prompt column's buttons). Add to
+  // canvas and Scratchpad keep the board with the prompt as a text box
+  // beside it, then start the next ramble clean; Send to chat sends the
+  // prompt with a picture of the board and leaves the board as it is.
+  const [saving, setSaving] = useState("");   // "" | "canvas" | "scratch" | "chat"
+  // The board to keep (fading ink is gesture, not content) plus the prompt
+  // note, and their world box. null when there is nothing to keep.
+  const packBoard = useCallback(async () => {
     if (interactRef.current.stroke) commitStroke();
     await new Promise((r) => setTimeout(r, 30));
-    const arr = itemsRef.current.filter((x) => !x.temp);   // fading ink is gesture, not content
-    if (!arr.length) { stopLive(); backToWorkflow(); return; }
-    if (saving) return;
-    setSaving(true);
-    try {
-      // Bounding box over every item, world coords.
-      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-      for (const it of arr) {
+    let arr = itemsRef.current.filter((x) => !x.temp);
+    const text = promptRef.current.trim();
+    if (!arr.length && !text) return null;
+    const boxOf = (list) => {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const it of list) {
         const bb = itemBox(it);
         if (!bb) continue;
-        minX = Math.min(minX, bb.x); minY = Math.min(minY, bb.y);
-        maxX = Math.max(maxX, bb.x + bb.w); maxY = Math.max(maxY, bb.y + bb.h);
+        x0 = Math.min(x0, bb.x); y0 = Math.min(y0, bb.y);
+        x1 = Math.max(x1, bb.x + bb.w); y1 = Math.max(y1, bb.y + bb.h);
       }
-      if (!isFinite(minX)) { stopLive(); backToWorkflow(); return; }
+      return isFinite(x0) ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
+    };
+    const b = boxOf(arr);
+    if (text) arr = [...arr, rambleNoteItem(text, b ? b.x + b.w + 60 : 0, b ? b.y : 0)];
+    return { arr, box: boxOf(arr) };
+  }, [commitStroke, itemBox]);
+  const rambleTitle = () => {
+    const d = new Date();
+    return "Ramble " + d.toLocaleDateString(undefined, { month: "short", day: "numeric" })
+      + " " + d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  };
+
+  // Add to canvas: a date-time-named section on the workflow canvas (section
+  // + node children via /__workflow/nodes/add, wb children with sec bindings
+  // via /__workflow/wb; the section rides the first batch so the binding
+  // reconcile never sees orphans), then the canvas focuses it.
+  const saveToCanvas = useCallback(async () => {
+    if (saving) return;
+    const packed = await packBoard();
+    if (!packed || !packed.box) { flashMsg("Nothing on the board to keep yet"); return; }
+    setSaving("canvas");
+    try {
       const pad = 48, titleH = 14;
       // Place below the existing graph (absolute coords: the wb batch has no
       // server-side placement translation, so both batches must agree).
@@ -116478,61 +116747,29 @@ function RambleView({ info }) {
           if (isFinite(eMinX)) { baseX = Math.round(eMinX); baseY = Math.round(eMaxY + 120); }
         }
       } catch {}
-      const d = new Date();
-      const title = "Ramble " + d.toLocaleDateString(undefined, { month: "short", day: "numeric" })
-        + " " + d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+      const b = packed.box;
       const secId = workflowNewNodeId();
-      const secW = Math.round((maxX - minX) + pad * 2);
-      const secH = Math.round((maxY - minY) + pad * 2 + titleH);
-      const dx = baseX + pad - minX;
-      const dy = baseY + pad + titleH - minY;
-      const addNodes = [{ id: secId, kind: "section", title, x: baseX, y: baseY, w: secW, h: secH }];
-      const addWb = [];
-      for (const it of arr) {
-        if (it.kind === "node") {
-          const n = it.node;
-          const id = workflowNewNodeId();
-          const nx = Math.round(n.x + dx), ny = Math.round(n.y + dy);
-          const base = {
-            id, x: nx, y: ny, w: n.w, h: n.h,
-            sec: { sectionId: secId, ox: nx - baseX, oy: ny - baseY },
-          };
-          if (n.kind === "prototype") addNodes.push({ ...base, kind: "prototype", prototype: n.prototype, instanceId: id });
-          else if (n.kind === "browser") addNodes.push({ ...base, kind: "browser", url: n.url });
-          else if (n.kind === "mermaid") addNodes.push({ ...base, kind: "mermaid", code: n.code || "", diagramType: _mermaidTypeFromSource(String(n.code || "").trim()) });
-          else if (n.runStatus !== "error") addNodes.push({ ...base, kind: "asset", assetKind: "image", path: n.path, title: n.title || "Ramble image" });
-        } else {
-          const copy = { ...it.wb };
-          delete copy.id;   // server assigns fresh wb ids
-          if (copy.type === "arrow") {
-            copy.x1 = Math.round(copy.x1 + dx); copy.y1 = Math.round(copy.y1 + dy);
-            copy.x2 = Math.round(copy.x2 + dx); copy.y2 = Math.round(copy.y2 + dy);
-            if (Array.isArray(copy.mids)) copy.mids = copy.mids.map((v, i) => Math.round(v + (i % 2 === 0 ? dx : dy)));
-            const bb = wbItemBBox(it.wb);
-            copy.sec = { sectionId: secId, ox: Math.round(bb.x + dx - baseX), oy: Math.round(bb.y + dy - baseY) };
-          } else {
-            copy.x = Math.round(copy.x + dx); copy.y = Math.round(copy.y + dy);
-            copy.sec = { sectionId: secId, ox: copy.x - baseX, oy: copy.y - baseY };
-          }
-          addWb.push(copy);
-        }
-      }
+      const secW = Math.round(b.w + pad * 2);
+      const secH = Math.round(b.h + pad * 2 + titleH);
+      const dx = baseX + pad - b.x;
+      const dy = baseY + pad + titleH - b.y;
+      const doc = rambleBoardToDoc(packed.arr, dx, dy, { id: secId, x: baseX, y: baseY }, true);
+      const addNodes = [{ id: secId, kind: "section", title: rambleTitle(), x: baseX, y: baseY, w: secW, h: secH }, ...doc.nodes];
       const r1 = await fetch(apiUrl("/__workflow/nodes/add"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ addNodes }),
       });
       if (!r1.ok) throw new Error("saving nodes failed (" + r1.status + ")");
-      if (addWb.length) {
+      if (doc.wb.length) {
         const r2 = await fetch(apiUrl("/__workflow/wb"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ add: addWb }),
+          body: JSON.stringify({ add: doc.wb }),
         });
         if (!r2.ok) throw new Error("saving whiteboard items failed (" + r2.status + ")");
       }
-      try { localStorage.removeItem(rambleDraftKey()); } catch {}
-      setItems([]);
+      resetBoard();
       stopLive();
       // Focus the new section once the canvas has loaded it (handler no-ops
       // until then; retry a few seconds).
@@ -116542,16 +116779,65 @@ function RambleView({ info }) {
         if (++tries < 20) setTimeout(focusTick, 300);
       };
       setTimeout(focusTick, 300);
-      backToWorkflow();
+      if (thReadNav().view !== "workflow") backToWorkflow();
+      onClose();
     } catch (e) {
-      uiAlert("Saving the ramble failed: " + ((e && e.message) || e));
-    } finally {
-      setSaving(false);
+      uiAlert("Adding the ramble to the canvas failed: " + ((e && e.message) || e));
+      setSaving("");
     }
-  }, [saving, commitStroke, itemBox, stopLive]);
+  }, [saving, packBoard, resetBoard, stopLive, flashMsg, onClose]);
+
+  // Scratchpad: the board as a new scratchpad (gitignored), opened in the
+  // dock tile.
+  const saveToScratchpad = useCallback(async () => {
+    if (saving) return;
+    const packed = await packBoard();
+    if (!packed || !packed.box) { flashMsg("Nothing on the board to keep yet"); return; }
+    setSaving("scratch");
+    try {
+      const name = rambleTitle();
+      const doc = rambleBoardToDoc(packed.arr, 80 - packed.box.x, 80 - packed.box.y, null, false);
+      const pad = await scratchApi.create(name);
+      if (!pad) throw new Error("could not create the scratchpad");
+      const saved = await scratchApi.save(pad.id, { name, pan: { x: 0, y: 0 }, zoom: 0.6, nodes: doc.nodes, edges: [], wb: doc.wb });
+      if (saved && saved.error) throw new Error(saved.error);
+      resetBoard();
+      stopLive();
+      onClose();
+      scratchOpenInPanel(pad.id);
+    } catch (e) {
+      uiAlert("Saving the ramble as a scratchpad failed: " + ((e && e.message) || e));
+      setSaving("");
+    }
+  }, [saving, packBoard, resetBoard, stopLive, flashMsg, onClose]);
+
+  // Send to chat: the prompt as written in the column, with a picture of
+  // the board (no #n tags) as an image attachment.
+  const sendToChat = useCallback(async () => {
+    const text = promptRef.current.trim();
+    if (!text || saving) return;
+    setSaving("chat");
+    try {
+      if (interactRef.current.stroke) commitStroke();
+      await new Promise((r) => setTimeout(r, 30));
+      const arr = itemsRef.current.filter((x) => !x.temp);
+      const snap = arr.length ? rambleSnapshot(arr, rambleImgFor, null, { badges: false }) : null;
+      const attachments = [];
+      if (snap && snap.url) {
+        const up = await uploadDataUriAttachment(snap.url, "ramble-board.jpg");
+        attachments.push({ path: up.path, mime: up.mime, size: up.size, name: "ramble-board.jpg" });
+      }
+      if (onSendToChat({ text, attachments }) === false) throw new Error("the chat it was opened from has closed");
+      stopLive();
+      onClose();
+    } catch (e) {
+      flashMsg("Sending failed: " + String((e && e.message) || e).slice(0, 160), true);
+      setSaving("");
+    }
+  }, [saving, commitStroke, stopLive, flashMsg, onSendToChat, onClose]);
 
   const clearCanvas = useCallback(async () => {
-    const ok = await uiConfirm("Clear the ramble canvas? Items not saved to the workflow canvas are lost, and the images made here are deleted.");
+    const ok = await uiConfirm("Clear the board and the prompt? What is not on the canvas or in a scratchpad is lost, and the images made here are deleted.");
     if (!ok) return;
     // The images generated here go with the canvas (a job still running
     // deletes its file when it lands, see runImageJob).
@@ -116562,11 +116848,8 @@ function RambleView({ info }) {
     for (const [id, path] of doomed) { discardedRef.current.add(id); rambleDeleteAsset(path); }
     removedAssetsRef.current.clear();
     setUndoState(null);
-    itemsRef.current = [];
-    setItems([]);
-    addedStackRef.current = [];
-    try { localStorage.removeItem(rambleDraftKey()); } catch {}
-  }, []);
+    resetBoard();
+  }, [resetBoard]);
 
   // The gestures switch: with the camera off it turns the camera on (and
   // saves the camera start; the first time, the setup follows); with it on it
@@ -116587,8 +116870,8 @@ function RambleView({ info }) {
       e.preventDefault();
       toggleDrawRef.current();
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, []);
   // The gate card shows camera errors; when it is hidden (Voice only, or a
   // live talk) the switch's failure still has to say something.
@@ -116629,12 +116912,12 @@ function RambleView({ info }) {
         heldKeyRef.current = null; heldToolRef.current = null; setHeldTool(null);
       }
     };
-    window.addEventListener("keydown", down);
-    window.addEventListener("keyup", up);
+    window.addEventListener("keydown", down, true);
+    window.addEventListener("keyup", up, true);
     window.addEventListener("blur", lift);
     return () => {
-      window.removeEventListener("keydown", down);
-      window.removeEventListener("keyup", up);
+      window.removeEventListener("keydown", down, true);
+      window.removeEventListener("keyup", up, true);
       window.removeEventListener("blur", lift);
     };
   }, []);
@@ -116700,10 +116983,11 @@ function RambleView({ info }) {
   // show a camera error.
   const showGate = (!startPref || camState === "error") && camState !== "on" && camState !== "starting"
     && !camSkipped && liveStatus === "off";
+  const promptState = promptBusy ? "Updating" : promptEdited ? "Edited" : prompt ? "Live" : "";
+  const hasBoard = items.some((x) => !x.temp);
   return html`
-    <div className="ramble-view">
+    <div className="ramble-view" ref=${popRef} tabIndex="-1" role="dialog" aria-modal="true" aria-label="Ramble">
       <div className="dev-view-bar ramble-bar">
-        <${ProjectHomeButton} info=${info}/>
         <span className="toolbar-mode-label">Ramble</span>
         <div className="ut-screen-spacer"></div>
         <button type="button" className=${"share-switch ramble-draw-switch" + (handsOn ? " is-on" : "")}
@@ -116726,14 +117010,10 @@ function RambleView({ info }) {
           ${liveStatus === "live" ? html`<span className="go-live-dot is-live"></span>` : html`<${Icon.Wave}/>`}
           <span className="go-live-label">${liveLabel}</span>
         </button>
-        <button type="button" className="go-live-btn ramble-done-btn" disabled=${saving}
-          title="Save this ramble as a section on the canvas and go there"
-          onClick=${rambleSaveAsSection}>
-          <span className="go-live-label">${saving ? "Saving..." : "Done"}</span>
-        </button>
-        <${SurfaceNav}/>
+        <button type="button" className="th-icon-btn ramble-close-btn" title="Close - Esc" aria-label="Close"
+          onClick=${onClose}><${Icon.Close}/></button>
       </div>
-      ${ccOpen && createPortal(html`<${RambleControlCenter} onClose=${closeCc} triggerRef=${ccBtnRef}
+      ${ccOpen && html`<${RambleControlCenter} onClose=${closeCc} triggerRef=${ccBtnRef}
         handsOn=${handsOn} handsBusy=${camState === "starting"} onToggleDraw=${toggleDraw}
         mainHand=${mainHand} onPickMainHand=${pickMainHand}
         devices=${devices} deviceId=${deviceId} onPickDevice=${pickDevice} camOn=${camState === "on"}
@@ -116751,7 +117031,8 @@ function RambleView({ info }) {
         penTool=${penTool} penColor=${penStyle.color} onPen=${applyPen}
         inkFades=${inkFades} onToggleInk=${() => setInkMode(!inkFades)}
         voiceEngine=${voiceEngine} onPickVoice=${pickVoiceEngine} voiceLocked=${liveStatus === "live" || liveStatus === "connecting"}
-        onClear=${() => { setCcOpen(false); clearCanvas(); }}/>`, document.body)}
+        onClear=${() => { setCcOpen(false); clearCanvas(); }}/>`}
+      <div className="ramble-main">
       <div className="ramble-body" ref=${wrapRef}>
         <video className="ramble-video" ref=${videoRef}
           autoPlay=${true} muted=${true} playsInline=${true}></video>
@@ -116851,8 +117132,71 @@ function RambleView({ info }) {
             </div>
           </div>`}
       </div>
+      <aside className="ramble-prompt" aria-label="Prompt">
+        <div className="ramble-prompt-head">
+          <span className="ramble-prompt-title">Prompt</span>
+          ${promptState && html`<span className="ramble-prompt-state" data-state=${promptState.toLowerCase()}>${promptState}</span>`}
+          <span className="ramble-prompt-spacer"></span>
+          <button type="button" className="th-icon-btn" disabled=${promptBusy || (!hasBoard && !talkRef.current.length)}
+            title=${promptEdited ? "Update from the board - keeps your edits" : "Update from the board"}
+            aria-label="Update from the board" onClick=${() => writePromptRef.current(true)}><${Icon.Refresh}/></button>
+        </div>
+        <textarea className="ramble-prompt-text" value=${prompt}
+          placeholder="Talk it through or draw. What you settle on is written here as a prompt that points to the board. You can edit it."
+          onChange=${(e) => { setPrompt(e.target.value); setPromptEdited(!!e.target.value.trim()); }}
+          onKeyDown=${(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); sendToChat(); } }}></textarea>
+        ${promptErr && html`<div className="ramble-prompt-err">${promptErr}</div>`}
+        <div className="ramble-prompt-actions">
+          <button type="button" className="sysadd-btn-cancel" disabled=${!!saving || (!hasBoard && !prompt.trim())}
+            onClick=${saveToCanvas}>${saving === "canvas" ? "Adding..." : "Add to canvas"}</button>
+          <button type="button" className="sysadd-btn-cancel" disabled=${!!saving || (!hasBoard && !prompt.trim())}
+            onClick=${saveToScratchpad}>${saving === "scratch" ? "Saving..." : "Scratchpad"}</button>
+          <button type="button" className="sysadd-btn-go" disabled=${!!saving || !prompt.trim()}
+            onClick=${sendToChat}>${saving === "chat" ? "Sending..." : "Send to chat"}</button>
+        </div>
+      </aside>
+      </div>
     </div>
   `;
+}
+
+// Hosts the Ramble popup at the app root (one per page, beside the other
+// hosts in Root) and opens it on "th:ramble-open" from a chat composer. Out
+// here its events never bubble through the chat or the canvas in the React
+// tree, and it outlives the composer that opened it.
+function RambleHost() {
+  const [req, setReq] = useState(null);   // { onSend }
+  useEffect(() => {
+    const onOpen = (e) => {
+      const d = e && e.detail;
+      if (!d) return;
+      d.handled = true;
+      setReq((cur) => cur || { onSend: d.onSend });
+    };
+    window.addEventListener("th:ramble-open", onOpen);
+    return () => window.removeEventListener("th:ramble-open", onOpen);
+  }, []);
+  const close = useCallback(() => setReq(null), []);
+  if (!req) return null;
+  return createPortal(html`<div className="ramble-scrim">
+    <${RambleView} onClose=${close} onSendToChat=${req.onSend}/>
+  </div>`, rambleLayer());
+}
+// The popup's own node under <body>. Keys, clipboard and drops inside it
+// stop here, so the editor's and the canvas's window shortcuts never fire
+// behind it; React still gets them (it listens on a portal's container).
+// Ramble's own window key listeners use the capture phase for this reason.
+function rambleLayer() {
+  let el = document.getElementById("ramble-layer");
+  if (el) return el;
+  el = document.createElement("div");
+  el.id = "ramble-layer";
+  const stop = (e) => e.stopPropagation();
+  const block = (e) => { e.stopPropagation(); e.preventDefault(); };
+  for (const t of ["keydown", "keyup", "keypress", "paste", "copy", "cut"]) el.addEventListener(t, stop);
+  for (const t of ["dragover", "drop"]) el.addEventListener(t, block);
+  document.body.appendChild(el);
+  return el;
 }
 
 function PublishButton() {
@@ -118978,8 +119322,11 @@ function Root() {
   // key on the project id so a client-side switch to a different project's
   // workflow remounts the canvas with fresh internal state (data, history,
   // chat) instead of React reusing the previous project's instance.
-  if (hasProject && view === "workflow")  return html`<${React.Fragment}>
+  // ?view=ramble (Ramble was its own page) lands on the canvas; Ramble now
+  // opens as a popup from the chat composer (RambleHost).
+  if (hasProject && (view === "workflow" || view === "ramble")) return html`<${React.Fragment}>
     <${WorkflowCanvas} key=${"wf:" + (project || "")}/>
+    <${RambleHost}/>
     <${ChatImageLightbox}/>
     <${ExportPromptHost}/>
     <${FigmaSendPromptHost}/>
@@ -118998,6 +119345,7 @@ function Root() {
     return html`<${React.Fragment}>
       <${UserTestingScreen} key=${"ut:" + (project || "")} slug=${utProto} onClose=${closeUT} info=${info}/>
       <${RightRailDock} mode="usertesting"/>
+      <${RambleHost}/>
       <${ChatImageLightbox}/>
       <${ExportPromptHost}/>
     <${FigmaSendPromptHost}/>
@@ -119009,16 +119357,7 @@ function Root() {
   if (hasProject && view === "development") return html`<${React.Fragment}>
     <${DevelopmentView} key=${"dev:" + (project || "")} info=${info}/>
     <${RightRailDock} mode="development"/>
-    <${ChatImageLightbox}/>
-    <${ExportPromptHost}/>
-    <${FigmaSendPromptHost}/>
-  <//>`;
-  // Ramble - gesture-driven camera canvas, its own top-level page. The user
-  // sketches over a live desk-view camera feed with hand gestures + voice;
-  // Done saves the result as a section on the workflow canvas.
-  if (hasProject && view === "ramble") return html`<${React.Fragment}>
-    <${RambleView} key=${"ramble:" + (project || "")} info=${info}/>
-    <${RightRailDock} mode="ramble"/>
+    <${RambleHost}/>
     <${ChatImageLightbox}/>
     <${ExportPromptHost}/>
     <${FigmaSendPromptHost}/>
@@ -119026,6 +119365,7 @@ function Root() {
   // Otherwise the regular editor for the active project (or single-mode legacy).
   return html`<${React.Fragment}>
     <${App}/>
+    <${RambleHost}/>
     <${ChatImageLightbox}/>
     <${ExportPromptHost}/>
     <${FigmaSendPromptHost}/>

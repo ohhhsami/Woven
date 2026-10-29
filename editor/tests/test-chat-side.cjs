@@ -202,7 +202,7 @@ function ChatSideHarness() {
       return { border: cs.borderTopStyle, bg: cs.backgroundColor, leftOfSend: r.right <= send.left + 1, sameRow: Math.abs((r.top + r.bottom) / 2 - (send.top + send.bottom) / 2) < 3,
                pad: getComputedStyle(document.querySelector('.chat-drawer .chat-composer-input')).paddingRight };
     });
-    assert.deepEqual(btnLook, { border: 'none', bg: 'rgba(0, 0, 0, 0)', leftOfSend: true, sameRow: true, pad: '72px' });
+    assert.deepEqual(btnLook, { border: 'none', bg: 'rgba(0, 0, 0, 0)', leftOfSend: true, sameRow: true, pad: '102px' });   // clears Ramble too
     const before = sidePosts().length;
     await ta.click();
     await page.keyboard.type('is it responsive?');

@@ -26536,12 +26536,12 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
 .chat-composer[data-busy="true"] .chat-composer-input-wrap {
   border-color: color-mix(in oklab, var(--accent) 25%, var(--border));
 }
-/* On a thread the new-side-chat icon (24px) joins Send (28px) inside the
-   box, 6px apart and 7px in. The default 44px right padding only clears
-   Send, so the gutter widens to clear both. Stop sits above the box. */
-.chat-composer[data-side-btn="true"] .chat-composer-input {
-  padding-right: 72px;
-}
+/* Inside the box, right of the text: Send (28px), then Ramble (24px) and,
+   on a thread, the new-side-chat icon (24px), 6px apart and 7px in. The
+   default 44px right padding only clears Send, so the gutter widens with
+   each icon. Stop sits above the box. */
+.chat-composer[data-inbox-btns="2"] .chat-composer-input { padding-right: 72px; }
+.chat-composer[data-inbox-btns="3"] .chat-composer-input { padding-right: 102px; }
 .chat-composer-input {
   resize: none;
   min-height: 40px;
@@ -26592,7 +26592,8 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
   pointer-events: none;
   border-radius: var(--radius-lg);
 }
-.chat-composer[data-side-btn="true"] .chat-composer-mirror { padding-right: 72px; }
+.chat-composer[data-inbox-btns="2"] .chat-composer-mirror { padding-right: 72px; }
+.chat-composer[data-inbox-btns="3"] .chat-composer-mirror { padding-right: 102px; }
 .composer-chip {
   padding: 1px 3px;
   margin: 0 -3px;
@@ -26676,15 +26677,15 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
 .chat-composer-top > .chat-target { flex: 1 1 auto; min-width: 0; margin: 0; }
 .chat-composer-top > .chat-composer-stop { margin: 0 8px 0 auto; width: 22px; height: 22px; }   /* centred over Send (7px inset, 28px wide) */
 .chat-composer-top > .chat-composer-stop svg { width: 10px; height: 10px; }
-/* New side chat, left of Send: a bare icon, no box. */
-.chat-composer-side {
+/* New side chat and Ramble, left of Send: bare icons, no box. */
+.chat-composer-side, .chat-composer-ramble {
   height: 28px; width: 24px; padding: 0; flex-shrink: 0;
   display: inline-flex; align-items: center; justify-content: center;
   border: 0; background: transparent; cursor: pointer;
   color: var(--text-faint);
 }
-.chat-composer-side:hover { color: var(--text); }
-.chat-composer-side svg { width: 16px; height: 16px; }
+.chat-composer-side:hover, .chat-composer-ramble:hover { color: var(--text); }
+.chat-composer-side svg, .chat-composer-ramble svg { width: 16px; height: 16px; }
 .chat-composer-send:hover:not([disabled]) { filter: brightness(1.05); }
 .chat-composer-send[disabled] {
   background: var(--surface-3);
@@ -35361,16 +35362,34 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
 /* ============================================================
    Ramble mode - live voice whiteboard (pen follows the hand)
    ============================================================ */
+/* Ramble opens from the chat composer as a near full screen popup (the
+   RambleHost portal, #ramble-layer). The scrim sits over the whole app,
+   surface nav and rails included; the Control Center (9700) and app
+   dialogs (.modal-scrim 10050) still stack above it. */
+.ramble-scrim {
+  position: fixed; inset: 0; z-index: 9650;
+  background: rgba(0, 0, 0, 0.32);
+  --ramble-gap: 20px;
+}
 .ramble-view {
-  position: fixed; inset: 0; z-index: 9500;
+  position: absolute; inset: var(--ramble-gap);
   display: flex; flex-direction: column;
   background: var(--bg); color: var(--text);
   font-family: var(--font-sans);
+  border: 1px solid var(--border); border-radius: 14px; overflow: hidden;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.28);
+  outline: none;
 }
-/* The stage is an endless canvas with the workflow canvas's dot lattice. The
-   right rail / chat dock float over it - no padding reservation on purpose. */
+/* Dark: the scrim and the panel are both near black, so the edge does the
+   separating. */
+:root[data-theme="dark"] .ramble-scrim { background: rgba(0, 0, 0, 0.55); }
+:root[data-theme="dark"] .ramble-view { border-color: var(--border-strong); }
+.ramble-close-btn { margin-left: 2px; }
+/* Stage on the left, the prompt column on the right. */
+.ramble-main { flex: 1 1 auto; min-height: 0; display: flex; }
+/* The stage is an endless canvas with the workflow canvas's dot lattice. */
 .ramble-body {
-  position: relative; flex: 1 1 auto; overflow: hidden;
+  position: relative; flex: 1 1 auto; min-width: 0; overflow: hidden;
   background-color: var(--canvas-bg);
   background-image:
     radial-gradient(circle, color-mix(in oklab, var(--border-strong) 34%, transparent) 1.2px, transparent 1.7px),
@@ -35413,6 +35432,42 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
 .ramble-gate-title { font-weight: 600; font-size: 14px; margin: 2px 0 0; }
 .ramble-gate-error { color: var(--danger, #e5484d); font-size: 12px; margin: 0; }
 .ramble-gate-actions { display: flex; align-items: center; gap: 8px; }
+/* The prompt column: the message this ramble adds up to, rewritten live
+   from the talk and the board until edited, and the three ways out. */
+.ramble-prompt {
+  flex: 0 0 360px; min-width: 0;
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 10px 12px 12px;
+  background: var(--surface); border-left: 1px solid var(--border);
+}
+.ramble-prompt-head { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+.ramble-prompt-title { font-size: 13px; font-weight: 600; }
+.ramble-prompt-state { font-size: 11px; color: var(--text-muted); }
+.ramble-prompt-state[data-state="live"] { color: var(--accent-text, var(--accent)); }
+.ramble-prompt-state[data-state="updating"] { animation: ramble-prompt-pulse 1.2s ease-in-out infinite; }
+@keyframes ramble-prompt-pulse { 50% { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) { .ramble-prompt-state[data-state="updating"] { animation: none; } }
+.ramble-prompt-spacer { flex: 1 1 auto; }
+.ramble-prompt-text {
+  flex: 1 1 auto; min-height: 120px; resize: none;
+  padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--bg); color: var(--text);
+  font: inherit; font-size: 13px; line-height: 1.5;
+  outline: none;
+}
+.ramble-prompt-text:focus { border-color: var(--border-strong); }
+.ramble-prompt-text::placeholder { color: var(--text-faint); }
+.ramble-prompt-err { font-size: 12px; color: var(--danger, #e5484d); }
+.ramble-prompt-actions { display: flex; align-items: center; gap: 6px; }
+.ramble-prompt-actions > button { padding: 7px 10px; font-size: 12px; white-space: nowrap; }
+.ramble-prompt-actions > .sysadd-btn-go { margin-left: auto; }
+/* Narrow windows: the column goes under the stage. */
+@media (max-width: 820px) {
+  .ramble-scrim { --ramble-gap: 8px; }
+  .ramble-main { flex-direction: column; }
+  .ramble-prompt { flex: 0 0 auto; max-height: 42%; border-left: 0; border-top: 1px solid var(--border); }
+  .ramble-prompt-text { min-height: 72px; }
+}
 .ramble-bar .th-icon-btn[data-active="true"] {
   color: var(--accent-text, var(--accent));
   background: var(--accent-soft);
@@ -35427,10 +35482,10 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
    choices). Portaled to <body> so it sits over the right rail's dock. */
 .ramble-cc {
   position: fixed; z-index: 9700;
-  top: calc(var(--toolbar-h, 44px) + 8px);
-  right: calc(var(--th-right-rail-w, 44px) + 12px);
-  width: 352px; max-width: calc(100vw - 24px);
-  max-height: calc(100vh - var(--toolbar-h, 44px) - 24px); overflow-y: auto;
+  top: calc(var(--ramble-gap) + var(--toolbar-h, 44px) + 8px);
+  right: calc(var(--ramble-gap) + 12px);
+  width: 352px; max-width: calc(100vw - 2 * var(--ramble-gap) - 24px);
+  max-height: calc(100vh - 2 * var(--ramble-gap) - var(--toolbar-h, 44px) - 24px); overflow-y: auto;
   display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px;
   padding: 12px;
   background: color-mix(in oklab, var(--surface) 82%, transparent);
@@ -35526,7 +35581,7 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
 /* The tool chip sits where the sheet drops; it steps aside while it is open. */
 .ramble-tool-chip[data-hidden="true"] { visibility: hidden; }
 .ramble-hud {
-  position: absolute; left: calc(var(--th-right-rail-w, 44px) + 12px); bottom: 12px; z-index: 5;
+  position: absolute; left: 12px; bottom: 12px; z-index: 5;
   display: flex; flex-direction: column; gap: 4px;
   min-width: 250px; max-width: 320px; padding: 10px 12px;
   background: rgba(12, 13, 16, 0.82); color: #dfe3ea;
@@ -35615,7 +35670,7 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
 .ramble-palette-glyph svg { width: 20px; height: 20px; }
 
 .ramble-tool-chip {
-  position: absolute; top: 12px; right: 56px; z-index: 5;
+  position: absolute; top: 12px; right: 12px; z-index: 5;
   display: flex; align-items: center; gap: 8px;
   padding: 5px 10px; border-radius: 8px;
   background: var(--surface); color: var(--text);
@@ -35704,7 +35759,7 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
 .ramble-mermaid-stage svg { width: 100%; height: 100%; max-width: none !important; }
 .ramble-mermaid .ramble-embed-error { position: absolute; inset: 0; background: #fff; color: #b42318; }
 .ramble-undo-chip {
-  position: absolute; bottom: 14px; right: 56px;
+  position: absolute; bottom: 14px; right: 12px;
   z-index: 6; display: flex; align-items: center; gap: 10px;
   padding: 6px 8px 6px 12px; border-radius: 8px;
   background: var(--surface); color: var(--text); font-size: 12px;
