@@ -4357,7 +4357,39 @@ def _opencode_text_complete(system, prompt, model=None, timeout=300, cwd=None, t
     return "".join(chunks)
 
 
-def _gemini_text_complete(system, prompt, model=None, timeout=300, cwd=None, tools="none", images=None):
+def _gemini_api_reason(text):
+    """Google's own words from a failed Gemini CLI call, or None. The CLI
+    wraps the API's error body in its own error, as escaped JSON, sometimes
+    twice: this unwraps it to the innermost message and its HTTP code
+    ("503: This model is currently experiencing high demand. ...")."""
+    t = str(text or "")
+    for _ in range(3):
+        t = t.replace('\\"', '"').replace("\\n", " ")
+    msgs = [m for m in re.findall(r'"message"\s*:\s*"([^"]{8,})"', t) if not m.lstrip().startswith("{")]
+    if not msgs:
+        return None
+    code = re.findall(r'"code"\s*:\s*(\d{3})', t)
+    msg = " ".join(msgs[-1].split())[:300]
+    return (code[-1] + ": " + msg) if code else msg
+
+
+def _gemini_failed_attempts(log_path):
+    """(failed model calls so far, Google's reason) from the CLI's log file.
+    Every retry the CLI makes on a 429 or 5xx writes an "Attempt N failed"
+    WARN line there, error body included, even without --debug."""
+    try:
+        with open(log_path, "r", encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return 0, None
+    lines = re.findall(r"Attempt \d+ failed[^\n]*", text)
+    if not lines:
+        return 0, None
+    return len(lines), _gemini_api_reason(text) or lines[-1][:300]
+
+
+def _gemini_text_complete(system, prompt, model=None, timeout=300, cwd=None, tools="none", images=None,
+                          give_up_after=None):
     """Gemini CLI's one-shot helper. Isolation comes from a highest-precedence
     SYSTEM settings file in the scratch cwd: no core tools (tools.core is an
     allow-list, a name that matches nothing registers none), no context files,
@@ -4366,7 +4398,13 @@ def _gemini_text_complete(system, prompt, model=None, timeout=300, cwd=None, too
     same role swap claude gets from --system-prompt. The prompt goes on stdin
     (read to EOF, 8 MB cap), so long transcripts never hit the argv limit.
     `images` are paths copied into cwd and attached with @name, which the CLI
-    reads through its own file reader even with every tool disabled."""
+    reads through its own file reader even with every tool disabled.
+    On a 503 or 429 the CLI backs off and retries silently, and then moves on
+    to fallback models with a fresh count, so from outside it reads as a hang
+    (no settings key caps it: the model's availability policy wins). Its
+    retry warnings do reach GEMINI_DEBUG_LOG_FILE, so `give_up_after` stops
+    the call once that many attempts failed and raises Google's own reason;
+    a timeout raises it too when the log has one."""
     if tools not in ("none", "web"):
         raise ValueError("Gemini helper supports text or web work; use a tracked worker for browser work")
     binary = detect_agent_bin("gemini")
@@ -4382,6 +4420,8 @@ def _gemini_text_complete(system, prompt, model=None, timeout=300, cwd=None, too
             json.dump(settings, f)
         env["GEMINI_CLI_SYSTEM_SETTINGS_PATH"] = settings_path
         env["GEMINI_CLI_SYSTEM_DEFAULTS_PATH"] = settings_path
+        log_path = os.path.join(work, ".woven-gemini-debug.log")
+        env["GEMINI_DEBUG_LOG_FILE"] = log_path
         if system and system.strip():
             system_path = os.path.join(work, ".woven-system.md")
             with open(system_path, "w", encoding="utf-8") as f:
@@ -4401,8 +4441,19 @@ def _gemini_text_complete(system, prompt, model=None, timeout=300, cwd=None, too
                 "--allowed-mcp-server-names", "woven_no_mcp"]
         if model and model != "gemini-default":
             args.extend(["--model", model])
-        result = helper_jobs.run(args, capture_output=True, text=True, timeout=timeout,
-                                input=text, cwd=work, env=env)
+        def watch():
+            failed, reason = _gemini_failed_attempts(log_path)
+            return reason if failed >= give_up_after else None
+        try:
+            result = helper_jobs.run(args, capture_output=True, text=True, timeout=timeout,
+                                    input=text, cwd=work, env=env, watch=watch if give_up_after else None)
+        except helper_jobs.GaveUp as e:
+            raise RuntimeError(str(e)) from None
+        except subprocess.TimeoutExpired:
+            _, reason = _gemini_failed_attempts(log_path)
+            if reason:
+                raise RuntimeError(reason) from None
+            raise
         parser, chunks = _GeminiStreamParser(), []
         for line in (result.stdout or "").splitlines():
             try:
@@ -4413,9 +4464,10 @@ def _gemini_text_complete(system, prompt, model=None, timeout=300, cwd=None, too
                 if event.get("type") == "text_delta":
                     chunks.append(event.get("delta") or "")
         if parser.failed:
-            raise RuntimeError(parser.failed[:600])
+            raise RuntimeError(_gemini_api_reason(parser.failed) or parser.failed[:600])
         if result.returncode:
-            raise RuntimeError((result.stderr or "Gemini CLI helper failed (exit %s)" % result.returncode).strip()[-600:])
+            raise RuntimeError(_gemini_api_reason(result.stderr)
+                               or (result.stderr or "Gemini CLI helper failed (exit %s)" % result.returncode).strip()[-600:])
         return "".join(chunks).strip()
     finally:
         if not cwd:
@@ -4446,7 +4498,8 @@ def _tracked_helper_complete(state, profile, system, prompt, **kwargs):
         raise
 
 
-def _assistant_agent_complete(system, prompt, model=None, tools="none", timeout=600, reasoning=None, runtime=None, execution_profile=None):
+def _assistant_agent_complete(system, prompt, model=None, tools="none", timeout=600, reasoning=None, runtime=None, execution_profile=None,
+                              give_up_after=None):
     """One-shot "simple agent" for the assistant nodes - a REAL Claude Code (or
     Codex) subagent that receives ONLY the given system prompt + task, with NO
     Woven capabilities preamble (that bloat is for orchestrators).
@@ -4482,7 +4535,8 @@ def _assistant_agent_complete(system, prompt, model=None, tools="none", timeout=
         if runtime == "opencode":
             return _opencode_text_complete(system, prompt, model=model, timeout=timeout, cwd=scratch, tools=tools)
         if runtime == "gemini":
-            return _gemini_text_complete(system, prompt, model=model, timeout=timeout, cwd=scratch, tools=tools)
+            return _gemini_text_complete(system, prompt, model=model, timeout=timeout, cwd=scratch, tools=tools,
+                                         give_up_after=give_up_after)
         prov = model_routing.PROVIDERS[runtime]
         if prov == "anthropic":
             bin_path = detect_agent_bin("claude")
@@ -38537,18 +38591,21 @@ class H(http.server.SimpleHTTPRequestHandler):
         if runtime not in model_routing.RUNTIMES:
             runtime = "claude"
         prompt = _btw.prompt(events, question, working=working, title=getattr(state, "title", None))
+        profile = None
         try:
             profile = model_routing.resolve("fast", runtime, None, cfg, role="summary")
             with helper_jobs.execution("btw-" + uuid.uuid4().hex[:10], None, profile["runtime"],
                                        cfg.get("helperConcurrency", {}).get(profile["runtime"], 2)):
                 answer = _assistant_agent_complete(_btw.SYSTEM, prompt, model=profile["model"],
                                                    runtime=profile["runtime"], execution_profile=profile,
-                                                   tools="none", timeout=150,
-                                                   reasoning=profile.get("reasoning"))
+                                                   tools="none", timeout=_btw.TIMEOUT,
+                                                   reasoning=profile.get("reasoning"),
+                                                   give_up_after=_btw.GIVE_UP_AFTER)
         except subprocess.TimeoutExpired:
-            return self._reply(504, {"error": "the side question took too long; try again"})
+            return self._reply(504, {"error": _btw.failure_text(runtime, (profile or {}).get("model"),
+                                                                "no reply in %d seconds" % _btw.TIMEOUT)})
         except Exception as e:
-            return self._reply(502, {"error": f"could not answer: {str(e)[:300]}"})
+            return self._reply(502, {"error": _btw.failure_text(runtime, (profile or {}).get("model"), e)})
         answer = (answer or "").strip()
         if not answer:
             return self._reply(502, {"error": "the model returned an empty answer"})

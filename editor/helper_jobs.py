@@ -16,6 +16,10 @@ class Cancelled(RuntimeError):
     pass
 
 
+class GaveUp(RuntimeError):
+    """A `watch` passed to run() stopped the process; the message says why."""
+
+
 def _cancelled(job):
     return job["cancel"].is_set() or (job.get("cancelled") and job["cancelled"]())
 
@@ -72,9 +76,12 @@ def cancel(parent):
         threading.Thread(target=reap, args=(job["proc"],), daemon=True).start()
 
 
-def run(args, capture_output=True, text=True, timeout=None, **kwargs):
+def run(args, capture_output=True, text=True, timeout=None, watch=None, **kwargs):
+    """subprocess.run, killable as a group. `watch`, when given, is called
+    every half second while the process runs: a string back stops the whole
+    process group and raises GaveUp with that string."""
     job = getattr(_LOCAL, "job", None)
-    if job is None:
+    if job is None and watch is None:
         return subprocess.run(args, capture_output=capture_output, text=text, timeout=timeout, **kwargs)
     input_text = kwargs.pop("input", None)
     if input_text is not None:
@@ -84,17 +91,35 @@ def run(args, capture_output=True, text=True, timeout=None, **kwargs):
     # Register the process atomically with cancellation. Otherwise a stop
     # between Popen and assignment could miss the process's escalation timer.
     with _LOCK:
-        if _cancelled(job):
+        if job is not None and _cancelled(job):
             raise Cancelled("helper cancelled")
         proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 text=text, start_new_session=True, **kwargs)
-        job["proc"] = proc
+        if job is not None:
+            job["proc"] = proc
+    gave_up, done = [], threading.Event()
+    if watch is not None:
+        def _watch():
+            while not done.wait(.5):
+                try:
+                    why = watch()
+                except Exception:
+                    why = None
+                if why:
+                    gave_up.append(str(why))
+                    _signal(proc, signal.SIGKILL)
+                    return
+        threading.Thread(target=_watch, daemon=True).start()
     try:
         stdout, stderr = proc.communicate(input=input_text, timeout=timeout)
     except subprocess.TimeoutExpired:
         _signal(proc, signal.SIGKILL)
         proc.communicate()
         raise
-    if _cancelled(job):
+    finally:
+        done.set()
+    if job is not None and _cancelled(job):
         raise Cancelled("helper cancelled")
+    if gave_up:
+        raise GaveUp(gave_up[0])
     return subprocess.CompletedProcess(args, proc.returncode, stdout, stderr)

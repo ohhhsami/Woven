@@ -7,8 +7,12 @@ running turn goes on.
 
 Run: python3 -m unittest discover -s editor/tests -p test_btw.py -v
 """
+import json
+import os
 from pathlib import Path
+import shutil
 import sys
+import tempfile
 import threading
 from types import SimpleNamespace
 import unittest
@@ -91,6 +95,108 @@ def fake_state(working=False, runtime="codex"):
     return state
 
 
+# What Gemini CLI 0.64 printed on 2026-10-28 for an overloaded model: the
+# API's error body, escaped inside the CLI's own error.
+GEMINI_503 = ('{"error":{"message":"{\\n  \\"error\\": {\\n    \\"code\\": 503,\\n    '
+              '\\"message\\": \\"This model is currently experiencing high demand. Spikes in demand '
+              'are usually temporary. Please try again later.\\",\\n    \\"status\\": '
+              '\\"UNAVAILABLE\\"\\n  }\\n}\\n","code":503,"status":"Service Unavailable"}}')
+
+
+class FailureTests(unittest.TestCase):
+    def test_googles_words_come_out_of_the_wrapped_error(self):
+        self.assertEqual(serve._gemini_api_reason(GEMINI_503),
+                         "503: This model is currently experiencing high demand. Spikes in demand are "
+                         "usually temporary. Please try again later.")
+        self.assertIsNone(serve._gemini_api_reason("    at async Turn.run (chunk.js:1:2)"))
+
+    def test_an_overloaded_model_says_what_to_do(self):
+        out = btw.failure_text("gemini", "flash", serve._gemini_api_reason(GEMINI_503))
+        self.assertTrue(out.startswith("Gemini's flash model is overloaded right now (503: This model"))
+        self.assertIn("pick another Gemini model for the economy preset in Settings", out)
+        self.assertNotIn(".).", out)
+
+    def test_a_spent_quota_says_so(self):
+        # what Google said live on 2026-10-29
+        out = btw.failure_text("gemini", "flash", "[API Error: You have exhausted your daily quota on this "
+                               "model.] Please wait and try again later.")
+        self.assertTrue(out.startswith("Gemini's flash model is over its quota or rate limit ([API Error: "
+                                       "You have exhausted your daily quota"))
+        self.assertIn("Wait for it to reset, or pick another Gemini model", out)
+        self.assertNotIn("few minutes", out)
+
+    def test_no_reply_names_the_model_and_the_way_out(self):
+        self.assertEqual(btw.failure_text("gemini", "flash", "no reply in 60 seconds"),
+                         "Gemini's flash model sent no reply in 60 seconds. Try again in a few minutes, or "
+                         "pick another Gemini model for the economy preset in Settings, under Models and "
+                         "economy presets.")
+
+    def test_any_other_failure_is_passed_through(self):
+        self.assertEqual(btw.failure_text("codex", "gpt-5.6-luna", "codex exited 1"),
+                         "Could not answer: codex exited 1")
+
+    def test_the_retry_log_counts_failures_and_keeps_googles_words(self):
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, True)
+        log = os.path.join(root, "gemini.log")
+        self.assertEqual(serve._gemini_failed_attempts(log), (0, None))   # no file yet
+        with open(log, "w") as f:
+            f.write("[t] [LOG] startup\n")
+            for n in (1, 2):
+                f.write("[t] [WARN] Attempt %d failed with status 503. Retrying with backoff... "
+                        "_ApiError: %s\n" % (n, GEMINI_503))
+        failed, reason = serve._gemini_failed_attempts(log)
+        self.assertEqual(failed, 2)
+        self.assertTrue(reason.startswith("503: This model is currently experiencing high demand"))
+
+    def test_gemini_helper_gives_up_once_the_log_shows_enough_failures(self):
+        seen = {}
+
+        def run(args, **kw):
+            seen["watch"] = kw.get("watch")
+            seen["log"] = kw["env"].get("GEMINI_DEBUG_LOG_FILE")
+            if kw.get("watch"):
+                with open(seen["log"], "w") as f:
+                    for n in (1, 2):
+                        f.write("[WARN] Attempt %d failed with status 503. %s\n" % (n, GEMINI_503))
+                raise serve.helper_jobs.GaveUp(kw["watch"]())
+            return SimpleNamespace(returncode=0, stderr="", stdout=(
+                '{"type":"message","role":"assistant","content":"OK.","delta":true}\n'
+                '{"type":"result","status":"success"}\n'))
+        with patch.object(serve, "detect_agent_bin", lambda name: "/bin/gemini"), \
+             patch.object(serve.helper_jobs, "run", run):
+            with self.assertRaises(RuntimeError) as ctx:
+                serve._gemini_text_complete("s", "p", model="flash", give_up_after=2)
+            self.assertTrue(str(ctx.exception).startswith("503: This model is currently experiencing high demand"))
+            self.assertTrue(seen["log"].endswith(".woven-gemini-debug.log"))
+            self.assertEqual(serve._gemini_text_complete("s", "p", model="flash"), "OK.")
+            self.assertIsNone(seen["watch"])          # other helpers wait as before
+
+    def test_run_stops_a_process_when_its_watch_says_so(self):
+        import time as _time
+        calls = []
+
+        def watch():
+            calls.append(1)
+            return "stop now" if len(calls) >= 2 else None
+        t = _time.monotonic()
+        with self.assertRaises(serve.helper_jobs.GaveUp) as ctx:
+            serve.helper_jobs.run([sys.executable, "-c", "import time; time.sleep(30)"],
+                                  timeout=20, watch=watch)
+        self.assertEqual(str(ctx.exception), "stop now")
+        self.assertLess(_time.monotonic() - t, 5)
+
+    def test_a_failed_gemini_turn_raises_googles_reason(self):
+        out = ('{"type":"result","status":"error","error":{"type":"Error","message":%s}}\n'
+               % json.dumps(GEMINI_503))
+        with patch.object(serve, "detect_agent_bin", lambda name: "/bin/gemini"), \
+             patch.object(serve.helper_jobs, "run",
+                          lambda args, **kw: SimpleNamespace(returncode=0, stderr="", stdout=out)):
+            with self.assertRaises(RuntimeError) as ctx:
+                serve._gemini_text_complete("s", "p", model="flash", give_up_after=2)
+        self.assertTrue(str(ctx.exception).startswith("503: This model is currently experiencing high demand"))
+
+
 class RouteTests(unittest.TestCase):
     def call(self, state, question="what did it just add?", answer="A pricing table."):
         got, calls = {}, []
@@ -127,14 +233,25 @@ class RouteTests(unittest.TestCase):
             got, calls = self.call(fake_state(runtime=runtime))
             self.assertEqual((got["_code"], calls[0][2]["runtime"]), (200, runtime), runtime)
 
+    def test_a_timeout_says_which_model_sent_nothing(self):
+        import subprocess as _sp
+        got, calls = self.call(fake_state(runtime="gemini"), answer=_sp.TimeoutExpired(["gemini"], btw.TIMEOUT))
+        self.assertEqual(got["_code"], 504)
+        self.assertEqual(calls[0][2]["timeout"], btw.TIMEOUT)
+        self.assertTrue(got["error"].startswith("Gemini's flash model sent no reply in 60 seconds."))
+
     def test_an_empty_question_is_refused(self):
         got, calls = self.call(fake_state(), question="  ")
         self.assertEqual((got["_code"], calls), (400, []))
 
     def test_a_failed_call_is_an_error_not_an_answer(self):
-        got, _ = self.call(fake_state(), answer=RuntimeError("codex exited 1"))
+        got, calls = self.call(fake_state(), answer=RuntimeError("codex exited 1"))
         self.assertEqual(got["_code"], 502)
-        self.assertIn("codex exited 1", got["error"])
+        self.assertEqual(got["error"], "Could not answer: codex exited 1")
+        self.assertEqual(calls[0][2]["give_up_after"], btw.GIVE_UP_AFTER)
+        got, _ = self.call(fake_state(runtime="gemini"),
+                           answer=RuntimeError(serve._gemini_api_reason(GEMINI_503)))
+        self.assertTrue(got["error"].startswith("Gemini's flash model is overloaded right now"))
         got, _ = self.call(fake_state(), answer="   ")
         self.assertEqual(got["_code"], 502)
 

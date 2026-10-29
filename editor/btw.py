@@ -13,6 +13,7 @@ untouched: a side question costs one small call, never a turn of the thread.
 Pure functions only: serve.py owns the route, the run lookup and the call.
 Python 3.9-safe (the daemon runs 3.9).
 """
+import re
 from typing import List, Optional
 
 import auto_mode
@@ -23,6 +24,19 @@ USER_CHARS = 1500       # one user message
 REPLY_CHARS = 3000      # one agent reply
 QUESTION_CHARS = 2000
 TOOL_CHARS = 160
+# Failed model calls before a side question stops and says why. Gemini CLI
+# otherwise retries an overloaded or out-of-quota model silently for minutes
+# (serve.py _gemini_text_complete); two survive a blip.
+GIVE_UP_AFTER = 2
+# Seconds a side question waits for its answer. Claude and Codex answered a
+# full excerpt in 10 to 15 s; an overloaded Gemini model holds the request
+# with no reply and no error for minutes, so the card says so instead.
+TIMEOUT = 60
+
+_OVERLOAD = re.compile(r"\b503\b|unavailable|high demand|overloaded", re.I)
+_QUOTA = re.compile(r"\b429\b|resource.exhausted|quota|rate.limit", re.I)
+_NO_REPLY = re.compile(r"^no reply in (\d+)", re.I)
+_RUNTIME_NAMES = {"claude": "Claude", "codex": "Codex", "opencode": "OpenCode", "gemini": "Gemini"}
 
 SYSTEM = (
     "You answer a side question about a chat thread in Woven, a design and prototyping "
@@ -134,3 +148,23 @@ def prompt(events: List[dict], question: str, working: bool = False,
     lines += ["", "THE THREAD SO FAR:", "<<<", excerpt(events) or "(nothing yet)", ">>>",
               "", "THE USER'S SIDE QUESTION:", q]
     return "\n".join(lines)
+
+
+def failure_text(runtime: Optional[str], model: Optional[str], error) -> str:
+    """What the card says when the side call fails: the provider's own
+    reason, plus what the user can do when the model is overloaded or the
+    key is out of quota (both pass, so the fix is waiting or another model)."""
+    reason = " ".join(str(error or "").split())[:300].rstrip(" .") or "no reason given"
+    who = _RUNTIME_NAMES.get(runtime or "", runtime or "This runtime")
+    what = "%s's %s model" % (who, model) if model else "%s's economy model" % who
+    other = ("pick another %s model for the economy preset in Settings, under Models and "
+             "economy presets." % who)
+    late = _NO_REPLY.match(reason)
+    if late:
+        return "%s sent no reply in %s seconds. Try again in a few minutes, or %s" % (what, late.group(1), other)
+    if _OVERLOAD.search(reason):
+        return "%s is overloaded right now (%s). Try again in a few minutes, or %s" % (what, reason, other)
+    if _QUOTA.search(reason):
+        return "%s is over its quota or rate limit (%s). Wait for it to reset, or %s" % (what, reason, other)
+    return "Could not answer: " + reason
+
