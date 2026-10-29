@@ -29,7 +29,7 @@ DASHES = ("—", "–")
 
 
 def fake_state(guards=None, modes=()):
-    state = SimpleNamespace(run_id="r1", lock=threading.Lock(), events=[],
+    state = SimpleNamespace(run_id="r1", lock=threading.Lock(), reply_lock=threading.RLock(), events=[],
                             guards=guards or {"visual": True, "dsGuard": True, "reqQa": False, "plan": False},
                             done=False, stop_reason=None, turn_done=True, msg_queue=[])
     def append(kind, data):

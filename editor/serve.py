@@ -10995,7 +10995,7 @@ def _queue_deliverable(state, mode: str) -> bool:
     """
     if not getattr(state, "msg_queue", None):
         return False
-    if getattr(state, "stop_reason", None) == "user-stop":
+    if getattr(state, "stop_reason", None) in ("user-stop", "model-switch"):
         return False
     if mode == "stdin":
         # A parking process is exiting; its drain re-runs this with "resume".
@@ -11040,14 +11040,14 @@ def _queue_drain_maybe(state, mode: str = "stdin") -> None:
                 _queue_drop(state, head.get("id"))
                 return
             ok = False
-            if mode == "stdin":
+            if mode == "stdin" and head.get("execution") is None:
                 try:
                     send, chat_mode = _mode_send(state, text, head.get("mode"), head.get("critic"))
                     # Same lock as /user-message: never write into a process
                     # the idle loop has just started parking. The message stays
                     # queued and the parked run's drain delivers it via resume.
                     with _PARK_LOCK:
-                        if getattr(state, "stop_reason", None) != "parked":
+                        if getattr(state, "stop_reason", None) not in ("parked", "model-switch"):
                             state.proc.stdin.write(_claude_user_frame(send))
                             state.proc.stdin.flush()
                             state.turn_done = False
@@ -11063,7 +11063,8 @@ def _queue_drain_maybe(state, mode: str = "stdin") -> None:
             else:
                 ok = _queue_deliver_via_resume(state, head.get("text") or text, auto=head.get("auto") or "",
                                                queue_id=head.get("id") or "", mode=head.get("mode"),
-                                               critic=head.get("critic"), send=text)
+                                               critic=head.get("critic"), send=text,
+                                               execution=head.get("execution"), live=(mode == "stdin"))
             if ok:
                 _queue_drop(state, head.get("id"))
             # A failed delivery leaves the message at the head: the next turn
@@ -11097,7 +11098,7 @@ def _user_echo(text: str, auto: str = "", queue_id: str = "", mode=None) -> dict
 
 
 def _queue_deliver_via_resume(state, text: str, auto: str = "", queue_id: str = "", mode=None, critic=None,
-                              send: str = "") -> bool:
+                              send: str = "", execution=None, live=False) -> bool:
     """Respawn the run with the queued text as its next message, by POSTing our
     own /resume. Building the resume spawn inline here would mean duplicating
     the tier / prototype / guards / MCP reconstruction that handler owns, and a
@@ -11107,10 +11108,14 @@ def _queue_deliver_via_resume(state, text: str, auto: str = "", queue_id: str = 
     does."""
     try:
         import urllib.request
+        endpoint = "user-message" if live else "resume"
+        project = getattr(state, "project_id", None)
+        scope = "?project=" + urllib.parse.quote(project) if project else ""
         req = urllib.request.Request(
-            f"http://127.0.0.1:{PORT}/__run/{state.run_id}/resume",
+            f"http://127.0.0.1:{PORT}/__run/{state.run_id}/{endpoint}{scope}",
             data=json.dumps(dict(_user_echo(text, auto, queue_id, mode),
                                  **({"send": send} if send and send != text else {}),
+                                 **({"execution": execution} if execution is not None else {}),
                                  **({"critic": critic} if isinstance(critic, dict) else {}))).encode("utf-8"),
             headers={"Content-Type": "application/json"},
             method="POST",
@@ -11769,6 +11774,10 @@ class _ChatFileIndex:
                     "section":        rec.get("section"),
                 }
                 self.metas[rid] = meta
+            if rec.get("agentId"):
+                meta["agentId"] = rec["agentId"]
+            if isinstance(rec.get("data"), dict) and rec["data"].get("executionProfile"):
+                meta["executionProfile"] = rec["data"]["executionProfile"]
             ts_v = rec.get("ts")
             if isinstance(ts_v, (int, float)) and ts_v > (meta.get("updatedAt") or 0):
                 meta["updatedAt"] = ts_v
@@ -12272,6 +12281,12 @@ def _rehydrate_run_from_jsonl(run_id: str, project_root: str,
         chain = None
         for rec in run_lines:
             data = rec.get("data") or {}
+            if rec.get("agentId"):
+                agent_id = rec["agentId"]
+            if data.get("label") == "model changed":
+                model = data.get("model")
+                session_id = data.get("sessionId")
+                permission_mode = data.get("permissionMode")
             # Capture session_id from any agent frame that carries it.
             # claude: first-wins (existing behavior). codex: LATEST-wins -
             # every (re)spawn banner emits a `codex-session` status event,
@@ -12363,7 +12378,8 @@ def _rehydrate_run_from_jsonl(run_id: str, project_root: str,
             run_jobs.reduce_job(state.jobs, data)
             if data.get("executionProfile"):
                 state.execution_profile = data["executionProfile"]
-            if data.get("type") == "status" and data.get("model") and state.execution_profile:
+            if (data.get("type") == "status" and data.get("model") and state.execution_profile
+                    and not data.get("sidechain") and not data.get("parentToolUseId")):
                 state.execution_profile["resolvedModel"] = data["model"]
             if data.get("parentRunId"):
                 state.parent_run_id = data["parentRunId"]
@@ -12563,7 +12579,7 @@ class RunState:
                  # ("orchestrators" / "design-library"). Both None for
                  # ordinary project runs.
                  "scope", "section",
-                 "started_at", "events", "lock", "waiters",
+                 "started_at", "events", "lock", "waiters", "reply_lock",
                  # seq of the last event that is NOT lifecycle bookkeeping
                  # (see _is_lifecycle_event). The runs list's unread dot
                  # compares this, not lastSeq, against the read watermark.
@@ -12683,7 +12699,7 @@ class RunState:
                  # handling (finish, history commit, hooks) is over. /resume
                  # waits on it: respawning while the old drain is still in its
                  # finally-block lets that block finish() the NEW process.
-                 "exit_settled",
+                 "exit_settled", "stderr_settled",
                  # Set by /resume; the drain logs the first turn's cache read
                  # vs write after a respawn, then clears it. A miss there means
                  # the resume did not rebuild a byte-identical prefix.
@@ -12722,6 +12738,8 @@ class RunState:
         self.activity_seq = -1
         self.exit_settled = threading.Event()
         self.exit_settled.set()     # no drain yet; _drain_stdout clears it
+        self.stderr_settled = threading.Event()
+        self.stderr_settled.set()
         self._resume_probe = False
         # Live context tokens (see __slots__ comment). Lazily backfilled from
         # the event log for rehydrated runs by _run_context_tokens().
@@ -12740,6 +12758,7 @@ class RunState:
         self.updated_at = self.started_at
         self.events: list = []
         self.lock = threading.Lock()
+        self.reply_lock = threading.RLock()
         self.waiters: set = set()
         self.done = False
         self.exit_code = None
@@ -12840,13 +12859,14 @@ class RunState:
                 if data.get("type") == "job":
                     key = data.get("jobId") or data.get("taskId") or data.get("toolUseId")
                     data = dict(self.jobs.get(key, data))
-                if data.get("type") == "status" and data.get("model") and self.execution_profile:
+                if (data.get("type") == "status" and data.get("model") and self.execution_profile
+                        and not data.get("sidechain") and not data.get("parentToolUseId")):
                     self.execution_profile["resolvedModel"] = data["model"]
-            if isinstance(data, dict) and data.get("label") in ("spawned", "planner-dispatched"):
+            if isinstance(data, dict) and data.get("label") in ("spawned", "planner-dispatched", "resumed"):
                 if not self.execution_profile:
                     self.execution_profile = model_routing.resolve("inherit", self.agent_id, self.model, role=self.kind)
                 self.execution_profile["driver"] = getattr(self.proc, "mode", "stream-json" if self.agent_id == "claude" else "exec" if self.agent_id == "codex" else "headless" if self.agent_id == "gemini" else "run")
-                data = {**data, "executionProfile": self.execution_profile, "parentRunId": self.parent_run_id}
+                data = {**data, "executionProfile": dict(self.execution_profile), "parentRunId": self.parent_run_id}
             seq = len(self.events)
             self.events.append({"seq": seq, "type": ev_type, "data": data})
             self.updated_at = time.time()
@@ -14961,6 +14981,72 @@ def _transcript_from_run_events(state: "RunState") -> str:
     return context_policy.transcript(events)
 
 
+class ChatExecutionError(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
+def _switch_chat_execution(state, choice):
+    """Apply an explicit next-message choice while holding state.reply_lock.
+
+    A running turn is never migrated. Idle processes are fully reaped before
+    changing their state, so an old reader cannot finish the new process.
+    Cross-CLI switches replay the conversation, never another CLI's session ID.
+    """
+    if choice is None:
+        return False
+    if not isinstance(choice, dict) or choice.get("runtime") not in model_routing.RUNTIMES:
+        raise ChatExecutionError(400, "invalid chat runtime selection")
+    if state.kind != "freeform" or state.scope == "system":
+        raise ChatExecutionError(400, "model switching is supported in project chats")
+    try:
+        profile = model_routing.resolve(choice.get("model") or "inherit", choice["runtime"],
+                                        config=_compact_config(), role="agent")
+    except (ValueError, TypeError) as error:
+        raise ChatExecutionError(400, str(error)) from error
+    runtime, model = profile["runtime"], profile["model"]
+    if (runtime, model) == (state.agent_id, state.model):
+        return False
+    bin_path = detect_agent_bin(runtime)
+    if not bin_path:
+        raise ChatExecutionError(400, runtime + " CLI is unavailable; install it before switching")
+    with _PARK_LOCK:
+        if (state._compact_inflight or _pending_run_jobs(state)
+                or (state.process_running and not state.turn_done)):
+            raise ChatExecutionError(409, "wait for this turn and its agents to complete before switching models")
+        state.stop_reason = "model-switch"
+        if state.process_running:
+            _kill_run_tree(state)
+    try:
+        if state.proc is not None:
+            state.proc.wait(timeout=8)
+    except Exception as error:
+        raise ChatExecutionError(409, "the previous model is still stopping; try again shortly") from error
+    if not state.exit_settled.wait(timeout=15) or not state.stderr_settled.wait(timeout=5):
+        raise ChatExecutionError(409, "the previous model is still closing its session; try again shortly")
+    previous = {"runtime": state.agent_id, "model": state.model,
+                "resolvedModel": (state.execution_profile or {}).get("resolvedModel")}
+    handoff = runtime != state.agent_id
+    # For a same-CLI model change, keep its recorded session and driver.
+    if not handoff and (state.execution_profile or {}).get("driver"):
+        profile["driver"] = state.execution_profile["driver"]
+    if handoff:
+        state.session_id = None
+        state.context_tokens = None
+        state._ctx_usage = None
+        state._compact_epoch += 1
+        state.permission_mode = AGENT_DEFS[runtime].get("permission_default")
+    state.agent_id, state.model = runtime, model
+    state.execution_profile, state.bin_path = profile, bin_path
+    state.stop_reason = None
+    state.append("status", {"label": "model changed", "agentId": runtime, "model": model,
+                            "sessionId": state.session_id, "contextHandoff": handoff,
+                            "permissionMode": state.permission_mode,
+                            "previousExecution": previous, "executionProfile": dict(profile)})
+    return True
+
+
 def _drain_stdout(state: "RunState") -> None:
     """Thread target for every spawn: _drain_stdout_body plus the
     exit_settled bracket /resume waits on (see RunState.__slots__)."""
@@ -15214,7 +15300,7 @@ def _drain_stdout_body(state: "RunState") -> None:
         # "parked": _idle_watch_loop released an idle thread's process; the
         # next message resumes it, so the SIGTERM is ours, not a failure.
         if state.stop_reason in ("completed-orchestrator", "user-stop", "compacted",
-                                 "daemon-shutdown", "parked") and exit_code in (143, -15, None):
+                                 "daemon-shutdown", "parked", "model-switch") and exit_code in (143, -15, None):
             effective_exit = 0
         else:
             effective_exit = exit_code or 0 if exit_code is not None else exit_code
@@ -15245,7 +15331,8 @@ def _drain_stdout_body(state: "RunState") -> None:
             pass
         # A split thread that exited (crash, stop) still counts as finished
         # for its group's plan check.
-        _split_join_maybe(state)
+        if state.stop_reason != "model-switch":
+            _split_join_maybe(state)
         # Nothing queued and the compact is what ended this process: carry the
         # thread on rather than leaving the user to type "continue".
         try:
@@ -15318,6 +15405,14 @@ def _drain_stdout_body(state: "RunState") -> None:
 
 
 def _drain_stderr(state: "RunState") -> None:
+    state.stderr_settled.clear()
+    try:
+        _drain_stderr_body(state)
+    finally:
+        state.stderr_settled.set()
+
+
+def _drain_stderr_body(state: "RunState") -> None:
     # Codex emits its entire chat content on STDERR with a structured
     # plain-text protocol (banner / role markers / tool exec / tool result).
     # Route codex through a parser that converts those into agent events so
@@ -39358,6 +39453,22 @@ class H(http.server.SimpleHTTPRequestHandler):
     # form-answer round-trip and by any future "send another message" composer.
     def _run_user_message(self, run_id):
         body = self._read_json_body(max_bytes=4 * 1024 * 1024)
+        with RUNS_LOCK:
+            state = RUNS.get(run_id)
+        if not state:
+            return self._reply(404, {"error": "unknown runId", "runId": run_id})
+        with state.reply_lock:
+            if not (body.get("text") or "").strip():
+                return self._reply(400, {"error": "empty text"})
+            try:
+                switched = _switch_chat_execution(state, body.get("execution"))
+            except ChatExecutionError as error:
+                return self._reply(error.status, {"error": str(error)})
+            if switched:
+                return H._run_resume_body(self, run_id, state, body)
+            return H._run_user_message_body(self, run_id, state, body)
+
+    def _run_user_message_body(self, run_id, state, body):
         text = (body.get("text") or "").strip()
         if not text:
             return self._reply(400, {"error": "empty text"})
@@ -39386,7 +39497,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                 "error": "agent process is not running - resume to continue",
                 "needsResume": True,
             })
-        send, chat_mode = _mode_send(state, text, body.get("mode"), body.get("critic"))
+        send, chat_mode = _mode_send(state, (body.get("send") or "").strip() or text,
+                                     body.get("mode"), body.get("critic"))
         # Under _PARK_LOCK so the idle loop cannot park between our checks
         # and the write: it re-checks turn_done under the same lock.
         with _PARK_LOCK:
@@ -39409,7 +39521,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             state.turn_done = False
             state.stop_reason = None
         # Echo into the event log so the UI shows the message in-thread.
-        state.append("user_message", {"text": text, **chat_mode})
+        state.append("user_message", _user_echo(text, body.get("auto") or "", body.get("queueId") or "", chat_mode))
         return self._reply(200, {"ok": True})
 
     # ── message queue ─────────────────────────────────────────────────
@@ -39451,6 +39563,8 @@ class H(http.server.SimpleHTTPRequestHandler):
             "meta": body.get("meta") if isinstance(body.get("meta"), dict) else {},
             "at": time.time(),
         }
+        if body.get("execution") is not None:
+            entry["execution"] = body["execution"]
         # The mode picked when it was typed, applied when it is delivered.
         if _norm_mode_pick(body.get("mode")):
             entry["mode"] = _norm_mode_pick(body.get("mode"))
@@ -39903,6 +40017,17 @@ class H(http.server.SimpleHTTPRequestHandler):
             if not state:
                 return self._reply(404, {"error": "unknown runId", "runId": run_id,
                                           "hint": "tried to rehydrate from JSONL but the run wasn't found in any branch under the project"})
+        with state.reply_lock:
+            try:
+                _switch_chat_execution(state, body.get("execution"))
+            except ChatExecutionError as error:
+                return self._reply(error.status, {"error": str(error)})
+            return H._run_resume_body(self, run_id, state, body)
+
+    def _run_resume_body(self, run_id, state, body):
+        text = (body.get("text") or "").strip()
+        auto = str(body.get("auto") or "").strip()[:40]
+        queue_id = str(body.get("queueId") or "").strip()[:32]
         # Reject resume while a process is still RUNNING. Two flavours:
         #   • drivable (is_live: running + stdin pipe open, i.e. claude
         #     stream-json) - the caller should write to /user-message instead.
@@ -39987,7 +40112,10 @@ class H(http.server.SimpleHTTPRequestHandler):
         if not state.session_id:
             with state.lock:
                 _has_compact = _last_compact_index(list(state.events)) >= 0
-            if not _has_compact:
+                _has_handoff = any(e.get("type") == "status"
+                                   and (e.get("data") or {}).get("contextHandoff")
+                                   for e in state.events)
+            if not _has_compact and not _has_handoff:
                 return self._reply(409, {
                     "error": "no session id captured for this run; cannot resume",
                     "hint": "Claude Code may not have emitted its init frame before exit",
@@ -39996,8 +40124,8 @@ class H(http.server.SimpleHTTPRequestHandler):
             if _tr:
                 _compact_seed = (
                     "You are continuing a previous conversation whose history "
-                    "was compacted. Below is the handoff summary plus the "
-                    "turns since; resume from where it left off - do NOT redo "
+                    "has been handed over. Below is its saved context; "
+                    "resume from where it left off - do NOT redo "
                     "work shown as already done.\n\n"
                     "===== PRIOR CONVERSATION =====\n"
                     f"{_tr}\n"

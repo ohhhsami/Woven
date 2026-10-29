@@ -9470,6 +9470,27 @@ function pickAgentIdForChat() {
   } catch {}
   return "claude";
 }
+// Carry an explicit next-message selection, including CLI default (null).
+// No saved preference means keep the chat's existing execution choice.
+function chatExecutionChoice() {
+  const def = getDefaultForCapability("agent");
+  if (!def?.provider) return undefined;
+  return { runtime: pickAgentIdForChat(), model: def.model || null };
+}
+function chatRunExecution(events, run) {
+  let profile = run?.executionProfile || {};
+  let model = profile.resolvedModel || profile.model || null;
+  for (const ev of events || []) {
+    const d = ev.data;
+    if (!d || d.stale || d.sidechain || d.parentToolUseId) continue;
+    if (d.executionProfile) {
+      profile = d.executionProfile;
+      model = profile.resolvedModel || profile.model || null;
+    }
+    if (d.model && d.type === "status") model = d.model;
+  }
+  return { ...profile, runtime: profile.runtime || run?.agentId, model };
+}
 /* The model PROVIDER the build fan-out runs on, derived from the same agent-
    capability default pickAgentIdForChat() reads. The per-orchestrator/subagent
    override dropdowns offer models of THIS provider (GPT when agent=codex,
@@ -18504,7 +18525,7 @@ function AskUserQuestionCard({ ev, runId, answered, onAnswered }) {
 // "parked": the daemon released an idle thread's process (_idle_watch_loop);
 // the next message resumes the same session.
 const INTENTIONAL_STOPS = ["user-stop", "completed-orchestrator", "compacted",
-                           "daemon-shutdown", "parked"];
+                           "daemon-shutdown", "parked", "model-switch"];
 function isIntentionalStop(stopReason) {
   return INTENTIONAL_STOPS.indexOf(stopReason) >= 0;
 }
@@ -19862,13 +19883,8 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
   // Current model - set by Claude Code's `system/init` frame, then echoed on
   // every status frame. Display in the footer chip instead of the "done"
   // line so it's a steady label, not noise repeated on every turn end.
-  const runModel = useMemo(() => {
-    for (const ev of events) {
-      const d = ev.data;
-      if (d && d.model) return d.model;
-    }
-    return null;
-  }, [events]);
+  const runExecution = useMemo(() => chatRunExecution(events, run), [events, run]);
+  const runModel = runExecution.model;
 
   if (!run) return null;
 
@@ -20084,8 +20100,9 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
         chatMode=${effMode}
         critic=${criticSend}
         interceptSend=${guardsChanged ? handoffSend : null}
-        agentId=${run?.agentId}
-        runtimeDriver=${events.find(e => e.data?.executionProfile?.driver)?.data.executionProfile.driver || run?.executionProfile?.driver}
+        agentId=${runExecution.runtime}
+        runtimeDriver=${runExecution.driver}
+        followModelDefault=${variant !== "system" && run?.kind === "freeform"}
         userMsgCount=${userMsgCount}
         deliveredQueueIds=${deliveredQueueIds}
         disabled=${!isNew && (status === "streaming" || status === "connecting")}
@@ -21359,7 +21376,7 @@ function MdRefHoverCard({ text, kind, rect, onEnter, onLeave, onOpened }) {
     </div>
   `, document.body);
 }
-function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, onResumed, selectionCount, runStatus, onStop, toolbarLeft, toolbarRight, targetBar, agentId, runtimeDriver, userMsgCount, deliveredQueueIds, interceptSend, chatMode, critic, pointTool, dropRef, onSide, side }) {
+function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, onResumed, selectionCount, runStatus, onStop, toolbarLeft, toolbarRight, targetBar, agentId, runtimeDriver, followModelDefault = false, userMsgCount, deliveredQueueIds, interceptSend, chatMode, critic, pointTool, dropRef, onSide, side }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -22210,6 +22227,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
           mode: chatMode || undefined,
           // Same for the persona critique armed when it was typed.
           critic: critic || undefined,
+          execution: followModelDefault ? chatExecutionChoice() : undefined,
           meta: {
             attachments: env.attachments || [], uploads: env.uploads || [],
             fileRefs: env.fileRefs || [], scratchpads: env.scratchpads || [],
@@ -22237,6 +22255,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
   const dispatch = async (envelope, { steer = false } = {}) => {
     if (!runId) return false;
     const body = composeWithAttachments(envelope.text, envelope.attachments, envelope.uploads, envelope.fileRefs || [], envelope.scratchpads || [], envelope.points || []);
+    const execution = followModelDefault ? chatExecutionChoice() : undefined;
     setBusy(true); setError(null);
     try {
       // Two endpoints, each with its own "wrong endpoint" failure mode. We try
@@ -22260,8 +22279,8 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
         // `mode` = the footer's chat mode; the daemon folds its rules into
         // what the agent receives and stamps it on the echo (_mode_send).
         body: JSON.stringify(steer
-          ? { text: body, steer: true, mode: chatMode || undefined, critic: critic || undefined }
-          : { text: body, mode: chatMode || undefined, critic: critic || undefined }),
+          ? { text: body, steer: true, mode: chatMode || undefined, critic: critic || undefined, execution }
+          : { text: body, mode: chatMode || undefined, critic: critic || undefined, execution }),
       });
       // Converge, don't one-shot. While a stopped subprocess is mid
       // shutdown the daemon's two guards flip on DIFFERENT requests: /resume
