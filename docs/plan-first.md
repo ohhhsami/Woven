@@ -49,6 +49,7 @@ GREP IS FOR LOCATING, NOT FOR CONCLUDING. A term you cannot grep may still be on
 
 `New copy | Component | Dynamic value | Case | Type family`
 
+- `Component` is the design-system class of the component the text sits in, in backticks, as the page or the DS stylesheet writes it (`.badge--status`, `.modal__title`, `.btn.btn--primary`), never a plain name such as "Status pill", so the user can point at that exact component. Read the class off the page or the DS, never guess it; only a component the DS does not have yet gets its plain name and `(new)`.
 - `Dynamic value` is the live value that copy interpolates or reacts to, or `-` for static text.
 - Fill `Case` and `Type family` ONLY for text that is not the label of an action component: a button, link, tab or menu item takes its case and type from the component it lives in, so write `-` in both columns for those.
 - No user-facing text changes: write `No copy change.`

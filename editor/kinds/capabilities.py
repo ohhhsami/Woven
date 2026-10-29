@@ -1141,7 +1141,7 @@ Write exactly these four sections, in this order:
 
 **2. Logic** - one markdown table, columns exactly: `Trigger | What happens | State read or written | Edge case`.
 
-**3. Copy** - one markdown table of the text you will WRITE, columns exactly: `New copy | Component | Dynamic value | Case | Type family`. `Dynamic value` is the live value that copy interpolates or reacts to, or `-` for static text. Fill `Case` and `Type family` ONLY for text that is not the label of an action component: a button, link, tab or menu item takes its case and type from the component it lives in, so write `-` in both columns for those.
+**3. Copy** - one markdown table of the text you will WRITE, columns exactly: `New copy | Component | Dynamic value | Case | Type family`. `Component` is the design-system CLASS of the component the text sits in, in backticks, as the page or the DS stylesheet writes it (`.badge--status`, `.modal__title`, `.btn.btn--primary`), never a plain name such as "Status pill": the user points at that exact component, and the chat shows which DS components use the class. Read the class off the page or the DS, never guess it; only a component the DS does not have yet gets its plain name and `(new)`. `Dynamic value` is the live value that copy interpolates or reacts to, or `-` for static text. Fill `Case` and `Type family` ONLY for text that is not the label of an action component: a button, link, tab or menu item takes its case and type from the component it lives in, so write `-` in both columns for those.
 
 **4. Split** - the work items this plan breaks into, numbered, at most 4, one sentence each. Each must be buildable on its own by an agent that never sees this plan.
 
