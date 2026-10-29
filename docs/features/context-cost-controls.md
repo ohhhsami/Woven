@@ -15,7 +15,12 @@ segment in the bar and a row with its tokens and share of the window, then free
 space and the deferred tools (not loaded until a tool search asks for them).
 Collapsible groups list MCP servers, memory files, the largest agents and
 skills, and what the messages are made of (tool results, tool calls, assistant,
-user, and per tool). Message figures are shares, because the CLI counts them
+user, and per tool). The system prompt group splits the CLI's one figure into
+Claude Code's own prompt and the Woven preamble, then the preamble's largest
+`##` sections: the daemon reads the `--append-system-prompt` text from the
+run's argv and sizes each section by its share of the characters (a heading
+inside a fenced example such as a `checks` block is not a section). These are
+estimates that always add up to the CLI's figure. Message figures are shares, because the CLI counts them
 over the whole session transcript, which can exceed the live context. Clicking
 the **Context** title hides or shows the breakdown.
 

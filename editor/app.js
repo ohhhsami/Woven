@@ -19327,13 +19327,13 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
   // is the thread, an id is a side chat, "new" one not asked yet.
   const [sideChats, setSideChats] = useState([]);
   const [sideView, setSideView] = useState(null);
-  const [sidePending, setSidePending] = useState(null);   // { key, question }
+  const [sidePending, setSidePending] = useState({});     // { [chat id | "new"]: question }
   const [sideError, setSideError] = useState(null);       // { key, text }
   const sideSeqRef = useRef(0);
   const sideRunId = !isNew && run && run.runId ? run.runId : null;
   useEffect(() => {
     const seq = ++sideSeqRef.current;
-    setSideView(null); setSidePending(null); setSideError(null); setSideChats([]);
+    setSideView(null); setSidePending({}); setSideError(null); setSideChats([]);
     if (!sideRunId) return;
     fetch(apiUrl(`/__run/${encodeURIComponent(sideRunId)}/side`))
       .then(r => (r.ok ? r.json() : {}))
@@ -19358,20 +19358,35 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
   const sideSend = (question, opts = {}) => {
     if (!sideRunId) return false;
     if (!question) { setSideView("new"); setSideError(null); return true; }
-    const target = opts.newChat ? null : (sideView && sideView !== "new" ? sideView : null);
-    const key = target || "new";
-    if (sidePending && sidePending.key === key) return false;
+    const existing = opts.newChat ? null : (sideView && sideView !== "new" ? sideView : null);
+    if (existing && sidePending[existing] != null) return false;
     const seq = sideSeqRef.current;
-    setSideView(key); setSidePending({ key, question }); setSideError(null);
+    const settle = (key) => setSidePending(p => { const n = { ...p }; delete n[key]; return n; });
+    setSideError(null);
     stickRef.current = true;
-    sidePost({ op: "ask", chatId: target, question })
-      .then(j => {
-        if (sideSeqRef.current !== seq) return;
-        putSideChat(j.chat);
-        if (j.chat && key === "new") setSideView(v => (v === "new" ? j.chat.id : v));
-      })
-      .catch(e => { if (sideSeqRef.current === seq) setSideError({ key, text: e.message || String(e) }); })
-      .finally(() => { if (sideSeqRef.current === seq) setSidePending(p => (p && p.key === key ? null : p)); });
+    setSideView(existing || "new");
+    setSidePending(p => ({ ...p, [existing || "new"]: question }));
+    (async () => {
+      let chatId = existing;
+      try {
+        // A new side chat is created (and named) before it is asked, so it
+        // keeps its tab while the answer is coming, wherever the user goes.
+        if (!chatId) {
+          const made = await sidePost({ op: "create", question });
+          if (sideSeqRef.current !== seq) return;
+          chatId = made.chat.id;
+          putSideChat(made.chat);
+          setSideView(v => (v === "new" ? chatId : v));
+          setSidePending(p => { const n = { ...p, [chatId]: question }; delete n.new; return n; });
+        }
+        const j = await sidePost({ op: "ask", chatId, question });
+        if (sideSeqRef.current === seq) putSideChat(j.chat);
+      } catch (e) {
+        if (sideSeqRef.current === seq) setSideError({ key: chatId || "new", text: e.message || String(e) });
+      } finally {
+        if (sideSeqRef.current === seq) { settle(chatId || "new"); settle("new"); }
+      }
+    })();
     return true;
   };
   // Same stick-to-bottom as the thread: a side chat opens at its newest
@@ -19895,14 +19910,14 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
             <span className="chat-side-tab" key=${c.id}>
               <button type="button" role="tab" className="chat-active-tab" data-active=${sideView === c.id}
                 aria-selected=${sideView === c.id} onClick=${() => setSideView(c.id)} onDoubleClick=${() => renameSide(c)}>
-                ${sidePending && sidePending.key === c.id && html`<span className="chat-side-spin" aria-label="answering"/>`}${c.name}</button>
+                ${sidePending[c.id] != null && html`<span className="chat-side-spin" aria-label="answering"/>`}${c.name}</button>
               ${sideView === c.id && html`
                 <button type="button" className="chat-side-act" title="Rename" aria-label="Rename side chat" onClick=${() => renameSide(c)}><${Icon.Pen}/></button>
                 <button type="button" className="chat-side-act" title="Delete side chat" aria-label="Delete side chat" onClick=${() => deleteSide(c)}><${Icon.Trash}/></button>`}
             </span>`)}
           ${sideView === "new" && html`
             <button type="button" role="tab" className="chat-active-tab" data-active=${true} aria-selected=${true}>
-              ${sidePending && sidePending.key === "new" && html`<span className="chat-side-spin" aria-label="answering"/>`}New side chat</button>`}
+              ${sidePending.new != null && html`<span className="chat-side-spin" aria-label="answering"/>`}New side chat</button>`}
           <button type="button" className="chat-side-act" title="New side chat" aria-label="New side chat" onClick=${() => setSideView("new")}><${Icon.Plus}/></button>
         </div>
       `}
@@ -19930,7 +19945,7 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
           ${sideView ? (() => {
             const chat = sideChats.find(c => c.id === sideView);
             const msgs = (chat && chat.messages) || [];
-            const pending = sidePending && sidePending.key === sideView ? sidePending : null;
+            const pending = sidePending[sideView] != null ? { question: sidePending[sideView] } : null;
             const err = sideError && sideError.key === sideView ? sideError : null;
             const model = [...msgs].reverse().find(m => m.role === "agent" && m.model && !m.error)?.model;
             return html`
@@ -23515,10 +23530,19 @@ function ctxBreakdownGroups(bd) {
   const byTool = share((m.byTool || []).filter(t => t.tokens > 0));
   const more = (shown, count) => count > shown.length ? [{ name: `+${count - shown.length} more`, more: true }] : [];
   const agents = bd.agents?.top || [], skills = bd.skills?.top || [];
+  // The daemon splits the CLI's one System prompt figure by the length of
+  // each ## section of Woven's preamble; the rest is Claude Code's own.
+  const sp = bd.systemPrompt;
+  const spOther = sp?.otherSections?.count
+    ? [{ name: `${sp.otherSections.count} smaller sections`, tokens: sp.otherSections.tokens }] : [];
   return [
     { key: "messages", label: "Messages", count: null,
       items: kindSum ? [{ name: "Share of message tokens", heading: true }, ...share(kinds)] : [],
       sub: byTool.length ? { label: "By tool", items: byTool } : null },
+    { key: "system", label: CTX_CAT_NAMES.system_prompt, count: sp?.sectionCount ?? null,
+      items: sp ? [{ name: "Claude Code's own prompt", tokens: sp.base }, { name: "Woven preamble", tokens: sp.preamble }] : [],
+      sub: sp?.sections?.length ? { label: "Preamble sections, estimated by length",
+        items: [...sp.sections.map(s => ({ name: s.name, title: s.heading, tokens: s.tokens })), ...spOther] } : null },
     { key: "mcp", label: "MCP tools", count: (bd.mcpServers || []).reduce((n, s) => n + s.tools, 0),
       items: (bd.mcpServers || []).map(s => ({ name: s.name, note: `${s.tools} tools`, tokens: s.tokens, deferred: !s.tokens })) },
     { key: "memory", label: "Memory files", count: (bd.memoryFiles || []).length,

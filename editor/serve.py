@@ -14532,9 +14532,83 @@ def _ctx_usage_supported(state: "RunState") -> bool:
             and not isinstance(state.proc, runtime_drivers.ProcessDriver))
 
 
-def _ctx_usage_trim(resp: dict, project_root: str) -> dict:
+# Characters per token of Woven's preamble as the CLI counts it: 2.66-2.70
+# measured on whole setup, normal and scoped preambles (2.56-2.92 for single
+# sections). Only used to split the CLI's own System prompt figure.
+_CTX_PREAMBLE_CHARS_PER_TOKEN = 2.68
+_CTX_PREAMBLE_TOP = 10
+_CTX_HEADING = re.compile(r"^## +(\S.*)$")
+
+
+def _ctx_appended_prompt(proc) -> str:
+    """The --append-system-prompt text the run's CLI was started with."""
+    args = getattr(proc, "args", None)
+    if not isinstance(args, (list, tuple)):
+        return ""
+    for i in range(len(args) - 2, -1, -1):
+        if args[i] == "--append-system-prompt":
+            return str(args[i + 1] or "")
+    return ""
+
+
+def _ctx_heading_name(heading: str) -> str:
+    """'Exa web search - available, but PAID (hard rule)' -> 'Exa web search'."""
+    name = re.sub(r"\s*\([^()]*\)\s*$", "", heading.strip())
+    name = name.split(" - ", 1)[0]
+    return name.strip(" \t*#✶:").strip() or heading.strip()
+
+
+def _ctx_system_prompt_split(text: str, system_tokens: int):
+    """Split the CLI's System prompt figure into Woven's preamble sections
+    (cut at ## headings) and the rest, which is Claude Code's own prompt.
+    Sections are sized by character share, so they are estimates that always
+    add up to the CLI's figure."""
+    if not text or system_tokens <= 0:
+        return None
+    sections, cur, fence = [], ["", 0], None
+    for line in re.split(r"(?<=\n)", text):
+        s = line.strip()
+        if fence is None and s.startswith("```") and s.count("```") == 1:
+            fence = s[3:].strip()
+        elif fence is not None and re.fullmatch(r"`{3,}", s):
+            fence = None
+        else:
+            m = _CTX_HEADING.match(line.rstrip())
+            # A heading inside a ```lang example is not a section, and a bare
+            # fence left open by mistake must not swallow every heading after it.
+            if m and not fence:
+                fence = None
+                sections.append(cur)
+                cur = [m.group(1), 0]
+        cur[1] += len(line)
+    sections.append(cur)
+    # Text before the first heading is a section only when it says something;
+    # blank separators fold into the next one.
+    lead = sections.pop(0)
+    if text[:lead[1]].strip() or not sections:
+        sections.insert(0, ["Opening text", lead[1]])
+    else:
+        sections[0][1] += lead[1]
+    est = [chars / _CTX_PREAMBLE_CHARS_PER_TOKEN for _, chars in sections]
+    scale = min(1.0, system_tokens / sum(est)) if sum(est) else 0
+    rows = [{"name": _ctx_heading_name(h), "heading": h.strip(), "tokens": int(round(e * scale))}
+            for (h, _), e in zip(sections, est)]
+    preamble = sum(r["tokens"] for r in rows)
+    rows.sort(key=lambda r: -r["tokens"])
+    rest = rows[_CTX_PREAMBLE_TOP:]
+    return {
+        "base": max(0, system_tokens - preamble),
+        "preamble": preamble,
+        "sectionCount": len(rows),
+        "sections": rows[:_CTX_PREAMBLE_TOP],
+        "otherSections": {"count": len(rest), "tokens": sum(r["tokens"] for r in rest)},
+    }
+
+
+def _ctx_usage_trim(resp: dict, project_root: str, appended: str = "") -> dict:
     """The CLI's answer minus what the popover never shows (the /context
-    grid, every agent and skill path), with per-server MCP totals."""
+    grid, every agent and skill path), with per-server MCP totals and the
+    system prompt split into Woven's preamble sections."""
     def short(p):
         p = str(p or "")
         try:
@@ -14569,6 +14643,8 @@ def _ctx_usage_trim(resp: dict, project_root: str) -> dict:
             tools.append({"name": t.get("name") or "?",
                           "tokens": int(t.get("callTokens") or 0) + int(t.get("resultTokens") or 0)})
     tools.sort(key=lambda r: -r["tokens"])
+    system_tokens = sum(int(c.get("tokens") or 0) for c in resp.get("categories") or []
+                        if isinstance(c, dict) and c.get("id") == "system_prompt")
     return {
         "at": time.time(),
         "model": resp.get("model"),
@@ -14591,6 +14667,7 @@ def _ctx_usage_trim(resp: dict, project_root: str) -> dict:
                      "assistant": int(mb.get("assistantMessageTokens") or 0),
                      "user": int(mb.get("userMessageTokens") or 0),
                      "byTool": tools[:_CTX_USAGE_TOP]},
+        "systemPrompt": _ctx_system_prompt_split(appended, system_tokens),
     }
 
 
@@ -14638,7 +14715,8 @@ def _ctx_usage_take(state: "RunState", frame: dict) -> bool:
         done = state._ctx_usage_waiters.pop(rid)
     if resp.get("subtype") == "success" and isinstance(resp.get("response"), dict):
         try:
-            state._ctx_usage = _ctx_usage_trim(resp["response"], state.project_root)
+            state._ctx_usage = _ctx_usage_trim(resp["response"], state.project_root,
+                                               _ctx_appended_prompt(state.proc))
         except Exception as e:
             print(f"[ctx-usage] {state.run_id}: {e}", flush=True)
     if done is not None:
@@ -38839,6 +38917,9 @@ class H(http.server.SimpleHTTPRequestHandler):
     #   (unless force=1) while a gate card is waiting for the user.
     # ── Side chats (editor/side_chat.py) ──────────────────────────────
     # GET  /__run/<id>/side?project=                        -> {chats}
+    # POST /__run/<id>/side?project= {op: "create", question}       -> {chat}
+    #      a new, empty side chat named after its first question; the app
+    #      creates it first so it has its tab while the answer is coming
     # POST /__run/<id>/side?project= {op: "ask", chatId?, question}  -> {chat}
     #      no chatId opens a new side chat named after the question
     # POST /__run/<id>/side?project= {op: "rename", chatId, name}    -> {chat}
@@ -38877,6 +38958,12 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self._reply(200, {"chat": chat}) if chat else self._reply(404, {"error": "no such side chat"})
         if op == "delete":
             return self._reply(200, {"ok": _side.delete(root, run_id, chat_id or "")})
+        if op == "create":
+            try:
+                _gitops.ensure_gitignore(root, _GITIGNORE_LOCAL)
+            except Exception:
+                pass
+            return self._reply(200, {"chat": _side.create(root, run_id, _side.default_name(body.get("question")))})
         if op != "ask":
             return self._reply(400, {"error": f"unknown op: {op}"})
         question = str(body.get("question") or "").strip()
