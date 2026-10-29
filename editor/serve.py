@@ -10328,6 +10328,38 @@ def _file_watcher_known_projects():
                 out.append((pid, DEFAULT_PROJECT_ROOT))
     return out
 
+# Per-run cap on paths the watcher adds, so a run that writes a big asset
+# burst cannot grow every /__runs poll without bound.
+_FILE_WATCHER_TOUCHED_CAP = 400
+
+def _file_watcher_attribute_to_runs(project_root: str, rels) -> None:
+    """Add files the watcher saw change to every run that is mid-turn in this
+    project. The stream only records Write/Edit/MultiEdit/NotebookEdit calls
+    in touched_paths, so an agent that edits through its shell (a python or
+    sed rewrite, a script, another runtime's patch tool) lit no node with the
+    canvas worker badge. Concurrent runs in one project each get the path;
+    the badge layer unions them, so that costs nothing there."""
+    try:
+        root = os.path.realpath(project_root)
+    except Exception:
+        return
+    with RUNS_LOCK:
+        states = list(RUNS.values())
+    for s in states:
+        try:
+            if s.done or s.turn_done or not s.process_running:
+                continue
+            if not s.project_root or os.path.realpath(s.project_root) != root:
+                continue
+            with s.lock:
+                for rel in rels:
+                    if len(s.touched_paths) >= _FILE_WATCHER_TOUCHED_CAP:
+                        break
+                    if rel not in s.touched_paths:
+                        s.touched_paths.append(rel)
+        except Exception:
+            continue
+
 def _file_watcher_loop():
     """Daemon-thread main loop. Polls every project at
     FILE_WATCHER_INTERVAL_SEC. First pass per project seeds a baseline
@@ -10475,6 +10507,8 @@ def _file_watcher_loop():
                 # so the canvas refetches workflow.json and shows new dots.
                 if to_emit_assets:
                     to_emit_workflow = True
+                    if project_root:
+                        _file_watcher_attribute_to_runs(project_root, to_emit_assets)
                 if to_emit_workflow:
                     _broadcast_workflow_change(project_id)
                 if to_emit_assets:
@@ -12515,7 +12549,8 @@ class RunState:
                  # run so the finally-block fallback doesn't double-fire.
                  "_node_completion_fired",
                  # Project-relative paths this run has written (Write/Edit/
-                 # MultiEdit/NotebookEdit). Drives the canvas worker badge.
+                 # MultiEdit/NotebookEdit, plus what the file watcher sees
+                 # change mid-turn). Drives the canvas worker badge.
                  "touched_paths",
                  # daemon-side build-chain. Ordered node ids to
                  # auto-dispatch after THIS node completes cleanly (set from
@@ -12692,7 +12727,8 @@ class RunState:
         # these paths against each node's path/canonicalPaths to tether the
         # animated worker onto whatever node the agent is actually editing
         # (asset / view / prototype - any kind). Same capture point + tool
-        # whitelist as `modifying`.
+        # whitelist as `modifying`; _file_watcher_attribute_to_runs adds the
+        # files a shell edit changed, which no tool call names.
         self.touched_paths: list = []
         # Set by /__workflow/node/<id>/run?parent=<runId> (and carried down an
         # auto-chain) so a stalled child can be reported UP to whoever is
