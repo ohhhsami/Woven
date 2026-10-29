@@ -20431,23 +20431,68 @@ function __pickerSignatureRoots(sig) {
   return { cls, tok };
 }
 
+// Every design system's gallery sections and stylesheet vocabulary, read
+// once and shared by the `@designsystem` picker and the class hover card on
+// chat code chips. Heavy (one gallery + one stylesheet parse per DS), so it
+// loads on first use and is kept for a minute: a DS an agent just rebuilt
+// shows up on the next hover without a fetch per hover.
+const DS_INDEX_TTL_MS = 60000;
+let __dsIndexCache = null;
+function __dsGalleryIndex() {
+  const c = __dsIndexCache;
+  if (c && Date.now() - c.at < DS_INDEX_TTL_MS) return c.promise;
+  const promise = __dsReadGalleryIndex().catch(() => []);
+  __dsIndexCache = { at: Date.now(), promise };
+  return promise;
+}
+async function __dsReadGalleryIndex() {
+  const res = await fetch(apiUrl("/__design_system")).catch(() => null);
+  let systems = [];
+  try { if (res && res.ok) systems = (await res.json()).items || []; } catch {}
+  return Promise.all(systems.map(async (ds) => {
+    const dir = "design-systems/" + ds.id + "/";
+    const entry = {
+      ds, galleryRel: dir + "gallery.html", cssRel: dir + "styles.css",
+      sections: [], sectionClasses: new Map(), sectionCombos: new Map(),
+      vocab: { classes: new Set(), tokens: [] },
+    };
+    if (ds.hasGallery) {
+      try {
+        const g = await fetch(apiUrl("/" + entry.galleryRel));
+        if (g && g.ok) {
+          const raw = await g.text();
+          entry.sections = __pickerGallerySections(raw);
+          entry.sectionClasses = __pickerSectionClasses(raw);
+          entry.sectionCombos = __pickerSectionCombos(raw);
+        }
+      } catch { /* a DS without a parseable gallery still contributes its root row */ }
+    }
+    // The stylesheet is the authority on what actually exists. Without it
+    // there are no class or token rows - a guessed class is worse than none.
+    // A component DS has only its generated build/ds.css.
+    for (const name of ["styles.css", "all.css", "build/ds.css"]) {
+      try {
+        const c = await fetch(apiUrl("/" + dir + name));
+        if (c && c.ok) { entry.cssRel = dir + name; entry.vocab = __pickerParseDsCss(await c.text()); break; }
+      } catch { /* no stylesheet reachable - sections still stand on their own */ }
+    }
+    return entry;
+  }));
+}
+
 // Design systems - the DS itself, every SECTION of its gallery (buttons,
 // forms, tables …), then the CLASSES and TOKENS those sections are built
-// from, and its templates / shells. Heavy enough (one gallery + one
-// stylesheet parse per DS) to stay lazy: nothing here loads until
+// from, and its templates / shells. Lazy: nothing here loads until
 // `@designsystem` is actually opened.
 async function __pickerLoadDesignSystems() {
-  const [dsRes, fRes] = await Promise.all([
-    fetch(apiUrl("/__design_system")).catch(() => null),
+  const [index, fRes] = await Promise.all([
+    __dsGalleryIndex(),
     fetch(apiUrl("/__list_files?root=design-systems&exts=html")).catch(() => null),
   ]);
-  let systems = [];
-  try { if (dsRes && dsRes.ok) systems = (await dsRes.json()).items || []; } catch {}
   let dsFiles = [];
   try { if (fRes && fRes.ok) dsFiles = (await fRes.json()).files || []; } catch {}
   const out = [];
-  for (const ds of systems) {
-    const galleryRel = "design-systems/" + ds.id + "/gallery.html";
+  for (const { ds, galleryRel, cssRel, sections, sectionClasses, sectionCombos, vocab } of index) {
     out.push({
       ns: "designsystem", kind: "ds", slug: ds.id,
       name: ds.label ? ds.id + " · " + ds.label : ds.id,
@@ -20464,18 +20509,6 @@ async function __pickerLoadDesignSystems() {
     // CSS). Variants outrank bare classes because they are what you point an
     // agent AT - ".btn--primary" is a concept, ".btn.btn--primary.is-hover"
     // is a thing on the page.
-    let sections = [], sectionClasses = new Map(), sectionCombos = new Map();
-    if (ds.hasGallery) {
-      try {
-        const g = await fetch(apiUrl("/" + galleryRel));
-        if (g && g.ok) {
-          const raw = await g.text();
-          sections = __pickerGallerySections(raw);
-          sectionClasses = __pickerSectionClasses(raw);
-          sectionCombos = __pickerSectionCombos(raw);
-        }
-      } catch { /* a DS without a parseable gallery still contributes its root row */ }
-    }
     for (const sec of sections) {
       out.push({
         ns: "designsystem", kind: "ds-section", slug: ds.id + "/" + sec.id,
@@ -20490,15 +20523,6 @@ async function __pickerLoadDesignSystems() {
         preview: { kind: "page", src: "/" + galleryRel + "#" + sec.id, anchor: sec.id, el: "#" + escAttr(sec.id) },
       });
     }
-    // The stylesheet is the authority on what actually exists. Without it
-    // there are no class or token rows - a guessed class is worse than none.
-    const cssRel = "design-systems/" + ds.id + "/styles.css";
-    let vocab = { classes: new Set(), tokens: [] };
-    try {
-      let c = await fetch(apiUrl("/" + cssRel));
-      if (!c || !c.ok) c = await fetch(apiUrl("/design-systems/" + ds.id + "/all.css"));
-      if (c && c.ok) vocab = __pickerParseDsCss(await c.text());
-    } catch { /* no stylesheet reachable - sections still stand on their own */ }
     const claimed = new Set();
     const pushClass = (cls, sec) => {
       if (claimed.has(cls)) return;
@@ -21046,14 +21070,10 @@ function useHoverHold(close, ms = 220) {
   }, [ms]);
   return { hold, drop };
 }
-// Hover card over a point chip: preview above, "{n} {label} {where}" below.
-// The owner closes it on a short delay (useHoverHold) and onEnter cancels
-// that, so the pointer can cross the gap and click the preview to zoom.
-// It opens above the number, or below it when the screen has no room above
-// (a number near the top of the chat), measured from the card's real height,
-// which changes once the preview picture loads.
-function PointChipHoverCard({ point, threadKey, rect, onEnter, onLeave }) {
-  const item = __pointPickerItem(point, threadKey);
+// Where a hover card sits beside its trigger `rect`: above it, or below it
+// when the screen has no room above (a trigger near the top of the chat),
+// measured from the card's real height, which changes once a preview loads.
+function useHoverCardPlace(rect, W) {
   const cardRef = useRef(null);
   const [h, setH] = useState(0);
   useLayoutEffect(() => {
@@ -21065,12 +21085,12 @@ function PointChipHoverCard({ point, threadKey, rect, onEnter, onLeave }) {
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const W = 280, GAP = 14, P = 8;
+  const GAP = 14, P = 8;
   const vw = window.innerWidth, vh = window.innerHeight;
   const left = Math.max(P, Math.min(vw - W - P, rect.left - 16));
   const chipBottom = rect.top + (rect.height || 0);
   const roomAbove = rect.top - GAP - P, roomBelow = vh - chipBottom - GAP - P;
-  // Above grows upward from the number (bottom-anchored); below grows down.
+  // Above grows upward from the trigger (bottom-anchored); below grows down.
   // When neither side fits, take the roomier side and clamp to the screen.
   let place;
   if (h <= roomAbove || roomAbove >= roomBelow) {
@@ -21078,8 +21098,16 @@ function PointChipHoverCard({ point, threadKey, rect, onEnter, onLeave }) {
   } else {
     place = { top: Math.max(P, Math.min(vh - h - P, chipBottom + GAP)) + "px" };
   }
+  return { cardRef, style: { left: left + "px", width: W + "px", ...place } };
+}
+// Hover card over a point chip: preview above, "{n} {label} {where}" below.
+// The owner closes it on a short delay (useHoverHold) and onEnter cancels
+// that, so the pointer can cross the gap and click the preview to zoom.
+function PointChipHoverCard({ point, threadKey, rect, onEnter, onLeave }) {
+  const item = __pointPickerItem(point, threadKey);
+  const { cardRef, style } = useHoverCardPlace(rect, 280);
   return createPortal(html`
-    <div ref=${cardRef} className="wf-point-hover" style=${{ left: left + "px", width: W + "px", ...place }} role="tooltip"
+    <div ref=${cardRef} className="wf-point-hover" style=${style} role="tooltip"
       onMouseEnter=${onEnter} onMouseLeave=${onLeave} onMouseDown=${(e) => e.preventDefault()}>
       <${PickerPreview} key=${item.slug + ":" + (item.preview ? item.preview.src : "")} item=${item}/>
       <div className="wf-point-hover-foot">
@@ -21088,6 +21116,165 @@ function PointChipHoverCard({ point, threadKey, rect, onEnter, onLeave }) {
         <span className="wf-point-hover-where">${item.description}</span>
       </div>
       ${point.lost && html`<div className="wf-point-hover-lost">Not on this page anymore</div>`}
+    </div>
+  `, document.body);
+}
+
+// Code chips that name something the project has: a design-system class
+// (".field__label", ".btn.btn--primary") or a page ("x.html",
+// "<branch>/x.html"). Anything else stays a plain chip. A file extension
+// written as a chip (".html", ".env") is not a class.
+const MD_REF_CLASS_RE = /^(?:\.-?[A-Za-z_][\w-]*)+$/;
+const MD_REF_NOT_CLASS_RE = /^\.(?:html?|css|s[ac]ss|m?js|cjs|jsx|tsx?|json|md|py|sh|ya?ml|toml|txt|csv|xlsx?|png|jpe?g|gif|svg|webp|avif|mp4|mov|webm|mp3|wav|ogg|woff2?|ttf|otf|zip|env|git\w*|DS_Store)$/i;
+const MD_REF_PAGE_RE = /^(?!https?:)[^\s`<>"'|]*[\w-]\.html?(?:[?#]\S*)?$/i;
+function mdCodeRefKind(text) {
+  if (MD_REF_CLASS_RE.test(text)) return MD_REF_NOT_CLASS_RE.test(text) ? null : "class";
+  if (MD_REF_PAGE_RE.test(text)) return "page";
+  return null;
+}
+// Which design-system components use a class (or a compound such as
+// ".btn.btn--primary"): every gallery section whose markup carries all of
+// it, the project's own DS first and, inside a DS, the sections that OWN the
+// class (their signature names its root) before the ones that only use it.
+// `declared` names the systems whose stylesheet has it, so a class no
+// gallery shows still reads as real API.
+async function dsClassUsage(selector) {
+  const classes = selector.split(".").filter(Boolean);
+  const roots = new Set(classes.map(__pickerClassRoot));
+  const bound = (D && D.meta && D.meta.dsRef && D.meta.dsRef.id) || null;
+  const index = [...await __dsGalleryIndex()].sort((a, b) => (b.ds.id === bound) - (a.ds.id === bound));
+  const hits = [], declared = [];
+  for (const e of index) {
+    if (classes.every(c => e.vocab.classes.has(c))) declared.push(e.ds.id);
+    const owns = (sec) => [...__pickerSignatureRoots(sec.code).cls].some(r => roots.has(r));
+    const used = e.sections.filter(sec => {
+      const set = e.sectionClasses.get(sec.id);
+      return !!set && classes.every(c => set.has(c));
+    });
+    for (const sec of [...used.filter(owns), ...used.filter(s => !owns(s))]) {
+      hits.push({
+        dsId: e.ds.id, title: sec.title, slug: e.ds.id + "/" + sec.id,
+        // Scoped to the section: the first match in the whole gallery may sit
+        // in another component.
+        preview: { kind: "page", src: "/" + e.galleryRel + "#" + sec.id, anchor: sec.id,
+                   el: "#" + escAttr(sec.id) + " " + classes.map(c => "." + escAttr(c)).join("") },
+      });
+    }
+  }
+  return { hits, declared, systems: index.length };
+}
+// Pages a code chip can name: every HTML page under source/ (the @file
+// picker's list) plus design-system templates and shells. Listed again
+// after 15s, so a page the agent just wrote resolves on the next hover.
+const MD_PAGES_TTL_MS = 15000;
+let __mdPagesCache = null;
+function __mdPages() {
+  const c = __mdPagesCache;
+  if (c && Date.now() - c.at < MD_PAGES_TTL_MS) return c.promise;
+  const promise = Promise.all([
+    __pickerLoadFiles().catch(() => []),
+    fetch(apiUrl("/__list_files?root=design-systems&exts=html")).then(r => (r.ok ? r.json() : {})).catch(() => ({})),
+  ]).then(([pages, ds]) => [...pages.map(p => p.slug), ...((ds && ds.files) || []).map(f => f.path)]);
+  __mdPagesCache = { at: Date.now(), promise };
+  return promise;
+}
+// The page a chip names: that project path, else the page whose path ends
+// with what the chip says, the active prototype's copy first.
+async function mdPageRef(text) {
+  let want = text.replace(/[?#].*$/, "").replace(/^\.?\/+/, "");
+  const inProject = /(?:^|\/)((?:source|design-systems)\/.+)$/.exec(want);
+  if (inProject) want = inProject[1];
+  const paths = await __mdPages();
+  const hits = paths.filter(p => p === want || p.endsWith("/" + want));
+  const mine = "source/" + activePrototypeSlug() + "/";
+  hits.sort((a, b) => b.startsWith(mine) - a.startsWith(mine) || a.length - b.length);
+  return { path: hits[0] || null, more: Math.max(0, hits.length - 1) };
+}
+// A code chip naming a design-system class or a page. Resting on it opens
+// the point chip's hover card: the components that use the class, or the
+// page itself. It waits a beat first, so reading past a chip opens nothing.
+const MD_REF_OPEN_MS = 260;
+function MdRefCode({ text, kind }) {
+  const [rect, setRect] = useState(null);
+  const hover = useHoverHold(() => setRect(null));
+  const openTimer = useRef(0);
+  useEffect(() => () => clearTimeout(openTimer.current), []);
+  // The card is a React child (portalled), so entering it also fires this
+  // chip's onMouseEnter: only the chip itself arms the card.
+  return h("code", {
+    className: "md-code md-code-ref",
+    onMouseEnter: (e) => {
+      hover.hold();
+      if (rect || !e.currentTarget.contains(e.target)) return;
+      const el = e.currentTarget;
+      clearTimeout(openTimer.current);
+      openTimer.current = setTimeout(() => {
+        const r = el.getBoundingClientRect();
+        setRect({ left: r.left, top: r.top, width: r.width, height: r.height });
+      }, MD_REF_OPEN_MS);
+    },
+    onMouseLeave: () => { clearTimeout(openTimer.current); hover.drop(); },
+  }, text, rect && h(MdRefHoverCard, { text, kind, rect, onEnter: hover.hold, onLeave: hover.drop }));
+}
+// Class: a preview of one component using it, then every component that
+// does (resting on a row previews it, a click opens it large). Page: a
+// preview of the page. Both load behind the preview skeleton.
+function MdRefHoverCard({ text, kind, rect, onEnter, onLeave }) {
+  const { cardRef, style } = useHoverCardPlace(rect, 300);
+  const [info, setInfo] = useState(null);
+  const [sel, setSel] = useState(0);
+  useEffect(() => {
+    let live = true;
+    (kind === "class" ? dsClassUsage(text) : mdPageRef(text))
+      .then((r) => { if (live) setInfo(r); }, () => { if (live) setInfo({}); });
+    return () => { live = false; };
+  }, [text, kind]);
+  const foot = (where) => html`
+    <div className="wf-point-hover-foot">
+      <span className="wf-point-hover-label">${text}</span>
+      ${where && html`<span className="wf-point-hover-where">${where}</span>`}
+    </div>`;
+  let body;
+  if (!info) {
+    body = html`<div className="chat-slash-detail-frame" data-state="loading"><div className="chat-slash-detail-skel">loading preview…</div></div>`;
+  } else if (kind === "class") {
+    const hits = info.hits || [];
+    const hit = hits[Math.min(sel, hits.length - 1)];
+    const systems = [...new Set(hits.map(x => x.dsId))];
+    const zoom = (x) => dispatchPageZoom({ src: x.preview.src, el: x.preview.el, anchor: x.preview.anchor }, x.title);
+    body = hit ? html`
+      <${PickerPreview} key=${hit.slug} item=${{ kind: "ds-class", slug: hit.slug, name: hit.title, preview: hit.preview }}/>
+      ${foot(hits.length + (hits.length === 1 ? " component" : " components") + (systems.length === 1 ? " · " + systems[0] : ""))}
+      <div className="md-ref-list">
+        ${hits.map((x, i) => html`
+          <button type="button" key=${x.slug} className=${"md-ref-row" + (x === hit ? " is-on" : "")}
+            onMouseEnter=${() => setSel(i)}
+            onClick=${(e) => { e.stopPropagation(); zoom(x); }}>
+            <span className="md-ref-row-name">${x.title}</span>
+            ${systems.length > 1 && html`<span className="md-ref-row-ds">${x.dsId}</span>`}
+          </button>`)}
+      </div>
+    ` : html`
+      ${foot("")}
+      <div className="wf-point-hover-lost">${
+        (info.declared || []).length ? "Declared in the " + info.declared.join(", ") + " styles. No gallery component shows it."
+        : info.systems ? "No design system declares this class."
+        : "This project has no design system."}</div>
+    `;
+  } else {
+    const path = info.path;
+    body = path ? html`
+      <${PickerPreview} key=${path} item=${{ kind: "file", slug: path, name: path.split("/").pop(), preview: { kind: "page", src: "/" + path } }}/>
+      ${foot(path.replace(/^source\//, "").split("/").slice(0, -1).join("/") + (info.more ? " · " + info.more + " more" : ""))}
+    ` : html`
+      ${foot("")}
+      <div className="wf-point-hover-lost">No page with this name in the project.</div>
+    `;
+  }
+  return createPortal(html`
+    <div ref=${cardRef} className="wf-point-hover md-ref-hover" style=${style} role="tooltip"
+      onMouseEnter=${onEnter} onMouseLeave=${onLeave} onMouseDown=${(e) => e.preventDefault()}>
+      ${body}
     </div>
   `, document.body);
 }
@@ -23713,7 +23900,8 @@ function inlineParse(text) {
     const m = best.m;
     const key = `i${k++}`;
     if (best.kind === "code") {
-      out.push(h("code", { className: "md-code", key }, m[1]));
+      const ref = mdCodeRefKind(m[1]);
+      out.push(ref ? h(MdRefCode, { key, text: m[1], kind: ref }) : h("code", { className: "md-code", key }, m[1]));
       rest = rest.slice(start + m[0].length);
     } else if (best.kind === "bold" || best.kind === "boldu") {
       out.push(h("strong", { key }, ...inlineParse(m[1])));

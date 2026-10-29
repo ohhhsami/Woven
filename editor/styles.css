@@ -37606,6 +37606,34 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
 .wf-point-hover-label { font-family: var(--font-mono); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wf-point-hover-where { color: var(--text-faint); flex: 0 0 auto; }
 .wf-point-hover-lost { margin-top: 4px; font-size: 11px; color: var(--text-faint); }
+/* A code chip naming a design-system class or a page opens the same card:
+   the components that use the class (one row each), or the page itself. */
+.md-code-ref:hover { border-color: var(--text-faint); }
+.md-ref-list {
+  display: flex;
+  flex-direction: column;
+  margin-top: 4px;
+  max-height: 140px;
+  overflow-y: auto;
+}
+.md-ref-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text-muted);
+  text-align: left;
+  cursor: zoom-in;
+}
+.md-ref-row.is-on { background: var(--surface-2); color: var(--text); }
+.md-ref-row-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.md-ref-row-ds { flex: 0 0 auto; font-size: 11px; color: var(--text-faint); }
 
 /* "=" menu: an inert hint row, then one row per point in the thread. */
 .chat-slash-item.chat-slash-item-hint {
