@@ -26919,6 +26919,21 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
 @media (prefers-reduced-motion: reduce) {
   .chat-row-hit { animation: none; }
 }
+/* A sent [n] clicked in the chat flashes the part it names (a table cell,
+   code block, picture) inside its box, or marks the words it names. */
+.chat-part-hit {
+  outline: 2px solid var(--wf-point-ring);
+  outline-offset: -2px;
+  border-radius: 3px;
+  animation: chat-part-hit-fade 2.6s ease-out forwards;
+}
+@keyframes chat-part-hit-fade {
+  0%, 60% { outline-color: var(--wf-point-ring); }
+  100% { outline-color: transparent; }
+}
+::highlight(woven-point-hit) {
+  background-color: color-mix(in oklab, var(--wf-point-bg) 30%, transparent);
+}
 /* Search jumped to a message older than the tail the editor loads. */
 .chat-focus-miss {
   display: flex; align-items: flex-start; gap: 8px;

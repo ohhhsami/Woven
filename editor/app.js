@@ -27803,18 +27803,42 @@ function __pointsInMessage(text) {
   if (pic) for (const n of pic[1].match(/\d+/g)) { const p = out.get(Number(n)); if (p) p.picture = pic[2]; }
   return out;
 }
-// Scroll the transcript to the message a chat point names and flash it (the
-// same wash a search jump uses). False when it is not in the loaded part.
+// Scroll the transcript to what a chat point names and flash it: the part
+// (a table cell, code block, picture) or the words when it names those, else
+// the whole message with the same wash a search jump uses. The seq alone is
+// not proof: a plan check or split thread carries a copy of the message whose
+// numbers name rows of the planning thread, and seqs restart per thread. So
+// the row must also start with the point's excerpt (the message's opening
+// words), and no match anywhere means no jump. False when it did not jump.
 function chatPointJump(point, from) {
   if (!point || point.kind !== "chat") return false;
   const body = (from && from.closest && from.closest(".chat-body")) || document.querySelector(".chat-body");
-  const row = body ? body.querySelector('[data-chat-seq="' + point.seq + '"]') : null;
+  if (!body) return false;
+  const ex = chatPointNorm(point.excerpt).replace(/…$/, "").trimEnd();
+  const fits = (r) => !ex || chatPointNorm(chatPointText(r).text).startsWith(ex);
+  let row = body.querySelector('[data-chat-seq="' + point.seq + '"]');
+  if (!row || !fits(row)) row = Array.from(body.querySelectorAll("[data-chat-seq]")).find(fits) || null;
   if (!row) return false;
-  try { row.scrollIntoView({ block: "center", behavior: "smooth" }); } catch { /* old engine */ }
-  row.classList.remove("chat-row-hit");
-  void row.offsetWidth;   // restart the wash on a second click
-  row.classList.add("chat-row-hit");
-  setTimeout(() => { try { row.classList.remove("chat-row-hit"); } catch {} }, 2600);
+  const partEl = point.part ? (chatPointPartEl(row, point.part) || chatPointPartByDetail(row, point.part)) : null;
+  const range = !partEl && point.quote ? (chatPointRange(row, point) || chatPointRangeByQuote(row, point.quote)) : null;
+  // The transcript scrolls itself: scrollIntoView would also move the
+  // editor's overflow:hidden containers around the chat.
+  const r = (range || partEl || row).getBoundingClientRect();
+  const b = body.getBoundingClientRect();
+  const dy = r.height > b.height - 32 ? r.top - b.top - 16 : (r.top + r.height / 2) - (b.top + b.height / 2);
+  try { body.scrollBy({ top: dy, behavior: "smooth" }); } catch { body.scrollTop += dy; }
+  const flash = (el, cls) => {
+    el.classList.remove(cls);
+    void el.offsetWidth;   // restart the flash on a second click
+    el.classList.add(cls);
+    setTimeout(() => { try { el.classList.remove(cls); } catch {} }, 2600);
+  };
+  if (partEl) flash(partEl, "chat-part-hit");
+  else if (range && typeof CSS !== "undefined" && CSS.highlights && typeof Highlight === "function") {
+    const hl = new Highlight(range);
+    CSS.highlights.set("woven-point-hit", hl);
+    setTimeout(() => { if (CSS.highlights.get("woven-point-hit") === hl) CSS.highlights.delete("woven-point-hit"); }, 2600);
+  } else flash(row, "chat-row-hit");
   return true;
 }
 // A sent [n] that names something on a page opens that page in Preview, and
@@ -48602,6 +48626,47 @@ function wfPointSelector(el) {
   }
   return elementPatchSelector(el);
 }
+// Clicks made on a page since it loaded, oldest first, as point anchors
+// (selector + fingerprint). A point made on the page keeps them, so a click
+// on its number in the chat can replay them on a fresh load and bring back
+// what the page showed then (a slideout a row click built, an open tab).
+// Installed once per page document by the page trackers (Preview tabs,
+// prototype and asset nodes); per document, not window, because a frame's
+// first page reuses the window of its initial blank document. Only real
+// presses count: a replay, and a page's own el.click(), must not record
+// themselves again.
+const WF_CLICK_TRAIL_MAX = 30;
+function wfClickTrailTrack(win) {
+  try {
+    const doc = win && win.document;
+    if (!doc || doc.__thClickTrail) return;
+    doc.__thClickTrail = [];
+    doc.addEventListener("click", (e) => {
+      if (!e.isTrusted) return;
+      const WP = window.WovenPoints;
+      if (WP && WP.mode().armed) return;
+      const el = e.target && e.target.nodeType === 1 ? e.target : e.target && e.target.parentElement;
+      if (!el || /^(html|body)$/i.test(el.tagName)) return;
+      const t = doc.__thClickTrail;
+      t.push({ selector: wfPointSelector(el), fp: _elementDeleteFingerprint(el) });
+      if (t.length > WF_CLICK_TRAIL_MAX) t.shift();
+    }, true);
+  } catch {}
+}
+// A full press on `el` in its own page (pointer, mouse, click), for pages
+// that open things on pointerdown as well as on click.
+function wfReplayPress(el) {
+  const win = el.ownerDocument.defaultView;
+  const r = el.getBoundingClientRect();
+  const o = { bubbles: true, cancelable: true, composed: true, view: win, button: 0,
+    clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+  const p = { ...o, pointerId: 1, isPrimary: true, pointerType: "mouse" };
+  try { el.dispatchEvent(new win.PointerEvent("pointerdown", p)); } catch {}
+  el.dispatchEvent(new win.MouseEvent("mousedown", o));
+  try { el.dispatchEvent(new win.PointerEvent("pointerup", p)); } catch {}
+  el.dispatchEvent(new win.MouseEvent("mouseup", o));
+  el.dispatchEvent(new win.MouseEvent("click", o));
+}
 function wfPointAnchor(el) {
   const html = el.outerHTML || "";
   const close = html.indexOf(">");
@@ -48686,7 +48751,11 @@ function wfPointData(hit) {
   }
   const n = hit.node || null;
   const nodeBits = n ? { nodeId: n.id, nodeTitle: n.title || n.label || n.name || "", nodeKind: n.kind || "" } : {};
-  if (hit.kind === "element") return { kind: "element", page: hit.page, ...nodeBits, anchor: wfPointAnchor(hit.el) };
+  if (hit.kind === "element") {
+    let trail = null;
+    try { trail = hit.el.ownerDocument.__thClickTrail; } catch {}
+    return { kind: "element", page: hit.page, ...nodeBits, anchor: wfPointAnchor(hit.el), ...(trail && trail.length ? { trail: trail.slice() } : {}) };
+  }
   return { kind: "node", page: hit.page || null, ...nodeBits };
 }
 // Same target as an existing point? Then the click names that point again
@@ -49278,6 +49347,43 @@ function chatPointPartEl(row, part) {
   if (ok(el)) return el;
   const cands = Array.from(row.querySelectorAll(part.tag)).filter(ok);
   return cands.length === 1 ? cands[0] : null;
+}
+// The part element from its description alone (a point parsed back from a
+// sent message has no path), or when its path and text no longer agree:
+// "table 2, row 1, column "Due": ...", "the 2nd code block in ...".
+function chatPointPartByDetail(row, part) {
+  const detail = (part && part.detail) || "";
+  const label = (part && part.label) || "";
+  const nthOf = (sel) => {
+    const m = /^the (\d+)(?:st|nd|rd|th)\b/.exec(detail);
+    return m ? row.querySelectorAll(sel)[Number(m[1]) - 1] || null : null;
+  };
+  if (label === "table cell") {
+    const m = /^table (\d+), (?:header of column (\d+)|row (\d+), column (?:"([^"]*)"|(\d+))):/.exec(detail);
+    const table = m && row.querySelectorAll("table")[Number(m[1]) - 1];
+    if (!table) return null;
+    const headRow = table.querySelector("thead tr");
+    if (m[2]) return (headRow && headRow.children[Number(m[2]) - 1]) || null;
+    const head = Array.from((headRow && headRow.children) || []);
+    const col = m[4] != null ? head.findIndex(h => chatPointNorm(h.textContent) === m[4]) : Number(m[5]) - 1;
+    const body = Array.from(table.querySelectorAll("tr")).filter(tr => !(tr.parentElement && tr.parentElement.tagName === "THEAD"));
+    const tr = body.find(t => Array.from(t.parentElement.children).indexOf(t) + 1 === Number(m[3]));
+    return (tr && col >= 0 && tr.children[col]) || null;
+  }
+  if (label === "code block") return nthOf("pre");
+  if (label === "image") return nthOf("img");
+  if (label === "diagram") return nthOf(".md-mermaid");
+  if (/ preview$/.test(label)) return nthOf(".md-preview");
+  return null;
+}
+// The words a quote names when the point has no offsets (parsed back from a
+// sent message): the first place the message holds them, any spacing.
+function chatPointRangeByQuote(row, quote) {
+  const q = chatPointNorm(quote).replace(/…$/, "").trimEnd();
+  if (!q) return null;
+  const m = new RegExp(q.split(" ").map(w => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+")).exec(chatPointText(row).text);
+  if (!m) return null;
+  return chatPointRange(row, { qStart: m.index, qEnd: m.index + m[0].length, quote: chatPointClip(chatPointNorm(m[0]), 1000) });
 }
 function chatPointPartAt(target, row) {
   const start = target && target.nodeType === 1 ? target : (target && target.parentElement);
@@ -67048,8 +67154,10 @@ function ProtoViewerPointLayer({ stageRef, activeId, zoom, deviceVp, visible }) 
     return () => mo.disconnect();
   }, []);
   // A sent [n] clicked in the chat (wfPointReveal): once the active tab shows
-  // its page, scroll the element into view and ring it for a moment. One the
-  // fresh page does not show (a closed slideout) gets a note instead.
+  // its page, scroll the element into view and ring it for a moment. When the
+  // page does not show it, the clicks the user made before pointing (the
+  // point's trail) are replayed on a fresh load to bring back that state (a
+  // slideout a row click builds). Still nothing: a note instead.
   const [revealReq, setRevealReq] = useState(() => WF_POINT_REVEAL);
   const [reveal, setReveal] = useState(null);   // { n, rect } | { n, hidden }
   useEffect(() => {
@@ -67066,6 +67174,25 @@ function ProtoViewerPointLayer({ stageRef, activeId, zoom, deviceVp, visible }) 
     if (p.kind !== "element") { setRevealReq(null); return; }   // the page itself is the target
     let cancelled = false, timer = 0, raf = 0, el = null, win = null;
     const started = Date.now();
+    const trail = Array.isArray(p.trail) ? p.trail : [];
+    let stage = trail.length ? "fresh" : "done";   // fresh, replaying, done
+    let since = started;       // when the page last got a chance to show it
+    let staleDoc = null;       // the document a reload is replacing
+    const wait = (ms) => new Promise(res => setTimeout(res, ms));
+    const replay = async (doc) => {
+      for (const step of trail) {
+        let target = null;
+        for (let i = 0; i < 8 && !target && !cancelled; i++) {
+          target = WP.resolve(doc, step);
+          if (!target) await wait(150);   // rows a page renders late
+        }
+        if (cancelled) return;
+        if (target) { try { wfReplayPress(target); } catch {} }
+        await wait(250);
+      }
+      // The page now holds that state: a point made on it keeps the trail.
+      try { doc.__thClickTrail = trail.slice(); } catch {}
+    };
     const measure = () => {
       raf = 0;
       if (cancelled || !el) return;
@@ -67080,7 +67207,7 @@ function ProtoViewerPointLayer({ stageRef, activeId, zoom, deviceVp, visible }) 
       const f = activeFrame();
       let doc = null;
       try { doc = f && f.contentDocument; } catch { doc = null; }
-      if (f && doc && doc.body && doc.readyState !== "loading" && wfPointPagePath(f) === p.page) {
+      if (f && doc && doc !== staleDoc && doc.body && doc.readyState !== "loading" && wfPointPagePath(f) === p.page) {
         const found = WP.resolve(doc, p.anchor);
         const drawn = !!found && (typeof found.checkVisibility !== "function"
           || found.checkVisibility({ visibilityProperty: true, opacityProperty: true }));
@@ -67095,17 +67222,37 @@ function ProtoViewerPointLayer({ stageRef, activeId, zoom, deviceVp, visible }) 
           try { win.addEventListener("scroll", schedule, true); } catch { win = null; }
           window.addEventListener("resize", schedule);
           measure();
+          // A panel a replay just opened may still be sliding in.
+          setTimeout(schedule, 200);
+          setTimeout(schedule, 500);
           timer = setTimeout(finish, 2600);
           return;
         }
+        if (stage === "fresh" && doc.readyState === "complete" && Date.now() - since > 600) {
+          // Replay only from the state the page loads in: a page clicked
+          // since it loaded is reloaded first.
+          if (doc.__thClickTrail && doc.__thClickTrail.length && !staleDoc) {
+            staleDoc = doc;
+            try { w.location.reload(); } catch {}
+          } else {
+            stage = "replaying";
+            replay(doc).then(() => {
+              if (cancelled) return;
+              stage = "done";
+              since = Date.now();
+              look();
+            });
+            return;
+          }
+        }
         // Give a page that builds itself after load a moment to add it.
-        if (doc.readyState === "complete" && Date.now() - started > 1500) {
+        if (stage === "done" && doc.readyState === "complete" && Date.now() - since > 1500) {
           setReveal({ n: p.n, hidden: true });
           timer = setTimeout(finish, 3200);
           return;
         }
       }
-      if (Date.now() - started > 10000) { finish(); return; }
+      if (Date.now() - started > 10000 + trail.length * 1500) { finish(); return; }
       timer = setTimeout(look, 150);
     };
     look();
@@ -67260,6 +67407,7 @@ function ProtoViewerFrame({ tab, src, isActive, zoom = 1, deviceVp = null, regis
     const wireWin = () => {
       try { trackedWin = f.contentWindow; } catch { trackedWin = null; }
       if (!trackedWin) return;
+      wfClickTrailTrack(trackedWin);
       patchHistory();
       captureChange();
       try {
@@ -81627,6 +81775,7 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
     const wireWin = () => {
       try { trackedWin = f.contentWindow; } catch { trackedWin = null; }
       if (!trackedWin) return;
+      wfClickTrailTrack(trackedWin);
       patchHistory();
       captureChange();
       try {
@@ -85010,6 +85159,7 @@ function WorkflowAssetNode({ node, zoom, orphaned, selected, onSelect, replaceTa
     const wireWin = () => {
       try { trackedWin = f.contentWindow; } catch { trackedWin = null; }
       if (!trackedWin) return;
+      wfClickTrailTrack(trackedWin);
       patchHistory();
       captureChange();
       try {
