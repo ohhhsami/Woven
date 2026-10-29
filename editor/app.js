@@ -20919,13 +20919,37 @@ function useHoverHold(close, ms = 220) {
 // Hover card over a point chip: preview above, "{n} {label} {where}" below.
 // The owner closes it on a short delay (useHoverHold) and onEnter cancels
 // that, so the pointer can cross the gap and click the preview to zoom.
+// It opens above the number, or below it when the screen has no room above
+// (a number near the top of the chat), measured from the card's real height,
+// which changes once the preview picture loads.
 function PointChipHoverCard({ point, threadKey, rect, onEnter, onLeave }) {
   const item = __pointPickerItem(point, threadKey);
-  const W = 280;
-  const left = Math.max(8, Math.min(window.innerWidth - W - 8, rect.left - 16));
-  const bottom = Math.max(8, window.innerHeight - rect.top + 14);
+  const cardRef = useRef(null);
+  const [h, setH] = useState(0);
+  useLayoutEffect(() => {
+    const el = cardRef.current;
+    if (!el) return;
+    const measure = () => setH(Math.ceil(el.getBoundingClientRect().height));
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const W = 280, GAP = 14, P = 8;
+  const vw = window.innerWidth, vh = window.innerHeight;
+  const left = Math.max(P, Math.min(vw - W - P, rect.left - 16));
+  const chipBottom = rect.top + (rect.height || 0);
+  const roomAbove = rect.top - GAP - P, roomBelow = vh - chipBottom - GAP - P;
+  // Above grows upward from the number (bottom-anchored); below grows down.
+  // When neither side fits, take the roomier side and clamp to the screen.
+  let place;
+  if (h <= roomAbove || roomAbove >= roomBelow) {
+    place = { bottom: Math.max(P, Math.min(vh - h - P, vh - rect.top + GAP)) + "px" };
+  } else {
+    place = { top: Math.max(P, Math.min(vh - h - P, chipBottom + GAP)) + "px" };
+  }
   return createPortal(html`
-    <div className="wf-point-hover" style=${{ left: left + "px", bottom: bottom + "px", width: W + "px" }} role="tooltip"
+    <div ref=${cardRef} className="wf-point-hover" style=${{ left: left + "px", width: W + "px", ...place }} role="tooltip"
       onMouseEnter=${onEnter} onMouseLeave=${onLeave} onMouseDown=${(e) => e.preventDefault()}>
       <${PickerPreview} key=${item.slug + ":" + (item.preview ? item.preview.src : "")} item=${item}/>
       <div className="wf-point-hover-foot">
@@ -21619,7 +21643,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
       if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) {
         const n = Number(sp.getAttribute("data-point-n"));
         pointHoverHold.hold();
-        if (!pointHover || pointHover.n !== n) setPointHover({ n, rect: { left: r.left, top: r.top, width: r.width } });
+        if (!pointHover || pointHover.n !== n) setPointHover({ n, rect: { left: r.left, top: r.top, width: r.width, height: r.height } });
         return;
       }
     }
@@ -27161,7 +27185,7 @@ function PointNumBadge({ n, point }) {
         hover.hold();
         if (e.currentTarget.contains(e.target) && !rect) {
           const r = e.currentTarget.getBoundingClientRect();
-          setRect({ left: r.left, top: r.top, width: r.width });
+          setRect({ left: r.left, top: r.top, width: r.width, height: r.height });
         }
       }}
       onMouseLeave=${hover.drop}
