@@ -48352,21 +48352,23 @@ function WorkflowEmptyComposer({ onStartChatWithPrompt }) {
 
 // ── Cmd+F / Cmd+K canvas search palette ──────────────────────────────────
 // One overlay, three tabs that the user flips with the Tab key:
-//   "Canvas text"        (Cmd+F) - find ANY text on the canvas: whiteboard
-//                        text / textbox / sticky items + node titles + prompt
-//                        node bodies. Picking a hit pans+selects it.
-//   "Nodes & navigation" (Cmd+K) - jump to an existing node, jump to a
-//                        section (a "navigation" on this canvas), or ADD a
-//                        new node of a chosen kind at the viewport centre.
-//   "Agent chats"        (Cmd+Shift+F) - find anything ever said in an agent
-//                        run: your messages, the agent's replies, its
-//                        thinking, its tool calls and their output. Unlike
-//                        the other two this cannot answer from memory - the
-//                        transcripts live in the daemon's chat JSONL, which
-//                        runs to hundreds of megabytes - so it is a debounced
-//                        fetch against /__chat_search with its own loading
-//                        state. Picking a hit opens that run's thread and
-//                        scrolls to the matching message.
+//   "Navigation"           (Cmd+K) - jump to a section (a "navigation" on
+//                          this canvas). From the preview a pick returns to
+//                          the canvas first.
+//   "Agent chats"          (Cmd+Shift+F) - find anything ever said in an agent
+//                          run: your messages, the agent's replies, its
+//                          thinking, its tool calls and their output. Unlike
+//                          the other two this cannot answer from memory - the
+//                          transcripts live in the daemon's chat JSONL, which
+//                          runs to hundreds of megabytes - so it is a debounced
+//                          fetch against /__chat_search with its own loading
+//                          state. Picking a hit opens that run's thread and
+//                          scrolls to the matching message.
+//   "Canvas text & nodes"  (Cmd+F) - find ANY text on the canvas (whiteboard
+//                          text / textbox / sticky items, node titles, prompt
+//                          node bodies), jump to a node, or ADD a new node of
+//                          a chosen kind at the viewport centre. Canvas-only:
+//                          the preview drops this tab (`preview` prop).
 // ↑/↓ move the highlight, ↵ activates, Esc closes. Mirrors the spotlight /
 // command-palette pattern; rendered via createPortal so it floats over all.
 // The "add a node" catalog for the Cmd+K tab - mirrors the left library rail
@@ -48433,8 +48435,10 @@ function paletteFirstLine(s, max = 90) {
   return t.length > max ? t.slice(0, max) + "…" : t;
 }
 
-// The palette's tab ladder, in Tab-cycle order.
-const WF_PAL_TABS = ["text", "nodes", "runs"];
+// The palette's tab ladder, in Tab-cycle order. The preview has no canvas to
+// search, so it keeps only the first two.
+const WF_PAL_TABS = ["nav", "runs", "canvas"];
+const WF_PAL_TABS_PREVIEW = ["nav", "runs"];
 // Badge glyph per transcript-hit role. Same register as the catalog glyphs
 // above - a mono mark, never an emoji.
 const PAL_ROLE_BADGE = {
@@ -48482,15 +48486,18 @@ function palMark(text, q) {
   return out;
 }
 
-function WorkflowSearchPalette({ open, initialTab, onClose, nodes, wb, onFocusNode, onFocusWb, onAddNode, onOpenRun }) {
-  const [tab, setTab] = useState(initialTab || "text");
+function WorkflowSearchPalette({ open, initialTab, preview, onClose, nodes, wb, onFocusNode, onFocusWb, onAddNode, onOpenRun }) {
+  const tabs = preview ? WF_PAL_TABS_PREVIEW : WF_PAL_TABS;
+  const [tabPick, setTab] = useState(initialTab || "nav");
+  // A tab the current view lacks (Cmd+F in the preview) lands on Navigation.
+  const tab = tabs.includes(tabPick) ? tabPick : "nav";
   const [q, setQ] = useState("");
   const [active, setActive] = useState(0);
   const inputRef = useRef(null);
   // On each open, snap to the requested tab, clear the query, focus the input.
   useEffect(() => {
     if (!open) return;
-    setTab(initialTab || "text");
+    setTab(initialTab || "nav");
     setQ("");
     setActive(0);
     const t = setTimeout(() => { try { inputRef.current && inputRef.current.focus(); } catch {} }, 0);
@@ -48567,26 +48574,12 @@ function WorkflowSearchPalette({ open, initialTab, onClose, nodes, wb, onFocusNo
       const b = String(blob || "").toLowerCase();
       return b.includes(query) || (qn && palNorm(b).includes(qn));
     };
-    if (tab === "text") {
-      if (!query) return [];
-      for (const it of items) {
-        if (!WORKFLOW_WB_TEXTLIKE.has(it.type)) continue;
-        const txt = String(it.text || "");
-        if (!txt.toLowerCase().includes(query)) continue;
-        out.push({
-          key: "wb:" + it.id, kind: "wb", badge: (it.type || "t").charAt(0),
-          label: paletteFirstLine(txt) || ("(empty " + it.type + ")"),
-          meta: it.type, run: () => onFocusWb(it),
-        });
-      }
-      for (const n of ns) {
-        const label = paletteNodeLabel(n);
-        if (!(label + " " + (n.text || "")).toLowerCase().includes(query)) continue;
-        out.push({
-          key: "node:" + n.id, kind: "node", badge: (n.kind || "n").charAt(0),
-          label, meta: n.kind + (n.text ? " · " + paletteFirstLine(n.text, 44) : ""),
-          run: () => onFocusNode(n.id),
-        });
+    if (tab === "nav") {
+      for (const s of ns) {
+        if (s.kind !== "section") continue;
+        const label = paletteNodeLabel(s);
+        if (!hit(label)) continue;
+        out.push({ key: "nav:" + s.id, kind: "nav", badge: "§", label, meta: "Section", run: () => onFocusNode(s.id) });
       }
       return out.slice(0, 60);
     }
@@ -48618,28 +48611,42 @@ function WorkflowSearchPalette({ open, initialTab, onClose, nodes, wb, onFocusNo
       }
       return out;
     }
-    // tab === "nodes": sections (navigations) first, then other nodes already
-    // on the canvas, then "Add <kind>" entries from the library catalog.
-    for (const s of ns) {
-      if (s.kind !== "section") continue;
-      const label = paletteNodeLabel(s);
-      if (!hit(label)) continue;
-      out.push({ key: "nav:" + s.id, kind: "nav", badge: "§", label, meta: "Navigation", run: () => onFocusNode(s.id) });
+    // tab === "canvas": whiteboard text, then nodes (title, kind or body),
+    // then "Add <kind>" entries from the library catalog. Sections are on the
+    // Navigation tab, so they are skipped here.
+    if (query) {
+      for (const it of items) {
+        if (!WORKFLOW_WB_TEXTLIKE.has(it.type)) continue;
+        const txt = String(it.text || "");
+        if (!txt.toLowerCase().includes(query)) continue;
+        out.push({
+          key: "wb:" + it.id, kind: "wb", badge: (it.type || "t").charAt(0),
+          label: paletteFirstLine(txt) || ("(empty " + it.type + ")"),
+          meta: it.type, run: () => onFocusWb(it),
+        });
+      }
     }
     for (const n of ns) {
       if (n.kind === "section") continue;
       const label = paletteNodeLabel(n);
-      if (!hit(label + " " + (n.kind || ""))) continue;
-      out.push({ key: "node:" + n.id, kind: "node", badge: (n.kind || "n").charAt(0), label, meta: "Go to · " + n.kind, run: () => onFocusNode(n.id) });
+      if (!hit(label + " " + (n.kind || "")) && !String(n.text || "").toLowerCase().includes(query)) continue;
+      out.push({
+        key: "node:" + n.id, kind: "node", badge: (n.kind || "n").charAt(0),
+        label, meta: n.kind + (n.text ? " · " + paletteFirstLine(n.text, 44) : ""),
+        run: () => onFocusNode(n.id),
+      });
     }
+    // Cap the hits short of the list cap so a common word never pushes the
+    // Add rows out of reach.
+    const found = out.slice(0, 50);
     if (query) {
       for (const e of WORKFLOW_ADD_CATALOG) {
         if (!hit(e.label + " " + e.kind + " " + (e.sub || ""))) continue;
-        out.push({ key: "add:" + e.kind + ":" + e.label, kind: "add", badge: e.glyph || "+",
+        found.push({ key: "add:" + e.kind + ":" + e.label, kind: "add", badge: e.glyph || "+",
           label: "Add " + e.label, meta: e.sub || "New node", run: () => onAddNode(e.kind, e.payload) });
       }
     }
-    return out.slice(0, 60);
+    return found.slice(0, 60);
   }, [open, tab, query, q, nodes, wb, chatRes, onFocusNode, onFocusWb, onAddNode, onOpenRun]);
 
   useEffect(() => { setActive(0); }, [tab, query]);
@@ -48659,10 +48666,10 @@ function WorkflowSearchPalette({ open, initialTab, onClose, nodes, wb, onFocusNo
 
   if (!open) return null;
   const activate = (r) => { if (!r) return; try { r.run(); } catch {} onClose(); };
-  const cycleTab = (dir) => setTab(t => {
-    const i = WF_PAL_TABS.indexOf(t);
-    return WF_PAL_TABS[((i < 0 ? 0 : i) + dir + WF_PAL_TABS.length) % WF_PAL_TABS.length];
-  });
+  const cycleTab = (dir) => {
+    const i = tabs.indexOf(tab);
+    setTab(tabs[((i < 0 ? 0 : i) + dir + tabs.length) % tabs.length]);
+  };
   const onKeyDown = (e) => {
     if (e.key === "Tab") { e.preventDefault(); cycleTab(e.shiftKey ? -1 : 1); return; }
     if (e.key === "Escape") { e.preventDefault(); onClose(); return; }
@@ -48691,9 +48698,9 @@ function WorkflowSearchPalette({ open, initialTab, onClose, nodes, wb, onFocusNo
             ref=${inputRef}
             className="wf-pal-input"
             type="text"
-            placeholder=${tab === "text" ? "Find text on the canvas…"
+            placeholder=${tab === "nav" ? "Go to a section…"
                         : tab === "runs" ? "Search everything said in your agent runs…"
-                        : "Go to a node / section, or add a node…"}
+                        : "Find text or a node on the canvas, or add a node…"}
             value=${q}
             spellcheck="false"
             onInput=${(e) => setQ(e.target.value)}
@@ -48702,9 +48709,9 @@ function WorkflowSearchPalette({ open, initialTab, onClose, nodes, wb, onFocusNo
           <button title="Close" className="wf-pal-x" onClick=${onClose} aria-label="Close"><${Icon.X}/></button>
         </div>
         <div className="wf-pal-tabs" role="tablist">
-          <button className="wf-pal-tab" role="tab" data-active=${tab === "text" ? "true" : "false"} onClick=${() => setTab("text")}>Canvas text</button>
-          <button className="wf-pal-tab" role="tab" data-active=${tab === "nodes" ? "true" : "false"} onClick=${() => setTab("nodes")}>Nodes & navigation</button>
+          <button className="wf-pal-tab" role="tab" data-active=${tab === "nav" ? "true" : "false"} onClick=${() => setTab("nav")}>Navigation</button>
           <button className="wf-pal-tab" role="tab" data-active=${tab === "runs" ? "true" : "false"} onClick=${() => setTab("runs")}>Agent chats</button>
+          ${!preview && html`<button className="wf-pal-tab" role="tab" data-active=${tab === "canvas" ? "true" : "false"} onClick=${() => setTab("canvas")}>Canvas text & nodes</button>`}
           ${tab === "runs" && html`
             <button
               type="button"
@@ -48745,11 +48752,11 @@ function WorkflowSearchPalette({ open, initialTab, onClose, nodes, wb, onFocusNo
           `}
           ${results.length === 0 && !(tab === "runs" && chatBusy) && html`
             <div className="wf-pal-empty">
-              ${tab === "text"
-                ? (query ? "No matching text on the canvas." : "Type to find any text on the canvas.")
+              ${tab === "nav"
+                ? (query ? "No section matches." : "No sections on this canvas yet.")
                 : tab === "runs"
                 ? runsNote()
-                : (query ? "No matches - keep typing to add a node." : "Type to jump to a node or section, or add one.")}
+                : (query ? "Nothing on the canvas matches - keep typing to add a node." : "Type to find text or a node on the canvas, or add a node.")}
             </div>
           `}
           ${results.map((r, i) => html`
@@ -50759,19 +50766,20 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
   }, [data.nodes, wrapRef, setPan, zoom, setData, setSelectedNodeIds, setSelectedWbIds]);
 
   // ── Cmd+F / Cmd+K search palette ──────────────────────────────────────
-  // Cmd+F opens the palette on the "find text on the canvas" tab; Cmd+Shift+F
-  // on the "agent chats" tab (same find gesture, the other haystack); Cmd+K on
-  // the "nodes & navigation" tab. Capture-phase + preventDefault so we beat
-  // the browser's native find. The palette itself owns Tab/arrow/Enter/Esc.
+  // Cmd+K opens the palette on the "navigation" tab; Cmd+F on the "canvas
+  // text & nodes" tab (Navigation in the preview, which has no canvas tab);
+  // Cmd+Shift+F on the "agent chats" tab (same find gesture, the other
+  // haystack). Capture-phase + preventDefault so we beat the browser's native
+  // find. The palette itself owns Tab/arrow/Enter/Esc.
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [paletteTab, setPaletteTab] = useState("text");
+  const [paletteTab, setPaletteTab] = useState("nav");
   useEffect(() => {
     const onKey = (e) => {
       if (!wfOwnsInput(surfaceIdRef)) return;   // input arbiter: one canvas surface at a time
       if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
       const k = (e.key || "").toLowerCase();
-      if (k === "f") { e.preventDefault(); setPaletteTab(e.shiftKey ? "runs" : "text"); setPaletteOpen(true); }
-      else if (k === "k") { e.preventDefault(); setPaletteTab("nodes"); setPaletteOpen(true); }
+      if (k === "f") { e.preventDefault(); setPaletteTab(e.shiftKey ? "runs" : "canvas"); setPaletteOpen(true); }
+      else if (k === "k") { e.preventDefault(); setPaletteTab("nav"); setPaletteOpen(true); }
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
@@ -50833,8 +50841,8 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
       body: "Settings holds models, keys and preferences. Publish takes a prototype live on a real public URL. Share covers live co-editing, share links, exports and Figma." },
     { targets: [".wf-pal"],
       title: "Search everything",
-      body: html`<kbd>⌘K</kbd> jumps to any node or section (or adds one), <kbd>⌘F</kbd> finds text anywhere on the canvas. This is the real palette - try typing.`,
-      enter: () => { setPaletteTab("nodes"); setPaletteOpen(true); },
+      body: html`<kbd>⌘K</kbd> jumps to any section, <kbd>⌘F</kbd> finds any text or node on the canvas (or adds a node), <kbd>⌘⇧F</kbd> searches every agent chat. This is the real palette - try typing.`,
+      enter: () => { setPaletteTab("nav"); setPaletteOpen(true); },
       leave: () => setPaletteOpen(false) },
     { targets: [".workflow-fullscreen-exit"],
       title: "Fullscreen canvas",
@@ -64782,10 +64790,15 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
       <${WorkflowSearchPalette}
         open=${paletteOpen}
         initialTab=${paletteTab}
+        preview=${mainView === "proto"}
         onClose=${() => setPaletteOpen(false)}
         nodes=${data.nodes || []}
         wb=${wbItems}
-        onFocusNode=${paletteFocusNode}
+        onFocusNode=${mainView === "proto"
+          // The canvas stays laid out (visibility: hidden) under the preview,
+          // so the pan lands; flipping the view shows it.
+          ? (id) => { paletteFocusNode(id); setMainView("canvas"); }
+          : paletteFocusNode}
         onFocusWb=${paletteFocusWb}
         onAddNode=${paletteAddNode}
         onOpenRun=${paletteOpenRun}
