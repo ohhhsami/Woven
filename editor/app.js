@@ -12263,6 +12263,7 @@ function useFixedMenu(open, setOpen, { openUp, width }) {
 const SCREEN_CAPTURE_OWNER_KEY = "th.screenCapture.owner";
 const SCREEN_CAPTURE_GRACE_MS = 1500;
 const SCREEN_CAPTURE_RETRY_MS = 10000;
+const SCREEN_CAPTURE_OFFLINE_MS = 2000;
 const screenCapture = {
   tab: Math.random().toString(36).slice(2, 10),
   targets: [],          // [{ take(att), fail(msg) }], most recent last
@@ -12287,10 +12288,13 @@ function screenCaptureTarget() {
   return screenCapture.targets[screenCapture.targets.length - 1] || null;
 }
 function screenCaptureSetError(msg) {
-  if (msg === screenCapture.error) return;
+  const prev = screenCapture.error;
+  if (msg === prev) return;
   screenCapture.error = msg;
-  const t = msg && screenCaptureTarget();
-  if (t) t.fail(msg);
+  // The composer keeps a message until something replaces it, so a cleared
+  // error also takes back the one the feed put there.
+  const t = screenCaptureTarget();
+  if (t) t.fail(msg, prev);
   screenCapture.listeners.forEach(fn => fn());
 }
 function screenCaptureClaimOwner() {
@@ -12384,8 +12388,17 @@ async function screenCaptureRun() {
   const { signal } = ctrl;
   let since = 0, boot = null;
   while (!signal.aborted) {
+    let r;
     try {
-      const r = await fetch(apiUrl(`/__screen_capture?since=${since}&wait=25`), { signal });
+      r = await fetch(apiUrl(`/__screen_capture?since=${since}&wait=25`), { signal });
+    } catch (e) {
+      if (signal.aborted) break;
+      // No answer at all: the daemon is restarting or down. That is not a
+      // capture fault, so say nothing and look again soon.
+      await screenCaptureSleep(SCREEN_CAPTURE_OFFLINE_MS, signal);
+      continue;
+    }
+    try {
       const j = await r.json().catch(() => ({}));
       if (!r.ok) {
         throw new Error(r.status === 404
@@ -12432,7 +12445,7 @@ function useScreenCaptureIntake(take, fail) {
   fns.current = { take, fail };
   const entry = useMemo(() => ({
     take: (a) => fns.current.take(a),
-    fail: (m) => fns.current.fail(m),
+    fail: (m, prev) => fns.current.fail(m, prev),
   }), []);
   useEffect(() => {
     screenCapture.targets.push(entry);
@@ -21689,7 +21702,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
   const capture = useScreenCaptureIntake(
     // The daemon stores identical bytes once, so a repeat has the same path.
     (att) => setAttachments(prev => prev.some(a => a.path === att.path) ? prev : [...prev, att]),
-    (msg) => setError(msg),
+    (msg, prev) => setError(cur => msg || (cur === prev ? null : cur)),
   );
 
   // Drop routing, per file: an image becomes an image pill (vision, this
