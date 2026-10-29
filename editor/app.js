@@ -23603,6 +23603,7 @@ function contextWindowFor(runModel, agentId, ctx) {
    are --ctx-c-<id> in styles.css, neutral for anything else. */
 const _ctxBreakdownCache = new Map();
 const CTX_CAT_NAMES = { system_prompt: "System prompt + preamble", mcp_instructions: "MCP server instructions" };
+const CTX_SECTIONS_SHOWN = 10;
 const ctxCatColor = id => `var(--ctx-c-${id}, var(--ctx-c-other))`;
 
 function ctxBreakdownGroups(bd) {
@@ -23621,17 +23622,25 @@ function ctxBreakdownGroups(bd) {
   const agents = bd.agents?.top || [], skills = bd.skills?.top || [];
   // The daemon splits the CLI's one System prompt figure by the length of
   // each ## section of Woven's preamble; the rest is Claude Code's own.
+  // A section with its own parts (### headings or bold lead-ins) expands
+  // to them; the sections past the first ten fold into one expandable row.
   const sp = bd.systemPrompt;
-  const spOther = sp?.otherSections?.count
-    ? [{ name: `${sp.otherSections.count} smaller sections`, tokens: sp.otherSections.tokens }] : [];
+  const secRow = s => ({ key: "sec:" + s.heading, name: s.name, title: s.heading, tokens: s.tokens,
+    children: (s.parts || []).map(p => ({ name: p.name, title: p.heading || p.name, tokens: p.tokens })) });
+  const secs = sp?.sections || [], secRest = secs.slice(CTX_SECTIONS_SHOWN);
+  const spOther = secRest.length
+    ? [{ key: "sec:rest", name: `${secRest.length} smaller sections`, children: secRest.map(secRow),
+         tokens: secRest.reduce((n, s) => n + s.tokens, 0) }]
+    : sp?.otherSections?.count
+      ? [{ name: `${sp.otherSections.count} smaller sections`, tokens: sp.otherSections.tokens }] : [];
   return [
     { key: "messages", label: "Messages", count: null,
       items: kindSum ? [{ name: "Share of message tokens", heading: true }, ...share(kinds)] : [],
       sub: byTool.length ? { label: "By tool", items: byTool } : null },
     { key: "system", label: CTX_CAT_NAMES.system_prompt, count: sp?.sectionCount ?? null,
       items: sp ? [{ name: "Claude Code's own prompt", tokens: sp.base }, { name: "Woven preamble", tokens: sp.preamble }] : [],
-      sub: sp?.sections?.length ? { label: "Preamble sections, estimated by length",
-        items: [...sp.sections.map(s => ({ name: s.name, title: s.heading, tokens: s.tokens })), ...spOther] } : null },
+      sub: secs.length ? { label: "Preamble sections, estimated by length",
+        items: [...secs.slice(0, CTX_SECTIONS_SHOWN).map(secRow), ...spOther] } : null },
     { key: "mcp", label: "MCP tools", count: (bd.mcpServers || []).reduce((n, s) => n + s.tools, 0),
       items: (bd.mcpServers || []).map(s => ({ name: s.name, note: `${s.tools} tools`, tokens: s.tokens, deferred: !s.tokens })) },
     { key: "memory", label: "Memory files", count: (bd.memoryFiles || []).length,
@@ -23653,15 +23662,25 @@ function ChatContextBreakdown({ bd, win }) {
   const pctOf = t => win ? `${(t / win * 100).toFixed(1)}%` : "";
   const free = win ? Math.max(0, win - (bd.totalTokens || 0)) : null;
   const toggle = key => setOpenGroups(s => { const n = new Set(s); n.has(key) ? n.delete(key) : n.add(key); return n; });
-  const itemRow = (it, i) => it.heading
-    ? html`<div className="chat-ctx-item-sub" key=${i}>${it.name}</div>`
-    : html`<div className="chat-ctx-item" key=${i} data-more=${it.more ? "true" : null}>
-        <span className="chat-ctx-item-name" title=${it.title || it.name}>${it.name}</span>
-        ${it.note && html`<span className="chat-ctx-item-note">${it.note}</span>`}
-        ${!it.more && html`<span className="chat-ctx-item-tok">${
-          it.share != null ? (it.share < 0.01 ? "<1%" : `${Math.round(it.share * 100)}%`)
-          : it.deferred ? "deferred" : fmtTokens(it.tokens || 0)}</span>`}
-      </div>`;
+  const itemCells = it => html`
+    <span className="chat-ctx-item-name" title=${it.title || it.name}>${it.name}</span>
+    ${it.note && html`<span className="chat-ctx-item-note">${it.note}</span>`}
+    ${!it.more && html`<span className="chat-ctx-item-tok">${
+      it.share != null ? (it.share < 0.01 ? "<1%" : `${Math.round(it.share * 100)}%`)
+      : it.deferred ? "deferred" : fmtTokens(it.tokens || 0)}</span>`}`;
+  const itemRow = (it, i) => {
+    if (it.heading) return html`<div className="chat-ctx-item-sub" key=${i}>${it.name}</div>`;
+    if (!it.children?.length) {
+      return html`<div className="chat-ctx-item" key=${it.key || i} data-more=${it.more ? "true" : null}>${itemCells(it)}</div>`;
+    }
+    const isOpen = openGroups.has(it.key);
+    return html`<${React.Fragment} key=${it.key}>
+      <button type="button" className="chat-ctx-item chat-ctx-item-toggle" aria-expanded=${isOpen} onClick=${() => toggle(it.key)}>
+        <${Icon.Chev}/>${itemCells(it)}
+      </button>
+      ${isOpen && html`<div className="chat-ctx-item-children">${it.children.map(itemRow)}</div>`}
+    </${React.Fragment}>`;
+  };
   return html`<div className="chat-ctx-breakdown">
     <div className="chat-ctx-rows">
       ${used.map(c => html`<div className="chat-ctx-row" key=${c.id}>

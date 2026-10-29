@@ -14558,8 +14558,10 @@ def _ctx_usage_supported(state: "RunState") -> bool:
 # measured on whole setup, normal and scoped preambles (2.56-2.92 for single
 # sections). Only used to split the CLI's own System prompt figure.
 _CTX_PREAMBLE_CHARS_PER_TOKEN = 2.68
-_CTX_PREAMBLE_TOP = 10
+_CTX_PART_TOP = 8
 _CTX_HEADING = re.compile(r"^## +(\S.*)$")
+_CTX_SUBHEADING = re.compile(r"^### +(\S.*)$")
+_CTX_LEADIN = re.compile(r"^\*\*([^*\n]{2,80}?)\*\*")
 
 
 # Claude Code's own system prompt as the CLI counts it, keyed by CLI build
@@ -14647,16 +14649,11 @@ def _ctx_heading_name(heading: str) -> str:
     return name.strip(" \t*#✶:").strip() or heading.strip()
 
 
-def _ctx_system_prompt_split(text: str, system_tokens: int, base=None):
-    """Split the CLI's System prompt figure into Claude Code's own prompt
-    (`base`, measured per CLI build) and Woven's preamble sections (cut at
-    ## headings), sized by character share. Without a measured base the
-    preamble is sized from its length, which a code-heavy section such as a
-    component catalog can push past the whole figure. Either way the rows
-    are estimates that add up to the CLI's figure."""
-    if not text or system_tokens <= 0:
-        return None
-    sections, cur, fence = [], ["", 0], None
+def _ctx_md_chunks(text: str, heading, lead: str) -> list:
+    """[name, start, end] spans of `text` cut at lines matching `heading`.
+    Text before the first match is a chunk named `lead` only when it says
+    something; blank separators fold into the next chunk."""
+    chunks, cur, fence, pos = [], [lead, 0, 0], None, 0
     for line in re.split(r"(?<=\n)", text):
         s = line.strip()
         if fence is None and s.startswith("```") and s.count("```") == 1:
@@ -14664,38 +14661,76 @@ def _ctx_system_prompt_split(text: str, system_tokens: int, base=None):
         elif fence is not None and re.fullmatch(r"`{3,}", s):
             fence = None
         else:
-            m = _CTX_HEADING.match(line.rstrip())
-            # A heading inside a ```lang example is not a section, and a bare
+            m = heading.match(line.rstrip())
+            # A heading inside a ```lang example is not a chunk, and a bare
             # fence left open by mistake must not swallow every heading after it.
             if m and not fence:
                 fence = None
-                sections.append(cur)
-                cur = [m.group(1), 0]
-        cur[1] += len(line)
-    sections.append(cur)
-    # Text before the first heading is a section only when it says something;
-    # blank separators fold into the next one.
-    lead = sections.pop(0)
-    if text[:lead[1]].strip() or not sections:
-        sections.insert(0, ["Opening text", lead[1]])
+                cur[2] = pos
+                chunks.append(cur)
+                cur = [m.group(1), pos, pos]
+        pos += len(line)
+    cur[2] = pos
+    chunks.append(cur)
+    first = chunks.pop(0)
+    if text[first[1]:first[2]].strip() or not chunks:
+        chunks.insert(0, first)
     else:
-        sections[0][1] += lead[1]
-    est = [chars / _CTX_PREAMBLE_CHARS_PER_TOKEN for _, chars in sections]
+        chunks[0][1] = first[1]
+    return chunks
+
+
+def _ctx_section_parts(body: str, tokens: int) -> list:
+    """A section's own parts: its ### headings, or failing those its bold
+    lead-in paragraphs (how the capabilities list is written), sized by
+    character share; the smallest fold into one row."""
+    for pattern in (_CTX_SUBHEADING, _CTX_LEADIN):
+        chunks = _ctx_md_chunks(body, pattern, "Intro")
+        if len(chunks) >= 3:
+            break
+    else:
+        return []
+    total = sum(e - b for _, b, e in chunks) or 1
+    rows = [{"name": _ctx_heading_name(n), "heading": n.strip(), "tokens": int(round(tokens * (e - b) / total))}
+            for n, b, e in chunks]
+    rows.sort(key=lambda r: -r["tokens"])
+    rest = rows[_CTX_PART_TOP:]
+    if len(rest) > 1:
+        rows = rows[:_CTX_PART_TOP] + [{"name": f"{len(rest)} more",
+                                        "tokens": sum(r["tokens"] for r in rest)}]
+    return rows
+
+
+def _ctx_system_prompt_split(text: str, system_tokens: int, base=None):
+    """Split the CLI's System prompt figure into Claude Code's own prompt
+    (`base`, measured per CLI build) and Woven's preamble sections (cut at
+    ## headings, each with its own parts), sized by character share. Without
+    a measured base the preamble is sized from its length, which a code-heavy
+    section such as a component catalog can push past the whole figure.
+    Either way the rows are estimates that add up to the CLI's figure."""
+    if not text or system_tokens <= 0:
+        return None
+    sections = _ctx_md_chunks(text, _CTX_HEADING, "Opening text")
+    est = [(e - b) / _CTX_PREAMBLE_CHARS_PER_TOKEN for _, b, e in sections]
     if base and 0 < base < system_tokens:
         scale = (system_tokens - base) / sum(est) if sum(est) else 0
     else:
         scale = min(1.0, system_tokens / sum(est)) if sum(est) else 0
-    rows = [{"name": _ctx_heading_name(h), "heading": h.strip(), "tokens": int(round(e * scale))}
-            for (h, _), e in zip(sections, est)]
+    rows = []
+    for (h, b, e), n in zip(sections, est):
+        tokens = int(round(n * scale))
+        row = {"name": _ctx_heading_name(h), "heading": h.strip(), "tokens": tokens}
+        parts = _ctx_section_parts(text[b:e], tokens)
+        if parts:
+            row["parts"] = parts
+        rows.append(row)
     preamble = sum(r["tokens"] for r in rows)
     rows.sort(key=lambda r: -r["tokens"])
-    rest = rows[_CTX_PREAMBLE_TOP:]
     return {
         "base": max(0, system_tokens - preamble),
         "preamble": preamble,
         "sectionCount": len(rows),
-        "sections": rows[:_CTX_PREAMBLE_TOP],
-        "otherSections": {"count": len(rest), "tokens": sum(r["tokens"] for r in rest)},
+        "sections": rows,
     }
 
 
@@ -14810,9 +14845,12 @@ def _ctx_usage_take(state: "RunState", frame: dict) -> bool:
     if resp.get("subtype") == "success" and isinstance(resp.get("response"), dict):
         try:
             appended = _ctx_appended_prompt(state.proc)
+            # The binary the process really runs: a run rehydrated after a
+            # restart has no bin_path of its own.
+            binary = (getattr(state.proc, "args", None) or [None])[0] or state.bin_path
             state._ctx_usage = _ctx_usage_trim(resp["response"], state.project_root, appended,
-                                               _ctx_cli_base(state.bin_path, resp["response"].get("model"))
-                                               if appended else None)
+                                               _ctx_cli_base(binary, resp["response"].get("model"))
+                                               if appended and binary else None)
         except Exception as e:
             print(f"[ctx-usage] {state.run_id}: {e}", flush=True)
     if done is not None:

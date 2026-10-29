@@ -23,7 +23,12 @@ with no preamble, settings or MCP and reading its figure; that takes about two
 seconds and spends no tokens. The rest is the preamble, which the daemon reads
 from the run's `--append-system-prompt` argv and shares out by each section's
 characters (a heading inside a fenced example such as a `checks` block is not a
-section). Until the measurement is in, the preamble is sized from its length. Message figures are shares, because the CLI counts them
+section). Until the measurement is in, the preamble is sized from its length.
+A section with `###` headings, or failing those bold lead-in paragraphs (how
+App capabilities is written), expands to those parts the same way; the
+sections past the first ten fold into one row that expands to the rest. A
+`###` block placed after a `##` section counts as part of it, as the model
+reads it. Message figures are shares, because the CLI counts them
 over the whole session transcript, which can exceed the live context. Clicking
 the **Context** title hides or shows the breakdown.
 

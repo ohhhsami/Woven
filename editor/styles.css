@@ -36977,6 +36977,18 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
 .chat-ctx-item[data-more] { color: var(--text-faint); }
 .chat-ctx-item-sub { font-size: 10px; color: var(--text-faint); text-transform: uppercase; letter-spacing: 0.04em; margin-top: 4px; }
 .chat-ctx-item-sub:first-child { margin-top: 0; }
+/* A row with its own parts: the chevron sits in the gutter so names stay aligned. */
+.chat-ctx-item-toggle {
+  position: relative; width: 100%; padding: 0; border: 0; background: none;
+  font-family: inherit; text-align: left; cursor: pointer;
+}
+.chat-ctx-item-toggle svg {
+  position: absolute; left: -13px; top: 50%; width: 10px; height: 10px;
+  color: var(--text-faint); transform: translateY(-50%) rotate(-90deg); transition: transform 0.15s ease;
+}
+.chat-ctx-item-toggle[aria-expanded="true"] svg { transform: translateY(-50%); }
+.chat-ctx-item-toggle:hover .chat-ctx-item-name { color: var(--text); text-decoration: underline; text-decoration-color: var(--border-strong); }
+.chat-ctx-item-children { display: flex; flex-direction: column; gap: 2px; padding: 0 0 2px 12px; }
 
 .chat-ctx-actions { display: flex; align-items: center; gap: 8px; }
 .chat-ctx-compact-btn {
