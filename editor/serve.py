@@ -21075,6 +21075,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         # reconciliation.required=true and the owns-surface phases stay provisional
         # until the surface-reconciliation gate is answered. Non-fatal - a
         # pipeline failure must not block the decision itself.
+        orch_applied = None
         if decision_id == "orchestrator-plan":
             try:
                 # Carry the user's ORIGINAL brief onto the ledger: an explicit
@@ -21088,6 +21089,14 @@ class H(http.server.SimpleHTTPRequestHandler):
                                     run_id=body.get("runId"))
             except Exception:
                 pass
+            # The picks also set the project's orchestrator toggles: the first
+            # decision of a new project narrows them to what it picked, later
+            # ones only switch picked families on (orchestrators.apply_plan).
+            try:
+                import orchestrators as _pl
+                orch_applied = _pl.apply_plan(project_root, values)
+            except Exception:
+                orch_applied = None
         # The surface-reconciliation pick resolves the archetype (whole / section
         # / separate) and RE-LOCKS the ledger with that resolution, using the
         # roster already frozen at orchestrator-plan time.
@@ -21096,7 +21105,10 @@ class H(http.server.SimpleHTTPRequestHandler):
                 self._pipeline_reconcile_resolve(project_root, values[0])
             except Exception:
                 pass
-        return self._reply(200, {"ok": True, "path": rel, "values": values})
+        resp = {"ok": True, "path": rel, "values": values}
+        if orch_applied:
+            resp["orchestrators"] = orch_applied
+        return self._reply(200, resp)
 
     # ── Orchestration pipeline ledger (pipeline.json) ───────────────────
     def _pipeline_write(self, project_root, rel, abs_path, manifest, label):
@@ -34338,6 +34350,8 @@ class H(http.server.SimpleHTTPRequestHandler):
     #
     # Orchestrators are auto-discovered from `.claude/agents/<name>.manifest.json`.
     # Per-project disable state persists at `<projectRoot>/.orchestrators-disabled.json`.
+    # Without ?project= the same file at the workspace root is the DEFAULT for
+    # new projects (copied in at creation, never read by a running project).
     # The capabilities preamble (capabilities.capabilities_preamble) reads the
     # enabled set and omits hard-rule blocks for disabled orchestrators, so agents
     # spawned in that project never see "dispatch <X>-orchestrator FIRST" cues for
@@ -34349,7 +34363,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         Priority:
           1. `?project=<id>` present → that project's root.
           2. WORKSPACE_DIR set (no project) → workspace dir (landing-page case;
-             toggle affects every project in the workspace).
+             the default new projects start from, see orchestrators.seed_project).
           3. single-project install → install root (legacy).
 
         Returns a path string or raises ValueError if no target can be determined."""
@@ -34364,8 +34378,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         """GET /__orchestrators?project=<id> - return aggregated manifests + state.
 
         When called without a ?project= param, falls back to the workspace
-        disable state (landing-page case). Toggles made there affect every
-        project in the workspace until per-project overrides land."""
+        disable state (landing-page case): the default new projects start from."""
         target = self._orchestrators_disable_target(qs)
         try:
             import orchestrators as _pl
@@ -34383,8 +34396,8 @@ class H(http.server.SimpleHTTPRequestHandler):
         Returns the updated disable list.
 
         Without ?project=, writes to the workspace disable file (landing-page
-        scope) so the toggle affects every project until per-project overrides
-        land. See `_orchestrators_disable_target`."""
+        scope): the default for projects created after it. See
+        `_orchestrators_disable_target`."""
         try:
             project_root = self._orchestrators_disable_target(qs)
         except ValueError as e:
@@ -35291,6 +35304,16 @@ class H(http.server.SimpleHTTPRequestHandler):
             # Guide for external agents working on a clone of this project
             # without Woven (AGENTS.md + pointer CLAUDE.md). Best-effort.
             _write_project_agent_guide(dest, "prototype")
+            # Orchestrator toggles: the form's pick (`orchestrators`: ids or
+            # "all"), else the workspace default. Best-effort - a failure
+            # leaves every orchestrator on, the old behaviour.
+            try:
+                import orchestrators as _pl
+                raw_orch = body.get("orchestrators")
+                _pl.seed_project(dest, WORKSPACE_DIR,
+                                 raw_orch if isinstance(raw_orch, list) or raw_orch == "all" else None)
+            except Exception:
+                pass
         except OSError as e:
             return self._reply(500, {"error": f"scaffold failed: {type(e).__name__}: {e}"})
 

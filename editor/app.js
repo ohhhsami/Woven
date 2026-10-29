@@ -26690,6 +26690,9 @@ function DecisionRequestCard({ decision, runId, answered, onAnswered, processEnd
   // undefined = not looked up yet, [] = none.
   const [splitThreads, setSplitThreads] = useState(undefined);
   const [splitPickOpen, setSplitPickOpen] = useState(false);
+  // Set when an orchestrator-plan answer changed the project's orchestrator
+  // toggles (serve.py -> orchestrators.apply_plan), so the user sees it.
+  const [orchNote, setOrchNote] = useState(null);
   const goToThread = (t) => {
     setSplitPickOpen(false);
     if (openRunInHost) { openRunInHost(t); return; }
@@ -26952,6 +26955,16 @@ async function spawnPlanSplitRuns(parentRunId) {
           const j = await r2.json().catch(() => ({}));
           throw new Error(j.error || `HTTP ${r2.status}`);
         }
+        const applied = decision.id === "orchestrator-plan"
+          ? ((await r2.json().catch(() => null)) || {}).orchestrators : null;
+        if (applied) {
+          const names = (xs) => (xs || []).map(x => x.label || x.id).join(", ");
+          if (applied.followedPlan && (applied.turnedOff || []).length) {
+            setOrchNote(`This project now uses ${names(applied.on) || "no orchestrators"}. The others are off; turn them on in Settings > Orchestrators.`);
+          } else if ((applied.turnedOn || []).length) {
+            setOrchNote(`Turned on for this project: ${names(applied.turnedOn)}.`);
+          }
+        }
       } catch (e2) {
         setWarning(`Choice sent, but not persisted (${e2.message || e2}). Reloading the page will re-ask this checkpoint.`);
       }
@@ -27040,6 +27053,7 @@ async function spawnPlanSplitRuns(parentRunId) {
       ${error && html`<div className="chat-decision-error">${error}</div>`}
       ${warning && html`<div className="chat-decision-warning">${warning}</div>`}
       ${splitNote && html`<div className="chat-decision-split-note">${splitNote}</div>`}
+      ${orchNote && html`<div className="chat-decision-split-note">${orchNote}</div>`}
       ${isPlanGate && splitThreads && splitThreads.length > 0 && html`
         <div className="chat-decision-split-note">
           <button type="button" className="chat-decision-split-retry" aria-expanded=${splitThreads.length > 1 ? splitPickOpen : undefined}
@@ -29964,6 +29978,35 @@ function NewProjectWizard({ workspaceProjects, onClose, onCreated }) {
   const [step, setStep] = useState(1);   // 1 = name, 2 = DS customizer, "gds" = global-DS picker
   const [dsSettings, setDsSettings] = useState(dsDefaultSettings);
   const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
+  // Orchestrators the project starts with: the plan families (publish and
+  // other `directionImpact: none` ones never ride a plan), pre-picked from
+  // the workspace default. null = not loaded, so the daemon applies the
+  // default itself.
+  const [orchFamilies, setOrchFamilies] = useState(null);
+  const [orchPick, setOrchPick] = useState(() => new Set());
+
+  // Workspace scope on purpose (no ?project=): the default, not whichever
+  // project happens to be open.
+  useEffect(() => {
+    let dead = false;
+    fetch("/__orchestrators")
+      .then(r => (r.ok ? r.json() : null))
+      .then(j => {
+        if (dead || !j) return;
+        const fams = (j.orchestrators || []).filter(o => o && o.id && o.directionImpact !== "none");
+        setOrchFamilies(fams);
+        setOrchPick(new Set(fams.filter(o => o.enabled !== false).map(o => o.id)));
+      })
+      .catch(() => {});
+    return () => { dead = true; };
+  }, []);
+  const orchAll = !!orchFamilies && orchFamilies.every(o => orchPick.has(o.id));
+  const toggleOrch = (id) => setOrchPick(prev => {
+    if (id === "__all") return orchAll ? new Set() : new Set(orchFamilies.map(o => o.id));
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
 
   // Global DS library - the option row only renders when the workspace has
   // promoted design systems (single-project daemons 400 → empty list).
@@ -30025,6 +30068,7 @@ function NewProjectWizard({ workspaceProjects, onClose, onCreated }) {
     setBusy(true); setErr(null);
     try {
       const payload = { id: slugId, label: name.trim() };
+      if (orchFamilies) payload.orchestrators = orchAll ? "all" : [...orchPick];
       if (useDefaultDs) {
         const dsLabel = name.trim() ? (name.trim() + " - design system")
           : (dsKind === "component" ? "Template Component System" : "Template Design System");
@@ -30189,6 +30233,18 @@ function NewProjectWizard({ workspaceProjects, onClose, onCreated }) {
                 ? "Reuse one your workspace shares across projects, linked to push and pull changes."
                 : "None in this workspace yet. Promote a project's design system first."}/>
           </div>
+
+          ${orchFamilies && orchFamilies.length > 0 && html`
+            <div className="newproj-ds-choice" role="group" aria-label="Orchestrators">
+              <span className="newproj-ds-choice-label">Orchestrators</span>
+              <${ChipToggleRow}
+                options=${[{ id: "__all", label: "All" }, ...orchFamilies.map(o => ({ id: o.id, label: o.label || o.id }))]}
+                selected=${orchAll ? new Set(["__all", ...orchPick]) : orchPick}
+                onToggle=${(id) => { if (!busy) toggleOrch(id); }}/>
+              <span className="newproj-hint">
+                Not sure? Keep All. The first build plan turns off the ones it does not pick. Change them later in Settings > Orchestrators.
+              </span>
+            </div>`}
 
           ${err && html`<div className="newproj-error">${err}</div>`}
         </div>
@@ -31801,7 +31857,7 @@ function OnboardingOrchestratorsSection({ mediaCfg }) {
   return html`
     <div className="onboarding-orchestrators">
       <div className="onboarding-section-desc onboarding-orchestrators-intro">
-        Orchestrators dispatch families of subagents for richer artefacts. Turn off any you don't want auto-dispatched - you can still invoke them by name. Some are limited by the keys from step 2.
+        Orchestrators dispatch families of subagents for richer artefacts. These are the defaults new projects start with; each project keeps its own set. Some are limited by the keys from step 2.
       </div>
       ${err && html`<div className="onboarding-tool-err">${err}</div>`}
       ${!data && !err && html`<div className="orchestrators-loading">Loading orchestrators…</div>`}
@@ -33847,6 +33903,7 @@ function OrchestratorsLanding({ scopeLabel, onSpawnSystemThread, withHead }) {
         <${SystemSectionHead}
           name="Orchestrators"
           count=${data.count}
+          desc=${activeProjectId() ? null : "Defaults for new projects. Each project keeps its own set, changed in its Settings."}
           action=${onSpawnSystemThread && html`<${SystemAddBar} kind="orchestrators" onSpawn=${onSpawnSystemThread}/>`}
           extra=${data.disabledIds && data.disabledIds.length > 0
             ? html`<div className="sys-shead-extra">${data.disabledIds.length} disabled</div>`
@@ -108146,7 +108203,9 @@ function WorkflowSettingsDialog({ onClose }) {
     context: "Writer models, summaries, reference reuse, and conversation size",
     install: "Local tools the daemon installs on demand · no API key needed",
     figma: "Woven Bridge plugin · one-time setup, runs in Figma Desktop",
-    orchestrators: "Toggle which orchestrators auto-dispatch · pick each one's default model",
+    orchestrators: activeProject
+      ? "Which orchestrators this project may dispatch · pick each one's default model"
+      : "Which orchestrators new projects start with · pick each one's default model",
     exports: "Per-asset export destination · workspace.json · per-project",
     sendkey: "Editor preferences · saved in this browser, applies live",
   };

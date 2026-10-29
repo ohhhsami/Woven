@@ -1841,7 +1841,9 @@ def _orchestrator_roster_block(project_root: Optional[str] = None) -> str:
     out.extend(on)
     if off:
         out.append("")
-        out.append("  DISABLED by the user - never offer, tick, or dispatch these:")
+        out.append("  DISABLED for this project (the user's toggles, or the picks of its first plan) - "
+                   "never offer, tick, or dispatch these. When the ask clearly needs one, say it is "
+                   "off for this project and that Settings > Orchestrators turns it on:")
         out.extend(off)
     out.append("")
     return "\n".join(out)

@@ -12,6 +12,14 @@ State model:
   • Per-orchestrator default: `defaultEnabled` field in the manifest (almost always true).
   • Per-project override: `<projectRoot>/.orchestrators-disabled.json` lists IDs
     the user has switched off. Empty / missing = all defaults respected.
+  • Workspace default: the same file at the workspace root (the landing-page
+    toggles). No project reads it at run time; it is COPIED into a project
+    when the project is created (seed_project), unless the new-project form
+    sent its own pick.
+  • `followPlan: true` in a project's file (set at creation) means the
+    project's first orchestrator-plan decision rewrites the toggles to the
+    families it picked (apply_plan). Later decisions only switch picked
+    families back on.
 
 The capabilities preamble (capabilities.capabilities_preamble) consults the
 project's disable list when composing the per-spawn system prompt - disabled
@@ -69,33 +77,46 @@ def _disabled_path(project_root: Optional[str]) -> Optional[str]:
     return os.path.join(project_root, _DISABLED_FILE)
 
 
-def load_disabled(project_root: Optional[str]) -> list[str]:
-    """Return the list of orchestrator IDs the user has switched off for this
-    project. Missing file = empty list."""
+def _load_state(project_root: Optional[str]) -> dict:
+    """The whole file: {"disabled": [...], "followPlan": bool}. Missing or
+    unreadable file = nothing disabled, not following a plan."""
+    state = {"disabled": [], "followPlan": False}
     p = _disabled_path(project_root)
     if not p or not os.path.isfile(p):
-        return []
+        return state
     try:
         with open(p, "r", encoding="utf-8") as f:
             data = json.load(f)
-        disabled = data.get("disabled") if isinstance(data, dict) else None
-        if isinstance(disabled, list):
-            return [str(x) for x in disabled if isinstance(x, (str, int, float))]
     except (json.JSONDecodeError, OSError):
-        pass
-    return []
+        return state
+    if isinstance(data, dict):
+        disabled = data.get("disabled")
+        if isinstance(disabled, list):
+            state["disabled"] = [str(x) for x in disabled if isinstance(x, (str, int, float))]
+        state["followPlan"] = data.get("followPlan") is True
+    return state
 
 
-def save_disabled(project_root: str, disabled_ids: list[str]) -> None:
+def load_disabled(project_root: Optional[str]) -> list[str]:
+    """Return the list of orchestrator IDs the user has switched off for this
+    project. Missing file = empty list."""
+    return _load_state(project_root)["disabled"]
+
+
+def save_disabled(project_root: str, disabled_ids: list[str],
+                  follow_plan: Optional[bool] = None) -> None:
     """Atomically persist the disable list to <project_root>/.orchestrators-disabled.json.
 
     Empty list still writes the file so the toggle state is auditable; callers
-    that want to delete the file should remove it explicitly."""
+    that want to delete the file should remove it explicitly. `follow_plan`
+    None keeps the file's current flag."""
     if not project_root:
         raise ValueError("project_root required to save disabled state")
     p = _disabled_path(project_root)
     if not p:
         return
+    if follow_plan is None:
+        follow_plan = _load_state(project_root)["followPlan"]
     # Dedupe + stringify defensively; preserve order so the UI shows a
     # stable list.
     seen: set = set()
@@ -106,9 +127,12 @@ def save_disabled(project_root: str, disabled_ids: list[str]) -> None:
             continue
         seen.add(s)
         cleaned.append(s)
+    data: dict = {"disabled": cleaned}
+    if follow_plan:
+        data["followPlan"] = True
     tmp = p + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"disabled": cleaned}, f, indent=2)
+        json.dump(data, f, indent=2)
     os.replace(tmp, p)
 
 
@@ -127,6 +151,76 @@ def set_orchestrator_enabled(project_root: str, orchestrator_id: str, enabled: b
     new_list = sorted(s)
     save_disabled(project_root, new_list)
     return new_list
+
+
+def _is_plan_family(manifest: dict) -> bool:
+    """A family the orchestrator-plan gate can pick. `directionImpact: none`
+    ones (publish) never ride a build plan, so neither the new-project pick
+    nor a plan decision switches them off."""
+    return str(manifest.get("directionImpact") or "fills-slots") != "none"
+
+
+def seed_project(project_root: str, default_root: Optional[str] = None,
+                 enabled_ids=None) -> list[str]:
+    """Write a NEW project's toggles. `enabled_ids` is the new-project form's
+    pick (a list of ids, or "all"); None copies the workspace default at
+    `default_root`. Non-plan families keep the workspace default either way.
+    The project follows its first plan decision (followPlan)."""
+    default_off = set(load_disabled(default_root))
+    picked = None
+    if isinstance(enabled_ids, (list, tuple, set)):
+        picked = {str(x) for x in enabled_ids}
+    disabled = []
+    for m in _scan_manifests():
+        oid = m.get("id")
+        if not oid:
+            continue
+        if not _is_plan_family(m) or enabled_ids is None:
+            off = oid in default_off
+        elif picked is None:          # "all"
+            off = False
+        else:
+            off = oid not in picked
+        if off:
+            disabled.append(oid)
+    disabled.sort()
+    save_disabled(project_root, disabled, follow_plan=True)
+    return disabled
+
+
+def apply_plan(project_root: str, picked) -> Optional[dict]:
+    """Apply an orchestrator-plan decision to the project's toggles.
+
+    While the project follows its plan (its first decision since creation),
+    the picked plan families are switched on and every other plan family off;
+    the flag is then cleared. After that, a decision only switches its picked
+    families back on - a later small-change plan must not switch off what an
+    earlier build needed. Returns what changed (ids + labels), or None when
+    nothing was written."""
+    state = _load_state(project_root)
+    by_id = {m["id"]: m for m in _scan_manifests() if m.get("id")}
+    chosen = {str(v) for v in (picked or []) if str(v) in by_id}
+    cur = set(state["disabled"])
+    if state["followPlan"]:
+        family = {oid for oid, m in by_id.items() if _is_plan_family(m)}
+        new = (cur - family) | (family - chosen)
+    else:
+        new = cur - chosen
+    if new == cur and not state["followPlan"]:
+        return None
+    save_disabled(project_root, sorted(new), follow_plan=False)
+
+    def items(ids):
+        return [{"id": i, "label": by_id[i].get("label") or i}
+                for i in sorted(ids) if i in by_id]
+    return {
+        "followedPlan": state["followPlan"],
+        "on":         items(oid for oid, m in by_id.items()
+                            if _is_plan_family(m) and oid not in new
+                            and m.get("defaultEnabled", True) is not False),
+        "turnedOn":   items(cur - new),
+        "turnedOff":  items(new - cur),
+    }
 
 
 # ── Public registry ──────────────────────────────────────────────────────
