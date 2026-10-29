@@ -37630,18 +37630,30 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
   background: none;
 }
 .composer-chip-point-br { color: transparent; }
-/* The circle is painted on the digits only (padding cancelled by an equal
-   negative margin, so metrics match the textarea), which leaves the clear
-   brackets as breathing room between neighbouring chips. */
+/* The circle sits behind the digits as a pseudo-element centred on them, so
+   the text keeps the textarea's metrics. Digits differ in width in this
+   font, so one digit gets a fixed circle (same size for every number) and
+   longer numbers stretch it into a pill. The clear brackets leave breathing
+   room between neighbouring chips. */
 .composer-chip-point-n {
-  padding: 0 4px;
-  margin: 0 -4px;
+  position: relative;
+  z-index: 0;
+  color: #fff;
+}
+.composer-chip-point-n::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  left: 50%;
+  top: 50%;
+  width: max(1.3em, 100% + 8px);
+  height: 1.3em;
+  transform: translate(-50%, -50%);
   border-radius: 999px;
   background: var(--wf-point-bg);
-  color: #fff;
   box-shadow: 0 0 0 1.5px #fff, 0 1px 3px rgba(0, 0, 0, 0.3);
 }
-.composer-chip.composer-chip-point.is-lost .composer-chip-point-n { background: oklch(60% 0.02 60); }
+.composer-chip.composer-chip-point.is-lost .composer-chip-point-n::before { background: oklch(60% 0.02 60); }
 
 /* Chip hover card: preview above, "{n} {label} {where}" below. It stays open
    while the pointer is on it, so its preview can be clicked to zoom. */
