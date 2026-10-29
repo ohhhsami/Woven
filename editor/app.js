@@ -48365,11 +48365,12 @@ function WorkflowEmptyComposer({ onStartChatWithPrompt }) {
 }
 
 // ── Cmd+F / Cmd+K canvas search palette ──────────────────────────────────
-// One overlay, four tabs that the user flips with the Tab key:
-//   "Navigation"           (Cmd+K) - jump to a section (a "navigation" on
-//                          this canvas). From the preview a pick returns to
-//                          the canvas first.
-//   "Agent chats"          (Cmd+Shift+F) - find anything ever said in an agent
+// One overlay, four tabs that the user flips with the Tab key. Cmd+K, Cmd+F
+// and Cmd+Shift+F all open it, always on Navigation:
+//   "Navigation"           - go to a place in Woven itself: a surface
+//                          (Canvas, Preview, Testing...), a rail panel,
+//                          Settings, Projects (WORKFLOW_NAV_PLACES).
+//   "Agent chats"          - find anything ever said in an agent
 //                          run: your messages, the agent's replies, its
 //                          thinking, its tool calls and their output. Unlike
 //                          the other two this cannot answer from memory - the
@@ -48378,20 +48379,50 @@ function WorkflowEmptyComposer({ onStartChatWithPrompt }) {
 //                          fetch against /__chat_search with its own loading
 //                          state. Picking a hit opens that run's thread and
 //                          scrolls to the matching message.
-//   "Pages"                (Cmd+F in the preview) - find text in the current
+//   "Pages"                - find text in the current
 //                          prototype's pages, scripts and data, read the way
 //                          edit mode's Find reads them (wovenFindSearch). A
 //                          pick opens the page in the preview and flashes the
 //                          match; a script or data hit opens the first page
 //                          that loads the file, else the file's source.
-//   "Canvas text & nodes"  (Cmd+F) - find ANY text on the canvas (whiteboard
-//                          text / textbox / sticky items, node titles, prompt
-//                          node bodies), jump to a node, or ADD a new node of
-//                          a chosen kind at the viewport centre. Canvas-only:
-//                          the preview drops this tab (`preview` prop).
+//   "Canvas text & nodes"  - jump to a section or a node, find ANY text on
+//                          the canvas (whiteboard text / textbox / sticky
+//                          items, node titles, prompt node bodies), or ADD a
+//                          new node of a chosen kind at the viewport centre.
+//                          Canvas-only: the preview drops this tab (`preview`
+//                          prop).
 // ↑/↓ move the highlight, ↵ activates, Esc closes. Mirrors the spotlight /
 // command-palette pattern; rendered via createPortal so it floats over all.
-// The "add a node" catalog for the Cmd+K tab - mirrors the left library rail
+// The places the Navigation tab lists, in the order the UI shows them: the
+// top surface switcher, the left rail, the right rail, then the window.
+// `sub` holds extra words to match. The workflow surface's paletteGoPlace
+// opens each one.
+const WORKFLOW_NAV_PLACES = [
+  { id: "canvas",       label: "Canvas",               group: "Surface", sub: "node graph board" },
+  { id: "preview",      label: "Preview",              group: "Surface", sub: "prototype viewer pages tabs" },
+  { id: "usertesting",  label: "Testing",              group: "Surface", sub: "user testing sessions" },
+  { id: "architecture", label: "Architecture",         group: "Surface", sub: "user flow ia entities screen flows" },
+  { id: "development",  label: "Develop",              group: "Surface", sub: "real app publish" },
+  { id: "chat",         label: "Chat",                 group: "Left panel", sub: "agent runs threads conversation" },
+  { id: "personas",     label: "Personas",             group: "Left panel", sub: "simulated users critique" },
+  { id: "pv-files",     label: "References and files", group: "Left panel · Preview", sub: "sources of truth pages" },
+  { id: "pv-assets",    label: "Page assets",          group: "Left panel · Preview", sub: "images on the open page" },
+  { id: "whiteboard",   label: "Whiteboard",           group: "Left panel", sub: "draw annotate sticky paste" },
+  { id: "nodes",        label: "Nodes",                group: "Left panel", sub: "buildable node library" },
+  { id: "app-nodes",    label: "App nodes",            group: "Left panel", sub: "vector editor 3d composer" },
+  { id: "layers",       label: "Layers",               group: "Left panel", sub: "stacking order groups" },
+  { id: "library",      label: "Local library",        group: "Left panel", sub: "saved prompts blocks" },
+  { id: "protos",       label: "Prototypes & HTML",    group: "Left panel", sub: "designs html pages" },
+  { id: "visual",       label: "Visual assets",        group: "Left panel", sub: "image svg video scenes" },
+  { id: "tasks",        label: "Tasks & subagents",    group: "Right panel", sub: "dispatch todo" },
+  { id: "comments",     label: "Comments",             group: "Right panel", sub: "reviewer guest feedback" },
+  { id: "scratch",      label: "Scratchpads",          group: "Right panel", sub: "throwaway canvases" },
+  { id: "git",          label: "Git & GitHub",         group: "Right panel", sub: "commit push pull" },
+  { id: "history",      label: "History",              group: "Right panel", sub: "versions restore" },
+  { id: "settings",     label: "Settings",             group: "Window", sub: "models keys preferences" },
+  { id: "projects",     label: "Projects",             group: "Window", sub: "all projects home gallery" },
+];
+// The "add a node" catalog for the canvas tab - mirrors the left library rail
 // (App nodes + Building blocks) plus the common content / structure / agent
 // kinds, so the palette can create anything the rail can. `glyph` is the same
 // symbol the rail shows; `payload` seeds non-default kinds (eg. the pose set
@@ -48506,23 +48537,23 @@ function palMark(text, q) {
   return out;
 }
 
-function WorkflowSearchPalette({ open, initialTab, preview, pagesRoot, onClose, nodes, wb, onFocusNode, onFocusWb, onAddNode, onOpenRun, onOpenPage }) {
+function WorkflowSearchPalette({ open, preview, places, pagesRoot, onClose, nodes, wb, onGoPlace, onFocusNode, onFocusWb, onAddNode, onOpenRun, onOpenPage }) {
   const tabs = preview ? WF_PAL_TABS_PREVIEW : WF_PAL_TABS;
-  const [tabPick, setTab] = useState(initialTab || "nav");
-  // The preview has no canvas tab: Cmd+F there finds on the pages instead.
-  const tab = tabs.includes(tabPick) ? tabPick : tabPick === "canvas" ? "pages" : "nav";
+  const [tabPick, setTab] = useState("nav");
+  // The canvas tab picked, then a switch to the preview: back to Navigation.
+  const tab = tabs.includes(tabPick) ? tabPick : "nav";
   const [q, setQ] = useState("");
   const [active, setActive] = useState(0);
   const inputRef = useRef(null);
-  // On each open, snap to the requested tab, clear the query, focus the input.
+  // On each open, back to Navigation, clear the query, focus the input.
   useEffect(() => {
     if (!open) return;
-    setTab(initialTab || "nav");
+    setTab("nav");
     setQ("");
     setActive(0);
     const t = setTimeout(() => { try { inputRef.current && inputRef.current.focus(); } catch {} }, 0);
     return () => clearTimeout(t);
-  }, [open, initialTab]);
+  }, [open]);
 
   const query = q.trim().toLowerCase();
 
@@ -48629,13 +48660,12 @@ function WorkflowSearchPalette({ open, initialTab, preview, pagesRoot, onClose, 
       return b.includes(query) || (qn && palNorm(b).includes(qn));
     };
     if (tab === "nav") {
-      for (const s of ns) {
-        if (s.kind !== "section") continue;
-        const label = paletteNodeLabel(s);
-        if (!hit(label)) continue;
-        out.push({ key: "nav:" + s.id, kind: "nav", badge: "§", label, meta: "Section", run: () => onFocusNode(s.id) });
+      for (const p of places || []) {
+        if (!hit(p.label + " " + p.group + " " + (p.sub || ""))) continue;
+        out.push({ key: "place:" + p.id, kind: "nav", badge: p.label.charAt(0), label: p.label, meta: p.group,
+          run: () => onGoPlace && onGoPlace(p.id) });
       }
-      return out.slice(0, 60);
+      return out;
     }
     if (tab === "runs") {
       // Server-shaped: one header row per conversation, then its matching
@@ -48702,9 +48732,15 @@ function WorkflowSearchPalette({ open, initialTab, preview, pagesRoot, onClose, 
       }
       return out.slice(0, 80);
     }
-    // tab === "canvas": whiteboard text, then nodes (title, kind or body),
-    // then "Add <kind>" entries from the library catalog. Sections are on the
-    // Navigation tab, so they are skipped here.
+    // tab === "canvas": sections, whiteboard text, then the other nodes
+    // (title, kind or body), then "Add <kind>" entries from the library
+    // catalog.
+    for (const s of ns) {
+      if (s.kind !== "section") continue;
+      const label = paletteNodeLabel(s);
+      if (!hit(label)) continue;
+      out.push({ key: "section:" + s.id, kind: "section", badge: "§", label, meta: "Section", run: () => onFocusNode(s.id) });
+    }
     if (query) {
       for (const it of items) {
         if (!WORKFLOW_WB_TEXTLIKE.has(it.type)) continue;
@@ -48738,7 +48774,7 @@ function WorkflowSearchPalette({ open, initialTab, preview, pagesRoot, onClose, 
       }
     }
     return found.slice(0, 60);
-  }, [open, tab, query, q, nodes, wb, chatRes, pageRes, pagesRoot, onFocusNode, onFocusWb, onAddNode, onOpenRun, onOpenPage]);
+  }, [open, tab, query, q, places, nodes, wb, chatRes, pageRes, pagesRoot, onGoPlace, onFocusNode, onFocusWb, onAddNode, onOpenRun, onOpenPage]);
 
   useEffect(() => { setActive(0); }, [tab, query]);
   // Keep the highlight on a row that still exists as async results land.
@@ -48800,10 +48836,10 @@ function WorkflowSearchPalette({ open, initialTab, preview, pagesRoot, onClose, 
             ref=${inputRef}
             className="wf-pal-input"
             type="text"
-            placeholder=${tab === "nav" ? "Go to a section…"
+            placeholder=${tab === "nav" ? "Go to a place in Woven…"
                         : tab === "runs" ? "Search everything said in your agent runs…"
                         : tab === "pages" ? "Find text on the pages of " + (pagesSlug || "the prototype") + "…"
-                        : "Find text or a node on the canvas, or add a node…"}
+                        : "Find a section, a node or text on the canvas, or add a node…"}
             value=${q}
             spellcheck="false"
             onInput=${(e) => setQ(e.target.value)}
@@ -48863,12 +48899,12 @@ function WorkflowSearchPalette({ open, initialTab, preview, pagesRoot, onClose, 
           ${results.length === 0 && !busyHere && html`
             <div className="wf-pal-empty">
               ${tab === "nav"
-                ? (query ? "No section matches." : "No sections on this canvas yet.")
+                ? "No place in Woven matches."
                 : tab === "runs"
                 ? runsNote()
                 : tab === "pages"
                 ? pagesNote()
-                : (query ? "Nothing on the canvas matches - keep typing to add a node." : "Type to find text or a node on the canvas, or add a node.")}
+                : (query ? "Nothing on the canvas matches - keep typing to add a node." : "Type to find a section, a node or text on the canvas, or add a node.")}
             </div>
           `}
           ${results.map((r, i) => html`
@@ -50878,20 +50914,16 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
   }, [data.nodes, wrapRef, setPan, zoom, setData, setSelectedNodeIds, setSelectedWbIds]);
 
   // ── Cmd+F / Cmd+K search palette ──────────────────────────────────────
-  // Cmd+K opens the palette on the "navigation" tab; Cmd+F on the "canvas
-  // text & nodes" tab (Pages in the preview, which has no canvas tab);
-  // Cmd+Shift+F on the "agent chats" tab (same find gesture, the other
-  // haystack). Capture-phase + preventDefault so we beat the browser's native
-  // find. The palette itself owns Tab/arrow/Enter/Esc.
+  // Cmd+K, Cmd+F and Cmd+Shift+F all open the palette, always on its
+  // Navigation tab. Capture-phase + preventDefault so we beat the browser's
+  // native find. The palette itself owns Tab/arrow/Enter/Esc.
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [paletteTab, setPaletteTab] = useState("nav");
   useEffect(() => {
     const onKey = (e) => {
       if (!wfOwnsInput(surfaceIdRef)) return;   // input arbiter: one canvas surface at a time
       if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
       const k = (e.key || "").toLowerCase();
-      if (k === "f") { e.preventDefault(); setPaletteTab(e.shiftKey ? "runs" : "canvas"); setPaletteOpen(true); }
-      else if (k === "k") { e.preventDefault(); setPaletteTab("nav"); setPaletteOpen(true); }
+      if (k === "f" || k === "k") { e.preventDefault(); setPaletteOpen(true); }
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
@@ -50953,8 +50985,8 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
       body: "Settings holds models, keys and preferences. Publish takes a prototype live on a real public URL. Share covers live co-editing, share links, exports and Figma." },
     { targets: [".wf-pal"],
       title: "Search everything",
-      body: html`<kbd>⌘K</kbd> jumps to any section, <kbd>⌘F</kbd> finds any text or node on the canvas (or adds a node), <kbd>⌘⇧F</kbd> searches every agent chat. This is the real palette - try typing.`,
-      enter: () => { setPaletteTab("nav"); setPaletteOpen(true); },
+      body: html`<kbd>⌘K</kbd> or <kbd>⌘F</kbd> opens it on Navigation: any surface or panel in Woven. <kbd>Tab</kbd> moves on to agent chats, page text, then the canvas's sections, nodes and text (or add a node). This is the real palette - try typing.`,
+      enter: () => setPaletteOpen(true),
       leave: () => setPaletteOpen(false) },
     { targets: [".workflow-fullscreen-exit"],
       title: "Fullscreen canvas",
@@ -64882,6 +64914,46 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
         && y + nh >= lodRect.minY && y <= lodRect.maxY;
   };
 
+  // Palette Navigation tab: go to one of WORKFLOW_NAV_PLACES. It always opens
+  // the place - the rail handlers toggle, and would close a panel already
+  // open. An embedded board lists no left-rail places: its rail is not the
+  // editor's.
+  const paletteGoPlace = (id) => {
+    const surfaces = { usertesting: "usertesting", architecture: null, development: "development" };
+    if (id in surfaces) { surfaceNavGo(surfaces[id]); return; }
+    if (id === "canvas" || id === "preview") { setWorkflowMainView(id === "preview" ? "proto" : "canvas"); return; }
+    if (id === "tasks" || id === "comments" || id === "scratch" || id === "git") {
+      window.dispatchEvent(new CustomEvent("th:open-rail-panel", { detail: { panel: id } }));
+      return;
+    }
+    if (id === "history") { if (onOpenHistory) onOpenHistory(); return; }
+    if (id === "settings") { setSettingsOpen(true); return; }
+    if (id === "projects") { backToProjects(); return; }
+    dismissNodeChats();
+    if (id === "whiteboard") { setMainView("canvas"); toggleWbMode(true); return; }
+    toggleWbMode(false);
+    if (id === "pv-files" || id === "pv-assets") {
+      if (id === "pv-files") {
+        if (!protoViewerPath) window.dispatchEvent(new CustomEvent("th:proto-open-last"));
+        setPvFilesTab("references");
+      }
+      setProtoViewerMounted(true);
+      setMainView("proto");
+      setLeftPanel(id);
+      return;
+    }
+    if (id === "chat") {
+      // Same claim as the rail chat icon: a per-node chat drawer gives way.
+      try { window.dispatchEvent(new CustomEvent("th:chat-claim", { detail: { owner: "main" } })); } catch {}
+      setLeftPanel("chat");
+      return;
+    }
+    // Personas open beside whichever view shows; the rest are canvas panels.
+    if (id !== "personas") setMainView("canvas");
+    setLeftPanel(id);
+  };
+  const palettePlaces = embedded ? WORKFLOW_NAV_PLACES.filter(p => !p.group.startsWith("Left panel")) : WORKFLOW_NAV_PLACES;
+
   return html`
     <div className="workflow-root" data-fullscreen=${fullscreen ? "true" : "false"}
       data-embedded=${embedded ? "true" : "false"}
@@ -64901,18 +64973,15 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
       </div>`}
       <${WorkflowSearchPalette}
         open=${paletteOpen}
-        initialTab=${paletteTab}
         preview=${mainView === "proto"}
+        places=${palettePlaces}
+        onGoPlace=${paletteGoPlace}
         pagesRoot=${"source/" + ((mainView === "proto" && /^source\/([^/]+)\//.exec(protoViewerPath || "") || [])[1] || activePrototypeSlug())}
         onOpenPage=${openInPreview}
         onClose=${() => setPaletteOpen(false)}
         nodes=${data.nodes || []}
         wb=${wbItems}
-        onFocusNode=${mainView === "proto"
-          // The canvas stays laid out (visibility: hidden) under the preview,
-          // so the pan lands; flipping the view shows it.
-          ? (id) => { paletteFocusNode(id); setMainView("canvas"); }
-          : paletteFocusNode}
+        onFocusNode=${paletteFocusNode}
         onFocusWb=${paletteFocusWb}
         onAddNode=${paletteAddNode}
         onOpenRun=${paletteOpenRun}
@@ -112601,6 +112670,15 @@ function useSurfacePromotions(active) {
   return promo;
 }
 
+// Navigate to a top-level surface (null = Architecture). Drops ?utproto so
+// leaving the testing page doesn't leak its prototype filter. Shared by the
+// surface switcher and the search palette's Navigation tab.
+function surfaceNavGo(view) {
+  const u = new URL(location.href);
+  if (view) u.searchParams.set("view", view); else u.searchParams.delete("view");
+  u.searchParams.delete("utproto");
+  thNavigate(u.toString());
+}
 function SurfaceNav() {
   const [wfMain, setWfMain] = useState(readWorkflowMainView);
   useEffect(() => {
@@ -112638,14 +112716,7 @@ function SurfaceNav() {
     (D.frames || []).length || (D.entities || []).length ||
     (D.stateMachines || []).length || (D.timelines || []).length
   );
-  // Navigate to a top-level surface. Drops ?utproto so leaving the testing page
-  // doesn't leak its prototype filter.
-  const go = (view) => {
-    const u = new URL(location.href);
-    if (view) u.searchParams.set("view", view); else u.searchParams.delete("view");
-    u.searchParams.delete("utproto");
-    thNavigate(u.toString());
-  };
+  const go = surfaceNavGo;
   // Enter the workflow surface in a given mode. Persist + broadcast first (so a
   // live WorkflowCanvas flips instantly, and a fresh mount reads the right
   // mode), then navigate only if we're not already on the workflow surface.

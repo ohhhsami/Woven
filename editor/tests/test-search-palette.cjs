@@ -1,12 +1,13 @@
 /* The canvas search palette against an isolated fixture (the real
    WorkflowSearchPalette, no daemon). Tabs run Navigation, Agent chats, Pages,
-   then Canvas text & nodes. Navigation lists only sections; the canvas tab
-   finds whiteboard text, nodes (by title, kind or body) and offers Add rows,
-   and never repeats a section. Pages searches the prototype's files the way
+   then Canvas text & nodes, and every open starts on Navigation. Navigation
+   lists the places in Woven itself (surfaces, rail panels, settings); the
+   canvas tab lists sections, finds whiteboard text and nodes (by title, kind
+   or body) and offers Add rows. Pages searches the prototype's files the way
    edit mode's Find does, reading each file once per open: a page hit opens
    that page with the match to flash, a script hit the page that loads it, a
-   script no page loads its source. The preview drops the canvas tab: a
-   request for it lands on Pages and Tab cycles the three that are left. */
+   script no page loads its source. The preview drops the canvas tab and Tab
+   cycles the three that are left. */
 const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
@@ -31,7 +32,7 @@ const server = http.createServer((req, res) => {
 });
 const HARNESS = `
 function SearchPaletteHarness() {
-  const [p, setP] = useState({ open: false, tab: "nav", preview: false });
+  const [p, setP] = useState({ open: false, preview: false });
   window.__pal = (next) => setP(s => ({ ...s, ...next }));
   window.__picked = window.__picked || [];
   window.__opened = window.__opened || [];
@@ -43,9 +44,11 @@ function SearchPaletteHarness() {
   ];
   const wb = [{ id: "w1", type: "sticky", text: "checkout copy needs work" }];
   return html\`<\${WorkflowSearchPalette}
-    open=\${p.open} initialTab=\${p.tab} preview=\${p.preview} pagesRoot="source/demo"
+    open=\${p.open} preview=\${p.preview} pagesRoot="source/demo"
     onClose=\${() => setP(s => ({ ...s, open: false }))}
     nodes=\${nodes} wb=\${wb}
+    places=\${WORKFLOW_NAV_PLACES}
+    onGoPlace=\${(id) => window.__picked.push("place:" + id)}
     onFocusNode=\${(id) => window.__picked.push("node:" + id)}
     onFocusWb=\${(it) => window.__picked.push("wb:" + it.id)}
     onAddNode=\${(kind) => window.__picked.push("add:" + kind)}
@@ -79,29 +82,44 @@ function SearchPaletteHarness() {
     const kinds = () => page.locator('.wf-pal-row').evaluateAll(els => els.map(e => e.dataset.kind));
     const type = async (text) => { await page.locator('.wf-pal-input').fill(text); await page.waitForTimeout(50); };
     // A Pages search has landed: no spinner, and the rows are on screen.
+    // Every open starts on Navigation; the other tabs are a click away.
+    const openPal = async (opts = {}) => {
+      await page.evaluate((o) => window.__pal({ open: true, ...o }), opts);
+      await page.locator('.wf-pal').waitFor();
+      assert.equal(await activeTab(), 'Navigation');
+    };
+    const goTab = (name) => page.locator('.wf-pal-tab', { hasText: name }).click();
     const settled = () => page.waitForFunction(() => !document.querySelector('.wf-pal-spinner') && document.querySelectorAll('.wf-pal-row').length > 0);
 
-    // 1. Canvas: Navigation, Agent chats, Canvas text & nodes - in that order.
-    await page.evaluate(() => window.__pal({ open: true, tab: 'nav', preview: false }));
-    await page.locator('.wf-pal').waitFor();
+    // 1. Canvas: Navigation, Agent chats, Pages, Canvas text & nodes.
+    await openPal({ preview: false });
     assert.deepEqual(await tabs(), ['Navigation', 'Agent chats', 'Pages', 'Canvas text & nodes']);
-    assert.equal(await activeTab(), 'Navigation');
 
-    // 2. Navigation lists sections only, and filters them.
-    assert.deepEqual(await kinds(), ['nav', 'nav']);
-    await type('check');
-    assert.deepEqual(await kinds(), ['nav']);
+    // 2. Navigation lists the places in Woven, never a section, and filters
+    //    them by name, group or extra words.
+    const placeCount = await page.evaluate(() => WORKFLOW_NAV_PLACES.length);
+    assert.deepEqual(await kinds(), Array(placeCount).fill('nav'));
+    const labels0 = await page.locator('.wf-pal-row-label').allTextContents();
+    assert.deepEqual(labels0.slice(0, 5), ['Canvas', 'Preview', 'Testing', 'Architecture', 'Develop']);
+    assert.ok(!labels0.includes('Checkout flow'), 'sections are not navigation');
+    await type('commit');
+    assert.deepEqual(await page.locator('.wf-pal-row-label').allTextContents(), ['Git & GitHub']);
+    await page.keyboard.press('Enter');
+    assert.deepEqual(await page.evaluate(() => window.__picked.splice(0)), ['place:git']);
+
+    // 3. The canvas tab: sections, whiteboard text, then nodes (a body match
+    //    counts), then Add rows.
+    await openPal();
+    await goTab('Canvas text & nodes');
+    assert.equal(await activeTab(), 'Canvas text & nodes');
+    assert.deepEqual(await kinds(), ['section', 'section', 'node', 'node'], 'empty query lists sections then nodes');
+    assert.deepEqual(await page.locator('.wf-pal-row[data-kind="section"] .wf-pal-row-meta').allTextContents(), ['Section', 'Section']);
+    await type('checkout');
+    assert.deepEqual(await kinds(), ['section', 'wb', 'node']);
     await page.keyboard.press('Enter');
     assert.deepEqual(await page.evaluate(() => window.__picked.splice(0)), ['node:s1']);
-
-    // 3. The canvas tab: whiteboard text, then nodes (a body match counts),
-    //    then Add rows; the sections stay on Navigation.
-    await page.evaluate(() => window.__pal({ open: true, tab: 'canvas' }));
-    await page.locator('.wf-pal').waitFor();
-    assert.equal(await activeTab(), 'Canvas text & nodes');
-    assert.deepEqual(await kinds(), ['node', 'node'], 'empty query lists the nodes, no sections');
-    await type('checkout');
-    assert.deepEqual(await kinds(), ['wb', 'node']);
+    await openPal();
+    await goTab('Canvas text & nodes');
     await type('agent');
     const k = await kinds();
     assert.equal(k[0], 'node');
@@ -117,8 +135,8 @@ function SearchPaletteHarness() {
     await page.keyboard.press('Escape');
 
     // 5. Pages: one header per file (pages first), its matches beneath.
-    await page.evaluate(() => window.__pal({ open: true, tab: 'pages' }));
-    await page.locator('.wf-pal').waitFor();
+    await openPal();
+    await goTab('Pages');
     assert.equal(await activeTab(), 'Pages');
     await type('checko');
     await page.waitForFunction(() => document.querySelectorAll('.wf-pal-row').length === 6);
@@ -150,7 +168,8 @@ function SearchPaletteHarness() {
     }, opened[0].focus);
     assert.ok(placed, 'protoFocusTarget finds the matched element');
     for (const [i, want] of [[3, { path: 'source/demo/index.html', kind: null }], [5, { path: 'source/demo/orphan.js', kind: 'code' }]]) {
-      await page.evaluate(() => window.__pal({ open: true, tab: 'pages' }));
+      await openPal();
+      await goTab('Pages');
       await type('checkout');
       await settled();
       await page.locator('.wf-pal-row').nth(i).click();
@@ -161,16 +180,21 @@ function SearchPaletteHarness() {
       else assert.equal(opened[0].focus.find.hit.match, 'Checkout');
     }
 
-    // 7. The preview: no canvas tab; asking for it (Cmd+F) lands on Pages.
-    await page.evaluate(() => window.__pal({ open: true, tab: 'canvas', preview: true }));
-    await page.locator('.wf-pal').waitFor();
+    // 7. The preview: no canvas tab, still opens on Navigation; Tab cycles
+    //    the three that are left.
+    await openPal({ preview: true });
     assert.deepEqual(await tabs(), ['Navigation', 'Agent chats', 'Pages']);
+    assert.deepEqual(await kinds(), Array(placeCount).fill('nav'));
+    await page.locator('.wf-pal-input').press('Tab');
+    assert.equal(await activeTab(), 'Agent chats');
+    await page.locator('.wf-pal-input').press('Tab');
     assert.equal(await activeTab(), 'Pages');
     await page.locator('.wf-pal-input').press('Tab');
     assert.equal(await activeTab(), 'Navigation');
-    assert.deepEqual(await kinds(), ['nav', 'nav']);
-    await page.locator('.wf-pal-input').press('Tab');
-    assert.equal(await activeTab(), 'Agent chats');
+    // A tab left open is not where the next open starts.
+    await goTab('Pages');
+    await page.keyboard.press('Escape');
+    await openPal({ preview: true });
 
     assert.deepEqual(errors, []);
     console.log('PASS test-search-palette');

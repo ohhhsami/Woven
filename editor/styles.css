@@ -36302,7 +36302,8 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
 .wf-pal-row[data-kind="add"] .wf-pal-row-badge {
   background: color-mix(in oklab, var(--success) 18%, var(--surface)); color: var(--success);
 }
-.wf-pal-row[data-kind="nav"] .wf-pal-row-badge {
+.wf-pal-row[data-kind="nav"] .wf-pal-row-badge,
+.wf-pal-row[data-kind="section"] .wf-pal-row-badge {
   background: color-mix(in oklab, var(--accent) 18%, var(--surface)); color: var(--accent);
 }
 /* Agent-chats and Pages tabs: a conversation (or file) header row, then its
