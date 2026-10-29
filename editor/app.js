@@ -22529,6 +22529,21 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
     rambleSendRef.current = false;
     send();
   });
+  // ⌥/Alt+R opens it from anywhere on the page while this composer is on
+  // screen (hidden composers stay mounted, so they check; the first one
+  // takes it). Inside the popup the same keys close it (RambleView).
+  const openRambleRef = useRef(null);
+  openRambleRef.current = side ? null : openRamble;
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.code !== "KeyR" || !e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || e.repeat || e.defaultPrevented) return;
+      if (!openRambleRef.current || !wrapRef.current || !wrapRef.current.offsetParent) return;
+      e.preventDefault();
+      openRambleRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   // External programmatic send - a Refine / Fork / regen action targeting the
   // ALREADY-OPEN conversation rather than spawning a new chat. Routes through
@@ -23438,8 +23453,9 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
               className="chat-composer-ramble"
               type="button"
               onClick=${openRamble}
-              title="Ramble"
+              title="Ramble  ⌥/Alt+R"
               aria-label="Ramble"
+              aria-keyshortcuts="Alt+R"
             ><${Icon.Wave}/></button>
           `}
           <button
@@ -115047,8 +115063,9 @@ function RambleView({ onClose, onSendToChat }) {
   const ccOpenRef = useRef(false);
   ccOpenRef.current = ccOpen;
   // While open the popup has the keyboard: focus moves into it, and no
-  // canvas surface behind it takes keys (the input arbiter). Esc closes it
-  // unless Controls, the hand setup, the drawing check or a dialog is up.
+  // canvas surface behind it takes keys (the input arbiter). Esc or ⌥/Alt+R
+  // closes it unless Controls, the hand setup, the drawing check or a
+  // dialog is up.
   const popRef = useRef(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -115056,7 +115073,11 @@ function RambleView({ onClose, onSendToChat }) {
     wfClaimSurface("ramble");
     try { if (popRef.current) popRef.current.focus({ preventScroll: true }); } catch {}
     const onKey = (e) => {
-      if (e.key !== "Escape" || ccOpenRef.current || setupOpenRef.current || drawcalOpenRef.current) return;
+      // ⌥/Alt+R, the key that opened it, closes it too (and never types
+      // its character into the prompt).
+      const altR = e.code === "KeyR" && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey;
+      if (altR) e.preventDefault();
+      if ((e.key !== "Escape" && !(altR && !e.repeat)) || ccOpenRef.current || setupOpenRef.current || drawcalOpenRef.current) return;
       if (document.querySelector(".modal-scrim")) return;
       e.preventDefault();
       e.stopPropagation();

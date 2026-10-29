@@ -9,7 +9,8 @@
    talk and prompt come back on the next open without a new call. Send to
    chat sends the prompt with a picture of the board through the composer;
    Scratchpad and Add to canvas keep the board with the prompt as a text box
-   beside it and start the next ramble clean. Set SHOTS=<dir> to save
+   beside it and start the next ramble clean. ⌥/Alt+R opens it while the
+   composer is on screen and closes it from inside. Set SHOTS=<dir> to save
    screenshots (light and dark). */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -101,7 +102,7 @@ const wait = (ms) => new Promise(r => setTimeout(r, ms));
                sameRow: Math.abs((r.top + r.bottom) / 2 - (send.top + send.bottom) / 2) < 3,
                pad: getComputedStyle(document.querySelector('.chat-composer-input')).paddingRight };
     });
-    assert.deepEqual(look, { title: 'Ramble', label: 'Ramble', text: '', leftOfSend: true, sameRow: true, pad: '72px' });
+    assert.deepEqual(look, { title: 'Ramble  ⌥/Alt+R', label: 'Ramble', text: '', leftOfSend: true, sameRow: true, pad: '72px' });
     if (shots) { await page.locator('.chat-composer-input').fill('A long message that runs right up to the icons so the gutter shows'); await page.locator('.chat-composer').screenshot({ path: path.join(shots, 'composer.png') }); await page.locator('.chat-composer-input').fill(''); await page.evaluate(() => { window.__behind = []; }); }
 
     // 2. It opens the popup: the Ramble bar without Done, a close button, the
@@ -219,6 +220,23 @@ const wait = (ms) => new Promise(r => setTimeout(r, ms));
     assert.equal(wb[1].text, 'A home page with a hero and three cards.');
     assert.ok(wb.every(w => w.x + (w.w || 0) <= nodes[0].x + nodes[0].w && w.y + (w.h || 0) <= nodes[0].y + nodes[0].h), 'inside the section');
     assert.equal(new URL(page.url()).searchParams.get('view'), 'workflow', 'lands on the canvas');
+
+    // 10. ⌥/Alt+R opens it from the message box (typing nothing there) and
+    //     closes it from inside; off the box it opens too.
+    const input = page.locator('.chat-composer-input');
+    await input.click();
+    await page.keyboard.press('Alt+KeyR');
+    await pop.waitFor();
+    assert.equal(await input.inputValue(), '', 'the shortcut typed nothing');
+    await ta.click();
+    await page.keyboard.press('Alt+KeyR');
+    await pop.waitFor({ state: 'detached' });
+    assert.equal(await ta.count(), 0);
+    await page.mouse.click(900, 400);
+    await page.keyboard.press('Alt+KeyR');
+    await pop.waitFor();
+    await page.keyboard.press('Escape');
+    await pop.waitFor({ state: 'detached' });
 
     assert.deepEqual(errors, []);
     console.log('ok - ramble popup');
