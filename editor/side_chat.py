@@ -249,12 +249,14 @@ def find(project_root: str, run_id: str, chat_id: str) -> Optional[dict]:
 
 
 def default_name(question: str) -> str:
-    """The first words of the opening message, cut at a word."""
+    """The first words of the opening message, cut at a word, at most
+    NAME_CHARS with its "..." (clean_name cuts anything longer)."""
     words = " ".join(str(question or "").split())
     if len(words) <= NAME_CHARS:
         return words or "Side chat"
-    cut = words[:NAME_CHARS].rsplit(" ", 1)[0]
-    return (cut if len(cut) >= NAME_CHARS // 2 else words[:NAME_CHARS]).rstrip(" ,.;:") + "..."
+    room = NAME_CHARS - 3
+    cut = words[:room].rsplit(" ", 1)[0]
+    return (cut if len(cut) >= room // 2 else words[:room]).rstrip(" ,.;:") + "..."
 
 
 def clean_name(name) -> str:

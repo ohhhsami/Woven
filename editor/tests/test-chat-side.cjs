@@ -39,12 +39,19 @@ const server = http.createServer((req, res) => {
       res.setHeader('content-type', 'application/json');
       if (u.pathname === '/__run/run1/side') {
         const b = JSON.parse(body);
+        if (b.op === 'create') {
+          const chat = { id: 'c' + nextId++, name: b.question.slice(0, 40), messages: [] };
+          chats.push(chat);
+          return res.end(JSON.stringify({ chat }));
+        }
         if (b.op === 'ask') {
           let chat = b.chatId ? chats.find(c => c.id === b.chatId) : null;
           if (!chat) { chat = { id: 'c' + nextId++, name: b.question.slice(0, 40), messages: [] }; chats.push(chat); }
           chat.messages.push({ role: 'user', text: b.question });
-          // Slow enough that the waiting state is on screen for a moment.
-          return setTimeout(() => { chat.messages.push(answerFor(b.question)); res.end(JSON.stringify({ chat })); }, 400);
+          // Slow enough that the waiting state is on screen for a moment
+          // (a "slow" question long enough to leave it mid-answer).
+          return setTimeout(() => { chat.messages.push(answerFor(b.question)); res.end(JSON.stringify({ chat })); },
+            b.question.includes('slow') ? 1500 : 400);
         }
         if (b.op === 'rename') { const c = chats.find(x => x.id === b.chatId); c.name = b.name; return res.end(JSON.stringify({ chat: c })); }
         if (b.op === 'delete') { chats = chats.filter(x => x.id !== b.chatId); return res.end('{"ok":true}'); }
@@ -101,6 +108,7 @@ function ChatSideHarness() {
     const row = page.locator('.chat-side-tabs');
     const tab = (name) => row.locator('.chat-active-tab', { hasText: name });
     const sidePosts = () => posts.filter(p => p.path === '/__run/run1/side').map(p => JSON.parse(p.body));
+    const asks = () => sidePosts().filter(b => b.op === 'ask');
     const toAgent = () => posts.filter(p => /^\/__run\/run1\/(user-message|resume|enqueue)$/.test(p.path) || p.path === '/__run');
     const send = async (text) => { await ta.click(); await page.keyboard.type(text); await page.keyboard.press('Escape'); await page.keyboard.press('Control+Enter'); };
 
@@ -127,11 +135,14 @@ function ChatSideHarness() {
     await page.keyboard.press('Control+Enter');
     await row.waitFor();
     await page.locator('.chat-side-wait').waitFor();
-    assert.equal(await tab('New side chat').count(), 1, 'a new side chat tab while it answers');
+    // named at once (created before it is asked), with a spinner while it answers
+    await tab('what did it just add?').locator('.chat-side-spin').waitFor({ timeout: 3000 });
     await shot('side-waiting');
     await tab('what did it just add?').waitFor();
     await page.locator('.chat-body strong', { hasText: 'three-tier pricing table' }).waitFor();
-    assert.deepEqual(sidePosts()[0], { op: 'ask', chatId: null, question: 'what did it just add?' });
+    // created (and named) first, then asked
+    assert.deepEqual(sidePosts().slice(0, 2), [{ op: 'create', question: 'what did it just add?' },
+                                               { op: 'ask', chatId: 'c1', question: 'what did it just add?' }]);
     assert.equal(await tab('what did it just add?').getAttribute('data-active'), 'true');
     assert.equal(await ta.inputValue(), '', 'composer cleared');
     assert.match(await ta.getAttribute('placeholder'), /^Ask in this side chat/);
@@ -142,7 +153,7 @@ function ChatSideHarness() {
     // 4. A follow-up stays in the same side chat.
     await send('where is it?');
     await page.locator('.chat-body strong', { hasText: 'under the hero' }).waitFor();
-    assert.deepEqual(sidePosts()[1], { op: 'ask', chatId: 'c1', question: 'where is it?' });
+    assert.deepEqual(asks()[1], { op: 'ask', chatId: 'c1', question: 'where is it?' });
     assert.equal(await page.locator('.chat-body .chat-bubble-user').count(), 2, 'both questions in the side chat');
     assert.equal(await tab('').count(), 2, 'Thread + one side chat');
     await shot('side-chat');
@@ -159,13 +170,13 @@ function ChatSideHarness() {
     await send('thanks');
     await page.waitForTimeout(500);
     assert.equal(toAgent().length, 1, 'a thread send reaches the agent');
-    assert.equal(sidePosts().length, 2, 'and not the side chat');
+    assert.equal(asks().length, 2, 'and not the side chat');
     await shot('thread-with-row');
 
     // 6. `/btw` from the thread opens a SECOND side chat; "+" starts a blank one.
     await send('/btw is anything waiting on me?');
     await tab('is anything waiting on me?').waitFor();
-    assert.equal(sidePosts()[2].chatId, null, 'a new side chat');
+    assert.equal(asks()[2].chatId, 'c2', 'a new side chat');
     await row.locator('.chat-side-act[aria-label="New side chat"]').click();
     assert.equal(await tab('New side chat').getAttribute('data-active'), 'true');
     assert.equal(await page.locator('.chat-body .chat-bubble-user').count(), 0, 'blank');
@@ -203,12 +214,13 @@ function ChatSideHarness() {
                pad: getComputedStyle(document.querySelector('.chat-drawer .chat-composer-input')).paddingRight };
     });
     assert.deepEqual(btnLook, { border: 'none', bg: 'rgba(0, 0, 0, 0)', leftOfSend: true, sameRow: true, pad: '102px' });   // clears Ramble too
-    const before = sidePosts().length;
+    const before = asks().length;
+    const createsBefore = sidePosts().filter(b => b.op !== 'ask').length;
     await ta.click();
     await page.keyboard.type('is it responsive?');
     await page.keyboard.press('Alt+Enter');
     await tab('is it responsive?').waitFor();
-    assert.deepEqual(sidePosts()[before], { op: 'ask', chatId: null, question: 'is it responsive?' });
+    assert.deepEqual(asks()[before], { op: 'ask', chatId: 'c4', question: 'is it responsive?' });
     assert.equal(await ta.inputValue(), '', 'cleared');
     assert.equal(await sideBtn.count(), 0, 'not inside a side chat');
     await page.locator('.chat-body strong').first().waitFor();
@@ -216,12 +228,31 @@ function ChatSideHarness() {
     await page.keyboard.type('x');
     await page.keyboard.press('Alt+Enter');
     await page.waitForTimeout(300);
-    assert.equal(sidePosts().length, before + 1, 'Alt+Enter does nothing inside a side chat');
+    assert.equal(asks().length, before + 1, 'Alt+Enter does nothing inside a side chat');
     await ta.fill('');
     await tab('Thread').click();
     await sideBtn.click();
     assert.equal(await tab('New side chat').getAttribute('data-active'), 'true', 'an empty box opens a blank side chat');
-    assert.equal(sidePosts().length, before + 1, 'without asking anything');
+    assert.equal(sidePosts().filter(b => b.op !== 'ask').length, createsBefore + 1, 'one more create, the Alt+Enter one');
+    assert.equal(asks().length, before + 1, 'without asking anything');
+    await tab('Thread').click();
+
+    // 9b. Leave a new side chat for the thread while it is still answering:
+    // it keeps its named tab with a spinner, and the answer lands in it.
+    await tab('Thread').click();
+    await ta.click();
+    await page.keyboard.type('/side a slow question');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Control+Enter');
+    await tab('a slow question').waitFor();
+    await tab('Thread').click();
+    assert.equal(await tab('a slow question').count(), 1, 'still there while it answers');
+    assert.equal(await tab('a slow question').locator('.chat-side-spin').count(), 1, 'with its spinner');
+    await page.locator('[data-chat-seq="1"]').waitFor();
+    await tab('a slow question').locator('.chat-side-spin').waitFor({ state: 'detached', timeout: 5000 });
+    await tab('a slow question').click();
+    assert.equal(await page.locator('.chat-body .chat-bubble-user').count(), 1, 'its question');
+    assert.equal(await page.locator('.chat-body strong').count(), 1, 'and its answer');
     await tab('Thread').click();
 
     // 10. A working agent's Stop: small, on the editing row, above Send.

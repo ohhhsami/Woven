@@ -279,6 +279,17 @@ class RouteTests(unittest.TestCase):
         # a failed reply is not fed back as history
         self.assertNotIn("Could not answer", btw.prompt([], "q", history=btw.chats(self.root, "abc123")[0]["messages"]))
 
+    def test_create_makes_a_named_empty_side_chat_without_asking(self):
+        state = fake_state(root=self.root)
+        got = self.post(state, {"op": "create", "question": "what did it just change on the pricing page and why"})
+        self.assertEqual(got["_code"], 200)
+        self.assertEqual((got["chat"]["name"], got["chat"]["messages"]),
+                         ("what did it just change on the...", []))
+        self.assertEqual(self.calls, [])                       # no model call
+        followed = self.ask(state, "and why?", chat_id=got["chat"]["id"])
+        self.assertEqual([m["role"] for m in followed["chat"]["messages"]], ["user", "agent"])
+        self.assertEqual(len(btw.chats(self.root, "abc123")), 1)
+
     def test_rename_delete_and_list(self):
         state = fake_state(root=self.root)
         chat = self.ask(state)["chat"]
@@ -311,7 +322,8 @@ class RouteTests(unittest.TestCase):
 class StoreTests(unittest.TestCase):
     def test_names_cut_at_a_word(self):
         self.assertEqual(btw.default_name("what did it just change on the pricing page and why"),
-                         "what did it just change on the pricing...")
+                         "what did it just change on the...")
+        self.assertLessEqual(len(btw.default_name("x" * 90)), btw.NAME_CHARS)
         self.assertEqual(btw.default_name("  short   q "), "short q")
         self.assertEqual(btw.default_name(""), "Side chat")
 
