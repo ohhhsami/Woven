@@ -27567,19 +27567,82 @@ function chatPointJump(point, from) {
   setTimeout(() => { try { row.classList.remove("chat-row-hit"); } catch {} }, 2600);
   return true;
 }
+// A sent [n] that names something on a page opens that page in Preview, and
+// ProtoViewerPointLayer scrolls to the element and rings it (it reads
+// WF_POINT_REVEAL, which also covers a viewer that mounts after the click).
+// A canvas node without a page or a whiteboard item pans the canvas to it.
+let WF_POINT_REVEAL = null;   // { point, at } until the Preview layer takes it
+const WF_POINT_REVEAL_SUBS = new Set();
+function wfPointCanReveal(point) {
+  if (!point) return false;
+  if (point.kind === "chat") return true;
+  if (point.kind === "element" || point.kind === "node") return !!(point.page || point.nodeId);
+  return point.kind === "wb" && !!point.wbId;
+}
+function wfPointReveal(point, from) {
+  if (!point) return false;
+  if (point.kind === "chat") return chatPointJump(point, from);
+  if ((point.kind === "element" || point.kind === "node") && point.page) {
+    WF_POINT_REVEAL = { point, at: Date.now() };
+    openInPreview(point.page);
+    WF_POINT_REVEAL_SUBS.forEach(fn => fn());
+    return true;
+  }
+  const evt = point.kind === "wb" ? (point.wbId && { name: "th:focus-wb", detail: { wbId: point.wbId } })
+    : (point.nodeId && { name: "th:focus-node", detail: { nodeId: point.nodeId } });
+  if (!evt) return false;
+  // The canvas measures its own box to centre the target, so it has to be
+  // showing first when the click came from Preview.
+  setWorkflowMainView("canvas");
+  setTimeout(() => window.dispatchEvent(new CustomEvent(evt.name, { detail: evt.detail })), 80);
+  return true;
+}
+// Bring an element into view inside its own page. scrollIntoView would also
+// scroll the editor around the frame (overflow:hidden boxes still scroll).
+function wfScrollIntoPage(el) {
+  const doc = el.ownerDocument, win = doc && doc.defaultView;
+  if (!win) return;
+  const delta = (r, lo, hi) => (r.lo < lo || r.hi > hi)
+    ? (r.hi - r.lo > hi - lo - 32 ? r.lo - lo - 16 : (r.lo + r.hi) / 2 - (lo + hi) / 2) : 0;
+  const span = (r, axis) => axis === "y" ? { lo: r.top, hi: r.bottom } : { lo: r.left, hi: r.right };
+  const ov = (cs, axis) => (axis === "y" ? cs.overflowY : cs.overflowX);
+  // Only along an axis the user could scroll too: a page that hides its
+  // overflow must not be shifted to show what it keeps off screen.
+  for (let box = el.parentElement; box && box !== doc.body && box !== doc.documentElement; box = box.parentElement) {
+    if (box.scrollHeight <= box.clientHeight + 1 && box.scrollWidth <= box.clientWidth + 1) continue;
+    const cs = win.getComputedStyle(box);
+    const r = el.getBoundingClientRect(), b = box.getBoundingClientRect();
+    if (/auto|scroll|overlay/.test(ov(cs, "y"))) box.scrollTop += delta(span(r, "y"), b.top, b.bottom);
+    if (/auto|scroll|overlay/.test(ov(cs, "x"))) box.scrollLeft += delta(span(r, "x"), b.left, b.right);
+  }
+  const roots = [doc.documentElement, doc.body].filter(Boolean).map(n => win.getComputedStyle(n));
+  const free = (axis) => roots.every(cs => !/hidden|clip/.test(ov(cs, axis)));
+  const r = el.getBoundingClientRect();
+  const dx = free("x") ? delta(span(r, "x"), 0, win.innerWidth) : 0;
+  const dy = free("y") ? delta(span(r, "y"), 0, win.innerHeight) : 0;
+  if (dx || dy) win.scrollBy(dx, dy);
+}
 // One [n] in a sent bubble: the orange number, with the same hover card
 // the composer chip shows (the store's copy first, the block's as fallback).
-// A number that names a chat message also jumps to it on click.
+// A click shows what it names: the chat message, the element in Preview, or
+// the node / whiteboard item on the canvas (wfPointReveal).
 function PointNumBadge({ n, point }) {
   const [rect, setRect] = useState(null);
   const hover = useHoverHold(() => setRect(null));
-  const jumps = !!point && point.kind === "chat";
+  const jumps = wfPointCanReveal(point);
   // The card is a React child (portalled), so entering it also fires this
   // span's onMouseEnter: keep the rect the span measured first.
   return html`
     <span
       className=${"wf-point-num wf-point-num-inline wf-point-num-hoverable" + (jumps ? " is-jump" : "")}
-      onClick=${jumps ? ((e) => { e.stopPropagation(); chatPointJump(point, e.currentTarget); }) : undefined}
+      onClick=${jumps ? ((e) => {
+        // Clicks inside the portalled card (zooming its picture) bubble here
+        // through React too; only the number itself reveals.
+        if (!e.currentTarget.contains(e.target)) return;
+        e.stopPropagation();
+        setRect(null);
+        wfPointReveal(point, e.currentTarget);
+      }) : undefined}
       onMouseEnter=${(e) => {
         hover.hold();
         if (e.currentTarget.contains(e.target) && !rect) {
@@ -66618,10 +66681,87 @@ function ProtoViewerPointLayer({ stageRef, activeId, zoom, deviceVp, visible }) 
     mo.observe(st, { childList: true });
     return () => mo.disconnect();
   }, []);
-  if (!WP || !visible || (!armed && !points.length)) return null;
+  // A sent [n] clicked in the chat (wfPointReveal): once the active tab shows
+  // its page, scroll the element into view and ring it for a moment. One the
+  // fresh page does not show (a closed slideout) gets a note instead.
+  const [revealReq, setRevealReq] = useState(() => WF_POINT_REVEAL);
+  const [reveal, setReveal] = useState(null);   // { n, rect } | { n, hidden }
+  useEffect(() => {
+    const fn = () => setRevealReq(WF_POINT_REVEAL);
+    WF_POINT_REVEAL_SUBS.add(fn);
+    return () => { WF_POINT_REVEAL_SUBS.delete(fn); };
+  }, []);
+  useEffect(() => {
+    const req = revealReq;
+    if (!req || !visible || !WP) return;
+    if (WF_POINT_REVEAL === req) WF_POINT_REVEAL = null;
+    const p = req.point;
+    setReveal(null);
+    if (p.kind !== "element") { setRevealReq(null); return; }   // the page itself is the target
+    let cancelled = false, timer = 0, raf = 0, el = null, win = null;
+    const started = Date.now();
+    const measure = () => {
+      raf = 0;
+      if (cancelled || !el) return;
+      const r = stageRel(zoomRectFor(el));
+      if (r) setReveal({ n: p.n, rect: r });
+    };
+    const schedule = () => { if (!raf) raf = requestAnimationFrame(measure); };
+    const finish = () => { if (!cancelled) setRevealReq(null); };
+    const look = () => {
+      timer = 0;
+      if (cancelled) return;
+      const f = activeFrame();
+      let doc = null;
+      try { doc = f && f.contentDocument; } catch { doc = null; }
+      if (f && doc && doc.body && doc.readyState !== "loading" && wfPointPagePath(f) === p.page) {
+        const found = WP.resolve(doc, p.anchor);
+        const drawn = !!found && (typeof found.checkVisibility !== "function"
+          || found.checkVisibility({ visibilityProperty: true, opacityProperty: true }));
+        if (drawn) wfScrollIntoPage(found);
+        const r = drawn && found.getBoundingClientRect();
+        const w = doc.defaultView;
+        const shows = !!r && r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0
+          && r.left < w.innerWidth && r.top < w.innerHeight;
+        if (shows) {
+          el = found;
+          win = w;
+          try { win.addEventListener("scroll", schedule, true); } catch { win = null; }
+          window.addEventListener("resize", schedule);
+          measure();
+          timer = setTimeout(finish, 2600);
+          return;
+        }
+        // Give a page that builds itself after load a moment to add it.
+        if (doc.readyState === "complete" && Date.now() - started > 1500) {
+          setReveal({ n: p.n, hidden: true });
+          timer = setTimeout(finish, 3200);
+          return;
+        }
+      }
+      if (Date.now() - started > 10000) { finish(); return; }
+      timer = setTimeout(look, 150);
+    };
+    look();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      if (raf) cancelAnimationFrame(raf);
+      if (win) { try { win.removeEventListener("scroll", schedule, true); } catch {} }
+      window.removeEventListener("resize", schedule);
+      setReveal(null);
+    };
+  }, [revealReq, visible]);
+  if (!WP || !visible || (!armed && !points.length && !reveal)) return null;
   return html`
     <div className="wf-point-stage-layer" data-armed=${armed ? "true" : null}>
       ${armed && ring && html`<div className="wf-point-ring wf-point-ring-stage" style=${{ left: (ring.x - 2) + "px", top: (ring.y - 2) + "px", width: (ring.w + 4) + "px", height: (ring.h + 4) + "px" }}/>`}
+      ${reveal && reveal.rect && html`
+        <div className="wf-point-ring wf-point-ring-stage wf-point-ring-reveal" style=${{ left: (reveal.rect.x - 3) + "px", top: (reveal.rect.y - 3) + "px", width: (reveal.rect.w + 6) + "px", height: (reveal.rect.h + 6) + "px" }}>
+          <span className="wf-point-num">${reveal.n}</span>
+        </div>`}
+      ${reveal && reveal.hidden && html`
+        <div className="wf-point-reveal-note"><span className="wf-point-num">${reveal.n}</span>Not showing when the page opens</div>`}
       ${points.map(p => geo[p.id] && html`
         <${WorkflowPointBadge} key=${p.id} point=${p} x=${geo[p.id].x} y=${geo[p.id].y} scale=${1} parked=${false} threadKey=${threadKey}/>
       `)}

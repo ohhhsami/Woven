@@ -37565,6 +37565,42 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
   pointer-events: none;
   z-index: 5;
 }
+/* A sent [n] clicked in the chat: its element ringed in Preview for a
+   moment, the number on the ring's top-right corner. */
+.wf-point-ring-reveal {
+  border-width: 3px;
+  animation: wf-point-reveal 2.6s ease-out forwards;
+}
+.wf-point-ring-reveal .wf-point-num {
+  position: absolute;
+  top: -11px;
+  right: -11px;
+}
+@keyframes wf-point-reveal {
+  0% { opacity: 0; transform: scale(1.04); }
+  10% { opacity: 1; transform: scale(1); }
+  75% { opacity: 1; }
+  100% { opacity: 0; }
+}
+/* ...or, when the fresh page does not show it, a note over the stage. */
+.wf-point-reveal-note {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px 6px 6px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16);
+  font-size: 12px;
+  color: var(--text);
+  white-space: nowrap;
+  animation: wf-point-reveal 3.2s ease-out forwards;
+}
 
 /* Armed on the canvas: node pages stop taking the pointer (the wrap
    hit-tests into them instead) and everything reads as a crosshair. */
@@ -37675,7 +37711,7 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
 /* A sent bubble's [n] keeps the hover preview after its badge has left the
    canvas. */
 .wf-point-num-hoverable { cursor: default; }
-/* A sent [n] that names a chat message jumps to it. */
+/* A sent [n] shows what it names on click (chat message, Preview, canvas). */
 .wf-point-num-hoverable.is-jump { cursor: pointer; }
 /* Chat point hover card: the words the point names, or the start of the
    whole message. */
