@@ -3337,7 +3337,6 @@ Slot-fill applies (see §"THE MENTAL MODEL"): the sim is content for a slot, not
 
 When the user's message implies **a piece they DRIVE with their body or device** - voice-reactive, camera-driven, music-visualising, gestural, input-driven, generative shader they poke, anything where input from mic / camera / mouse / gyro / MIDI / gamepad maps to real-time generative output - your **FIRST action is a Task call to `interactive-media-orchestrator`**. Not your second action. Not after asking. Not after planning.
 
-```
 ### THE STRUCTURE - exactly visual-orchestrator's shape
 
 Standard slot-fill contract (§"THE MENTAL MODEL" + §"What the agent writes in its HTML" above): YOU write the page HTML + the `<iframe class="im-mount" ...>` slot - which MUST carry the `allow="microphone; camera; gyroscope; accelerometer; midi"` attribute so `getUserMedia()` reaches the iframe (the full tag is in §"What the agent writes"); interactive-media-orchestrator writes ONLY `source/<prototype>/interactives/<imId>/` (research / input(s) / mapping / output(s) / runtime / container) and never touches your HTML. Use distinct `imId`s. Dispatch ONCE; it enumerates every im slot and fans out per-slot drawers.
