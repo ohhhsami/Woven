@@ -49152,7 +49152,7 @@ function wfClaimSurface(id, event) {
   const local = t?.closest?.('[data-editor-node]');
   const header = t?.closest?.('.workflow-node-bar, .workflow-node-resize, .workflow-node-resize-corner, .workflow-port-zone');
   window.WovenInteraction?.claim({ surface: _wfActiveSurface,
-    nodeId: local && !header ? local.getAttribute('data-node-id') : null,
+    nodeId: local && !header ? (local.getAttribute('data-node-id') || local.getAttribute('data-app-tab-node')) : null,
     element: local && !header ? local : null,
     zone: local && !header ? window.WovenInteraction.zone(t) : 'canvas' });
 }
@@ -65518,9 +65518,13 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
         <div
           className="workflow-canvas-wrap"
           ref=${wrapRef}
-          onDragOver=${(e) => { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; }}
-          onDrop=${onCanvasDrop}
+          onDragOver=${(e) => { if (wfFromAppTab(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = "copy"; }}
+          onDrop=${(e) => { if (!wfFromAppTab(e)) onCanvasDrop(e); }}
           onMouseMove=${(e) => {
+            // A native editor open in a Preview tab is portaled out of this
+            // tree; its events still bubble here through React. Every canvas
+            // handler on this element skips them.
+            if (wfFromAppTab(e)) return;
             // Track cursor in world coords for "paste under cursor"
             // placement. The wrap element is the canvas viewport; pan/zoom
             // map screen → world the same way the marquee code does.
@@ -65554,6 +65558,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
           }}
           onMouseLeave=${() => { if (wbArrowSnapRef.current) setWbArrowSnap(null); if (pointRing) setPointRing(null); }}
           onContextMenu=${(e) => {
+            if (wfFromAppTab(e)) return;
             // Point tool armed: no context menu, nothing selected.
             if (pointArmed) { e.preventDefault(); return; }
             // Right-click context menu. If the user right-clicks on
@@ -65624,6 +65629,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
             });
           }}
           onDoubleClick=${(e) => {
+            if (wfFromAppTab(e)) return;
             // Double-click a whiteboard text item → edit it inline, NO
             // MATTER the mode or active tool. Geometric hit (the wb layer
             // is pointer-events:none in build mode, so the DOM target is
@@ -65644,6 +65650,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
             setEditingWbId(hitId);
           }}
           onMouseDownCapture=${(e) => {
+            if (wfFromAppTab(e)) return;
             // A canvas press always leaves the layers panel's "reach inside a
             // group" state - that escape is one click, never a mode.
             if (memberFocusRef.current) setMemberFocus(false);
@@ -65885,6 +65892,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
             e.preventDefault();
           }}
           onDoubleClick=${(e) => {
+            if (wfFromAppTab(e)) return;
             // Build-mode double-click on a wb TEXT carrier enters inline
             // editing, matching whiteboard mode (which has its own delegated
             // path on the wb layer). Items are pointer-events:none in build
@@ -70479,7 +70487,7 @@ function closeAppNodeTab(nodeId) {
 // origin, like the layer-port peek in startEdgeDrag.
 function useAppTabDock(iframeRef, host) {
   useEffect(() => {
-    const frame = iframeRef.current;
+    const frame = iframeRef && iframeRef.current;
     if (!host || !frame) return;
     let ro = null, timer = 0, last = "";
     const measure = () => {
@@ -70532,6 +70540,17 @@ function useAppNodeTab(nodeId, iframeRef, reportAppNodeLayout, reportLayerGeom) 
   return { host, inTab, inTabRef };
 }
 const APP_TAB_FRAME_STYLE = { position: "absolute", inset: 0, width: "100%", height: "100%", border: 0, display: "block" };
+// Native editors (Vector, Composer) render in this document, so their whole
+// UI is portaled into the tab instead of an iframe. data-app-tab-node names
+// the node for input ownership (wfClaimSurface), and the canvas viewport
+// ignores events that reach it through this portal (wfFromAppTab).
+function appTabNativeUi(host, rootRef, kind, nodeId, ui) {
+  return host ? createPortal(html`
+    <div ref=${rootRef} className="workflow-apptab-native" data-editor-node=${kind} data-app-tab-node=${nodeId}>${ui}</div>`, host) : ui;
+}
+function wfFromAppTab(e) {
+  return !!(e.target && e.target.closest && e.target.closest(".workflow-apptab-native"));
+}
 function AppTabBarButton({ nodeId, label, inTab }) {
   return html`<button
     className="workflow-node-action"
@@ -89862,6 +89881,13 @@ function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize
   const [onChange, localHistory] = useWfEditorDocument(node, writeNode, ["layers", "canvasW", "canvasH", "background", "maxWidth", "maxHeight", "positionMode"],
     onRestoreEdges ? { read: () => (allEdges || []).filter(e => (e.to || '').split('.')[0] === node.id), restore: onRestoreEdges } : null);
   const editorRootRef = useRef(null);
+  // Opened as a Preview tab the toolbar and panels dock in the tab. An
+  // embedded composer (a preview of the same node) never claims the tab.
+  const { host: tabHost, inTab, inTabRef } = useAppNodeTab(embedded ? null : node.id, null, null, null);
+  const tabRootRef = useRef(null);
+  const editorEl = () => (inTabRef.current ? tabRootRef.current : editorRootRef.current);
+  const toolSelected = inTab || !!selected;
+  const tabLabel = node.title || "Composer";
   const w = node.w || 520;
   const h = node.h || 460;
   const onHandleDown = useCallback(dragHandler(zoom, onMove, onDragStart, onDragEnd), [zoom, onMove, onDragStart, onDragEnd]);
@@ -90418,9 +90444,9 @@ function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize
   // handlers don't fire on the whole composer node. With no active layer, the
   // keys remain local, even when no layer is selected.
   useEffect(() => {
-    if (!selected) return;
+    if (!toolSelected) return;
     const onKey = (e) => {
-      if (!wfEditorOwnsInput(node.id, editorRootRef.current) || WovenInteraction.isText(e.target)) return;
+      if (!wfEditorOwnsInput(node.id, editorEl()) || WovenInteraction.isText(e.target)) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
         WovenInteraction.consume(e); WovenInteraction.cancel();
         e.shiftKey ? localHistory.redo() : localHistory.undo(); return;
@@ -90461,7 +90487,7 @@ function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected, activeLayerIdx, layers, onChange]);
+  }, [toolSelected, activeLayerIdx, layers, onChange]);
 
   // Phase B (node-I/O framework). The composer's AGENT-EDITABLE
   // canonical representation is a JSON sidecar - NOT the baked presentation
@@ -90785,7 +90811,7 @@ function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize
   // Native floating-panel mode: when selected, the side panels break OUT of
   // the node rect (DOM, same document) and the stage fills the node. Purely
   // selection-driven - a deselected composer looks exactly as before.
-  const detached = !!selected;
+  const detached = !inTab && !!selected;
 
   return html`
     <div
@@ -90793,7 +90819,7 @@ function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize
       className=${"workflow-node workflow-node-composer" + (embedded ? " workflow-node-composer-embedded" : "")}
       data-selected=${selected ? "true" : "false"}
       data-detached=${detached ? "true" : "false"}
-      onPointerDownCapture=${e => { onSelect && onSelect(); localHistory.fieldPointer(e); }}
+      onPointerDownCapture=${e => { if (!wfFromAppTab(e)) onSelect && onSelect(); localHistory.fieldPointer(e); }}
       onFocusCapture=${e => { wfClaimSurface(e.currentTarget.closest('[data-input-surface]')?.dataset.inputSurface, e); localHistory.beginField(e); }} onBlurCapture=${localHistory.endField} onKeyDownCapture=${localHistory.fieldKey}
       data-node-id=${node.id}
       data-lod=${workflowAppNodeLodHidden(lodVisible, zoom) ? "far" : "full"}
@@ -90839,9 +90865,12 @@ function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize
                 ? "Retry bake"
                 : (node.bakedPath ? "Re-bake" : "Bake")}</button>
         <span className="workflow-node-composer-dim" title="Canvas pixel dimensions">${canvasW}×${canvasH}</span>
+        ${!embedded && html`<${AppTabBarButton} nodeId=${node.id} label=${tabLabel} inTab=${inTab}/>`}
         <button title="Remove" className="workflow-node-close" onClick=${(e) => { e.stopPropagation(); onRemove(); }}><${Icon.Close}/></button>
       </div>
-      ${selected && html`<div className="wn-toolbar workflow-composer-top" onMouseDown=${e=>e.stopPropagation()}>
+      ${inTab && html`<${AppTabPlaceholder} nodeId=${node.id} label=${tabLabel}/>`}
+      ${appTabNativeUi(tabHost, tabRootRef, "composer", node.id, html`<${React.Fragment}>
+      ${toolSelected && html`<div className="wn-toolbar workflow-composer-top" onMouseDown=${e=>e.stopPropagation()}>
         <button className="wn-button" title="Select and move" aria-label="Select and move" aria-pressed="true"><${WovenNodeIcon} name="select"/></button>
         <${WovenNodeMenu} label="Align to canvas" icon="layers" items=${COMPOSER_ALIGN_PRESETS.filter(p=>!p.id.startsWith("stretch")&&p.id!=="fill").map(p=>({label:p.hint||p.id,disabled:activeLayerIdx==null||_posActive,reason:_posActive?'Controlled by Position node':'Select a layer',run:()=>applyAlign(p)}))}/>
         <${WovenNodeMenu} label="Arrange selected layer" items=${[
@@ -90908,7 +90937,7 @@ function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize
         >
           ${layers.length === 0 && html`
             <div className="workflow-composer-empty">
-              Wire one or more <strong>Asset</strong> nodes into this composer to add layers.
+              <span>Wire one or more <strong>Asset</strong> nodes into this composer to add layers.</span>
             </div>
           `}
           ${layers.map((layer, i) => {
@@ -91122,6 +91151,7 @@ function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize
         </div>
         </div>
       </div>
+      <//>`)}
       <div
         className="workflow-port-zone workflow-port-zone-in"
         data-port-node=${node.id}
@@ -91876,9 +91906,15 @@ function WorkflowVectorEditorNode({
   // Native floating-panel mode: when selected, the tools/layers (left) +
   // properties (right) panels break OUT of the node rect (DOM, same
   // document) and the stage fills the node. Selection-driven only - a
-  // deselected vector node looks exactly as before.
-  const detached = !!selected;
+  // deselected vector node looks exactly as before. Opened as a Preview tab,
+  // the toolbar and panels dock in the tab instead and keep working there.
+  const { host: tabHost, inTab, inTabRef } = useAppNodeTab(node.id, null, reportAppNodeLayout, reportLayerGeom);
+  const toolSelected = inTab || !!selected;
+  const detached = !inTab && !!selected;
   const rootRef = useRef(null);
+  const tabRootRef = useRef(null);
+  const editorEl = () => (inTabRef.current ? tabRootRef.current : rootRef.current);
+  const tabLabel = node.title || "Vector editor";
   const layersScrollRef = useRef(null);
 
   const svgRef = useRef(null);
@@ -91890,12 +91926,12 @@ function WorkflowVectorEditorNode({
   const [pointTool, setPointTool] = useState('select');
   const [modifierHint, setModifierHint] = useState('');
   useEffect(() => {
-    if (!selected) { setModifierHint(''); return; }
-    const update=e=>{if(WovenInteraction.isText(e.target))return;setModifierHint(e.altKey && rootRef.current?.querySelector('.workflow-vector-nodeedit')?'Alt: independent handle':e.shiftKey?'Shift: constrain':'');};
+    if (!toolSelected) { setModifierHint(''); return; }
+    const update=e=>{if(WovenInteraction.isText(e.target))return;setModifierHint(e.altKey && editorEl()?.querySelector('.workflow-vector-nodeedit')?'Alt: independent handle':e.shiftKey?'Shift: constrain':'');};
     const clear=()=>setModifierHint('');
     window.addEventListener('keydown',update);window.addEventListener('keyup',update);window.addEventListener('blur',clear);
     return ()=>{window.removeEventListener('keydown',update);window.removeEventListener('keyup',update);window.removeEventListener('blur',clear);};
-  }, [selected]);
+  }, [toolSelected]);
   const [penCursor, setPenCursor] = useState(null);
   const [viewOffset, setViewOffset] = useState({ x: 0, y: 0 });
   const gestureRef = useRef(null);
@@ -92380,9 +92416,9 @@ function WorkflowVectorEditorNode({
   };
 
   useEffect(() => {
-    if (!selected) return;
+    if (!toolSelected) return;
     const onKey = (e) => {
-      if (!wfEditorOwnsInput(node.id, rootRef.current) || WovenInteraction.isText(e.target) || e.isComposing) return;
+      if (!wfEditorOwnsInput(node.id, editorEl()) || WovenInteraction.isText(e.target) || e.isComposing) return;
       const t = e.target;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
         WovenInteraction.consume(e); WovenInteraction.cancel();
@@ -92505,7 +92541,7 @@ function WorkflowVectorEditorNode({
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected, selection, selectedShapes, shapes, draftShape, editingTextId, tool, nodeEditId, selectedAnchor]);
+  }, [toolSelected, selection, selectedShapes, shapes, draftShape, editingTextId, tool, nodeEditId, selectedAnchor]);
 
   const runBooleanOp = (op) => {
     if (selectedShapes.length < 2) {
@@ -93281,7 +93317,7 @@ function WorkflowVectorEditorNode({
       className="workflow-node workflow-node-vector"
       data-selected=${selected ? "true" : "false"}
       data-detached=${detached ? "true" : "false"}
-      onPointerDownCapture=${e => { onSelect && onSelect(); localHistory.fieldPointer(e); }}
+      onPointerDownCapture=${e => { if (!wfFromAppTab(e)) onSelect && onSelect(); localHistory.fieldPointer(e); }}
       onFocusCapture=${e => { wfClaimSurface(e.currentTarget.closest('[data-input-surface]')?.dataset.inputSurface, e); localHistory.beginField(e); }} onBlurCapture=${localHistory.endField} onKeyDownCapture=${localHistory.fieldKey}
       data-editor-node="vector" data-node-id=${node.id}
       data-lod=${workflowAppNodeLodHidden(lodVisible, zoom) ? "far" : "full"}
@@ -93320,13 +93356,16 @@ function WorkflowVectorEditorNode({
               ? "Retry bake"
               : (node.bakedPath ? "Re-bake" : "Bake")}</button>
         <span className="workflow-node-vector-dim" title="Canvas pixel dimensions">${canvasW}×${canvasH}</span>
+        <${AppTabBarButton} nodeId=${node.id} label=${tabLabel} inTab=${inTab}/>
         <button title="Remove" className="workflow-node-close" onClick=${(e) => { e.stopPropagation(); onRemove(); }}><${Icon.Close}/></button>
       </div>
+      ${inTab && html`<${AppTabPlaceholder} nodeId=${node.id} label=${tabLabel}/>`}
+      ${appTabNativeUi(tabHost, tabRootRef, "vector", node.id, html`<${React.Fragment}>
         <div className="wn-toolbar workflow-vector-top" onMouseDown=${e => e.stopPropagation()}>
           ${nodeEditId ? html`<span className="wn-mode-label">Editing points</span>
             <button className="wn-button" title="Select points" aria-label="Select points" aria-pressed=${pointTool === 'select'} onClick=${() => setPointTool('select')}><${WovenNodeIcon} name="points"/></button>
             <button className="wn-button" title="Add point" aria-label="Add point" aria-pressed=${pointTool === 'add'} onClick=${() => setPointTool('add')}><${WovenNodeIcon} name="plus"/></button>
-            <${WovenNodeMenu} label="Point type" icon="corner" items=${[['corner','Corner'],['smooth','Mirrored'],['asymmetric','Independent']].map(([type,label])=>({label,icon:type==='smooth'?'mirrored':type==='asymmetric'?'independent':'corner',disabled:!selectedAnchor,reason:'Select a point',run:()=>rootRef.current?.querySelector('[data-point-type="'+type+'"]')?.click()}))}/>
+            <${WovenNodeMenu} label="Point type" icon="corner" items=${[['corner','Corner'],['smooth','Mirrored'],['asymmetric','Independent']].map(([type,label])=>({label,icon:type==='smooth'?'mirrored':type==='asymmetric'?'independent':'corner',disabled:!selectedAnchor,reason:'Select a point',run:()=>editorEl()?.querySelector('[data-point-type="'+type+'"]')?.click()}))}/>
             <button className="wn-button" title=${selectedAnchor ? 'Delete point' : 'Select a point to delete'} aria-label="Delete point" disabled=${!selectedAnchor} onClick=${() => {const target=shapes.find(s=>s.id===nodeEditId); if(target && selectedAnchor){const [si,ai]=selectedAnchor.split(':').map(Number);deleteSelectedAnchor(target,_vecGetAnchorStruct(target),si,ai);}}}><${WovenNodeIcon} name="trash"/></button>
             <button className="workflow-vector-outline-btn" onClick=${() => {setNodeEditId(null);setSelectedAnchor(null);setPointTool('select');}}>Done</button>` : html`
             ${[['select'],['rect','ellipse','line','star'],['pen','pencil'],['text']].map((ids,i) => html`<${WovenNodeToolGroup} key=${i} tools=${VECTOR_TOOLS.filter(t=>ids.includes(t.id))} active=${tool} label=${['Selection','Shapes','Drawing','Text'][i]} onChoose=${id=>{setTool(id);setDraftShape(null);}}/>`)}
@@ -93647,6 +93686,7 @@ function WorkflowVectorEditorNode({
           </div>
         </div>
       </div>
+      <//>`)}
       <div
         className="workflow-port-zone workflow-port-zone-in"
         data-port-node=${node.id} data-port-side="in"

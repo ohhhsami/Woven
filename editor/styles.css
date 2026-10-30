@@ -6482,10 +6482,76 @@ body:has(.workflow-body[data-view="proto"]) .canvas-ctxmenu {
   background: var(--surface);
 }
 .workflow-proto-apphost[data-active="true"] { display: block; }
-.workflow-proto-apphost:has(> iframe) > .workflow-proto-empty { display: none; }
-/* The node body while its iframe is in a Preview tab. */
+.workflow-proto-apphost:has(> iframe, > .workflow-apptab-native) > .workflow-proto-empty { display: none; }
+/* Native editors (Vector, Composer) portaled into a Preview tab: the toolbar
+   is a full-width row, the side panels are full-height columns under it and
+   the stage fills the middle. The node's floating-panel rules are scoped to
+   the node root, so none of them reach this subtree. */
+.workflow-apptab-native {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  color: var(--text);
+  overflow: hidden;
+}
+.workflow-apptab-native > .wn-toolbar {
+  position: relative;
+  inset: auto;
+  flex: 0 0 auto;
+  transform: none;
+  z-index: 3;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  box-shadow: none;
+}
+.workflow-apptab-native > .workflow-vector-body,
+.workflow-apptab-native > .workflow-composer-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  grid-template-columns: 240px minmax(0, 1fr) 280px;
+  gap: 0;
+  padding: 0;
+}
+.workflow-apptab-native .workflow-vector-left,
+.workflow-apptab-native .workflow-composer-left {
+  padding: 10px;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+}
+.workflow-apptab-native .workflow-vector-right,
+.workflow-apptab-native .workflow-composer-right {
+  padding: 6px 14px 14px;
+  border-left: 1px solid var(--border);
+  background: var(--surface);
+}
+.workflow-apptab-native .workflow-vector-middle,
+.workflow-apptab-native .workflow-composer-middle {
+  background: var(--surface-2);
+}
+.workflow-apptab-native .workflow-composer-middle { padding: 16px; }
+/* The Vector stage frame already is the middle column here. */
+.workflow-apptab-native .workflow-vector-stage-wrap { border: 0; border-radius: 0; }
+/* Composer sections are cards inside a floating panel; docked they read as
+   plain sections of the column, like the Vector panels. */
+.workflow-apptab-native .workflow-composer-section {
+  background: none;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  padding: 10px 0;
+}
+.workflow-apptab-native .workflow-composer-left > .workflow-composer-section:first-child,
+.workflow-apptab-native .workflow-composer-right > .workflow-composer-section:first-child,
+.workflow-apptab-native .workflow-composer-right > .workflow-composer-canvas-controls:first-child > .workflow-composer-section:first-child { border-top: 0; padding-top: 4px; }
+/* The node body while its editor is in a Preview tab. Fills whatever the
+   node's layout leaves under the bar (grid row or flex column). */
 .workflow-apptool-intab {
-  height: calc(100% - 30px);
+  flex: 1 1 auto;
+  min-height: 0;
+  align-self: stretch;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -33289,8 +33355,9 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
 }
+/* Three per row: five in one row cut a four-digit size down to two digits. */
 .workflow-composer-canvas-controls .workflow-composer-pos-grid {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .workflow-composer-field-stacked {
   display: flex;
