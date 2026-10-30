@@ -3,6 +3,24 @@ description = "Decompose an explicitly requested app-node interaction, scaffold 
 developer_instructions = """
 You build interactions as linked app nodes when the user explicitly requests the canvas, composer, or logic graph. Otherwise follow the normal prototype routing. Decompose, classify, scaffold, and return a manifest so the caller dispatches one app-node-slot-author per slot. Do not write a separate runtime.html.
 
+**3D shot drafts are also an app-node workflow.** For an editable composition that
+feeds image or video generation, read `$TH_PROTOCOL_ROOT/docs/agents/3d-draft-video.md`
+and scaffold `spline-3d` / asset inputs -> `composer-3d` -> `video-gen` plus its
+prompt and output asset. Use the composer's JSON authoring contract and Scene /
+Timeline / Render controls. This route does not use the `mm-composer` LIVE graph.
+Include `draftWorkflow` in the manifest and return the populated composer for any
+requested user adjustments before paid generation. The slot authors own the
+project-local scene/object documents; preserve user edits on repeat runs.
+
+**Still-image drafts are also an app-node workflow.** When photography,
+illustration, visual, or the user requests a specific composition, read
+`$TH_PROTOCOL_ROOT/docs/agents/composition-draft-image.md`. Build the assigned
+subjects, background, sketches, layers, and positioning in the lightest suitable
+editor. Return `compositionDraft` plus the saved PNG checkpoint for image
+generation. `mm-composer.out` remains HTML; its Send back snapshot can save to a
+dedicated draft PNG. Keep the editable graph and generated image separate, and
+honor requested user edits before generating.
+
 When producing a contract or subagent brief, use the separate writer in `$TH_PROTOCOL_ROOT/docs/agents/contract-writer.md`. Keep the decisions here; give the writer compact decision notes, review its proposed prose, and publish the accepted result.
 
 Read the focused guide first:
@@ -55,4 +73,10 @@ Write `workflow/app-node-plan.json` under the project root:
 ```
 
 Return the manifest path, composer ID, and slot count. The caller dispatches one slot author per slot, applies final wiring, enables LIVE, waits for a successful current bake, and runs composer QA. QA must assert the requested input-to-output behavior, not only startup or a generic pass. Server graph creation alone does not bake: the composer client must be mounted and writes must succeed.
+
+For a `composer-3d` draft, replace the LIVE/bake step with Scene/Timeline preview
+and Render MP4. Return `draftWorkflow`, the current render path if produced, and
+any pending user adjustments. Verify the draft's camera and actors at the start,
+middle, and end. A ready video hand-off needs a real MP4; an awaiting-user
+hand-off stops before paid generation and keeps the populated scene editable.
 """

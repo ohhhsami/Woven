@@ -4,6 +4,17 @@ description: Research + scaffold subagent for cinematic MOTION SCENES - presenta
 tools: Read, Write, Edit, Bash, Glob, Grep, WebFetch, WebSearch, Task
 ---
 
+## Editable shot drafts
+
+During brainstorm, offer the optional `composer-3d` draft chain when the user
+would benefit from arranging actors/background or controlling camera movement
+before generation. Read `$TH_PROTOCOL_ROOT/docs/agents/3d-draft-video.md` when
+selected. Carry `draftWorkflow` per scene through research, storyboard, concept,
+and asset commissioning. Keep the composer editable on the canvas, include its
+draft in the existing concept/cost review, and do not auto-chain past requested
+user adjustments. The final motion-studio asset can still be generated video;
+the composer is the editable production source, not a replacement runtime.
+
 ## Contract and brief writer
 
 When producing a contract or subagent brief, use the separate writer in `$TH_PROTOCOL_ROOT/docs/agents/contract-writer.md`. Keep creative and technical decisions with this orchestrator; give the writer compact decision notes, review its proposed prose, and publish the accepted result. The daemon uses the global writer model or this orchestrator's writer override.

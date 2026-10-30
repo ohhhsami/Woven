@@ -197,7 +197,7 @@
         <button class="btn ghost" id="save-now">Save now</button>
         <button class="btn ghost" id="save-clear">Clear saved</button>
       </div>
-      <div class="empty" id="save-hint" style="padding:6px 4px;font-size:11px">Autosaves in this browser per node. <b>Bake</b> writes the scene into the project (a .scene.json sidecar) so it travels with the repo and loads on any machine. Imported .glb / baked meshes aren't serialised.</div>
+      <div class="empty" id="save-hint" style="padding:6px 4px;font-size:11px">Autosaves in this browser per node. <b>Bake</b> writes the scene into the project (a .scene.json sidecar) so it travels with the repo and loads on any machine. Publish to composer also saves imported and baked meshes as a GLB snapshot.</div>
     </div>
     <div class="group" id="rig-anim-group" style="display:none">
       <div class="label">Animation <span class="tag">rig + keyframes</span></div>
@@ -398,7 +398,7 @@
       </div>
     </details>
 
-    <div class="group"><div class="row"><button class="btn ghost full" id="export">Export .glb</button></div></div>
+    <div class="group"><div class="row"><button class="btn ghost full" id="publish-model">Publish to composer</button><button class="btn ghost full" id="export">Export .glb</button></div></div>
   </div>
 </div>
 
@@ -1928,21 +1928,39 @@ function switchCamera(mode) {
 // Export - reparent the REAL objects (and, when present, the rig's joint tree
 // with its bound parts) into a temporary origin group so the hierarchy exports
 // intact, attach the agent's animation clip, then reparent everything back.
-$('#export').addEventListener('click', () => {
+let exportingModel = false, publishAgain = false, snapshotLoad = Promise.resolve();
+async function exportModel() {
+  if (exportingModel) throw new Error('A model export is already running');
+  exportingModel = true;
   const exporter = new GLTFExporter(), group = new THREE.Group();
   scene.add(group);
-  const clips = rigClipsForExport(), moved = [];
+  const clips = rigClipsForExport().concat(objects.flatMap(o => o.userData.clips || [])), moved = [], userData = [];
   const bound = rigState ? new Set(rigState.bindings.keys()) : null;
-  if (rigState && rigState.root) { moved.push({ o: rigState.root, p: rigState.root.parent || scene }); group.add(rigState.root); }   // carries joints + bound parts
-  objects.forEach(o => { if (o.userData.isBlobDot || (bound && bound.has(o))) return; moved.push({ o, p: o.parent || scene }); group.add(o); });
-  sims.forEach(s => { moved.push({ o: s.mesh, p: s.mesh.parent || scene }); group.add(s.mesh); });
-  const restore = () => { moved.forEach(({ o, p }) => p.add(o)); scene.remove(group); };
-  exporter.parse(group, glb => {
-    restore();
-    const blob = new Blob([glb], { type: 'model/gltf-binary' }), a = document.createElement('a');
-    a.href = URL.createObjectURL(blob); a.download = 'scene.glb'; a.click(); URL.revokeObjectURL(a.href);
-    flash('Exported .glb' + (clips.length ? ' · ' + clips.length + ' clip' + (clips.length === 1 ? '' : 's') : ''));
-  }, err => { restore(); flash('Export failed'); console.error(err); }, { binary: true, animations: clips });
+  if (rigState && rigState.root) { moved.push({o:rigState.root,p:rigState.root.parent || scene}); group.add(rigState.root); }
+  objects.forEach(o => { if (o.userData.isBlobDot || (bound && bound.has(o))) return; moved.push({o,p:o.parent || scene}); group.add(o); });
+  sims.forEach(s => { moved.push({o:s.mesh,p:s.mesh.parent || scene}); group.add(s.mesh); });
+  // Runtime mixers, physics handles, and cached geometries are not glTF extras.
+  group.traverse(o => { userData.push([o,o.userData]); o.userData = {}; });
+  try { return await exporter.parseAsync(group, {binary:true,animations:clips}); }
+  finally { userData.forEach(([o,data]) => o.userData=data); moved.forEach(({o,p})=>p.add(o));scene.remove(group);exportingModel=false; }
+}
+async function publishModel() {
+  if (!EMBEDDED) return;
+  if (exportingModel) { publishAgain=true; return; }
+  try {
+    await snapshotLoad;
+    const snapshotScene=serializeScene();
+    const bytes=await exportModel();
+    const dataUrl=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(new Blob([bytes],{type:'model/gltf-binary'}));});
+    parent.postMessage({type:'spline:model',nodeId:__SP_NODE,dataUrl,scene:snapshotScene},location.origin);
+    flash('Model published to composer');
+  } catch(error) { flash('Model publish failed: '+error.message); }
+  finally { if(publishAgain){publishAgain=false;setTimeout(publishModel,300);} }
+}
+$('#publish-model').addEventListener('click',publishModel);
+$('#export').addEventListener('click',async()=>{
+  try { const bytes=await exportModel(),a=document.createElement('a');a.href=URL.createObjectURL(new Blob([bytes],{type:'model/gltf-binary'}));a.download='scene.glb';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);flash('Exported .glb'); }
+  catch(error){flash('Export failed: '+error.message);}
 });
 $('#save-now').addEventListener('click', () => { persist(); flash('Scene saved'); });
 $('#save-clear').addEventListener('click', clearSave);
@@ -2320,6 +2338,7 @@ if (coreEl && 'ResizeObserver' in window) {
 let last = performance.now(), frames = 0, fpsT = 0;
 function tick(now) {
   requestAnimationFrame(tick);
+  if (exportingModel) { last = now; return; }
   const dt = Math.min((now - last) / 1000, 0.033); last = now; fpsT += (now - last) + dt * 1000; frames++;
   if (fpsT > 500) { document.getElementById('fps').textContent = Math.round(frames / (fpsT / 1000)) + ' fps'; fpsT = 0; frames = 0; }
   clock.getDelta();
@@ -2358,12 +2377,13 @@ const __SP_FORCE_SIDECAR = __SP_Q.get('forceSidecar') === '1';
 // sidecar write. Standalone (opened directly, no nodeId) keeps localStorage +
 // sidecar boot + download-bake exactly as before.
 const EMBEDDED = !!__SP_NODE;
+if (!EMBEDDED) $('#publish-model').hidden = true;
 // Embedded, the node owns persistence (every edit is saved into it), so the
 // browser-only Save now / Clear saved buttons would be no-ops: hide them.
 if (EMBEDDED) {
   const row = document.getElementById('save-row'), hint = document.getElementById('save-hint');
   if (row) row.style.display = 'none';
-  if (hint) hint.innerHTML = 'Every edit saves into this node and its project <b>.scene.json</b> automatically, including textures and lighting. Imported .glb / baked meshes aren\'t serialised.';
+  if (hint) hint.innerHTML = 'Every edit saves into this node and its project <b>.scene.json</b> automatically, including textures and lighting. Publish to composer also saves imported and baked meshes as a GLB snapshot.';
 }
 // v4.1 - VIEW-ONLY. An asset card holding a baked `.scene.json` renders THIS
 // tool with `?view=1&readUrl=<file>`: it fetches the scene itself, hides every
@@ -2434,7 +2454,7 @@ const LINKED_TEX = Array.isArray(window.__SPLINE3D_TEXTURES) ? window.__SPLINE3D
 const SAVE_KEY = 'spline3d:' + (__SP_NODE || location.pathname || 'default');
 let lastSaved = '', saveTimer = null;
 function persist() {
-  if (EMBEDDED || VIEW_ONLY) return;   // node-driven / read-only: never write localStorage
+  if (EMBEDDED || VIEW_ONLY || exportingModel) return;   // node-driven / read-only: never write localStorage
   try { const s = JSON.stringify(serializeScene()); if (s !== lastSaved) { localStorage.setItem(SAVE_KEY, s); lastSaved = s; blip('Saved'); } }
   catch (e) { console.warn('save failed', e); }
 }
@@ -2473,6 +2493,7 @@ function serializeScene() {
           "TEXTURE per object map:{ pattern:noise|checker|grid|dots|stripes|fabric OR src:'source/<branch>/images/x.png', repeat:1-12, pbr:{ normalMap|roughnessMap|metalnessMap|aoMap|bumpMap:'<path>' } }. " +
           "ENV env:{ envIntensity 0-3, key 0-5, shadows, fog, fogDensity 0-0.12, bg:'#hex', preset:studio|sunset|cool|noir|null, camera:persp|ortho }.",
     objects: objs,
+    _meshState: objects.map(o => [o.uuid, o.position.toArray(), o.rotation.toArray().slice(0,3), o.scale.toArray(), o.geometry && o.geometry.uuid]),
     rig: currentRig || null,
     anim: currentAnim || null,
     blob,
@@ -2506,6 +2527,19 @@ function restoreMaps(o, d) {
 }
 function restoreScene(data) {
   if (!data || !Array.isArray(data.objects)) return false;
+  // A published snapshot preserves imports and baked geometry the native part
+  // schema cannot reconstruct. Restore that complete model as an editable group.
+  if (data.modelPath && (data._meshState || []).length > data.objects.length) {
+    snapshotLoad = gltfLoader.loadAsync(spApi('/' + data.modelPath)).then(gltf => {
+      const root = gltf.scene; root.name = 'Published model';
+      if (gltf.animations.length) {
+        root.userData.clips=gltf.animations;root.userData.mixer=new THREE.AnimationMixer(root);
+        root.userData.action=root.userData.mixer.clipAction(gltf.animations[0]);root.userData.action.play();
+      }
+      scene.add(root);objects.push(root);refresh();
+    }).catch(error => { flash('Published model could not be restored: '+error.message); throw error; });
+    snapshotLoad.catch(()=>{});restoreEnv(data.env);return true;
+  }
   for (const d of data.objects) {
     let o = null;
     if (d.svgText) { addExtrudedSVG(d.svgText, 'svg'); o = objects[objects.length - 1]; if (d.extrude && o && o.userData.svgShapes) reExtrude(o, d.extrude.depth, d.extrude.bevel); }
@@ -2591,7 +2625,7 @@ function seedDemo() {}
 // down. No localStorage, no self-sidecar-write here - the NODE writes the sidecar.
 let lastEmitted = '', __gotInit = false;
 function emitSceneIfChanged(force) {
-  if (!EMBEDDED) return;
+  if (!EMBEDDED || exportingModel) return;
   try {
     const s = JSON.stringify(serializeScene());
     if (!force && s === lastEmitted) return;
@@ -2624,8 +2658,13 @@ if (EMBEDDED) {
   window.addEventListener('message', (ev) => {
     const d = ev && ev.data;
     if (!d || typeof d !== 'object' || (d.nodeId && d.nodeId !== __SP_NODE)) return;
+    if (ev.source !== parent || ev.origin !== location.origin) return;
+    if (d.type === 'spline:model-request') { publishModel(); return; }
+    if (d.type === 'spline:model-saved') { blip('Model saved'); return; }
+    if (d.type === 'spline:model-error') { flash(d.error); return; }
     if (d.type === 'spline:init') {
       __gotInit = true;
+      setTimeout(publishModel, 1200);
       resetScene();
       if (d.scene) restoreScene(d.scene);
       applyImports(d.imports || []);

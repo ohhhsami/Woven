@@ -340,6 +340,7 @@
   // in May 2026 (best quality + native audio). Kling, Hailuo, Pika all
   // bumped major versions.
   const VIDEO_MODELS = [
+    { id: "fal-ai/kling-video/o3/pro/video-to-video/edit", provider: "fal", label: "Kling O3 Edit Video", hint: "Draft video + prompt to finished video (3-15s, MP4/MOV)", caps: ["v2v"], integrated: true },
     // Default - Veo 3.1 is the current sota text-to-video (with native audio).
     { id: "fal-ai/veo3.1",                                         provider: "fal", label: "veo-3.1",            hint: "fal · Google Veo 3.1 (t2v · native audio)",     caps: ["t2v"],         integrated: true, default: true },
     { id: "fal-ai/veo3.1/fast/image-to-video",                     provider: "fal", label: "veo-3.1-fast-i2v",   hint: "fal · Veo 3.1 Fast (image → video)",            caps: ["i2v"],         integrated: true },
@@ -793,6 +794,7 @@
       //     should pick the separate `motion-gen` skill below.
       id: "video-gen",
       label: "Video",
+      optionalAsset: true,
       hint: "prompt → .mp4 (requires a video-gen API key - fal / replicate / runway / pika)",
       glyph: "🎬",
       pathway: "A",
@@ -806,7 +808,7 @@
       inputs: ["prompt"],
       output: "video",
       hasModelDropdown: true,
-      modelsFilter: (m) => m.caps && (m.caps.includes("t2v") || m.caps.includes("i2v")),
+      modelsFilter: (m) => m.caps && (m.caps.includes("t2v") || m.caps.includes("i2v") || m.caps.includes("v2v")),
       hasAspect: true,
     },
     {

@@ -2894,6 +2894,11 @@ def _fal_generate_video(api_key, prompt, model, aspect, options):
     URL. Dispatches through queue.fal.run (submit+poll) - video renders run
     for minutes and the sync gateway holds the connection the whole time,
     which is exactly what read-timeouts kill."""
+    if (options or {}).get("video_url") or "/video-to-video/" in (model or ""):
+        import video_draft
+        body = video_draft.payload(model, prompt, options or {})
+        payload = _fal_queue_request(api_key, model, body, timeout=900)
+        return _download_bytes(_fal_extract_video_url(payload))
     body = {"prompt": prompt}
     # 1:1 collapses to 16:9 because almost every video endpoint
     # rejects square (Luma Ray, Veo 3.1, Kling 2.5, Hailuo all return
@@ -17948,6 +17953,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                 return self._write_text(qs)
             if parsed.path == "/__asset_param_set":
                 return self._asset_param_set(qs)
+            if parsed.path == "/__render_3d":
+                return self._render_3d(qs)
             if parsed.path == "/__write_binary":
                 return self._write_binary(qs)
             if parsed.path == "/__edit_components":
@@ -26117,7 +26124,17 @@ class H(http.server.SimpleHTTPRequestHandler):
         # to fail. Applies to `video-gen` only: `video-chain` is image→video by
         # construction, every clip has a frame. See _video_resolve_prompt_only.
         video_substitution = ""
-        if skill == "video-gen":
+        video_input = skill == "video-gen" and bool(
+            re.search(r"\.(mp4|mov|webm)$", str(body.get("input_path") or ""), re.I)
+            or str(body.get("input_data_uri") or "").startswith("data:video/")
+            or (isinstance(options, dict) and options.get("video_url")))
+        if video_input:
+            import video_draft
+            if provider != "fal" or model != video_draft.MODEL:
+                return self._reply(400, {"error": "Select Kling O3 Edit Video when using a draft video input"})
+        elif skill == "video-gen" and "/video-to-video/" in model:
+            return self._reply(400, {"error": "Connect a rendered draft video to this model"})
+        if skill == "video-gen" and not video_input:
             _has_frame = bool(
                 body.get("input_data_uri")
                 or (body.get("input_path") or "").strip()
@@ -26355,12 +26372,18 @@ class H(http.server.SimpleHTTPRequestHandler):
                     # promoted to its image-to-video sibling so the frame
                     # actually conditions the motion instead of erroring.
                     fal_opts = dict(options or {})
-                    if not fal_opts.get("image_url"):
+                    if video_input:
+                        import video_draft
+                        if input_abs:
+                            fal_opts["video_url"] = video_draft.file_uri(input_abs)
+                        elif input_data_uri:
+                            raise ValueError("Save the draft as an MP4 asset before generating video")
+                    elif not fal_opts.get("image_url"):
                         if input_data_uri:
                             fal_opts["image_url"] = input_data_uri
                         elif input_abs:
                             fal_opts["image_url"] = _file_to_data_uri(input_abs)
-                    if fal_opts.get("image_url"):
+                    if fal_opts.get("image_url") and not video_input:
                         model = _fal_video_i2v_variant(model)
                     bytes_ = _fal_generate_video(api_key, prompt, model, aspect, fal_opts)
                     bytes_, scrub_gop = _maybe_densify_for_scrub(bytes_, options)
@@ -26493,6 +26516,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                 or (isinstance(options, dict)
                     and (options.get("image_url") or options.get("start_image_url")))
             ) else "t2v"
+        if video_input:
+            _need_cap = "v2v"
         _ladder = _failover_ladder(skill, provider, model, api_key, _need_cap)
         _failover = None      # set when an attempt after the first one succeeds
         _attempts_log = []    # every provider tried, with why it was abandoned
@@ -27757,6 +27782,33 @@ class H(http.server.SimpleHTTPRequestHandler):
         except OSError as e:
             return self._reply(500, {"error": f"write failed: {e}"})
         return self._reply(200, {"ok": True, "path": rel, "size": len(text.encode("utf-8"))})
+
+    # Render an immutable shot snapshot and atomically publish its MP4.
+    def _render_3d(self, qs):
+        import render3d
+        try:
+            project_root = resolve_project_root(qs, require_explicit=True)
+            body = self._read_json_body(max_bytes=2 * 1024 * 1024)
+            rel = body.get("output", "")
+            if not isinstance(rel, str) or not re.fullmatch(r"source/[A-Za-z0-9_-]+/video/composer3d-[A-Za-z0-9_-]+\.mp4", rel):
+                raise ValueError("Render output must be a composer MP4 under source/<prototype>/video/")
+            output = os.path.realpath(_safe_join(project_root, rel))
+            source_root = os.path.join(os.path.realpath(project_root), "source")
+            if os.path.commonpath([output, source_root]) != source_root:
+                raise ValueError("Render output must stay inside this project's source folder")
+            render3d.validate_document(body.get("document"), project_root)
+            os.makedirs(os.path.dirname(output), exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix=".render3d-", dir=os.path.dirname(output)) as staging:
+                staged = os.path.join(staging, "draft.mp4")
+                result = render3d.render(body["document"], staged, project_root,
+                    f"http://127.0.0.1:{self.server.server_address[1]}", _qs_get(qs, "project") or "")
+                with _history_bracket(project_root, [rel], kind="ui-edit", label="Render 3D draft", source="editor"):
+                    os.replace(staged, output)
+            return self._reply(200, {"ok": True, "path": rel, **result})
+        except ValueError as error:
+            return self._reply(400, {"error": str(error)})
+        except Exception as error:
+            return self._reply(500, {"error": str(error)})
 
     # POST /__write_binary?project=<id>
     # Body: JSON { path: "source/<branch>/<sub>/<file>", dataUrl: "data:<mime>;base64,..." }

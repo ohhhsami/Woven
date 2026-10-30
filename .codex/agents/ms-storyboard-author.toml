@@ -42,6 +42,13 @@ multiDraft:      null | { variant: "va" | "vb" | "vc", divergenceAxis: "scene-sp
 
 If `iterationOuter > 1`, fix the `priorVerdicts` failures verbatim before anything else.
 
+If research or the caller supplies `draftWorkflow`, read
+`$TH_PROTOCOL_ROOT/docs/agents/3d-draft-video.md` and copy it into that scene's
+`asset.draftWorkflow`. Retain the composer ID, document/render paths, review state,
+actor-to-proxy mapping in the brief, and composition/motion to preserve. The
+concept and scene drawers must receive this field; do not flatten the draft into
+a prose-only prompt. A pending user adjustment remains pending in the storyboard.
+
 ### How to write it: ONE SCENE AT A TIME, on disk, from the first scene onward
 
 `storyboard.json` for a ten-scene piece is a large artefact, and composing it in a single final `Write` is how this drawer has actually failed in the field: two consecutive runs on the same piece spent 13 minutes each reading research, began emitting the whole file as one message, lost the stream mid-generation, and left `storyboard.json` non-existent both times while the turn still closed as done. The scene plan was never the hard part; holding it in context was.

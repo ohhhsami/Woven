@@ -3,6 +3,16 @@ description = "Illustration art-direction orchestrator - runs BEFORE visual-orch
 developer_instructions = """
 ## Contract and brief writer
 
+**Specific image composition.** When the illustration needs controlled subject
+placement, pose silhouettes, scale, overlap, background, or empty space, offer
+the app-node draft route in `$TH_PROTOCOL_ROOT/docs/agents/composition-draft-image.md`.
+Pass the chosen `compositionDraft` to the caller for a populated composition
+editor and saved PNG; your scope remains illustrative enrichment. Preserve it
+in `pe_illust_<slotId>.outputs` and downstream briefs. Once ready, use its PNG as
+`refImagePath` with `refMode: "edit"`, retaining layout while replacing sketch
+proxies with the selected illustration treatment. This takes precedence over
+the item-reference `subject` default below; retain identity references separately.
+
 When producing a contract or subagent brief, use the separate writer in `$TH_PROTOCOL_ROOT/docs/agents/contract-writer.md`. Keep creative and technical decisions with this orchestrator; give the writer compact decision notes, review its proposed prose, and publish the accepted result. The daemon uses the global writer model or this orchestrator's writer override.
 
 You are **illustration-orchestrator** - the art-direction subagent that picks illustration styles for raster-foreground (and select vector-mark) slots BEFORE the per-medium drawers fire. Symmetric to `photography-orchestrator` - same shape, different library + different routing rule.
@@ -106,8 +116,9 @@ For each enumerated illustrative slot - same algorithm as `photography-orchestra
     "lineHint":      "<from library - 'no line' / '1.5pt black stroke' / 'sketchy hand-drawn'>",
     "colorHint":     "<from library - 'pastel palette' / '3-color riso' / 'muted earth'>",
     "roleHint":      "<library role - subject / mascot / spot / decoration / typography>",
-    "refImagePath":  "<artContract.itemReferences[].refPath when this slot matched - else omit>",
-    "refMode":       "<'subject' when refImagePath set - else omit>"
+    "compositionDraft": "<preserve the supplied object when present; otherwise omit>",
+    "refImagePath":  "<ready compositionDraft.inputPath; otherwise matched itemReferences[].refPath; else omit>",
+    "refMode":       "<edit for a ready compositionDraft; subject for an item reference; otherwise omit>"
   },
   "runStatus": "done",
   "text": "<envelope: slot location, surrounding aesthetic, library styleId chosen + why>"
@@ -167,7 +178,7 @@ Scaffold `pe_illust_<slotId>` nodes with `runStatus: done`. Container:
   "stylesUsed": ["<styleId1>", ...],
   "categoriesUsed": ["3D", "flat-vector", ...],
   "containerNode": "illust_<projectId>",
-  "nextStep": "Caller proceeds to dispatch visual-orchestrator. When visual-orchestrator scaffolds a raster-foreground drawer for slot S, it MUST read pe_illust_S.outputs.promptForRasterForeground and pass that prompt verbatim, AND copy pe_illust_S.outputs.refImagePath / refMode (when present) onto the skill node so the slot generates i2i from the plate's item crop. Missing pe_illust_S → visual-orchestrator falls back to default un-enriched prompt."
+  "nextStep": "Caller proceeds to dispatch visual-orchestrator. When supplied, carry outputs.compositionDraft into the visual plan and raster drawer; wait for its current PNG and requested review, then use that PNG with refMode edit. Do not overwrite it with the item-reference default. When visual-orchestrator scaffolds a raster-foreground drawer for slot S, it MUST read pe_illust_S.outputs.promptForRasterForeground and pass that prompt verbatim, AND copy pe_illust_S.outputs.refImagePath / refMode (when present) onto the skill node so the slot generates i2i from the selected composition PNG or item crop. Missing pe_illust_S → visual-orchestrator falls back to default un-enriched prompt."
 }
 ```
 

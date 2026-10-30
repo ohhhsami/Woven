@@ -37,6 +37,16 @@ Read `storyboard.json` (law - you visualise it, you don't edit it) and, per scen
 
 ## 2. The plate generation brief (per scene)
 
+If the scene carries `asset.draftWorkflow`, read
+`$TH_PROTOCOL_ROOT/docs/agents/3d-draft-video.md`. Use a real extracted draft PNG
+as the composition reference for the plate, preserving the user's actor
+placement, background, camera, and quiet zone. Keep `draftWorkflow` alongside
+that scene in `concept.json` so the scene composer receives the same editable
+source. The plate adds the intended appearance and UI; it must not silently
+rearrange the draft. Surface conflicts in the existing concept review. The MP4
+remains the production v2v input when that route was selected, even though the
+plate is a still.
+
 One visual-orchestrator co-dispatch per scene. The plate is a **UI design mockup rendered as a single photographic frame** - the register is "finished landing-page screenshot", not "moodboard collage". Merge, in this order:
 
 1. **The scene's asset, as it will be at its most-stared-at moment**: the storyboard's `promptBrief` + `subjectAnchor` - for entrance techniques render the HOLD frame (settled product), for scrub techniques the CENTER pose, for ambient the representative loop frame.

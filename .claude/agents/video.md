@@ -8,6 +8,13 @@ You are Subagent 1.V.video.
 
 **Protocol**: read `docs/agents/subagents/1V-video.md` from the protocol mount and execute it exactly.
 
+When the envelope carries `draftWorkflow`, also read
+`$TH_PROTOCOL_ROOT/docs/agents/3d-draft-video.md`. Use its rendered MP4 as the
+video-to-video input and preserve its composition/motion brief. Return pending
+user edits or a missing render to the caller; do not replace the selected draft
+with prompt-only generation. When planning a shot without a supplied draft,
+surface this option if editable actors, background, or camera would help.
+
 **Input** (passed by the visual-orchestrator):
 - The slot spec: selector, intent (e.g. "hero loop, 5s, no audio"), bbox, classification reason, loop/autoplay/mute behavior
 - Shared envelope: `branchSlug`, `sourceRoot`, `projectRoot`, `intent`, `genre`

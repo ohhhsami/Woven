@@ -237,6 +237,7 @@ def _daemon_endpoints() -> list:
         {"method": "GET",  "path": "/__qa/resolve",         "purpose": "Resolve a baked node OR a composed page to the daemon-served runtime URL (node=<id> | page=<slug|path>)"},
         {"method": "GET",  "path": "/__qa/run",             "purpose": "VERIFY VISUAL WORK - THE PRIMARY verification path (drives real Chrome via Playwright inside the daemon; needs NO preview/chrome MCP, so it works even when those tools are absent or their handshake failed). headless-render a node (mode=interactive) or page (mode=render) in real Chrome, capture frames + simulate input, return a pass/static/no-reaction/blank/error/effect-wrong verdict. MANDATORY discipline: HTTP 200 + clean console is plumbing, NOT verification - you MUST then READ the returned idleFrames[].path PNGs (open them with Read) and confirm with your eyes that the intended content actually rendered and the load-bearing text is readable; add judge=<expected> for a vision-LLM 'right thing rendered?' check. If preview_*/chrome MCP tools are unavailable (common in this runtime), DO NOT report 'can't verify' - use THIS endpoint and read the frames. Never claim 'verified' off status codes alone. When a test-cases.json sits next to the target (written at research time), this endpoint auto-runs CASES mode instead: every planned case end to end (journeys / intent x phase matrix / abuse / seeded soak), verdict pass|cases-fail with per-case repro; &cases=0 forces the generic battery. &checks=<json> (or a visual-checks.json next to the target) adds TYPED VISUAL CHECKS when the user has typed judgment for visual checks on: {\"checks\":[{\"id\",\"statement\":\"<one literal sentence about what is visible>\",\"at\":\"page|idle:start|idle:end|before:<step>|after:<step>\",\"compare?\":\"<capture, sent as image 1>\",\"selector?\":\"<css, crops to that element at that moment>\"}]}; answers come back in typedChecks (vague statements like 'works as expected' are rejected, an element not on the page is reported without a model call)"},
         {"method": "GET",  "path": "/__capabilities",       "purpose": "This catalog - what the app can do"},
+        {"method": "POST", "path": "/__render_3d",          "purpose": "Render an editable 3D composition to MP4 without generation credits. Requires ?project=<id>; body {document:<composer JSON>,output:'source/<prototype>/video/composer3d-<nodeId>.mp4'}. Publishes video bytes, not canvas node state. Guide: docs/agents/3d-draft-video.md."},
         {"method": "GET",  "path": "/__stories",             "purpose": "USER STORIES + WHERE THEY LIVE. Returns the project's stories parsed out of docs/user-stories.xlsx (normalised - never parse the .xlsx yourself) joined to docs/story-map.json, plus a validation report. Each row: id, title/role/want/benefit/acceptance from the sheet, and screen/page/selector/reach from the map. When a project has this sheet, it is a REQUIREMENT SOURCE - read it before building or judging what was built."},
         {"method": "POST", "path": "/__stories/validate",    "purpose": "Re-check the story map against the sheet and the built pages. Reports stories with no location (unmapped), locations whose page or element is gone (missing-page / missing-element), map rows for IDs the sheet no longer has (orphan-mapping), and mappings whose story text changed since it was recorded (stale). Mechanical only - it checks that a mapping still RESOLVES, never whether the element satisfies the story."},
         {"method": "POST", "path": "/__stories/map",         "purpose": "Replace docs/story-map.json (body {prototype, rows:[...]}) - the whole table, same full-replace contract as /__workflow. Prefer writing the file directly when you are wired into a story-map node's edit port; that node carries the schema."},
@@ -503,6 +504,26 @@ def get_capabilities() -> dict:
         # asking "what video models exist" had no answer but to guess.
         "textModels":      media.get("textModels", []),
         "videoModels":     media.get("videoModels", []),
+        "videoDraftWorkflow": {
+            "guide": "docs/agents/3d-draft-video.md",
+            "composerKind": "composer-3d",
+            "sources": ["spline-3d", "GLB/glTF assets", "image planes"],
+            "output": "MP4",
+            "renderEndpoint": "/__render_3d",
+            "generationSkill": "video-gen",
+            "generationCapability": "v2v",
+            "stillReference": "Extract a frame from the rendered draft as a PNG image asset",
+            "purpose": "Let the user edit actors, background, camera, and timing before image or video generation",
+        },
+        "imageCompositionWorkflow": {
+            "guide": "docs/agents/composition-draft-image.md",
+            "editors": ["mm-composer", "image-editor", "pixel-editor", "composer-3d"],
+            "generationSkill": "generate-image",
+            "inputFormat": "PNG",
+            "referenceMode": "edit",
+            "snapshot": "mm-composer Send back writes a PNG to sendBackTarget; its out port remains HTML",
+            "purpose": "Arrange subjects, sketches, and backgrounds as an editable composition, then use its PNG as the image generator input",
+        },
         "models3d":        media.get("models3d", []),
         "audioModels":     media.get("audioModels", []),
         # The user-default image model (the `default: true` row in media-models.js).
@@ -2251,7 +2272,7 @@ def capabilities_preamble(project_root: Optional[str] = None, tier: str = "full"
     # Lean tiers carry the endpoints an iterating / leaf agent actually calls;
     # the rest are one fetch away. The full roster is ~9K chars of catalog that
     # a scoped thread re-reads on every turn and uses maybe three lines of.
-    _HOT_ENDPOINTS = ("/__qa/run", "/__workflow", "/__capabilities", "/__asset_generate",
+    _HOT_ENDPOINTS = ("/__qa/run", "/__workflow", "/__capabilities", "/__asset_generate", "/__render_3d",
                       "/__kinds/registry", "/__design_systems", "/__save", "/__history")
     if tier in ("slim", "leaf", "scoped", "normal"):
         _eps = [ep for ep in caps["endpoints"]
@@ -2392,6 +2413,10 @@ See `GET /__kinds/registry` for full per-kind contracts + each authoring schema.
     _preamble = f"""## App capabilities - read this before saying "I don't have <X>"
 
 If the user asks for a feature, model, provider, subagent, or endpoint and you don't recognize the name, **check this catalog (or `GET $TH_DAEMON_URL/__capabilities`) before answering**. The app catalog is authoritative; your training-data knowledge is not.
+
+**Editable composition drafts for still images.** Photography, illustration, visual, and other image-producing orchestrators can offer `assets / sketches / layers -> composition editor -> saved PNG -> generate-image` when subject placement, scale, overlap, background, perspective, or quiet zones need user control. Read `$TH_PROTOCOL_ROOT/docs/agents/composition-draft-image.md` when using it. Preserve `compositionDraft` through enrichments, plans, and drawer envelopes. Keep the populated editor editable; pass the actual PNG as `input_path`, with `refImagePath` and `refMode: "edit"` for repeat runs. Separate layout constraints from style and subject identity. `mm-composer` bakes HTML, so use its explicit PNG snapshot step rather than inventing an image output port. Honor existing user choices and requested adjustments; never silently drop a selected draft or its identity requirements.
+
+**Editable 3D drafts for image and video.** Every orchestrator or drawer that may produce video, directly or through another family, can offer `3D editor / GLB / image -> composer-3d -> rendered MP4 -> video-gen`. Offer it when the user would benefit from controlling actors, background sketches, framing, camera movement, or timing before generation; honor an existing choice without asking again. Read `$TH_PROTOCOL_ROOT/docs/agents/3d-draft-video.md` when using it, and carry `draftWorkflow` through plans and downstream envelopes. Keep the populated composer editable for the user and fold review into existing concept/cost gates. Rendering uses no generation credits; AI refinement needs a keyed `v2v` model from `videoModels` and the MP4 as `input_path`. Never silently replace a selected draft with prompt-only generation. For an image reference, extract a real PNG frame from the draft; the composer has no still-output port. This option applies to every family, including future ones.
 
 **Named-reference fidelity - NEVER characterize a real thing from model memory.** When the user names any real game / film / brand / product / place as the reference for what to build, that reference IS the vision, and fidelity to it means fidelity to how the real thing ACTUALLY presents. Before writing ANY characterization of a named reference into a decision, decision-ledger detail, option label, contract, or dispatch brief (dimensionality, camera, materials, layout register, palette, era), research the real thing THIS TURN: WebSearch/WebFetch its actual presentation, or read refs the user supplied. Training-data recall about a named reference is banned as the sole source: it is routinely outdated or plain wrong, and a wrong rider written here gets treated as the user's committed vision by every downstream agent. If you cannot research it this turn, say so and ask; never fill the gap silently from recall. This is ordinary grounding work: just do the research as part of the turn - no meta commentary about rules, notes, or known traps.
 

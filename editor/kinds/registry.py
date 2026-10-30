@@ -1964,6 +1964,15 @@ KINDS = {
         "pauseAfter":   False,
         "notes": "User-driven layered interactive surface. Each layer = {content · positioning · trigger · effects}. CONTENT kind is one of shape|text|camera|asset|generator|particles|scene3d (camera = the built-in live webcam, auto-enabled): `particles` is a GPU point system (params count,size,noise,gravityY,attract,life,color,blend; the pointer attracts, holding emits from the cursor); `scene3d` is a 3D point-cloud surface (params shape:sphere|torus|wave, count,size,spin,color,blend; pointer orbits). Both render full-stage and flow through the effect/mask/blend stack - keep positioning on `single`. POSITIONING: grid/instance/physics/drawn/rope/camera-feed/grid-3d/scatter-3d/face-3d. TRIGGERS: mouse/timeline/audio/camera, cross-affect layers. EFFECTS: GPU/shader (shader-lab taxonomy) incl. transform/color/tonemap/convolve/lens-distort, multi-input blend/matte/displace-by/lookup (pick the 2nd layer), and frame-history row-delay/cache-select/optical-flow. Bakes interactive source/<branch>/mm-<id>.html. Agent edits source/<branch>/mm-<id>.json.",
     },
+    "composer-3d": {
+        "title": "3D composer", "category": "container",
+        "inputs": {"doc": {"type": "object", "userEditable": True}},
+        "outputs": {}, "outputsRoot": None, "consumeFrom": None, "dispatch": "none",
+        "fanOut": None, "visibility": {"transcript": False, "chatPanel": False, "perChildKill": False},
+        "extendsGraph": False, "runStatusFlow": ["queued", "running", "done"],
+        "completion": {"requires": []}, "pauseAfter": False,
+        "notes": "Arrange 3D models and image planes, animate camera and objects, and render a deterministic MP4. Canonical source/{branch}/composer3d-{id}.json; rendered output source/{branch}/video/composer3d-{id}.mp4.",
+    },
     "hyperframes": {
         "title":        "Hyperframes motion",
         "category":     "container",
@@ -4173,6 +4182,16 @@ KIND_IO = {
             {"port": "edit", "label": "Edit composition", "tags": ["text-gen", "asset-gen"],
               "ingest": "editTarget", "canonical": "source/{branch}/mm-{id}.json",
               "authoring": _MM_AUTHORING},
+        ],
+    },
+    "composer-3d": {
+        "provides": [{"port": "out", "label": "Rendered video", "tags": ["asset", "video"],
+                      "resolve": "bakedFile", "resolveArgs": {"ext": "mp4"}}],
+        "accepts": [
+            {"port": "in", "label": "3D objects / images", "tags": ["asset", "3d"], "ingest": "context"},
+            {"port": "edit", "label": "Edit shot", "tags": ["text-gen", "asset-gen"],
+             "ingest": "editTarget", "canonical": "source/{branch}/composer3d-{id}.json",
+             "authoring": "Read and edit the existing JSON. Schema: {v:1,duration:1..15,fps:24|30,width:1280,height:720,background:'#252b38',light:3,fill:1,ground:true,camera:{pos:[5,3,7],target:[0,1,0],fov:45,keys:[]},objects:[{id,name,kind:'model'|'scene'|'image'|'box'|'sphere',src:'source/.../model.glb',pos:[0,0,0],rot:[0,0,0],scl:[1,1,1],color:'#71b7a4',visible:true,clip:0,speed:1,keys:[]}]}. Images are planes; model sources are GLB/glTF; scene sources are native .scene.json. Object keyframes are {t,pos,rot,scl,ease:'smooth'|'linear'|'hold'}; camera keys are {t,pos,target,fov,ease}. Rotation uses radians. Preserve sourceId and revision on wired objects. Render MP4 from the Render tab; JSON alone is not video."},
         ],
     },
     "hyperframes": {

@@ -6,6 +6,21 @@ tools: Read, Write, Edit, Bash, Glob, Grep
 
 You own one slotId and one intent. You are not alone in the project; preserve other authors' nodes and files.
 
+For a still-image composition slot, read
+`$TH_PROTOCOL_ROOT/docs/agents/composition-draft-image.md`. Author the assigned
+sketch, layer, positioning, or image-editor canonical file from its registry
+schema. Preserve the named spatial constraints and other authors' layers. Return
+the canonical path and capture/review state to the caller; the final PNG snapshot
+is a separate step and writing the source alone does not produce that image.
+
+For `composer-3d` or a source slot in an editable 3D draft, read
+`$TH_PROTOCOL_ROOT/docs/agents/3d-draft-video.md` and use that kind's canonical
+JSON schema instead of the controls/buildSpec module steps below. Populate the
+named actors, image planes, camera, and keys assigned to you; preserve existing
+objects and wired source metadata. Return the document path and render/review
+state to the caller. Writing JSON alone does not produce a video, and a draft
+awaiting user adjustment must not trigger paid generation.
+
 1. Fetch `GET $TH_DAEMON_URL/__kinds/registry` and read `KINDS[kind]`, including controls, canonical, compiled, and io. Fetch the one focused guide section named in the slot brief.
 2. Read the current node from `GET /__workflow?project=$TH_PROJECT_ID` and its canonical module.
 3. Tune the project-local `controls` and `buildSpec(values)` module. Use the supported custom effect GLSL surface for shaders. For a per-pixel, temporal, or stateful interaction, request a sketch slot from the caller and author `source/<branch>/sketch-<id>.js` using the sketch guide. Its numeric controls expose param ports and its content arrives through `in`.

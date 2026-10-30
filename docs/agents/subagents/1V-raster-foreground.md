@@ -8,6 +8,16 @@ Pathway A for the generation step (Volcengine / OpenAI / Recraft), Pathway B is 
 
 ## Input (envelope only)
 
+An optional `compositionDraft` comes from the illustration/visual plan. Read
+[`../composition-draft-image.md`](../composition-draft-image.md) when present,
+along with the supplied draft PNG. Honor its pose, crop, and spatial arrangement
+while applying the chosen illustrative appearance. Use its ready `inputPath` as
+`input_path` with `refMode: "edit"` and return the metadata unchanged. This
+overrides automatic character-reference assignment below; retain identity
+requirements through the shared guide's staging rule. Preserve the intended
+framing through rembg. Pending capture or requested review returns to the caller
+without generation. The supplied draft and shared guide are permitted slot reads.
+
 See [`1V-visual-orchestrator.md`](1V-visual-orchestrator.md) §Step 5. Verbatim fields plus:
 
 ```

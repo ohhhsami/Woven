@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import {normalize,sample,putKey,frames} from '../tools/composer3d/model.mjs';
+const doc=normalize({duration:3});
+putKey(doc.camera,0,{pos:[0,0,0],target:[0,0,0],fov:40},'linear');
+putKey(doc.camera,2,{pos:[4,2,6],target:[0,1,0],fov:60},'linear');
+assert.deepEqual(sample(doc.camera,1,true),{pos:[2,1,3],target:[0,.5,0],fov:50});
+assert.equal(sample(doc.camera,5,true).fov,60);
+putKey(doc.camera,2,{pos:[4,2,6],target:[0,1,0],fov:80},'hold');
+assert.equal(doc.camera.keys.length,2,'Replacing a key keeps one key per timestamp');
+doc.camera.keys[0].ease='hold';assert.equal(sample(doc.camera,1,true).fov,40);
+assert.equal(frames(doc),72);
+assert.equal(normalize({duration:100,fps:999}).duration,15);
+console.log('PASS: camera interpolation, holds, key replacement, bounds and exact frame count');

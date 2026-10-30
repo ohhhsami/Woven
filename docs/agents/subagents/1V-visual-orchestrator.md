@@ -14,6 +14,24 @@ The most common failure mode here will be the same one Subagent 6 fights: *selec
 
 ## Input modes (v3.1)
 
+**Specific still-image composition.** Offer the optional app-node route in
+[`../composition-draft-image.md`](../composition-draft-image.md) when placement,
+scale, overlap, background, perspective, or quiet zones need user control.
+Preserve a supplied `compositionDraft` from photography/illustration enrichment
+through the visual plan and raster drawer envelope. The saved PNG is the actual
+generator input, with `refMode: "edit"`; the editor document or HTML output is
+not an image. Reuse the editable source, honor requested user adjustments before
+generation, and do not overwrite the selected draft with a character reference.
+
+**Optional editable 3D draft route.** For a video slot whose composition, actors,
+background, or camera would benefit from user control, read
+[`../3d-draft-video.md`](../3d-draft-video.md). Offer it through the caller unless
+already chosen or delegated. Preserve incoming `draftWorkflow` in the visual
+plan and every downstream envelope. The route adds an editable `composer-3d`
+and its sources before the usual generation trio; it does not change the final
+slot's medium. Pass the rendered MP4 to the video drawer, or a real extracted PNG
+for an image reference. Never discard a selected draft during classification.
+
 You handle **two** dispatch shapes. Branch your behavior on the first words of your dispatch prompt.
 
 ### HTML enumeration (default)

@@ -81,6 +81,14 @@ Compose `negativePrompt`:
 
 ## 4. Output - patch the pe_illust node
 
+**Composition draft override.** If `outputs.compositionDraft` is present, read
+`$TH_PROTOCOL_ROOT/docs/agents/composition-draft-image.md`. Preserve it and compose
+the illustration prompt around its layout constraints and proxy replacements.
+Once its PNG is ready, retain that `refImagePath` with `refMode: "edit"`; do not
+reset it to the item-reference `subject` default or copy the rough sketch style
+unless requested. Keep identity references separate. Return pending capture or
+review to the caller. Include `compositionDraft` in your outputs.
+
 ```bash
 curl -fsS -X POST "$TH_DAEMON_URL/__workflow/node/pe_illust_<slotId>/commit?project=$TH_PROJECT_ID" \\
   -H "Content-Type: application/json" \\
@@ -92,8 +100,9 @@ curl -fsS -X POST "$TH_DAEMON_URL/__workflow/node/pe_illust_<slotId>/commit?proj
       "lineHint":                  "<from library>",
       "colorHint":                 "<from library>",
       "roleHint":                  "<from library>",
+      "compositionDraft": "<preserve the supplied object when present; otherwise omit>",
       "refImagePath":              "<preserve if the node carried one - else omit>",
-      "refMode":                   "<'subject' when refImagePath set - else omit>",
+      "refMode":                   "<edit for a ready compositionDraft; subject for an item reference; otherwise omit>",
       "primaryStyleId":            "<chosen>",
       "secondaryStyleId":          "<chosen or null>",
       "decisionTreeRow":           "<verbatim row from library §3 used>",

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>3D composer</title>
+<script src="../_shared/tool-theme.js"></script>
+<link rel="stylesheet" href="../_shared/woven-theme.css">
+<link rel="stylesheet" href="composer.css">
+<script type="importmap">{"imports":{"three":"https://esm.sh/three@0.163.0","three/addons/":"https://esm.sh/three@0.163.0/examples/jsm/"}}</script>
+</head>
+<body>
+<header>
+  <nav aria-label="Workspace"><button data-tab="scene" aria-selected="true">Scene</button><button data-tab="timeline" aria-selected="false">Timeline</button><button data-tab="render" aria-selected="false">Render</button></nav>
+  <span id="saveStatus" role="status">Build your shot</span>
+  <button id="undo" title="Undo (Command/Ctrl Z)">Undo</button><button id="redo" title="Redo (Command/Ctrl Shift Z)">Redo</button>
+</header>
+<main>
+  <aside id="objectsPanel">
+    <div class="section-title">Objects <span id="objectCount">0</span></div>
+    <div class="add-row"><button id="addBox">+ Box</button><button id="addSphere">+ Sphere</button><button id="importFile">Import</button></div>
+    <input id="files" type="file" multiple accept=".glb,.gltf,.bin,.png,.jpg,.jpeg,.webp,.svg" hidden>
+    <p class="hint">Wire a 3D editor, model, or image into this node. Images become flat cutouts.</p>
+    <div id="assets"></div>
+    <div id="objects" aria-label="Scene objects"></div>
+    <button id="selectCamera" class="camera-row">Camera</button>
+  </aside>
+  <section id="viewport" aria-label="3D viewport">
+    <div id="stage"></div>
+    <div id="viewTools"><button id="orbitView" aria-pressed="true">Orbit view</button><button id="cameraView" aria-pressed="false">Shot camera</button><button id="frameObject">Frame object</button><button id="captureCamera">Use this view</button></div>
+    <div id="empty">Build a scene.<small>Add a model, a cutout, or a simple shape to start directing.</small></div>
+    <div id="stageHint">Drag to orbit · Scroll to zoom · W / E / R to transform</div>
+    <div id="renderPanel" hidden>
+      <video id="renderVideo" controls playsinline hidden></video>
+      <div id="renderEmpty">Your rendered shot appears here.<small>The shot camera and timeline determine the final video.</small></div>
+      <div class="render-actions"><button id="renderButton" class="primary">Render MP4</button><a id="download" hidden download>Download MP4</a></div>
+      <p id="renderStatus" role="status" aria-live="polite">Ready to render</p>
+    </div>
+  </section>
+  <aside id="inspector">
+    <div class="section-title" id="selectionTitle">Shot settings</div>
+    <div id="selectionFields"></div>
+    <div class="section-title">Shot</div>
+    <label>Duration <input id="duration" type="number" min="1" max="15" step=".5" value="5"> <span>s</span></label>
+    <label>Frame rate <select id="fps"><option>24</option><option>30</option></select></label>
+    <label>Format <select id="format"><option value="1280x720">Landscape 720p</option><option value="720x1280">Portrait 720p</option><option value="720x720">Square 720p</option><option value="1920x1080">Landscape 1080p</option><option value="1080x1920">Portrait 1080p</option></select></label>
+    <label>Background <input id="background" type="color" value="#252b38"></label>
+    <label>Key light <input id="light" type="range" min="0" max="6" step=".1" value="3"></label>
+    <label>Fill light <input id="fill" type="range" min="0" max="3" step=".1" value="1"></label>
+    <label class="check"><input id="ground" type="checkbox" checked> Ground and shadows</label>
+  </aside>
+</main>
+<section id="timeline" aria-label="Animation timeline">
+  <div class="transport"><button id="play" aria-label="Play timeline">Play</button><button id="start" aria-label="Go to start">Start</button><output id="time">0.00 / 5.00 s</output><button id="addKey">+ Keyframe</button><select id="easing" aria-label="Keyframe easing"><option value="smooth">Smooth</option><option value="linear">Linear</option><option value="hold">Hold</option></select><button id="deleteKey">Delete key</button></div>
+  <div class="scrubber"><span id="trackName">Camera</span><input id="scrub" type="range" min="0" max="5" step="0.04166667" value="0" aria-label="Playhead"></div>
+  <div id="keys" aria-label="Keyframes"></div>
+  <p class="hint">Move the playhead, adjust an object or camera, then add a keyframe. Select a diamond to revisit it.</p>
+</section>
+<div id="notice" role="alert" hidden></div>
+<script type="module" src="composer.js"></script>
+</body>
+</html>

@@ -13,6 +13,7 @@ See [`1V-visual-orchestrator.md`](1V-visual-orchestrator.md) §Step 5.
 ```
 pipeline=["prompt","video-gen"]
 nodeIds: { prompt, skill, asset }
+draftWorkflow: <optional object from ../3d-draft-video.md, preserved by the caller>
 ```
 
 ## Output
@@ -38,6 +39,25 @@ nodeIds: { prompt, skill, asset }
 
 Video is the strongest single upgrade a hero or mood slot can get when a video provider is wired - prefer it for hero loops, ambient atmosphere shots, and product reveals. Skip it only when the slot sits inside data-dense utility chrome (dashboards, admin tables, dense forms) where motion would fight the content - in that case return `error: "slot context wrong for video; suggest motion/particle instead"` so the orchestrator can re-route.
 
+### 1a. Choose or honor an editable shot draft
+
+If actors, background sketches, framing, or camera movement need user control,
+surface the optional chain in [`../3d-draft-video.md`](../3d-draft-video.md) through
+the caller. Honor an existing choice or delegation without asking again. When
+`draftWorkflow` is present, read that guide and keep the editable composer and
+source objects on the canvas. Use `draftWorkflow.inputPath` only after the draft
+has been rendered and any requested user review is complete. Return pending
+review or a missing render to the caller without spending generation credits.
+
+This route uses `skill: "video-gen"`, a compatible `v2v` model from the live
+catalog, and the saved MP4 as `input_path`. The current integrated model is
+`fal-ai/kling-video/o3/pro/video-to-video/edit` on fal. Pass it explicitly; the
+ordinary t2v default below does not accept a draft video. Preserve the actor
+arrangement, background, camera, and timing in the prompt while specifying what
+finished subjects/materials should replace the proxies. Keep generated output at
+a different path from the draft. Carry `draftWorkflow` in your output so the
+caller retains the editable source and its relationship to the finished asset.
+
 ### 2. Write the prompt - five clauses (six clauses of raster-photo minus negative, plus motion)
 
 1. **Subject** - what's pictured.
@@ -56,13 +76,22 @@ Plus a **mandatory loop-seam clause** if `loop: true`: *"First and last frame co
 
 | Param | Decide by |
 |---|---|
-| `model` | **Omit it.** The daemon resolves the configured default video model (currently fal Veo 3.1). Only pass a model id when the brief demands a specific register (e.g. Kling 3.0 for cinematic live-action, Seedance for stylised motion) - and then ONLY an id present in `GET /__capabilities` → `videoModels`. Never invent an id. |
+| `model` | For t2v/i2v, omit it to use the configured default unless the brief needs a specific catalog model. For a draft MP4, explicitly select the integrated `v2v` model described in section 1a. Always check `GET /__capabilities` -> `videoModels`; never invent an ID. |
 | `aspect` | Read `data-aspect` from slot or surrounding component. Hero default `16:9`; mobile-first → `9:16`. (Square collapses to 16:9 - video endpoints reject 1:1.) |
 | `duration` | Plain integer seconds - 4 default for ambient loops; 6-8 only when the brief explicitly needs more. The daemon normalizes the value into each provider's vocabulary (`'4s'` for Veo, `'5'|'10'` for Kling 2.x, etc.) - do NOT format it yourself. Cost scales linearly. |
 | `loop` | `true` default for hero / ambient. `false` for one-shot product reveals. |
 | `audio` | Always `false` - `autoplay muted` is the policy, and the daemon already forces `generate_audio: false` provider-side so silent UI video isn't billed with an audio track. |
 
-**Image-to-video (start-frame conditioning):** when the slot has an approved reference still (an art-direction crop, a concept plate, an existing raster in `source/`), pass it as `input_path` in the `/__asset_generate` POST. The daemon converts it to the provider's `image_url` and auto-promotes a text-only model to its image-to-video sibling (e.g. `fal-ai/veo3.1` → `fal-ai/veo3.1/fast/image-to-video`). This is the strongest lever for keeping the generated motion on-brief - use it whenever a reference exists.
+**Image-to-video (start-frame conditioning):** when no draft video route is selected and the slot has an approved reference still (an art-direction crop, a concept plate, an existing raster in `source/`, or a PNG extracted from a 3D draft), pass it as `input_path` in the `/__asset_generate` POST. The daemon converts it to the provider's `image_url` and auto-promotes a text-only model to its image-to-video sibling (e.g. `fal-ai/veo3.1` → `fal-ai/veo3.1/fast/image-to-video`). Use the still whenever available on this route. A selected draft MP4 takes the input slot for v2v; do not silently replace it with the still.
+
+**Video-to-video (editable draft):** follow the POST example in
+[`../3d-draft-video.md`](../3d-draft-video.md). Duration and framing come from the
+rendered input, not the ordinary t2v/i2v params above. Use a 3-15 second MP4/MOV,
+with both dimensions at least 720 pixels, and `options.keep_audio: false`. The
+adapter validates the saved file and sends `video_url`. Do not send it as
+`image_url`; do not fall back to a model without `v2v` support. This applies only
+to the shot draft; a style-reference motion plate remains a pacing reference
+unless the user explicitly chooses it as conditioning input.
 
 **Scrubbed video (`currentTime` driven by scroll or pointer):** pass `options.scrub: true`. Generation providers return sparse-keyframe encodes (GOP ~64 measured), so seeks snap to the nearest keyframe seconds away; `scrub` re-encodes to dense keyframes (`-g 12`) daemon-side. The reply's `scrubGop` reports the measured result - assert ≤ 12. Don't set it for a plain autoplay loop: it costs quality and file size for a seek that never happens.
 
@@ -105,13 +134,13 @@ If the slot is decorative (not the main product demo), append `<source media="(m
 ## Self-audit
 
 - [ ] Slot context suits video (hero / ambient / demo - not dense utility chrome). Otherwise returned `error` with a re-route suggestion.
-- [ ] `model` omitted (default) or verbatim from `/__capabilities` videoModels. Never a guessed id.
+- [ ] `model` omitted for ordinary generation or verbatim from `/__capabilities` videoModels; a selected draft requires an explicit compatible `v2v` model.
 - [ ] Prompt names a specific motion in clause 3 - "slow-dolly forward", "steam rises", "subject sways". Generic motion phrases ("subtle animation", "small movement") produce generic output.
 - [ ] If `loop: true`, prompt ends with the loop-seam clause.
-- [ ] `duration` is a plain integer, 4 unless brief demands more.
+- [ ] Ordinary generation uses an integer duration, 4 unless the brief demands more; v2v uses the validated draft's duration.
 - [ ] `aspect` matches slot.
 - [ ] `audio: false`.
-- [ ] A reference still exists for this slot → passed as `input_path` (i2v).
+- [ ] Selected draft: review complete, current MP4 rendered, passed as `input_path` (v2v), editable source retained. Otherwise an available reference still is passed as `input_path` (i2v).
 - [ ] Slot edit diff converts placeholder to `<video autoplay loop muted playsinline poster>` with `preload="metadata"`.
 - [ ] Poster jpg actually written (ffmpeg frame-grab) or the poster attr dropped.
 
@@ -121,6 +150,6 @@ If the slot is decorative (not the main product demo), append `<source media="(m
 - Don't request multi-cut sequences. Video gens stitch poorly; one continuous shot is what works. (A multi-shot brief is the `video-chain` skill's job - flag it back to the orchestrator.)
 - Don't request text on screen. Generators render text badly; if the brief needs caption text, the surrounding UI provides it via HTML.
 - Don't request specific human likenesses or copyrighted material.
-- Don't pick `duration > 8`. Cost balloons and most prototypes don't need it.
+- For ordinary t2v/i2v, do not pick duration above 8 seconds without an explicit brief. A selected v2v draft may be 3-15 seconds under the shared guide and existing cost authorization.
 - Don't omit `poster` from the slot diff when ffmpeg is available. First-paint without a poster is a black rectangle.
 - Don't invent model ids (`volcengine-seedance`, `runway-gen3`, `pika-2` were an old plan's placeholders - they resolve to nothing).

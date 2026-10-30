@@ -51,6 +51,16 @@ Then, **per scene**, resolve the techniqueId through `docs/research/motion-scene
 
 ### 2.1 Build the generation brief per scene
 
+**When `asset.draftWorkflow` exists:** read
+`$TH_PROTOCOL_ROOT/docs/agents/3d-draft-video.md` and copy that complete object into
+the visual-orchestrator co-dispatch text. Require the selected draft to be ready
+and rendered before spending video budget; return pending user edits to the
+caller. The MP4 becomes `input_path` for a compatible `v2v` model. Keep the
+approved plate's appearance and composition notes, but do not overwrite that
+video input with the usual i2v still from item 3 below. Reconcile any conflict
+with the caller before generating. A failed selected draft route is not eligible
+for the automatic medium downgrade in section 2.4 without the user's agreement.
+
 Merge, in this order:
 
 1. The library entry's **Asset generation spec** (resolution/codec/keyframe/continuity constraints) + its **Example asset prompt template** as the skeleton.

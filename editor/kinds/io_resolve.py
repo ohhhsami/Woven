@@ -162,6 +162,8 @@ def _r_baked(up, prov, ctx):
         return None
     if not os.path.isfile(fp):
         return f"### {_label(up)} ({kind}: {bp})\n(baked file missing on disk)"
+    if os.path.splitext(bp)[1].lower() in (".mp4", ".mov", ".webm", ".glb", ".wav", ".mp3", ".otf", ".png", ".jpg", ".webp"):
+        return f"### {_label(up)} ({kind}, baked media: {bp})"
     try:
         with open(fp, "r", encoding="utf-8", errors="replace") as fh:
             return f"### {_label(up)} ({kind}, baked: {bp})\n{fh.read()}"

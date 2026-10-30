@@ -45,6 +45,25 @@ NOT a orchestrator - it's a component. Don't manifest it here.
 
 ## The contract - three files
 
+### Shared image and video draft workflow
+
+For still images, photography, illustration, visual, and future image-producing
+families should consider [editable composition drafts](../../docs/agents/composition-draft-image.md)
+when precise arrangement matters. Carry `compositionDraft` through enrichment
+and generation, keep subjects/background/sketch layers editable, and hand a real
+PNG to the image generator. Layout, style, and identity are separate constraints;
+do not lose the chosen layout when adding style enrichment or character references.
+
+Any orchestrator that can produce video, including through a co-dispatched family,
+must consider the optional [editable 3D draft chain](../../docs/agents/3d-draft-video.md)
+when actor placement, background sketches, camera, or timing would benefit from
+user control. This applies to new orchestrators as well as existing ones. The
+shared capabilities preamble exposes the option in every tier. Carry
+`draftWorkflow` through downstream briefs, keep the populated composer on the
+canvas for user edits, and honor the existing concept/cost review rather than
+adding a duplicate gate. A selected draft must reach generation as a video input;
+a frame extracted from it can also guide image generation.
+
 ### 1. The playbook - `.claude/agents/<id>.md`
 
 Standard Claude Code subagent definition. YAML frontmatter (name, description,

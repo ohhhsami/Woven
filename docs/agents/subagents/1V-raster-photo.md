@@ -6,6 +6,16 @@ You own **ONE asset** of medium `raster-photo`. You write a generation prompt (P
 
 ## Input (envelope only)
 
+An optional `compositionDraft` comes from the photography/visual plan. Read
+[`../composition-draft-image.md`](../composition-draft-image.md) when present,
+along with the supplied draft PNG. It defines layout to preserve, not a style to
+copy or a proxy identity to retain. Generate with its ready `inputPath` as
+`input_path` and keep `refMode: "edit"`; return the metadata unchanged. This
+overrides automatic character-reference assignment below. Retain any identity
+requirements by the shared guide's staging rule. Pending capture or requested
+user review returns to the caller without generation. These supplied references
+and the shared guide are permitted reads within this slot's scope.
+
 The orchestrator hands you a single envelope (see [`1V-visual-orchestrator.md`](1V-visual-orchestrator.md) §Step 5). Verbatim fields:
 
 ```

@@ -40106,6 +40106,7 @@ function workflowPortFlavor(node, side) {
     if (side === "out") return spec.output === "text" ? "text" : "asset";
     // Skill input flavor follows the first declared input kind.
     const inputs = spec.inputs || ["prompt"];
+    if (spec.optionalAsset) return null;
     if (inputs.includes("asset"))  return "asset";
     if (inputs.includes("prompt")) return "text";
     return null;
@@ -41541,6 +41542,7 @@ const WORKFLOW_NODE_FACTORY = {
     kind: "mm-composer", w: 960, h: 640,
     doc: p.doc || null,
   }),
+  "composer-3d": (p) => ({ kind: "composer-3d", w: 1080, h: 720, doc: p.doc || null }),
   "hyperframes": (p) => ({
     kind: "hyperframes", w: 960, h: 640,
     doc: p.doc || null,
@@ -41689,7 +41691,7 @@ const WORKFLOW_CONNECT_DEFS = {
       const inputs = (spec && Array.isArray(spec.inputs)) ? spec.inputs : ["prompt"];
       const output = (spec && spec.output) || (node.skill === "llm" ? "text" : "image");
       const wantsPrompt = inputs.includes("prompt");
-      const wantsAsset  = inputs.includes("asset");
+      const wantsAsset  = inputs.includes("asset") || !!(spec && spec.optionalAsset);
       // A Section's connector can satisfy EITHER input shape - its text
       // contents flow as a prompt, or the Run executor rasterises the frame
       // for an asset input - so "section" rides along with whichever the
@@ -41725,6 +41727,12 @@ const WORKFLOW_CONNECT_DEFS = {
         id: "skill-image", label: "Image skill", payload: { skill: "generate-image" },
         provides: { out: { label: "Generated image", tags: ["asset-gen", "runnable"] } },
         accepts:  { in:  { label: "Prompt / context", tags: ["text", "section"] } },
+      },
+      {
+        id: "skill-video-draft", label: "Video from draft",
+        payload: { skill: "video-gen", model: "fal-ai/kling-video/o3/pro/video-to-video/edit", provider: "fal" },
+        provides: { out: { label: "Generated video", tags: ["asset-gen", "runnable"] } },
+        accepts: { in: { label: "Draft video", tags: ["video"] } },
       },
       // Asset-editing skills (inputs:["asset"]) - reachable from the ⊕ on an
       // image / section so "remove background / upscale / describe THIS image"
@@ -41938,6 +41946,12 @@ const WORKFLOW_CONNECT_DEFS = {
     provides: { out: { label: "Baked HTML", tags: ["asset", "blendable"] } },
     accepts:  { in:   { label: "Layer content / owned signal sink", tags: ["asset", "layer", "force", "audio-out"] },
                 edit: { label: "Edit composition", tags: ["text-gen", "asset-gen"] } },
+  },
+  "composer-3d": {
+    label: "3D composer",
+    provides: { out: { label: "Rendered video", tags: ["asset", "video"] } },
+    accepts: { in: { label: "3D objects / images", tags: ["asset", "3d"] },
+      edit: { label: "Edit shot", tags: ["text-gen", "asset-gen"] } },
   },
   "hyperframes": {
     label: "Hyperframes motion",
@@ -48478,6 +48492,7 @@ const WORKFLOW_ADD_CATALOG = [
   { kind: "vector-editor",     label: "Vector editor",        glyph: "✎", sub: "svg drawing" },
   { kind: "spline-3d",         label: "3D editor",            glyph: "⬢", sub: "editable 3D scene" },
   { kind: "composer",          label: "Composer",             glyph: "▣", sub: "layered canvas" },
+  { kind: "composer-3d", label: "3D composer", glyph: "3D", sub: "scene · camera · video" },
   { kind: "hyperframes",       label: "Hyperframes",          glyph: "Hf", sub: "motion timeline" },
   { kind: "font-editor",       label: "Font creator",         glyph: "Aa", sub: "glyphs → otf" },
   { kind: "image-editor",      label: "Image editor",         glyph: "▦", sub: "raster · layers" },
@@ -61890,7 +61905,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
       if (!skillSpec) { update(skillId, { status: "error", error: `Unknown skill: ${skillNode.skill}` }); break; }
 
       const wantsPrompt = (skillSpec.inputs || []).includes("prompt");
-      const wantsAsset  = (skillSpec.inputs || []).includes("asset");
+      const wantsAsset  = (skillSpec.inputs || []).includes("asset") || !!skillSpec.optionalAsset;
       const outputKind  = skillSpec.output || "image";
 
       // Walk incoming edges to collect prompt text and the first asset
@@ -61955,6 +61970,9 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
           promptTexts.push(ctx);
         } else if (up.kind === "design-system") {
           promptTexts.push("Design context - design system reference: id=" + (up.dsId || "main") + " version=" + (up.version || "?") + ". Stay within this DS's vocabulary.");
+        } else if (up.kind === "composer-3d" && skillSpec.id === "video-gen") {
+          if (!up.bakedPath) { update(skillId, {status:"error",error:"Render the 3D composer before generating video."}); return; }
+          if (!assetInputPath && !assetInputDataUri) assetInputPath = up.bakedPath;
         } else if (up.kind === "asset" && typeof up.path === "string" && up.path.startsWith("source/")) {
           if (!assetInputPath && !assetInputDataUri) assetInputPath = up.path;
         } else if (up.kind === "asset" && typeof up.path === "string" && up.path.startsWith("inline:svg/") && typeof up.src === "string" && up.src.startsWith("<svg")) {
@@ -62144,7 +62162,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
           ? "Type an instruction or connect a prompt node to this LLM call"
           : "Connect a prompt node to this skill's input" }); break;
       }
-      if (wantsAsset && !assetInputPath && !assetInputDataUri && skillSpec.pathway !== "Tool") {
+      if (wantsAsset && !skillSpec.optionalAsset && !assetInputPath && !assetInputDataUri && skillSpec.pathway !== "Tool") {
         update(skillId, { status: "error", error: "Connect a file-backed asset, an inline-SVG asset, an upstream image skill, or a prototype's raster port to this skill's input" }); break;
       }
       // DS scope (per-node dropdown) - prepended to the prompt as a
@@ -62784,6 +62802,14 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
             if ((skillSpec.id === "generate-image" || skillSpec.id === "pose-subject") && !workflowModelHasI2I(model)) {
               body.model = WORKFLOW_I2I_DEFAULT_MODEL;
               body.provider = "openai";
+            }
+          }
+          if (skillSpec.id === "video-gen" && /\.(mp4|mov|webm)$/i.test(assetInputPath || "")) {
+            const rows = (window.TH_MEDIA && window.TH_MEDIA.videoModels) || [];
+            const chosen = rows.find(m => m.id === body.model);
+            if (!chosen || !(chosen.caps || []).includes("v2v")) {
+              body.model = "fal-ai/kling-video/o3/pro/video-to-video/edit";
+              body.provider = "fal";
             }
           }
           if (target.inlineReplace) body.inline_replace = target.inlineReplace;
@@ -71972,6 +71998,13 @@ function WorkflowLibrary({ tab = "nodes" }) {
             <span className="workflow-library-item-glyph">▣</span>
             <span className="workflow-library-item-label">Composer</span>
             <span className="workflow-library-item-id">layered canvas</span>
+          </div>
+          <div className="workflow-library-item" draggable=${true}
+            onDragStart=${(e) => { e.dataTransfer.effectAllowed = "copy"; e.dataTransfer.setData("application/x-th-workflow", JSON.stringify({ kind: "composer-3d" })); }}
+            title="Arrange models and cutouts, animate a camera, and render a draft MP4 for video generation.">
+            <span className="workflow-library-item-glyph">3D</span>
+            <span className="workflow-library-item-label">3D composer</span>
+            <span className="workflow-library-item-id">scene · camera · video</span>
           </div>
           <div
             className="workflow-library-item"
@@ -89336,7 +89369,7 @@ function useUpstreamInputs(node, allNodes, allEdges, opts) {
 const WORKFLOW_BAKED_EDITABLE_KINDS = new Set([
   "formatted-text", "composer", "vector-editor", "spline-3d",
   "font-editor", "image-editor", "ai-image-editor", "pixel-editor", "voxel-3d",
-  "synth", "music", "material-lab", "mm-composer", "hyperframes", "gaussian-splat-3d",
+  "synth", "music", "material-lab", "mm-composer", "hyperframes", "composer-3d", "gaussian-splat-3d",
 ]);
 // The captured OUTPUT node inside a custom-app's embedded subgraph. The
 // custom-app's downstream contribution delegates to whatever that node
@@ -95294,6 +95327,7 @@ function WorkflowSpline3DNode({ node, zoom, selected, onSelect, onDeselect, onMo
   // Refs read by the message handler so it doesn't re-register on every edit.
   const readyRef = useRef(false);
   const sceneRef = useRef(node.scene); sceneRef.current = node.scene;
+  const modelPathRef = useRef(node.modelPath || node.scene?.modelPath); modelPathRef.current = node.modelPath || node.scene?.modelPath;
   const importsRef = useRef(importUrls); importsRef.current = importUrls;
   const splineSpecsRef = useRef(splineSpecs); splineSpecsRef.current = splineSpecs;
   const lastWrittenRef = useRef("");      // last sidecar bytes WE wrote (ignore our own echo)
@@ -95312,10 +95346,11 @@ function WorkflowSpline3DNode({ node, zoom, selected, onSelect, onDeselect, onMo
     clearTimeout(saveTimerRef.current);
     saveTimerRef.current = setTimeout(async () => {
       const sc = pendingSceneRef.current; if (sc == null) return;
-      const text = JSON.stringify(sc);
+      const savedScene = {...sc, ...(modelPathRef.current ? {modelPath:modelPathRef.current} : {})};
+      const text = JSON.stringify(savedScene);
       if (text === lastWrittenRef.current) return;
       lastWrittenRef.current = text;
-      onChange({ scene: sc });
+      onChange({ scene: savedScene });
       try {
         await fetch(apiUrl("/__write_text"), {
           method: "POST", headers: { "Content-Type": "application/json" },
@@ -95340,7 +95375,23 @@ function WorkflowSpline3DNode({ node, zoom, selected, onSelect, onDeselect, onMo
                        effects: splineSpecsRef.current.effects, positions: splineSpecsRef.current.positions });
         postToIframe({ type: "spline:select", selected: !!selectedRef.current });
       } else if (d.type === "spline:scene") {
+        if (ev.source !== iframeRef.current?.contentWindow || ev.origin !== location.origin) return;
         persistScene(d.scene);
+        postToIframe({type:"spline:model-request"});
+      } else if (d.type === "spline:model") {
+        if (ev.source !== iframeRef.current?.contentWindow || ev.origin !== location.origin) return;
+        (async () => {
+          try {
+            const path = sidecarPath.replace(/\.scene\.json$/, ".glb");
+            await _writeToolArtifact(apiUrl("/__write_binary"), {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path,dataUrl:d.dataUrl})});
+            modelPathRef.current = path;
+            const scene = {...(d.scene || pendingSceneRef.current || sceneRef.current || {}), modelPath:path};
+            lastWrittenRef.current = JSON.stringify(scene);
+            await _writeToolArtifact(apiUrl("/__write_text"), {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({path:sidecarPath,text:lastWrittenRef.current})});
+            onChange({scene,modelPath:path,modelAt:new Date().toISOString(),bakedPath:sidecarPath});
+            postToIframe({type:"spline:model-saved"});
+          } catch(error) { postToIframe({type:"spline:model-error",error:error.message}); }
+        })();
       } else if (d.type === "spline:panels") {
         const lay = { panelL: d.panelL || 0, panelR: d.panelR || 0, panelT: d.panelT || 0, panelB: d.panelB || 0 };
         setPanelExtents(lay);
@@ -95553,6 +95604,15 @@ const APP_NODE_TOOLS = {
     inTitle: "Wire asset / synth / music nodes as layer content, or an Agent to edit.",
     outTitle: "Pipe the interactive composition .html into a prototype.",
   },
+  "composer-3d": {
+    glyph: "3D", label: "3D composer", tool: "/editor/tools/composer3d/index.html",
+    prefix: "c3d", stateField: "doc",
+    canonical: (b, id) => `source/${b}/composer3d-${id}.json`,
+    baked: (b, id) => `source/${b}/video/composer3d-${id}.mp4`,
+    canonicalIsBaked: false, imports: false,
+    inTitle: "Wire 3D editor scenes, model files, or images into this shot.",
+    outTitle: "Render an MP4, then wire it into Video generation.",
+  },
   "hyperframes": {
     glyph: "Hf", label: "Hyperframes", tool: "/editor/tools/hyperframes/index.html",
     prefix: "hyperframes", stateField: "doc",
@@ -95586,6 +95646,7 @@ function _appNodeMediumKind(i) {
   if (["mp4", "webm", "mov", "m4v"].includes(ext)) return "video";
   if (["wav", "mp3", "ogg", "flac", "m4a"].includes(ext)) return "audio";
   if (["glb", "gltf"].includes(ext)) return "3d";
+  if (u.endsWith(".scene.json")) return "scene";
   if (["html", "htm"].includes(ext)) return "html";
   return (i && i.assetKind) || "image";
 }
@@ -96010,13 +96071,16 @@ function WorkflowDrivenToolNode({ node, zoom, selected, onSelect, onDeselect, on
   // the iframe alongside content assets + glb imports.
   const inputs = useUpstreamInputs(node, allNodes, allEdges);
   const contentAssets = useMemo(() => inputs
-    .filter(i => i.type === "asset")
+    .filter(i => i.type === "asset" || (cfg.prefix === "c3d" && i.type === "glb-import"))
     // Forward the MEDIUM kind (image/video/audio/svg/3d/html - from the asset
     // node) NOT the render-type ("img"/"iframe" that i.assetKind carries), so
     // tools that branch on kind==="image" work. Fall back to deriving a medium
     // from the render-type / extension.
-    .map(i => ({ id: i.fromId, url: i.url, kind: _appNodeMediumKind(i), label: i.label })),
-    [inputs]);
+    .map(i => ({ id: i.fromId,
+      url: cfg.prefix === "c3d" && i.node.modelPath ? apiUrl("/" + i.node.modelPath) : i.url,
+      kind: cfg.prefix === "c3d" && i.node.modelPath ? "3d" : _appNodeMediumKind(i),
+      label: i.label, revision: i.node.modelAt || i.node.bakedAt || "" })),
+    [inputs, cfg.prefix]);
   const numberSources = useMemo(() => inputs
     .filter(i => i.type === "number")
     .map(i => ({ id: i.fromId, kind: i.kind, label: i.label, spec: i.spec || {}, tracks: i.tracks || {}, toPort: i.toPort || "in" })),
@@ -96084,6 +96148,7 @@ function WorkflowDrivenToolNode({ node, zoom, selected, onSelect, onDeselect, on
 
   const readyRef = useRef(false);
   const stateRef = useRef(node[cfg.stateField]); stateRef.current = node[cfg.stateField];
+  const bakedPathRef = useRef(node.bakedPath); bakedPathRef.current = node.bakedPath;
   const contentRef = useRef(contentAssets); contentRef.current = contentAssets;
   const numbersRef = useRef(numberSources); numbersRef.current = numberSources;
   const timelinesRef = useRef(timelineSources); timelinesRef.current = timelineSources;
@@ -96221,7 +96286,7 @@ function WorkflowDrivenToolNode({ node, zoom, selected, onSelect, onDeselect, on
                    effects: specsRef.current.effects, positions: specsRef.current.positions,
                    triggers: specsRef.current.triggers, layers: specsRef.current.layers,
                    groups: specsRef.current.groups,
-                   logic: specsRef.current.logic, branch });
+                   logic: specsRef.current.logic, branch, videoPath: cfg.prefix === "c3d" ? bakedPathRef.current : null });
     postToIframe({ type: cfg.prefix + ":select", selected: !!selectedRef.current });
     // W3E: restore the run/live seam after a (re)load so a persisted toggle holds.
     if (supportsLive) postToIframe({ type: cfg.prefix + ":logic-run", on: !!liveRef.current });
@@ -96232,7 +96297,10 @@ function WorkflowDrivenToolNode({ node, zoom, selected, onSelect, onDeselect, on
     const onMsg = (ev) => {
       const d = ev && ev.data;
       if (!d || d.nodeId !== node.id) return;
-      if (d.type === cfg.prefix + ":ready") {
+      if (ev.source !== iframeRef.current?.contentWindow || ev.origin !== location.origin) return;
+      if (cfg.prefix === "c3d" && (d.type === "c3d:upload" || d.type === "c3d:render-request")) {
+        window.WovenComposer3D.handle(d, {canonicalPath, bakedPath:bakedPathTarget, apiUrl, post:postToIframe, onChange, onOutput:onBakeAutoCreateOutput});
+      } else if (d.type === cfg.prefix + ":ready") {
         sendInit();
       } else if (d.type === cfg.prefix + ":state") {
         persistState(d.state, d.baked || null);
@@ -96436,6 +96504,7 @@ function spawnAppNodeOutput(setData, n, bakedPath, extraProps) {
   const assetKind = ext === "png" || ext === "jpg" || ext === "jpeg" || ext === "webp" ? "image"
     : ext === "svg" ? "svg"
     : ext === "html" ? "html"
+    : ["mp4", "webm", "mov"].includes(ext) ? "video"
     : ext === "wav" || ext === "mp3" || ext === "ogg" ? "audio"
     : ext === "otf" || ext === "ttf" || ext === "woff" || ext === "woff2" ? "font"
     // The voxel editor bakes a .glb; without this it fell to the "image"
@@ -110386,8 +110455,15 @@ function WorkflowSkillNode({ node, zoom, selected, onSelect, onMove, onResize, o
   // deprecated string surfaces as its current catalog ID in the dropdown
   // value, in the dispatcher, and downstream. The saved node.model is left
   // alone; we just translate at every read.
+  const hasDraftVideo = skillId === "video-gen" && (allEdges || []).some(edge => {
+    const to = workflowParseEdgeRef(edge.to || ""), from = workflowParseEdgeRef(edge.from || "");
+    if (!to || to.node !== node.id || to.port !== "in" || !from) return false;
+    const source = (allNodes || []).find(n => n.id === from.node);
+    return source && (source.kind === "composer-3d" || /\.(mp4|mov|webm)$/i.test(source.path || source.bakedPath || ""));
+  });
   const rawModel  = skillSpec.model || node.model || skillSpec.defaultModel || "";
-  const model     = _resolveLiveModel(rawModel);
+  const model     = hasDraftVideo && !(allModels.find(m => m.id === rawModel)?.caps || []).includes("v2v")
+    ? "fal-ai/kling-video/o3/pro/video-to-video/edit" : _resolveLiveModel(rawModel);
   const modelWasDeprecated = _modelWasDeprecated(rawModel);
   const aspect    = node.aspect || "1:1";
   const provider  = skillSpec.provider
@@ -110395,7 +110471,7 @@ function WorkflowSkillNode({ node, zoom, selected, onSelect, onMove, onResize, o
     || "";
 
   const filteredModels = skillSpec.hasModelDropdown
-    ? allModels.filter(skillSpec.modelsFilter || (() => true))
+    ? allModels.filter(skillSpec.modelsFilter || (() => true)).filter(m => !hasDraftVideo || (m.caps || []).includes("v2v"))
     : [];
 
   // Group models by provider for <optgroup>.
@@ -110406,7 +110482,7 @@ function WorkflowSkillNode({ node, zoom, selected, onSelect, onMove, onResize, o
   const providerLabels = (window.TH_MEDIA && window.TH_MEDIA.providers) || {};
 
   const wantsPrompt = (skillSpec.inputs || []).includes("prompt");
-  const wantsAsset  = (skillSpec.inputs || []).includes("asset");
+  const wantsAsset  = (skillSpec.inputs || []).includes("asset") || !!skillSpec.optionalAsset;
 
   return html`
     <div

@@ -38,6 +38,13 @@ Your envelope (in this node's `text`) carries: `msId`, `prototype`, `binding` hi
 
 ## 2. research.md - the canonical artefact
 
+For scenes that need editable actor/background blocking, framing, or camera
+motion, consider the optional chain in `$TH_PROTOCOL_ROOT/docs/agents/3d-draft-video.md`.
+Record the chosen `draftWorkflow` per scene and pass it to the storyboard author.
+Check for a keyed `v2v` model separately from ordinary video availability. Local
+draft rendering can proceed without a video key, but paid refinement cannot.
+Keep `assetPolicy` describing the final asset; the draft is its production input.
+
 Write `source/<prototype>/motionscenes/<msId>/research.md`:
 
 ```markdown

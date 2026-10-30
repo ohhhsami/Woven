@@ -138,6 +138,14 @@ Compose `negativePrompt` by concatenating:
 
 ## 4. Output - write to the pe_photo node
 
+**Composition draft override.** If `outputs.compositionDraft` is present, read
+`$TH_PROTOCOL_ROOT/docs/agents/composition-draft-image.md`. Preserve it and compose
+the photographic prompt around its layout constraints and proxy replacements.
+Once its PNG is ready, retain that `refImagePath` with `refMode: "edit"`; do not
+reset it to the item-reference `subject` default. Keep identity references
+separate. If review or capture is pending, return that state to the caller and
+do not invent a ready reference path. Include `compositionDraft` in your outputs.
+
 PATCH the orchestrator-scaffolded `pe_photo_<slotId>` node with:
 
 ```bash
@@ -151,8 +159,9 @@ curl -fsS -X POST "$TH_DAEMON_URL/__workflow/node/pe_photo_<slotId>/commit?proje
       "lensHint":             "<from library>",
       "lightingHint":         "<from library>",
       "moodHint":             "<from library>",
+      "compositionDraft": "<preserve the supplied object when present; otherwise omit>",
       "refImagePath":         "<preserve if the node carried one - else omit>",
-      "refMode":              "<'subject' when refImagePath set - else omit>",
+      "refMode":              "<edit for a ready compositionDraft; subject for an item reference; otherwise omit>",
       "colorGradeBaseline":   "<which tail was appended - e.g. Subtly / Color / Cinematically / Boldly with palette / Restored>",
       "primaryStyleId":       "<chosen>",
       "secondaryStyleId":     "<chosen or null>",
