@@ -49254,7 +49254,8 @@ function useWfEditorDocument(node, write, fields, extras) {
   };
   const local = historyRef.current;
   local.beginField = event => {
-    if (!WovenInteraction.isText(event.target) || fieldBefore.current) return;
+    // The title bar (node rename) is not a document field.
+    if (!WovenInteraction.isText(event.target) || event.target.closest('.workflow-node-bar') || fieldBefore.current) return;
     fieldBefore.current = WovenInteraction.clone({ ...current.current,
       ...(extraRef.current ? { _connections: extraRef.current.read() } : {}) });
   };
@@ -70612,6 +70613,30 @@ function AppTabBarButton({ nodeId, label, inTab }) {
     onClick=${(e) => { e.stopPropagation(); openAppNodeTab(nodeId, label); }}
   ><${Icon.Expand}/></button>`;
 }
+// App node name in the title bar: double-click to rename. It is stored as
+// node.title, which the Layers panel and the Preview tab label read too; an
+// empty name falls back to the tool's own label. Written once, on commit.
+function AppNodeTitle({ node, fallback, onChange }) {
+  const [editing, setEditing] = useState(false);
+  const cancel = useRef(false);
+  if (!editing) return html`<span className="workflow-node-label" title="Double-click to rename"
+    onDoubleClick=${(e) => { e.stopPropagation(); cancel.current = false; setEditing(true); }}>${node.title || fallback}</span>`;
+  return html`<input className="workflow-node-label workflow-node-title-input" autoFocus
+    defaultValue=${node.title || ""} placeholder=${fallback} aria-label="Node name"
+    onFocus=${(e) => e.target.select()}
+    onMouseDown=${(e) => e.stopPropagation()}
+    onDoubleClick=${(e) => e.stopPropagation()}
+    onKeyDown=${(e) => {
+      e.stopPropagation();
+      if (e.key === "Enter") e.target.blur();
+      else if (e.key === "Escape") { cancel.current = true; e.target.blur(); }
+    }}
+    onBlur=${(e) => {
+      const v = e.target.value.trim();
+      if (!cancel.current && v !== (node.title || "")) onChange && onChange({ title: v });
+      setEditing(false);
+    }}/>`;
+}
 // Fills the node body while its iframe is in a Preview tab.
 function AppTabPlaceholder({ nodeId, label }) {
   return html`
@@ -90879,10 +90904,10 @@ function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize
         ? { position: "absolute", inset: 0, width: "100%", height: "100%" }
         : { "--node-panel-height":Math.max(80,h-30)+"px",left: node.x + "px", top: node.y + "px", width: w + "px", height: h + "px", overflow: detached ? "visible" : undefined }}
     >
-      ${workflowAppNodeLodHidden(lodVisible, zoom) && html`<${WorkflowLodVeil} zoom=${zoom} glyph=${"▣"} label=${"Composer"} mode="fill"/>`}
+      ${workflowAppNodeLodHidden(lodVisible, zoom) && html`<${WorkflowLodVeil} zoom=${zoom} glyph=${"▣"} label=${tabLabel} mode="fill"/>`}
       <div className="workflow-node-bar" onMouseDown=${onHandleDown}>
         <span className="workflow-node-glyph">▣</span>
-        <span className="workflow-node-label">Composer</span>
+        <${AppNodeTitle} node=${node} fallback="Composer" onChange=${writeNode}/>
         <span className="workflow-node-bar-spacer"/>
         ${node.bakedAt && bakeState.phase === "idle" && html`
           <span className="workflow-node-composer-baked-tag"
@@ -93375,10 +93400,10 @@ function WorkflowVectorEditorNode({
       data-lod=${workflowAppNodeLodHidden(lodVisible, zoom) ? "far" : "full"}
       style=${{ "--node-panel-height":Math.max(80,h-30)+"px",left: node.x + "px", top: node.y + "px", width: w + "px", height: h + "px", overflow: detached ? "visible" : undefined }}
     >
-      ${workflowAppNodeLodHidden(lodVisible, zoom) && html`<${WorkflowLodVeil} zoom=${zoom} glyph=${"✐"} label=${"Vector editor"} mode="fill"/>`}
+      ${workflowAppNodeLodHidden(lodVisible, zoom) && html`<${WorkflowLodVeil} zoom=${zoom} glyph=${"✐"} label=${tabLabel} mode="fill"/>`}
       <div className="workflow-node-bar" onMouseDown=${onHandleDown}>
         <span className="workflow-node-glyph">✎</span>
-        <span className="workflow-node-label">Vector editor</span>
+        <${AppNodeTitle} node=${node} fallback="Vector editor" onChange=${writeNode}/>
         <span className="workflow-node-bar-spacer"/>
         ${node.bakedPath && html`
           <a className="workflow-node-vector-baked-link"
@@ -96069,10 +96094,10 @@ function WorkflowSpline3DNode({ node, zoom, selected, onSelect, onDeselect, onMo
       data-lod=${workflowAppNodeLodHidden(lodVisible, zoom) ? "far" : "full"}
       style=${{ left: node.x + "px", top: node.y + "px", width: w + "px", height: h + "px", overflow: detached ? "visible" : undefined, "--node-panel-l": (detached ? lay.panelL : 0) + "px", "--node-panel-r": (detached ? lay.panelR : 0) + "px" }}
     >
-      ${workflowAppNodeLodHidden(lodVisible, zoom) && html`<${WorkflowLodVeil} zoom=${zoom} glyph=${"⬢"} label=${"3D editor"} mode="fill"/>`}
+      ${workflowAppNodeLodHidden(lodVisible, zoom) && html`<${WorkflowLodVeil} zoom=${zoom} glyph=${"⬢"} label=${tabLabel} mode="fill"/>`}
       <div className="workflow-node-bar" onMouseDown=${onHandleDown}>
         <span className="workflow-node-glyph">⬢</span>
-        <span className="workflow-node-label">3D editor</span>
+        <${AppNodeTitle} node=${node} fallback="3D editor" onChange=${onChange}/>
         <span className="workflow-node-bar-spacer"/>
         ${importUrls.length > 0 && html`<span className="workflow-node-fmttext-tag" title=${importUrls.length + " linked 3D model(s)"}>${importUrls.length} model${importUrls.length === 1 ? "" : "s"}</span>`}
         ${node.bakedAt && html`<span className="workflow-node-composer-baked-tag" title=${"Autosaved scene → " + sidecarPath}>saved</span>`}
@@ -97056,10 +97081,10 @@ function WorkflowDrivenToolNode({ node, zoom, selected, onSelect, onDeselect, on
       data-lod=${workflowAppNodeLodHidden(lodVisible, zoom) ? "far" : "full"}
       style=${{ left: node.x + "px", top: node.y + "px", width: w + "px", height: h + "px", overflow: detached ? "visible" : undefined, "--node-panel-l": (detached ? lay.panelL : 0) + "px", "--node-panel-r": (detached ? lay.panelR : 0) + "px" }}
     >
-      ${workflowAppNodeLodHidden(lodVisible, zoom) && html`<${WorkflowLodVeil} zoom=${zoom} glyph=${"✦"} label=${cfg.label} mode="fill"/>`}
+      ${workflowAppNodeLodHidden(lodVisible, zoom) && html`<${WorkflowLodVeil} zoom=${zoom} glyph=${"✦"} label=${tabLabel} mode="fill"/>`}
       <div className="workflow-node-bar" onMouseDown=${onHandleDown}>
         <span className="workflow-node-glyph">${cfg.prefix === "hyperframes" ? html`<${WovenNodeIcon} name="motion"/>` : cfg.glyph}</span>
-        <span className="workflow-node-label">${cfg.label}</span>
+        <${AppNodeTitle} node=${node} fallback=${cfg.label} onChange=${onChange}/>
         <span className="workflow-node-bar-spacer"/>
         ${cfg.imports && importUrls.length > 0 && html`<span className="workflow-node-fmttext-tag" title=${importUrls.length + " wired import(s)"}>${importUrls.length}</span>`}
         ${supportsLive && html`<button
@@ -97386,7 +97411,7 @@ function WorkflowCustomAppNode({ node, zoom, selected, onSelect, onDeselect, onM
       ${workflowAppNodeLodHidden(lodVisible, zoom) && html`<${WorkflowLodVeil} zoom=${zoom} glyph=${"❑"} label=${node.title || "Custom app"} mode="fill"/>`}
       <div className="workflow-node-bar" onMouseDown=${onHandleDown}>
         <span className="workflow-node-glyph"><${Icon.Package}/></span>
-        <span className="workflow-node-label">${node.title || "Custom app"}</span>
+        <${AppNodeTitle} node=${node} fallback="Custom app" onChange=${onChange}/>
         <span className="workflow-node-bar-spacer"/>
         <button className="workflow-node-customapp-expand"
           title="Expand to section - back into the section and its individual nodes for editing"

@@ -6562,6 +6562,21 @@ body:has(.workflow-body[data-view="proto"]) .canvas-ctxmenu {
   font-size: 13px;
 }
 .workflow-apptool-intab-actions { display: flex; gap: 6px; }
+/* Inline rename of an app node (double-click its name in the title bar).
+   Shows the name as typed; the bar label above it styles it in capitals. */
+.workflow-node-label.workflow-node-title-input {
+  flex: 0 1 200px;
+  min-width: 80px;
+  height: 22px;
+  margin: 0;
+  padding: 0 6px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text);
+  text-transform: none;
+  outline: none;
+}
 .workflow-proto-empty {
   position: absolute;
   inset: 0;

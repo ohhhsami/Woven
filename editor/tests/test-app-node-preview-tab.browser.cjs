@@ -1,8 +1,9 @@
 /* App node opened as a Preview tab: the node's own iframe moves into the tab,
    the panels dock (top row + side columns) and "Back to node" returns it.
    The native editors (Vector, Composer) portal their UI into the tab instead;
-   Vector also draws and deletes a shape there. In-memory fixture server: no
-   running daemon, no project writes. */
+   Vector also draws and deletes a shape there. Each node is renamed first
+   (double-click the title) and the tab carries the new name. In-memory
+   fixture server: no running daemon, no project writes. */
 const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
@@ -55,6 +56,29 @@ async function boot(page, base) {
   ` });
 }
 const near = (a, b, msg) => assert.ok(Math.abs(a - b) <= 2, msg + ' (' + a + ' vs ' + b + ')');
+// Double-click the bar name, type, Enter: node.title and the bar update;
+// Escape leaves the name alone; an empty name falls back to the tool label.
+async function rename(page, node, kind, name) {
+  const label = node.locator('.workflow-node-bar .workflow-node-label');
+  const fallback = await label.textContent();
+  await label.dblclick();
+  const input = node.locator('.workflow-node-title-input');
+  await input.fill('Scratch');
+  await input.press('Escape');
+  assert.equal(await page.evaluate(() => window.fixtureNode.title || null), null, kind + ': Escape keeps the old name');
+  await label.dblclick();
+  await input.fill('');
+  await input.press('Enter');
+  assert.equal(await label.textContent(), fallback, kind + ': empty name shows the tool label');
+  await label.dblclick();
+  await input.fill(name);
+  assert.equal(await input.evaluate(el => getComputedStyle(el).textTransform), 'none', kind + ': the name shows as typed while editing');
+  const bar = await node.locator('.workflow-node-bar').boundingBox();
+  await page.screenshot({ path: path.join(output, kind + '-rename.png'), clip: { x: bar.x, y: bar.y, width: bar.width, height: bar.height + 40 } });
+  await input.press('Enter');
+  assert.equal(await page.evaluate(() => window.fixtureNode.title), name, kind + ': title saved on the node');
+  assert.equal(await label.textContent(), name, kind + ': bar shows the new name');
+}
 async function placeholderFills(node, kind) {
   const r = await node.evaluate(el => ({ node: el.getBoundingClientRect().bottom, ph: el.querySelector('.workflow-apptool-intab').getBoundingClientRect().bottom }));
   near(r.ph, r.node, kind + ': placeholder fills the node to its bottom');
@@ -62,6 +86,7 @@ async function placeholderFills(node, kind) {
 async function nativeTab(page, node, kind) {
   const pre = NATIVE[kind];
   await node.locator('.workflow-' + pre + '-body').waitFor({ state: 'attached' });
+  await rename(page, node, kind, 'Hero ' + kind);
   await node.locator('button[aria-label="Open in a Preview tab"]').click();
   const ui = page.locator('.workflow-proto-apphost[data-active="true"] > .workflow-apptab-native');
   await ui.waitFor();
@@ -69,7 +94,7 @@ async function nativeTab(page, node, kind) {
   assert.ok(await node.locator('.workflow-apptool-intab').isVisible(), kind + ': node shows the placeholder');
   await placeholderFills(node, kind);
   assert.ok(!(await page.locator('.workflow-proto-apphost[data-active="true"] > .workflow-proto-empty').isVisible()), kind + ': host fallback hidden');
-  assert.equal(await page.locator('.workflow-proto-tab.is-active .workflow-proto-tab-label').textContent(), kind === 'composer' ? 'Composer' : 'Vector editor', kind + ': tab label');
+  assert.equal(await page.locator('.workflow-proto-tab.is-active .workflow-proto-tab-label').textContent(), 'Hero ' + kind, kind + ': tab label is the node name');
   await page.waitForTimeout(200);
   const g = await ui.evaluate((el, pre) => {
     const rect = n => { const r = n.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom }; };
@@ -121,13 +146,14 @@ async function nativeTab(page, node, kind) {
       const node = page.locator('[data-node-id="app1"]');
       if (NATIVE[kind]) { await nativeTab(page, node, kind); continue; }
       await node.locator(':scope > iframe').waitFor({ state: 'attached' });
+      await rename(page, node, kind, 'Hero ' + kind);
       await node.locator('button[aria-label="Open in a Preview tab"]').click();
       const host = page.locator('.workflow-proto-apphost[data-active="true"]');
       await host.locator('iframe').waitFor({ state: 'attached' });
       assert.equal(await node.locator(':scope > iframe').count(), 0, kind + ': iframe left the node');
       assert.ok(await node.locator('.workflow-apptool-intab').isVisible(), kind + ': node shows the placeholder');
       await placeholderFills(node, kind);
-      assert.equal(await page.locator('.workflow-proto-tab.is-active .workflow-proto-tab-label').textContent(), kind === 'spline-3d' ? '3D editor' : await page.evaluate(k => APP_NODE_TOOLS[k].label, kind), kind + ': tab label');
+      assert.equal(await page.locator('.workflow-proto-tab.is-active .workflow-proto-tab-label').textContent(), 'Hero ' + kind, kind + ': tab label is the node name');
       const frame = page.frameLocator('.workflow-proto-apphost[data-active="true"] iframe');
       const tool = await page.evaluate(k => k === 'spline-3d' ? SPLINE_TOOL_SRC : APP_NODE_TOOLS[k].tool, kind);
       const docked = /data-float-panel=/.test(fs.readFileSync(path.join(root, tool), 'utf8'));
