@@ -23644,8 +23644,9 @@ function ctxBreakdownGroups(bd) {
   const agents = bd.agents?.top || [], skills = bd.skills?.top || [];
   // The daemon splits the CLI's one System prompt figure by the length of
   // each ## section of Woven's preamble; the rest is Claude Code's own.
-  // A section with its own parts (### headings or bold lead-ins) expands
-  // to them; the sections past the first ten fold into one expandable row.
+  // The preamble row expands to its sections, a section with its own parts
+  // (### headings or bold lead-ins) expands to them, and the sections past
+  // the first ten fold into one expandable row.
   const sp = bd.systemPrompt;
   const secRow = s => ({ key: "sec:" + s.heading, name: s.name, title: s.heading, tokens: s.tokens,
     children: (s.parts || []).map(p => ({ name: p.name, title: p.heading || p.name, tokens: p.tokens })) });
@@ -23660,9 +23661,10 @@ function ctxBreakdownGroups(bd) {
       items: kindSum ? [{ name: "Share of message tokens", heading: true }, ...share(kinds)] : [],
       sub: byTool.length ? { label: "By tool", items: byTool } : null },
     { key: "system", label: CTX_CAT_NAMES.system_prompt, count: sp?.sectionCount ?? null,
-      items: sp ? [{ name: "Claude Code's own prompt", tokens: sp.base }, { name: "Woven preamble", tokens: sp.preamble }] : [],
-      sub: secs.length ? { label: "Preamble sections, estimated by length",
-        items: [...secs.slice(0, CTX_SECTIONS_SHOWN).map(secRow), ...spOther] } : null },
+      items: sp ? [{ name: "Claude Code's own prompt", tokens: sp.base },
+        { key: "preamble", name: "Woven preamble", tokens: sp.preamble,
+          children: secs.length ? [{ name: "Sections, estimated by length", heading: true },
+            ...secs.slice(0, CTX_SECTIONS_SHOWN).map(secRow), ...spOther] : [] }] : [] },
     { key: "mcp", label: "MCP tools", count: (bd.mcpServers || []).reduce((n, s) => n + s.tools, 0),
       items: (bd.mcpServers || []).map(s => ({ name: s.name, note: `${s.tools} tools`, tokens: s.tokens, deferred: !s.tokens })) },
     { key: "memory", label: "Memory files", count: (bd.memoryFiles || []).length,
