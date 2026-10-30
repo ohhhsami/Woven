@@ -62,3 +62,18 @@ body.render-only #viewport { width: 100vw; height: 100vh; }
 @media (max-width: 720px) { main { grid-template-columns: 140px minmax(130px,1fr) 165px; } aside { padding: 8px; } #saveStatus { display: none; } header nav { flex: 1; } }
 
 body[data-tab=render] #timeline { display: none; }
+
+/* Selected nodes share the editor's floating chrome contract. */
+header { min-height:48px; flex-wrap:wrap; background:var(--wv-surface); }
+main { grid-template-columns:240px minmax(140px,1fr) 280px; min-height:0; }
+#coreCanvas { display:flex; flex-direction:column; min-width:0; min-height:0; }
+#viewport { flex:1; min-height:0; }
+#timeline { flex:0 0 150px; overflow:auto; background:var(--wv-surface); }
+#objectsPanel { width:240px; background:var(--wv-surface); }
+#inspector { width:280px; background:var(--wv-surface); }
+body.detached-panels #topbar { left:0!important; right:0!important; }
+button[aria-selected=true],button[aria-pressed=true] { background:var(--wv-accent-soft); color:var(--accent); }
+.transport { flex-wrap:wrap; }
+body[data-tab=render] #coreCanvas { min-width:0; }
+body.render-only #coreCanvas { position:absolute;inset:0; }
+body.render-only #viewport { flex:1; }

@@ -2,7 +2,7 @@
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const {spawn,execFileSync}=require('node:child_process');
 const {chromium}=require('../tools/node_modules/playwright');
-const root=path.resolve(__dirname,'../..'),output=path.join(__dirname,'.composer3d-output');
+const root=path.resolve(__dirname,'../..'),output=process.env.WOVEN_C3D_QA_OUTPUT||path.join(__dirname,'.composer3d-output');
 async function main(){
   fs.mkdirSync(output,{recursive:true});
   const server=spawn('python3',[path.join(__dirname,'composer3d_fixture.py')]);let browser;
@@ -11,12 +11,14 @@ async function main(){
     const port=await new Promise((resolve,reject)=>{server.stdout.once('data',b=>resolve(Number(String(b).trim())));server.once('error',reject);});
     const base='http://127.0.0.1:'+port;
     browser=await chromium.launch({headless:true,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
-    const page=await browser.newPage({viewport:{width:1400,height:1000}}),errors=[];
+    const page=await browser.newPage({viewport:{width:1920,height:1200}}),errors=[];
     page.on('pageerror',e=>errors.push(e.message));
     await page.goto(base+'/fixture');
     for(const url of ['https://unpkg.com/react@18.3.1/umd/react.development.js','https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js','https://unpkg.com/htm@3.1.1/dist/htm.umd.js'])await page.addScriptTag({url});
     await page.addStyleTag({path:path.join(root,'editor/styles.css')});
     // Accommodate installations with the optional editor interaction layer.
+    await page.addStyleTag({path:path.join(root,'editor/tools/_shared/node-controls.css')});
+    await page.addScriptTag({path:path.join(root,'editor/tools/_shared/node-controls.js')});
     const interaction=path.join(root,'editor/tools/_shared/interaction.js');
     if(fs.existsSync(interaction))await page.addScriptTag({path:interaction});
     for(const name of ['tools/composer3d/bridge.js','prompts/media-models.js','context-policy.js','kinds/logic_nodes.js'])await page.addScriptTag({path:path.join(root,'editor',name)});
@@ -31,19 +33,45 @@ async function main(){
     app+=`
       activeProjectId=()=>"fixture";activePrototypeSlug=()=>"demo";
       window.testResolve=resolveUpstreamInputs;
-      function Fixture(){const[nodes,setNodes]=useState([{id:'shot',kind:'composer-3d',x:20,y:20,w:1080,h:750}]);const[edges,setEdges]=useState([]);
-        window.fixture={nodes,setNodes,edges,setEdges};
-        return html\`<div>\${nodes.filter(n=>n.kind==='composer-3d'||n.kind==='spline-3d'||n.kind==='skill').map(n=>{
+      function Fixture(){const[nodes,setNodes]=useState([{id:'shot',kind:'composer-3d',x:380,y:160,w:760,h:600}]);const[edges,setEdges]=useState([]);const[zoom,setZoom]=useState(1),[active,setActive]=useState(true);
+        window.fixture={nodes,setNodes,edges,setEdges,setZoom,setActive};
+        return html\`<div style=\${{transform:"scale("+zoom+")",transformOrigin:"0 0"}}>\${nodes.filter(n=>n.kind==='composer-3d'||n.kind==='spline-3d'||n.kind==='skill').map(n=>{
           const Component=n.kind==='spline-3d'?WorkflowSpline3DNode:n.kind==='skill'?WorkflowSkillNode:WorkflowDrivenToolNode;
-          return html\`<\${Component} key=\${n.id} node=\${n} allNodes=\${nodes} allEdges=\${edges} zoom=\${1} selected=\${true} lodVisible=\${true}
+          return html\`<\${Component} key=\${n.id} node=\${n} allNodes=\${nodes} allEdges=\${edges} zoom=\${zoom} selected=\${active} lodVisible=\${true}
           onChange=\${patch=>setNodes(ns=>ns.map(item=>item.id===n.id?{...item,...patch}:item))}
           onBakeAutoCreateOutput=\${p=>spawnAppNodeOutput(updater=>setNodes(ns=>updater({nodes:ns,edges}).nodes),n,p)}
-          onSelect=\${()=>{}} onMove=\${()=>{}} onResize=\${()=>{}} onRemove=\${()=>{}} onStartEdge=\${()=>{}}/>\`;
+          onSelect=\${()=>setActive(true)} onDeselect=\${()=>setActive(false)} onMove=\${()=>{}} onResize=\${()=>{}} onRemove=\${()=>{}} onStartEdge=\${()=>{}}/>\`;
         })}</div>\`;}
       fixtureRoot.render(html\`<\${Fixture}/>\`);
     `;
     await page.addScriptTag({content:app});
     const iframe=page.frameLocator('iframe[title="3D composer"]');
+    await iframe.locator('body.detached-panels').waitFor();
+    for(const theme of ['light','dark'])for(const zoom of [.7,1,1.4]){
+      await page.evaluate(({theme,zoom})=>{document.documentElement.dataset.theme=theme;fixture.setZoom(zoom);},{theme,zoom});
+      await iframe.locator('body').evaluate((body,theme)=>{body.ownerDocument.documentElement.dataset.theme=theme;},theme);
+      await page.waitForTimeout(250);
+      const node=await page.locator('[data-node-id="shot"]').boundingBox(),frame=await page.locator('iframe[title="3D composer"]').boundingBox();
+      const layout=await iframe.locator('body').evaluate(()=>{const rect=id=>{const r=document.getElementById(id).getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height};};return {left:rect('objectsPanel'),right:rect('inspector'),core:rect('coreCanvas'),toolbar:rect('topbar'),viewport:innerWidth};});
+      assert.ok(Math.abs(frame.width/layout.viewport-1)<.02,'chrome is screen stable at '+zoom);
+      assert.ok(frame.x+layout.left.right<=node.x-6,'objects panel stays outside the node');
+      assert.ok(frame.x+layout.right.left>=node.x+node.width+6,'inspector stays outside the node');
+      assert.ok(Math.abs(frame.x+layout.core.left-node.x)<2,'core left aligns with node');
+      assert.ok(Math.abs(frame.y+layout.core.top-node.y-30*zoom)<2,'core top clears node header');
+      assert.ok(frame.y+layout.toolbar.bottom<=node.y-6,'toolbar clears node header');
+      assert.equal(Math.round(layout.left.width),240);assert.equal(Math.round(layout.right.width),280);
+      await page.screenshot({path:path.join(output,'panels-'+theme+'-'+zoom+'.png')});
+    }
+    await page.evaluate(()=>{fixture.setZoom(1);fixture.setActive(false);});
+    await iframe.locator('#objectsPanel').waitFor({state:'hidden'});await iframe.locator('#inspector').waitFor({state:'hidden'});await iframe.locator('#topbar').waitFor({state:'hidden'});
+    await page.evaluate(()=>fixture.setActive(true));await iframe.locator('#objectsPanel').waitFor();
+    await iframe.locator('[data-tab="render"]').click();await iframe.locator('#objectsPanel').waitFor({state:'hidden'});
+    await iframe.locator('[data-tab="scene"]').click();await iframe.locator('#objectsPanel').waitFor();
+    const renderPage=await browser.newPage({viewport:{width:640,height:360}});
+    await renderPage.goto(base+'/editor/tools/composer3d/index.html?render=1');await renderPage.waitForFunction(()=>window.__composer3d);
+    assert.equal(await renderPage.locator('[data-float-panel]:visible').count(),0,'headless render has no editor panels');
+    const viewport=await renderPage.locator('#viewport').boundingBox();assert.equal(viewport.width,640);assert.equal(viewport.height,360);await renderPage.close();
+    if(process.env.WOVEN_C3D_LAYOUT_ONLY){assert.deepEqual(errors,[]);console.log('PASS: 3D Composer outside-node panels, header clearance, 70/100/140 zoom, both themes, deselection, tabs and render-only viewport');return;}
     await iframe.locator('#addBox').click();
     await iframe.locator('#addKey').click();
     const frame=page.frames().find(f=>f.url().includes('/composer3d/index.html'));

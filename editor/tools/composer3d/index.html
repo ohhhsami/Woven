@@ -6,17 +6,22 @@
 <title>3D composer</title>
 <script src="../_shared/tool-theme.js"></script>
 <link rel="stylesheet" href="../_shared/woven-theme.css">
+<link rel="stylesheet" href="../_shared/detached-panels.css">
 <link rel="stylesheet" href="composer.css">
+<link rel="stylesheet" href="../_shared/node-controls.css">
+<script src="../_shared/node-controls.js"></script>
+<script src="../_shared/interaction.js"></script>
+<script>WovenInteraction.installFrame();</script>
 <script type="importmap">{"imports":{"three":"https://esm.sh/three@0.163.0","three/addons/":"https://esm.sh/three@0.163.0/examples/jsm/"}}</script>
 </head>
 <body>
-<header>
+<header id="topbar" data-float-panel="top">
   <nav aria-label="Workspace"><button data-tab="scene" aria-selected="true">Scene</button><button data-tab="timeline" aria-selected="false">Timeline</button><button data-tab="render" aria-selected="false">Render</button></nav>
   <span id="saveStatus" role="status">Build your shot</span>
   <button id="undo" title="Undo (Command/Ctrl Z)">Undo</button><button id="redo" title="Redo (Command/Ctrl Shift Z)">Redo</button>
 </header>
 <main>
-  <aside id="objectsPanel">
+  <aside id="objectsPanel" data-float-panel="left">
     <div class="section-title">Objects <span id="objectCount">0</span></div>
     <div class="add-row"><button id="addBox">+ Box</button><button id="addSphere">+ Sphere</button><button id="importFile">Import</button></div>
     <input id="files" type="file" multiple accept=".glb,.gltf,.bin,.png,.jpg,.jpeg,.webp,.svg" hidden>
@@ -25,6 +30,7 @@
     <div id="objects" aria-label="Scene objects"></div>
     <button id="selectCamera" class="camera-row">Camera</button>
   </aside>
+  <div id="coreCanvas">
   <section id="viewport" aria-label="3D viewport">
     <div id="stage"></div>
     <div id="viewTools"><button id="orbitView" aria-pressed="true">Orbit view</button><button id="cameraView" aria-pressed="false">Shot camera</button><button id="frameObject">Frame object</button><button id="captureCamera">Use this view</button></div>
@@ -37,7 +43,14 @@
       <p id="renderStatus" role="status" aria-live="polite">Ready to render</p>
     </div>
   </section>
-  <aside id="inspector">
+<section id="timeline" aria-label="Animation timeline">
+  <div class="transport"><button id="play" aria-label="Play timeline">Play</button><button id="start" aria-label="Go to start">Start</button><output id="time">0.00 / 5.00 s</output><button id="addKey">+ Keyframe</button><select id="easing" aria-label="Keyframe easing"><option value="smooth">Smooth</option><option value="linear">Linear</option><option value="hold">Hold</option></select><button id="deleteKey">Delete key</button></div>
+  <div class="scrubber"><span id="trackName">Camera</span><input id="scrub" type="range" min="0" max="5" step="0.04166667" value="0" aria-label="Playhead"></div>
+  <div id="keys" aria-label="Keyframes"></div>
+  <p class="hint">Move the playhead, adjust an object or camera, then add a keyframe. Select a diamond to revisit it.</p>
+</section>
+  </div>
+  <aside id="inspector" data-float-panel="right">
     <div class="section-title" id="selectionTitle">Shot settings</div>
     <div id="selectionFields"></div>
     <div class="section-title">Shot</div>
@@ -50,12 +63,6 @@
     <label class="check"><input id="ground" type="checkbox" checked> Ground and shadows</label>
   </aside>
 </main>
-<section id="timeline" aria-label="Animation timeline">
-  <div class="transport"><button id="play" aria-label="Play timeline">Play</button><button id="start" aria-label="Go to start">Start</button><output id="time">0.00 / 5.00 s</output><button id="addKey">+ Keyframe</button><select id="easing" aria-label="Keyframe easing"><option value="smooth">Smooth</option><option value="linear">Linear</option><option value="hold">Hold</option></select><button id="deleteKey">Delete key</button></div>
-  <div class="scrubber"><span id="trackName">Camera</span><input id="scrub" type="range" min="0" max="5" step="0.04166667" value="0" aria-label="Playhead"></div>
-  <div id="keys" aria-label="Keyframes"></div>
-  <p class="hint">Move the playhead, adjust an object or camera, then add a keyframe. Select a diamond to revisit it.</p>
-</section>
 <div id="notice" role="alert" hidden></div>
 <script type="module" src="composer.js"></script>
 </body>

@@ -77,7 +77,7 @@
   }
   root.WovenNodeControls={icon,menu,close,group,action,outputs,chromeZoom:1};
   root.addEventListener('message',e=>{const d=e.data;const id=new URLSearchParams(location.search).get('nodeId');
-    if(e.source!==root.parent || e.origin!==location.origin || d?.nodeId!==id || !['font:chrome-zoom','image:chrome-zoom','hyperframes:chrome-zoom'].includes(d.type))return;
+    if(e.source!==root.parent || e.origin!==location.origin || d?.nodeId!==id || !['font:chrome-zoom','image:chrome-zoom','hyperframes:chrome-zoom','c3d:chrome-zoom'].includes(d.type))return;
     const z=Math.max(.1,Math.min(8,Number(d.zoom)||1));if(z===root.WovenNodeControls.chromeZoom)return;root.WovenNodeControls.chromeZoom=z;root.dispatchEvent(new Event('resize'));
   });
 })(window);

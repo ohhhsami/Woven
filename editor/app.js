@@ -96356,7 +96356,7 @@ function _bindingIsDynamic(binding) {
 
 function WorkflowDrivenToolNode({ node, zoom, selected, onSelect, onDeselect, onMove, onResize, onRemove, onChange, onDragStart, onDragEnd, onStartEdge, onBakeAutoCreateOutput, reportAppNodeLayout, reportLayerGeom, allNodes, allEdges, lodVisible }) {
   const cfg = APP_NODE_TOOLS[node.kind];
-  const chromeZoom = ['font','image','hyperframes'].includes(cfg.prefix) ? Math.max(.1,zoom || 1) : 1;
+  const chromeZoom = ['font','image','hyperframes','c3d'].includes(cfg.prefix) ? Math.max(.1,zoom || 1) : 1;
   const chromeZoomRef=useRef(chromeZoom);chromeZoomRef.current=chromeZoom;
   const w = node.w || 720;
   const h = node.h || 540;
