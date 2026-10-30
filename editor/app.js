@@ -18343,12 +18343,15 @@ function toolGlyph(name) {
    A miniature of ChatComposer.dispatch(); every card MUST route through here so
    the codex "card is a dead end after the process exits" bug can't reappear one
    component at a time. Throws Error(message) on a real (non-race) failure. */
-async function postRunReply(runId, text, { isResuming = false } = {}) {
+// `send`, when given, is what the agent receives instead of `text`; the
+// thread still echoes `text` (serve.py takes `send` on /user-message and
+// /resume alike).
+async function postRunReply(runId, text, { isResuming = false, send = null } = {}) {
   if (!runId) throw new Error("no runId");
   const postTo = (ep) => fetch(apiUrl(`/__run/${encodeURIComponent(runId)}/${ep}`), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text }),
+    body: JSON.stringify(send ? { text, send } : { text }),
   });
   let ep = isResuming ? "resume" : "user-message";
   let r = await postTo(ep);
@@ -27026,6 +27029,10 @@ function DecisionRequestCard({ decision, runId, answered, onAnswered, processEnd
   // out of even once the manifest lands.
   const [splitRetry, setSplitRetry] = useState(false);
   const [splitBusy, setSplitBusy] = useState(false);
+  // The earlier split thread a refusal named when only a background command
+  // it left running keeps it busy ({runId, title}). The retry then stops that
+  // thread first: its turn is over, so the stop ends the command, not work.
+  const [splitBlocker, setSplitBlocker] = useState(null);
   // The threads this plan already opened, read off /__runs (their planRole
   // names this thread as parent). On an executed card "Open" goes to THEM:
   // straight to the one thread, or a pick when there are several. It used to
@@ -27070,19 +27077,46 @@ function DecisionRequestCard({ decision, runId, answered, onAnswered, processEnd
       ]);
     } catch { setSplitThreads(prev => prev || []); }
   };
+  // Never throws: {ok, titles} or {ok: false, message}, so the Execute click
+  // can tell the planner what happened.
   const runSplitFanOut = async () => {
-    setSplitBusy(true); setWarning(null);
+    setSplitBusy(true); setWarning(null); setSplitBlocker(null);
     try {
       const opened = await spawnPlanSplitRuns(runId);
       setSplitRetry(false);
       setSplitNote(`Opened ${opened.length} thread${opened.length === 1 ? "" : "s"}, one per point. When they are all done, this thread checks the result against the plan.`);
+      return { ok: true, titles: opened.map(o => o.title) };
     } catch (e) {
+      const message = e.message || String(e);
       setSplitRetry(true);
-      setWarning(`Could not start the split threads (${e.message || e}). Nothing was built. If the plan is still writing its split manifest, wait for it to finish and try again.`);
+      if (e.busy && e.busy.turnOver) setSplitBlocker(e.busy);
+      setWarning(e.busy
+        ? `Could not start the split threads: ${message} Nothing was built.`
+        : `Could not start the split threads (${message}). Nothing was built. If the plan is still writing its split manifest, wait for it to finish and try again.`);
+      return { ok: false, message };
     } finally {
       setSplitBusy(false);
       loadSplitThreads();
     }
+  };
+  // "Stop that thread and execute". serve.py counts a thread stopped after
+  // its turn ended as done, not stopped, so the plan check still verifies it.
+  const stopBlockerAndExecute = async () => {
+    const b = splitBlocker;
+    if (!b) return runSplitFanOut();
+    setSplitBusy(true); setWarning(null);
+    try {
+      const r = await fetch(apiUrl(`/__run/${encodeURIComponent(b.runId)}/stop`), { method: "POST" });
+      if (!r.ok) {
+        const j = await r.json().catch(() => ({}));
+        throw new Error(j.error || `HTTP ${r.status}`);
+      }
+    } catch (e) {
+      setSplitBusy(false);
+      setWarning(`Could not stop "${b.title}" (${e.message || e}). Nothing was built.`);
+      return null;
+    }
+    return runSplitFanOut();
   };
   const key = `decision:${decision.id}`;
   // `answered` may be a string (legacy single-pick) or an array (multi).
@@ -27268,8 +27302,16 @@ async function spawnPlanSplitRuns(parentRunId) {
       }),
     });
     const j = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(j.error || `HTTP ${res.status} opening "${it.title}"`);
-    opened.push(j.runId || j.id);
+    if (!res.ok) {
+      const err = new Error(j.error || `HTTP ${res.status} opening "${it.title}"`);
+      // An earlier group from this plan is still busy (serve.py
+      // _split_busy_group); turnOver = only a background command it left.
+      if (res.status === 409 && j.busyRunId) {
+        err.busy = { runId: j.busyRunId, title: j.busyTitle || "", turnOver: !!j.busyTurnOver };
+      }
+      throw err;
+    }
+    opened.push({ runId: j.runId || j.id, title: group[index].title });
   }
   return opened;
 }
@@ -27285,7 +27327,22 @@ async function spawnPlanSplitRuns(parentRunId) {
     // User-message format: `[decision:<id>] v1,v2,v3 - label1; label2; label3`
     const text = `[decision:${decision.id}] ${values.join(",")} - ${labels.join("; ")}`;
     try {
-      await postRunReply(runId, text);
+      // Plan-mode fan-out. "execute" on the plan gate means the APP opens one
+      // real thread per plan point - see spawnPlanSplitRuns. It runs BEFORE
+      // the reply, so the planner's copy (`send`) carries an [app] line with
+      // what actually happened; the echo stays the plain answer. Sent first,
+      // the planner kept saying "the app opens the threads" while every open
+      // was refused. runSplitFanOut never throws, so the answer still lands
+      // (and the gate reads as answered) when no thread opened.
+      let send = null;
+      if (isPlanSplitGate(decision.id) && isPlanExecutePick(values[0])) {
+        const fan = await runSplitFanOut();
+        const n = fan.ok ? fan.titles.length : 0;
+        send = text + "\n\n" + (fan.ok
+          ? `[app] Opened ${n} split thread${n === 1 ? "" : "s"}, one per item: ${fan.titles.map(t => `"${t}"`).join(", ")}.`
+          : `[app] Could not open the split threads: ${fan.message} Nothing was built.`);
+      }
+      await postRunReply(runId, text, { send });
       // Durability - non-fatal but surfaced.
       try {
         const r2 = await fetch(apiUrl(`/__decision/${encodeURIComponent(decision.id)}`), {
@@ -27311,15 +27368,9 @@ async function spawnPlanSplitRuns(parentRunId) {
           }
         }
       } catch (e2) {
-        setWarning(`Choice sent, but not persisted (${e2.message || e2}). Reloading the page will re-ask this checkpoint.`);
-      }
-      // Plan-mode fan-out. "execute" on the plan gate means the APP opens one
-      // real thread per plan point - see spawnPlanSplitRuns. Done after the
-      // reply + the durability POST so the gate is recorded as answered even
-      // if spawning fails, and surfaced as a warning rather than an error
-      // because the answer itself did land.
-      if (isPlanSplitGate(decision.id) && isPlanExecutePick(values[0])) {
-        await runSplitFanOut();
+        // Appended: a fan-out warning set above must stay readable.
+        const note = `Choice sent, but not persisted (${e2.message || e2}). Reloading the page will re-ask this checkpoint.`;
+        setWarning(w => (w ? w + " " + note : note));
       }
       // Onward state: a single pick stays as a string (legacy), multi/grouped become an array.
       if (onAnswered) onAnswered(key, isSinglePick ? values[0] : values);
@@ -27422,8 +27473,9 @@ async function spawnPlanSplitRuns(parentRunId) {
         && !(splitThreads || []).some(t => !t.done && !t.turnDone) && html`
         <div className="chat-decision-split-note">
           <button type="button" className="chat-decision-split-retry"
-                  disabled=${splitBusy} onClick=${runSplitFanOut}>
-            ${splitBusy ? "Starting…" : (splitRetry ? "Try again - start the split threads" : "Start the split threads")}
+                  disabled=${splitBusy} onClick=${() => (splitBlocker ? stopBlockerAndExecute() : runSplitFanOut())}>
+            ${splitBusy ? "Starting…" : splitBlocker ? "Stop that thread and execute"
+              : (splitRetry ? "Try again - start the split threads" : "Start the split threads")}
           </button>
         </div>
       `}

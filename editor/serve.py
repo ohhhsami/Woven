@@ -11182,7 +11182,10 @@ def _split_member_row(s) -> dict:
                      and e["data"].get("label") in ("done", "error")), {})
         brief = next((e["data"].get("text") or "" for e in s.events
                       if e.get("type") == "user_message" and isinstance(e.get("data"), dict)), "")
-    stopped = getattr(s, "stop_reason", None) == "user-stop"
+    # A Stop after the thread's turn ended (a wait loop it left running) does
+    # not undo the work that turn finished: it is checked like any done item.
+    stopped = (getattr(s, "stop_reason", None) == "user-stop"
+               and not getattr(s, "stopped_after_turn", False))
     status = ("stopped" if stopped
               else "error" if last.get("label") == "error" or _turn_result_failure(last) else "done")
     finished = bool(s.done or (s.turn_done and s.turns_completed >= 1)) and not _pending_run_jobs(s)
@@ -11206,6 +11209,30 @@ def _split_busy_group(parent_id, split_id):
         if not _split_member_row(s)["settled"]:
             return s
     return None
+
+
+def _split_busy_job(s) -> str:
+    """The background command keeping a busy split thread from settling once
+    its turn is over, as one short line; "" while it is still mid-turn. Such a
+    command wakes the thread when it ends, so the thread does count as working,
+    but the runs list shows it as done: the refusal has to name the command
+    (sample-portal 2026-10-30: a QA subagent's `until ... sleep` wait on a
+    guessed output size never ended, and four Executes were refused as "still
+    working" next to a thread marked Done)."""
+    if not (s.turn_done and s.turns_completed >= 1):
+        return ""
+    for job in _pending_run_jobs(s):
+        text = job.get("description") or ""
+        if job.get("source") == "bridge":
+            with RUNS_LOCK:
+                child = RUNS.get(job.get("jobId"))
+            text = "the thread " + (child.title if child is not None else str(job.get("jobId")))
+        line = next((ln.strip() for ln in str(text).splitlines() if ln.strip()), "")
+        # Absolute paths drown the command: keep each one's last part.
+        line = re.sub(r"(?<![\w.])/(?:[^\s/'\"]+/)+([^\s/'\"]+)", r".../\1", line)
+        if line:
+            return line if len(line) <= 140 else line[:139] + "…"
+    return "a background job"
 
 
 def _split_open_check(body: dict, project_id: str, parent) -> None:
@@ -12723,6 +12750,10 @@ class RunState:
                  # None for every other run. NOT parent_run_id on purpose -
                  # that would make the planning thread's Stop kill its splits.
                  "split",
+                 # True when the user's Stop landed after the thread had
+                 # already finished a turn: it only ended leftover background
+                 # work, so a split check still verifies the thread.
+                 "stopped_after_turn",
                  # {group, parent} on the plan-check thread a settled split
                  # group opens; None elsewhere. Drives its runs-list badge.
                  "split_check",
@@ -12762,6 +12793,7 @@ class RunState:
         self.msg_queue = []
         self._queue_draining = False
         self.split = None   # plan-mode split group; set by _run_create
+        self.stopped_after_turn = False   # set by _run_stop
         self.split_check = None   # set on a plan-check thread by _run_create
         # A planning thread's latest plan check (plan_split.check_feed), for
         # the runs list's done / ongoing mark on the plan row.
@@ -17421,6 +17453,16 @@ def _ensure_harness_settings() -> "str | None":
         settings["hooks"]["PreToolUse"].append({
             "matcher": "Bash",
             "hooks":   [{"type": "command", "command": shlex.quote(tree_hook)}],
+        })
+    # Task-wait guard: no open-ended loop on a background task's output file
+    # (one that never ended kept a finished split thread "working" and every
+    # later Execute of its plan was refused), and QA calls get the 10-minute
+    # timeout so they are not moved to the background in the first place.
+    wait_hook = os.path.join(INSTALL_ROOT, ".claude", "hooks", "guard-task-wait.py")
+    if os.path.isfile(wait_hook):
+        settings["hooks"]["PreToolUse"].append({
+            "matcher": "Bash",
+            "hooks":   [{"type": "command", "command": shlex.quote(wait_hook)}],
         })
     # Component design systems: after a page write, run ds_check on it and
     # hand the errors back in the same turn; after a block source edit,
@@ -38829,10 +38871,15 @@ class H(http.server.SimpleHTTPRequestHandler):
         if _split:
             _busy = _split_busy_group(_split["parent"], _split["id"])
             if _busy is not None:
+                _job = _split_busy_job(_busy)
+                _why = (f"finished its turn, but a command it started still runs in the "
+                        f"background and wakes it when it ends: {_job}. Stop that thread first"
+                        if _job else "is still building. Let it finish or stop it first")
                 return self._reply(409, {"error": (
-                    f'the split opened earlier from this plan is still working ("{_busy.title}"). '
-                    "Opening another now puts two threads on the same work in the same files. "
-                    "Let it finish or stop it first"), "busyRunId": _busy.run_id})
+                    f'"{_busy.title}", opened earlier from this plan, {_why}. Opening more '
+                    "threads now would put two of them on the same work in the same files."),
+                    "busyRunId": _busy.run_id, "busyTitle": _busy.title,
+                    "busyJob": _job, "busyTurnOver": bool(_job)})
             if _split["index"] == 0:
                 # The approved plan, read off the planning thread NOW: by the
                 # time the check runs it may have moved on, or been stopped.
@@ -39355,6 +39402,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         # block sees the reason when it computes the finish record. Without
         # this the UI would render user-initiated stops as "failed" (because
         # SIGTERM = exit 143 ≠ 0).
+        state.stopped_after_turn = bool(state.turn_done and state.turns_completed >= 1)
         state.stop_reason = "user-stop"
         if isinstance(state.proc, runtime_drivers.ProcessDriver) and state.process_running:
             helper_jobs.cancel(state.run_id)

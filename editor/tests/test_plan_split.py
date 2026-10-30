@@ -480,6 +480,32 @@ class JoinTests(unittest.TestCase):
         self.finish_b()
         self.assertIsNone(serve._split_busy_group("plan1", "plan1-new"))
 
+    def test_a_leftover_background_command_is_named_and_a_stop_after_the_turn_counts_as_done(self):
+        self.assertEqual(serve._split_busy_job(self.b), "")      # mid-turn: no command to name
+        # b finished its turn, but a wait loop a subagent left running keeps it busy.
+        self.finish_b()
+        self.b.jobs["bw"] = {"jobId": "bw", "source": "native", "status": "running", "required": True,
+                             "description": '\nuntil [ -s /private/tmp/x/tasks/bh2.output ] && '
+                                            '[ "$(wc -c < /private/tmp/x/tasks/bh2.output)" -gt 1000 ]; '
+                                            'do sleep 5; done\necho done'}
+        self.assertIs(serve._split_busy_group("plan1", "plan1-new"), self.b)
+        self.assertEqual(serve._split_busy_job(self.b),
+                         'until [ -s .../bh2.output ] && [ "$(wc -c < .../bh2.output)" -gt 1000 ]; '
+                         'do sleep 5; done')
+        # The user's Stop lands after the turn: the command ends, the work stands.
+        self.b.stopped_after_turn, self.b.stop_reason = True, "user-stop"
+        self.b.jobs["bw"]["status"] = "stopped"
+        row = serve._split_member_row(self.b)
+        self.assertEqual((row["status"], row["stopped"], row["settled"]), ("done", False, True))
+        self.assertIsNone(serve._split_busy_group("plan1", "plan1-new"))
+        # A Stop that interrupts a turn still reads as stopped.
+        self.b.stopped_after_turn = False
+        self.assertEqual(serve._split_member_row(self.b)["status"], "stopped")
+
+    def test_the_plan_message_tells_the_planner_to_report_the_app_line(self):
+        self.assertEqual(caps.PLAN_MODE_MESSAGE.count("appends an `[app]` line"), 1)
+        self.assertNotIn("[app]", caps.PLAN_MODE_STUB)            # old threads' prompt unchanged
+
 
 class PlanRoleBadgeTests(unittest.TestCase):
     """The runs list and thread header tell the planning thread, its split

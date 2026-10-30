@@ -1249,7 +1249,15 @@ PLAN_MODE_MESSAGE = (
         "the daemon opens a SEPARATE plan-check thread that verifies the work against this plan; "
         "you are not part of it.",
         "the daemon sends THIS thread a plan-check message (in Normal mode) to verify the work "
-        "against this plan; you carry out that check when it arrives.", 1)
+        "against this plan; you carry out that check when it arrives.", 1).replace(
+        # The app opens the threads before the execute answer reaches you and
+        # appends what happened, so the reply can say it instead of guessing.
+        "Your turn is over; the work happens in those threads.",
+        "Your turn is over; the work happens in those threads. The app tries to open them BEFORE "
+        "this answer reaches you and appends an `[app]` line to it: the threads it opened, or "
+        "why it could not open any. Report that line in one sentence, nothing more. When it says "
+        "none opened, never say they did and do not build the plan yourself: the card under the "
+        "plan offers the fix.", 1)
 )
 
 

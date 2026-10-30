@@ -80,7 +80,11 @@ for p in <page1>.html <page2>.html; do
 done
 ```
 
-Use a timeout of at least 5 minutes. A page answering `error` with "page not
+Run it as ONE Bash call with `timeout` 600000 (10 minutes): a page can take
+more than 5, and a call that outlives its timeout is moved to the background.
+If it is moved there anyway, never wait for its output with an `until` /
+`while` loop on a size or line count you guessed: the app refuses it and says
+how to wait. A page answering `error` with "page not
 found" means the path is wrong; fix it and run that page again.
 
 - `verdict` other than `pass` (`blank`, `error`, `static`, `cases-fail`, ...)

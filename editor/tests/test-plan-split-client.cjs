@@ -16,7 +16,7 @@ const fnSrc = src.slice(start, src.indexOf("\n}\n", start) + 3);
 const RUN_START = 1790900000;   // the planning run's startedAt (epoch s)
 const httpDate = (s) => new Date(s * 1000).toUTCString();
 
-function harness({ perRun, legacy, legacyAt }) {
+function harness({ perRun, legacy, legacyAt, refuse }) {
   const posts = [];
   const fetch = async (url, opts) => {
     if (url.startsWith("/plan-splits/plan1.json"))
@@ -26,10 +26,11 @@ function harness({ perRun, legacy, legacyAt }) {
                         text: async () => JSON.stringify(legacy) } : { ok: false, status: 404 };
     if (url.startsWith("/__run/plan1")) return { ok: true, json: async () => ({ startedAt: RUN_START + 0.4 }) };
     posts.push(JSON.parse(opts.body));
+    if (refuse) return { ok: false, status: 409, json: async () => refuse };
     return { ok: true, json: async () => ({ runId: "r" + posts.length }) };
   };
   const fn = new Function("apiUrl", "fetch", fnSrc + "\nreturn spawnPlanSplitRuns;")((p) => p + "?project=x", fetch);
-  return fn("plan1").then((o) => ({ ok: true, o, posts }), (e) => ({ ok: false, e: e.message, posts }));
+  return fn("plan1").then((o) => ({ ok: true, o, posts }), (e) => ({ ok: false, e: e.message, busy: e.busy, posts }));
 }
 
 const item = (title, owns) => ({ title, owns, brief: "b" });
@@ -65,6 +66,17 @@ const item = (title, owns) => ({ title, owns, brief: "b" });
     r = await harness({ perRun: { items: [item("A", a), item("B", b)] } });
     assert.ok(!r.ok && /both claim/.test(r.e) && r.posts.length === 0, `${a} vs ${b}: ${r.e}`);
   }
+  // 6. Opened threads come back with their titles (the planner is told
+  //    them), and a refusal because an earlier group is still busy carries
+  //    which thread holds it, so the card can offer to stop it.
+  r = await harness({ perRun: { items: [item("Mine", ["a.html"]), item("Yours", ["b.html"])] } });
+  assert.deepStrictEqual(r.o, [{ runId: "r1", title: "Mine" }, { runId: "r2", title: "Yours" }]);
+  r = await harness({ perRun: { items: [item("Mine", ["a.html"])] },
+                      refuse: { error: '"Old" is busy', busyRunId: "old1", busyTitle: "Old", busyTurnOver: true } });
+  assert.ok(!r.ok && r.e === '"Old" is busy', r.e);
+  assert.deepStrictEqual(r.busy, { runId: "old1", title: "Old", turnOver: true });
+  r = await harness({ perRun: { items: [item("Mine", ["a.html"])] }, refuse: { error: "nope" } });
+  assert.ok(!r.ok && r.busy === undefined);
   // 5. The mark that tells the planning thread, its split items and the check
   //    apart: an existing icon (no pill), plus "2/3" on a split item.
   const bStart = src.indexOf("function planRoleBadge(");
@@ -80,5 +92,5 @@ const item = (title, owns) => ({ title, owns, brief: "b" });
   assert.strictEqual(badge({ planRole: { role: "check" } }).icon, "CheckList");
   assert.strictEqual(badge({ planRole: null }), null);
   assert.strictEqual(badge({}), null);
-  console.log("PASS: per-run manifest, guarded legacy fallback, one group, region claims, collisions refused, role icons");
+  console.log("PASS: per-run manifest, guarded legacy fallback, one group, region claims, collisions refused, busy refusal, role icons");
 })().catch((e) => { console.error("FAIL", e.message || e); process.exit(1); });
