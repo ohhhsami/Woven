@@ -10,8 +10,11 @@
    chat sends the prompt with a picture of the board through the composer;
    Scratchpad and Add to canvas keep the board with the prompt as a text box
    beside it and start the next ramble clean. ⌥/Alt+R opens it while the
-   composer is on screen and closes it from inside. Set SHOTS=<dir> to save
-   screenshots (light and dark). */
+   composer is on screen and minimises it from inside: hidden, with the board
+   and the talk carrying on, the keys back with the page and the wave icon lit
+   until the icon or ⌥/Alt+R (from anywhere) brings it back. The board picture
+   draws diagrams from their rendered svg. Set SHOTS=<dir> to save screenshots
+   (light and dark) and the board picture. */
 const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
@@ -73,10 +76,10 @@ const wait = (ms) => new Promise(r => setTimeout(r, ms));
     await page.route('https://fonts.googleapis.com/**', route => route.fulfill({ status: 200, contentType: 'text/css', body: '' }));
     await page.goto('http://127.0.0.1:' + server.address().port + '/?project=fixture&rambledebug=1');
     await page.evaluate(() => { localStorage.clear(); localStorage.setItem('th.ramble.start', 'voice'); });
-    for (const url of ['https://unpkg.com/react@18.3.1/umd/react.development.js', 'https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js', 'https://unpkg.com/htm@3.1.1/dist/htm.umd.js']) await page.addScriptTag({ url });
+    for (const url of ['https://unpkg.com/react@18.3.1/umd/react.development.js', 'https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js', 'https://unpkg.com/htm@3.1.1/dist/htm.umd.js', 'https://unpkg.com/mermaid@11/dist/mermaid.min.js']) await page.addScriptTag({ url });
     await page.addStyleTag({ content: fs.readFileSync(path.join(root, 'styles.css'), 'utf8') });
     await page.evaluate(() => { window.EDITOR_DATA = { meta: { project: 'Fixture', prototype: 'demo' }, frames: [], entities: [], tokens: [], primitives: [], library: [] }; });
-    for (const name of ['edit-engine.js', 'edit-components.js', 'edit-controls.js', 'context-policy.js', 'kinds/logic_nodes.js', 'points.js', 'caretaker.js']) await page.addScriptTag({ path: path.join(root, name) });
+    for (const name of ['tools/_shared/interaction.js', 'edit-engine.js', 'edit-components.js', 'edit-controls.js', 'context-policy.js', 'kinds/logic_nodes.js', 'points.js', 'caretaker.js']) await page.addScriptTag({ path: path.join(root, name) });
     let app = fs.readFileSync(process.env.APP_JS || path.join(root, 'app.js'), 'utf8');
     const boot = 'createRoot(document.getElementById("root")).render(html`<${React.Fragment}><${Root}/><${DialogHost}/><//>`);';
     assert.ok(app.includes(boot), 'app.js boot line found');
@@ -222,21 +225,87 @@ const wait = (ms) => new Promise(r => setTimeout(r, ms));
     assert.equal(new URL(page.url()).searchParams.get('view'), 'workflow', 'lands on the canvas');
 
     // 10. ⌥/Alt+R opens it from the message box (typing nothing there) and
-    //     closes it from inside; off the box it opens too.
+    //     minimises it from inside.
+    const scrim = page.locator('.ramble-scrim');
     const input = page.locator('.chat-composer-input');
+    const connects = await page.evaluate(() => window.__rlConnects);
+    const closed = await page.evaluate(() => window.__rlClosed);
     await input.click();
     await page.keyboard.press('Alt+KeyR');
     await pop.waitFor();
     assert.equal(await input.inputValue(), '', 'the shortcut typed nothing');
+    await page.waitForFunction((n) => window.__rlConnects === n + 1, connects);
     await ta.click();
     await page.keyboard.press('Alt+KeyR');
-    await pop.waitFor({ state: 'detached' });
-    assert.equal(await ta.count(), 0);
+    await pop.waitFor({ state: 'hidden' });
+    assert.equal(await ta.inputValue(), '', 'the shortcut typed nothing in the prompt');
+
+    // 11. Minimised: hidden but kept, the talk still on, the wave icon lit;
+    //     keys go to the page and none of Ramble's fire.
+    const parked = () => btn.evaluate(el => ({ parked: el.dataset.parked, talk: el.dataset.talk, title: el.title, label: el.getAttribute('aria-label') }));
+    // The icon follows in an effect, a frame after the popup changes.
+    const waitParked = (v) => page.waitForFunction((v) => document.querySelector('.chat-composer-ramble').dataset.parked === v, v);
+    assert.equal(await scrim.evaluate(el => getComputedStyle(el).visibility), 'hidden');
+    assert.equal(await page.evaluate(() => window.__rlClosed), closed, 'the talk carries on');
+    await waitParked('true');
+    assert.deepEqual(await parked(), { parked: 'true', talk: 'muted', title: 'Ramble - minimised, muted  ⌥/Alt+R', label: 'Show Ramble' });
+    const gestures = await page.locator('.ramble-draw-switch').getAttribute('aria-checked');
+    await page.evaluate(() => { window.__behind = []; });
     await page.mouse.click(900, 400);
+    await page.keyboard.press('d');
+    await page.keyboard.press('Space');
+    await page.keyboard.down('z');
+    await page.keyboard.up('z');
+    assert.deepEqual(await page.evaluate(() => window.__behind), ['d', ' ', 'z'], 'keys reach the page behind');
+    assert.equal(await page.locator('.ramble-draw-switch').getAttribute('aria-checked'), gestures, 'D left the gestures alone');
+    assert.equal(await page.evaluate(() => window.__rlMuted), true, 'Space left the mic alone');
+    assert.equal(await page.locator('.ramble-palette-opt[data-held="true"]').count(), 0, 'Z drew nothing');
+    // The partner keeps building the hidden board.
+    await tool('add_note', { text: 'Added while minimised' });
+    // ⌥/Alt+R off the composer brings it back, focus inside.
     await page.keyboard.press('Alt+KeyR');
     await pop.waitFor();
+    assert.equal(await pop.evaluate(el => el.contains(document.activeElement)), true, 'focus back inside');
+    await waitParked('false');
+    assert.equal(await page.evaluate(() => window.__ramble.items.length), 1, 'the note made while minimised is on the board');
+    // Mic on, then the bar's minimise button; the icon shows the live mic and brings it back.
+    await page.keyboard.press('Space');
+    await page.waitForFunction(() => window.__rlMuted === false);
+    await page.locator('.ramble-bar button[aria-label="Minimise"]').click();
+    await pop.waitFor({ state: 'hidden' });
+    await waitParked('true');
+    assert.deepEqual(await parked(), { parked: 'true', talk: 'live', title: 'Ramble - minimised, mic on  ⌥/Alt+R', label: 'Show Ramble' });
+    if (shots) await page.locator('.chat-composer').screenshot({ path: path.join(shots, 'composer-minimised.png') });
+    await btn.click();
+    await pop.waitFor();
+    await waitParked('false');
     await page.keyboard.press('Escape');
     await pop.waitFor({ state: 'detached' });
+    await page.waitForFunction(() => document.querySelector('.chat-composer-ramble').dataset.talk === 'off');
+
+    // 12. The board picture draws a diagram from its rendered svg, and a long
+    //     note's box fits its text.
+    await btn.click();
+    await pop.waitFor();
+    await tool('add_diagram', { mermaid: 'flowchart LR\n  A[Recommended] -->|Consolidate| B{More info needed?}\n  B -->|No| C[Offered]\n  B -->|Yes| D[Pending info]' });
+    await page.locator('.ramble-mermaid-stage svg').waitFor();
+    const long = 'Screens needed: a review page for the officer with a decision (offer, award, return, decline), the history and the comments, and a status page for the applicant.';
+    await tool('add_note', { text: long, style: 'box' });
+    const fit = await page.evaluate((t) => {
+      const it = window.__ramble.items.find(x => x.kind === 'wb' && x.wb.text === t);
+      const body = document.querySelector('[data-wb-id="' + it.wb.id + '"] .workflow-wb-textbody');
+      return { box: it.wb.h, text: body.scrollHeight };
+    }, long);
+    assert.ok(fit.text <= fit.box - 18, 'the box fits its text (' + fit.text + ' in ' + fit.box + ')');
+    const pics = await page.evaluate(async () => (await rambleDiagramPictures(window.__ramble.items)).size);
+    assert.equal(pics, 1, 'the diagram has a picture');
+    await ta.fill('Build the review flow.');
+    const nAtt = posts.filter(p => p.path === '/__attachment').length;
+    await action('Send to chat').click();
+    await pop.waitFor({ state: 'detached' });
+    const pic = JSON.parse(posts.filter(p => p.path === '/__attachment')[nAtt].body).data_uri;
+    assert.match(pic, /^data:image\/jpeg;base64,/);
+    if (shots) fs.writeFileSync(path.join(shots, 'board-picture.jpg'), Buffer.from(pic.split(',')[1], 'base64'));
 
     assert.deepEqual(errors, []);
     console.log('ok - ramble popup');

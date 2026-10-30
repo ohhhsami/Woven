@@ -22567,9 +22567,12 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
   });
   // ⌥/Alt+R opens it from anywhere on the page while this composer is on
   // screen (hidden composers stay mounted, so they check; the first one
-  // takes it). Inside the popup the same keys close it (RambleView).
+  // takes it). Inside the popup the same keys minimise it (RambleView), and
+  // they bring a minimised one back from anywhere (RambleHost).
   const openRambleRef = useRef(null);
   openRambleRef.current = side ? null : openRamble;
+  // A minimised Ramble lights the wave icon; the icon brings it back.
+  const rambleParked = useRambleParked();
   useEffect(() => {
     const onKey = (e) => {
       if (e.code !== "KeyR" || !e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || e.repeat || e.defaultPrevented) return;
@@ -23489,8 +23492,12 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
               className="chat-composer-ramble"
               type="button"
               onClick=${openRamble}
-              title="Ramble  ⌥/Alt+R"
-              aria-label="Ramble"
+              data-parked=${rambleParked.min ? "true" : "false"}
+              data-talk=${rambleParked.talk}
+              title=${rambleParked.min
+                ? "Ramble - minimised" + (rambleParked.talk === "live" ? ", mic on" : rambleParked.talk === "muted" ? ", muted" : "") + "  ⌥/Alt+R"
+                : "Ramble  ⌥/Alt+R"}
+              aria-label=${rambleParked.min ? "Show Ramble" : "Ramble"}
               aria-keyshortcuts="Alt+R"
             ><${Icon.Wave}/></button>
           `}
@@ -115566,15 +115573,47 @@ function RambleDrawCal({ hostRef, mapRef, getCorr, onApply, onFinish, onCancel, 
     </div>`;
 }
 
-// Schematic snapshot of the ramble canvas for the live partner's
-// look_at_canvas tool: strokes, arrows and text drawn for real, embeds as
-// labelled frames (iframes cannot be rasterized), generated images drawn from
-// their loaded <img>. Every item wears a dark #N badge ATTACHED to it (inside
-// a frame's top-left corner, before a caption's first word, at a stroke's or
-// line's start), so a label can never read as its neighbour's; `labels` maps
-// each N back to the item id. Returns { url, labels } with a JPEG data URL,
-// or null for an empty canvas.
+// Snapshot of the ramble canvas for the live partner's look_at_canvas tool,
+// the prompt writer and the picture Send to chat attaches: strokes, arrows,
+// notes and text drawn for real at the board's sizes, diagrams from their
+// rendered <svg> (opts.diagrams, see rambleDiagramPictures), generated images
+// from their loaded <img>, prototype and web page embeds as labelled frames
+// (iframes cannot be rasterized). Every item wears a dark #N badge ATTACHED
+// to it (inside a frame's top-left corner, before a caption's first word, at
+// a stroke's or line's start), so a label can never read as its neighbour's;
+// `labels` maps each N back to the item id. Returns { url, labels } with a
+// JPEG data URL, or null for an empty canvas.
 const rambleImgFor = (id) => document.querySelector('[data-ramble-item="' + id + '"] img');
+// The diagrams on the stage as pictures for rambleSnapshot: each rendered
+// mermaid <svg>, made standalone at its viewBox size and decoded. A diagram
+// not drawn yet, or one the browser will not let a canvas read back, is left
+// out and keeps its labelled frame.
+async function rambleDiagramPictures(items) {
+  const out = new Map();
+  await Promise.all(items.map(async (it) => {
+    if (it.kind === "wb" || !it.node || it.node.kind !== "mermaid") return;
+    const svg = document.querySelector('[data-ramble-item="' + it.id + '"] .ramble-mermaid-stage svg');
+    const vb = svg && svg.viewBox && svg.viewBox.baseVal;
+    if (!vb || !(vb.width > 0 && vb.height > 0)) return;
+    try {
+      const copy = svg.cloneNode(true);
+      copy.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+      copy.setAttribute("width", String(vb.width));
+      copy.setAttribute("height", String(vb.height));
+      copy.removeAttribute("style");
+      const img = new Image();
+      img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(new XMLSerializer().serializeToString(copy));
+      await img.decode();
+      const probe = document.createElement("canvas");
+      probe.width = probe.height = 1;
+      const pc = probe.getContext("2d");
+      pc.drawImage(img, 0, 0, 1, 1);
+      pc.getImageData(0, 0, 1, 1);   // throws when the picture would taint the snapshot
+      out.set(it.id, { img, w: vb.width, h: vb.height });
+    } catch {}
+  }));
+  return out;
+}
 // World box of a ramble item (either family), null when it has none.
 function rambleItemBox(it) {
   if (!it) return null;
@@ -115583,11 +115622,13 @@ function rambleItemBox(it) {
 }
 // view: a world rect to picture (what the user sees) instead of every item.
 // Items marked gone (ink that faded lately) are drawn faint, without a tag.
-// opts.badges false leaves the #n tags off (the picture sent to the chat).
+// opts.badges false leaves the #n tags off (the picture sent to the chat);
+// opts.maxPx caps the picture's longer side (default 1100).
 function rambleSnapshot(items, imgFor, view, opts) {
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   const boxOf = rambleItemBox;
   const tagged = !(opts && opts.badges === false);
+  const diagrams = (opts && opts.diagrams) || null;
   if (view) {
     minX = view.x; minY = view.y; maxX = view.x + view.w; maxY = view.y + view.h;
     items = items.filter((it) => {
@@ -115606,7 +115647,7 @@ function rambleSnapshot(items, imgFor, view, opts) {
     minX -= pad; minY -= pad; maxX += pad; maxY += pad;
   }
   const bw = Math.max(1, maxX - minX), bh = Math.max(1, maxY - minY);
-  const s = Math.min(2, 1100 / Math.max(bw, bh));
+  const s = Math.min(2, ((opts && opts.maxPx) || 1100) / Math.max(bw, bh));
   const cvs = document.createElement("canvas");
   cvs.width = Math.ceil(bw * s); cvs.height = Math.ceil(bh * s);
   const ctx = cvs.getContext("2d");
@@ -115614,15 +115655,33 @@ function rambleSnapshot(items, imgFor, view, opts) {
   ctx.fillRect(0, 0, cvs.width, cvs.height);
   const X = (x) => (x - minX) * s, Y = (y) => (y - minY) * s;
   const col = (tok) => RAMBLE_SNAPSHOT_COLORS[tok] || RAMBLE_SNAPSHOT_COLORS.ink;
-  const wrapText = (text, x, y, maxW, size) => {
-    ctx.font = "500 " + size + "px sans-serif";
-    let line = "", yy = y;
-    for (const word of String(text || "").split(/\s+/)) {
-      const test = line ? line + " " + word : word;
-      if (ctx.measureText(test).width > maxW && line) { ctx.fillText(line, x, yy); line = word; yy += size * 1.25; }
-      else line = test;
+  let family = "sans-serif";
+  try { family = getComputedStyle(document.body).fontFamily || family; } catch {}
+  // Lines of `text` wrapped to maxW at the given font, keeping its own line breaks.
+  const layoutText = (text, maxW, font) => {
+    ctx.font = font;
+    const out = [];
+    for (const para of String(text || "").split("\n")) {
+      let line = "";
+      for (const word of para.split(/\s+/).filter(Boolean)) {
+        const test = line ? line + " " + word : word;
+        if (ctx.measureText(test).width > maxW && line) { out.push(line); line = word; }
+        else line = test;
+      }
+      out.push(line);
     }
-    if (line) ctx.fillText(line, x, yy);
+    return out;
+  };
+  const drawLines = (lines, x, y, maxW, size, align) => {
+    lines.forEach((ln, i) => {
+      const dx = align === "center" ? (maxW - ctx.measureText(ln).width) / 2
+        : align === "right" ? maxW - ctx.measureText(ln).width : 0;
+      ctx.fillText(ln, x + dx, y + i * size * 1.35);
+    });
+  };
+  const wrapText = (text, x, y, maxW, size) => {
+    const font = "500 " + size + "px " + family;
+    drawLines(layoutText(text, maxW, font), x, y, maxW, size, "left");
   };
   // Badges are drawn last (on top of everything) at the anchor each item
   // chose; BADGE_W is reserved so the item's own text starts after it.
@@ -115700,30 +115759,73 @@ function rambleSnapshot(items, imgFor, view, opts) {
         ctx.font = "700 11px sans-serif";
         badge(it, bx + 4, by + 4);
       } else {
-        const framed = w.type === "sticky" || w.type === "textbox";
+        // Notes and text as the board draws them (WorkflowWbItem): the item's
+        // font size, weight and alignment, wrapped in its padding, all scaled
+        // with the picture.
+        const sticky = w.type === "sticky";
+        const framed = sticky || w.type === "textbox";
+        const fs = wbFontPx(w.fontSize, sticky ? 14 : WB_FONT_SIZES.md) * s;
+        const font = (w.italic ? "italic " : "") + (w.bold ? 700 : 500) + " " + fs + "px " + family;
+        const align = w.align || (w.type === "textbox" ? "center" : "left");
         if (framed) {
-          if (w.type === "sticky") { ctx.fillStyle = "#fef3c7"; ctx.fillRect(bx, by, bwS, bhS); }
-          ctx.strokeStyle = col(w.color); ctx.lineWidth = 2;
-          ctx.strokeRect(bx, by, bwS, bhS);
+          ctx.save();
+          ctx.beginPath(); ctx.rect(bx, by, bwS, bhS);
+          // Fills take the board's own token colour (a canvas ignores a colour
+          // it cannot parse, so the snapshot ink stays as the fallback).
+          const paint = (tok) => { ctx.fillStyle = col(tok); ctx.fillStyle = rambleWbColor(tok); };
+          if (sticky) {
+            ctx.fillStyle = "#fdfcf8"; ctx.fill();
+            ctx.globalAlpha *= 0.34; paint(w.color || "yellow"); ctx.fill();
+          } else if (w.fill !== "none") {
+            ctx.globalAlpha *= Math.max(0, Math.min(1, w.fillOpacity ?? 0.16));
+            paint(w.fill || w.color || "blue"); ctx.fill();
+          }
+          ctx.restore();
+          if (!sticky && w.stroke !== "none") {
+            ctx.strokeStyle = col(w.stroke || w.color || "blue"); ctx.lineWidth = Math.max(1, 1.5 * s);
+            ctx.strokeRect(bx, by, bwS, bhS);
+          }
+          const padX = 12 * s, padY = (sticky ? 12 : 10) * s;
+          const top = tagged && !it.gone ? Math.max(padY, 4 + BADGE_H + 4) : padY;
           badge(it, bx + 4, by + 4);
-          ctx.fillStyle = "#111827";
-          wrapText(w.text || "", bx + 6, by + 6 + BADGE_H + 4, Math.max(40, bwS - 12), 14);
+          const maxW = Math.max(20, bwS - 2 * padX);
+          const lines = layoutText(w.text || "", maxW, font);
+          const textH = lines.length * fs * 1.35;
+          const v = w.vAlign || (sticky ? "top" : "middle");
+          const room = bhS - top - padY;
+          const ty = v === "middle" ? by + top + (room - textH) / 2 : v === "bottom" ? by + bhS - padY - textH : by + top;
+          ctx.save();
+          if (sticky) { ctx.beginPath(); ctx.rect(bx, by, bwS, bhS); ctx.clip(); }   // a sticky clips its text
+          ctx.fillStyle = sticky ? "#2b2f38" : (w.textColor ? col(w.textColor) : "#111827");
+          drawLines(lines, bx + padX, ty, maxW, fs, align);
+          ctx.restore();
         } else {
           // Plain text (headings, captions): the badge leads the first line.
           ctx.font = "700 11px sans-serif";
           const used = badge(it, bx, by + 1);
-          ctx.fillStyle = "#111827";
-          wrapText(w.text || "", bx + used + 6, by, Math.max(40, bwS - used - 6), 14);
+          ctx.fillStyle = w.color ? col(w.color) : "#111827";
+          const lines = layoutText(w.text || "", Math.max(20, bwS - used - (used ? 6 : 0)), font);
+          drawLines(lines, bx + used + (used ? 6 : 0), by, Math.max(20, bwS - used), fs, used ? "left" : align);
         }
       }
       continue;
     }
     const n = it.node;
     const img = n.kind === "asset" ? imgFor(it.id) : null;
+    const dia = n.kind === "mermaid" && diagrams ? diagrams.get(it.id) : null;
     if (img && img.complete && img.naturalWidth) {
       try { ctx.drawImage(img, bx, by, bwS, bhS); } catch {}
       ctx.strokeStyle = "#9ca3af"; ctx.lineWidth = 1;
       ctx.strokeRect(bx, by, bwS, bhS);
+    } else if (dia) {
+      // The diagram card: a white sheet, the diagram fitted inside its 12px pad.
+      ctx.fillStyle = "#ffffff"; ctx.fillRect(bx, by, bwS, bhS);
+      ctx.strokeStyle = "#d1d5db"; ctx.lineWidth = 1;
+      ctx.strokeRect(bx, by, bwS, bhS);
+      const pad = 12 * s, k = Math.min((bwS - 2 * pad) / dia.w, (bhS - 2 * pad) / dia.h);
+      if (k > 0) {
+        try { ctx.drawImage(dia.img, bx + (bwS - dia.w * k) / 2, by + (bhS - dia.h * k) / 2, dia.w * k, dia.h * k); } catch {}
+      }
     } else {
       ctx.strokeStyle = "#9ca3af"; ctx.lineWidth = 2;
       ctx.strokeRect(bx, by, bwS, bhS);
@@ -115865,7 +115967,7 @@ async function rambleWritePrompt(items, talk, current) {
     if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
     return String(j.text || "");
   };
-  const snap = lines.length ? rambleSnapshot(items, rambleImgFor) : null;
+  const snap = lines.length ? rambleSnapshot(items, rambleImgFor, null, { diagrams: await rambleDiagramPictures(items) }) : null;
   let out = null;
   if (snap && snap.url) { try { out = await run({ skill: "describe", input_data_uri: snap.url }); } catch {} }
   if (out == null) out = await run({ skill: "llm" });
@@ -115912,14 +116014,14 @@ function rambleBoardToDoc(arr, dx, dy, sec, dropWbIds) {
 // to the canvas or a scratchpad says what it is for.
 function rambleNoteItem(text, x, y) {
   const w = 380;
-  const rows = String(text).split("\n").reduce((n, l) => n + Math.max(1, Math.ceil((l.length * 7.4) / (w - 28))), 0);
-  return { id: "note", kind: "wb", wb: wbMakeItem("textbox", { x, y, w, h: Math.max(100, rows * 20 + 36), text }) };
+  const h = Math.max(100, _measureWrappedTextHeight(text, w - 27, WB_FONT_SIZES.md) + 23);
+  return { id: "note", kind: "wb", wb: wbMakeItem("textbox", { x, y, w, h, text }) };
 }
 
 // Ramble opens from the chat composer as a popup over everything (the icon
 // left of Send). onSendToChat({ text, attachments }) hands the prompt and a
 // picture of the board to that composer, which sends them.
-function RambleView({ onClose, onSendToChat }) {
+function RambleView({ onClose, onSendToChat, minimised = false, onMinimise }) {
   const [camState, setCamState] = useState("idle"); // idle | starting | on | error
   const [camError, setCamError] = useState("");
   const [camSkipped, setCamSkipped] = useState(() => { try { return localStorage.getItem(RAMBLE_START_KEY) === "voice"; } catch { return false; } }); // "Voice only" (saved)
@@ -115959,28 +116061,47 @@ function RambleView({ onClose, onSendToChat }) {
   const ccOpenRef = useRef(false);
   ccOpenRef.current = ccOpen;
   // While open the popup has the keyboard: focus moves into it, and no
-  // canvas surface behind it takes keys (the input arbiter). Esc or ⌥/Alt+R
-  // closes it unless Controls, the hand setup, the drawing check or a
-  // dialog is up.
+  // canvas surface behind it takes keys (the input arbiter). Esc closes it
+  // unless Controls, the hand setup, the drawing check or a dialog is up;
+  // ⌥/Alt+R, the key that opened it, minimises it. Minimised (RambleHost
+  // hides it, the board and the talk carry on) it gives the keyboard and
+  // the surface back, and every Ramble key handler stands down.
   const popRef = useRef(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  const minimiseRef = useRef(onMinimise);
+  minimiseRef.current = onMinimise;
+  const minRef = useRef(minimised);
+  minRef.current = minimised;
   useEffect(() => {
+    if (minimised) {
+      try { const a = document.activeElement; if (a && a.closest && a.closest("#ramble-layer")) a.blur(); } catch {}
+      return;
+    }
     wfClaimSurface("ramble");
     try { if (popRef.current) popRef.current.focus({ preventScroll: true }); } catch {}
+    return () => wfReleaseSurface("ramble");
+  }, [minimised]);
+  useEffect(() => {
     const onKey = (e) => {
-      // ⌥/Alt+R, the key that opened it, closes it too (and never types
-      // its character into the prompt).
+      if (minRef.current) return;
+      // ⌥/Alt+R never types its character into the prompt.
       const altR = e.code === "KeyR" && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey;
       if (altR) e.preventDefault();
-      if ((e.key !== "Escape" && !(altR && !e.repeat)) || ccOpenRef.current || setupOpenRef.current || drawcalOpenRef.current) return;
+      if (altR) {
+        if (e.repeat || document.querySelector(".modal-scrim") || !minimiseRef.current) return;
+        e.stopPropagation();
+        minimiseRef.current();
+        return;
+      }
+      if (e.key !== "Escape" || ccOpenRef.current || setupOpenRef.current || drawcalOpenRef.current) return;
       if (document.querySelector(".modal-scrim")) return;
       e.preventDefault();
       e.stopPropagation();
       closeRef.current();
     };
     window.addEventListener("keydown", onKey, true);
-    return () => { window.removeEventListener("keydown", onKey, true); wfReleaseSurface("ramble"); };
+    return () => window.removeEventListener("keydown", onKey, true);
   }, []);
   // The drawing key held right now (see the key handler) and its tool.
   const heldKeyRef = useRef(null);
@@ -116492,13 +116613,14 @@ function RambleView({ onClose, onSendToChat }) {
   }, []);
   // What the user sees right now (the stage under the camera), with ink that
   // faded lately drawn faint.
-  const viewSnapshot = () => {
+  const viewSnapshot = async () => {
     const cam = camRef.current, m = mapRef.current;
     const z = Math.max(0.05, cam.z || 1);
     const view = { x: -cam.x / z, y: -cam.y / z, w: m.w / z, h: m.h / z };
     const now = Date.now();
     const faded = fadedInkRef.current.filter((f) => now - f.t < RAMBLE_FADED_SEEN_MS).map((f) => f.it);
-    return rambleSnapshot([...faded, ...itemsRef.current], rambleImgFor, view);
+    const arr = [...faded, ...itemsRef.current];
+    return rambleSnapshot(arr, rambleImgFor, view, { diagrams: await rambleDiagramPictures(arr) });
   };
   const setInkMode = useCallback((fade) => {
     const on = !!fade;
@@ -116933,11 +117055,11 @@ function RambleView({ onClose, onSendToChat }) {
     } catch {}
   }, []);
 
-  // Gestures on/off and the setup gate the hands; with neither, tracking
-  // pauses (the camera keeps streaming).
+  // Gestures on/off and the setup gate the hands; with neither, or while
+  // minimised, tracking pauses (the camera keeps streaming).
   useEffect(() => {
-    handsLiveRef.current = drawOn && !setupOpen;
-    handsWantedRef.current = drawOn || setupOpen;
+    handsLiveRef.current = drawOn && !setupOpen && !minimised;
+    handsWantedRef.current = (drawOn || setupOpen) && !minimised;
     if (!handsLiveRef.current) {
       const it = interactRef.current;
       const dropped = !!it.stroke;
@@ -116947,7 +117069,7 @@ function RambleView({ onClose, onSendToChat }) {
       if (dropped && inkFadesRef.current) inkScheduleFade();   // the drop must not strand fading ink
     }
     if (visionRef.current) { try { visionRef.current.setPaused(!handsWantedRef.current); } catch {} }
-  }, [drawOn, setupOpen]);
+  }, [drawOn, setupOpen, minimised]);
 
   // Hand setup: opens by itself the first time a camera comes on (per camera,
   // until finished or closed once); Hand setup in the Control Center reruns
@@ -117550,12 +117672,12 @@ function RambleView({ onClose, onSendToChat }) {
       return !!(tg && (tg.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(tg.tagName || "")));
     };
     const down = (e) => {
-      if (!isSpace(e) || skip(e) || setupOpenRef.current) return;
+      if (!isSpace(e) || skip(e) || setupOpenRef.current || minRef.current) return;
       // A focused button must not also click on Space.
       e.preventDefault();
       if (!e.repeat) spaceRef.current();
     };
-    const up = (e) => { if (isSpace(e) && !skip(e) && !setupOpenRef.current) e.preventDefault(); };
+    const up = (e) => { if (isSpace(e) && !skip(e) && !setupOpenRef.current && !minRef.current) e.preventDefault(); };
     window.addEventListener("keydown", down, true);
     window.addEventListener("keyup", up, true);
     return () => { window.removeEventListener("keydown", down, true); window.removeEventListener("keyup", up, true); };
@@ -117622,9 +117744,12 @@ function RambleView({ onClose, onSendToChat }) {
       const style = a.style === "text" || a.style === "box" ? a.style : "sticky";
       const color = WB_COLOR_TOKENS.includes(a.color) ? a.color : undefined;
       let w, h, type;
-      if (style === "text") { type = "text"; w = Math.min(520, Math.max(160, text.length * 9)); h = 32 * Math.ceil((text.length * 9) / w); }
-      else if (style === "box") { type = "textbox"; w = Math.min(360, Math.max(200, text.length * 6)); h = Math.max(100, 26 * Math.ceil((text.length * 7.5) / w) + 40); }
-      else { type = "sticky"; w = 200; h = Math.max(180, 22 * Math.ceil((text.length * 7) / 170) + 40); }
+      // Heights measured at the font each type draws with (WorkflowWbItem), so
+      // the text fits its box: text lg, a box md inside 12px + border, a
+      // sticky 14px inside 12px.
+      if (style === "text") { type = "text"; w = Math.min(520, Math.max(160, text.length * 9)); h = _measureWrappedTextHeight(text, w, WB_FONT_SIZES.lg); }
+      else if (style === "box") { type = "textbox"; w = Math.min(360, Math.max(200, text.length * 6)); h = Math.max(100, _measureWrappedTextHeight(text, w - 27, WB_FONT_SIZES.md) + 23); }
+      else { type = "sticky"; w = 200; h = Math.max(180, _measureWrappedTextHeight(text, w - 24, 14) + 24); }
       const r = placeRect(w, h, a);
       const payload = { x: r.x, y: r.y, w, h, text };
       if (color) payload.color = color;
@@ -117766,7 +117891,8 @@ function RambleView({ onClose, onSendToChat }) {
     }),
     look_at_canvas: async (a) => {
       const all = a && a.area === "all";
-      const snap = all ? rambleSnapshot(itemsRef.current, rambleImgFor) : viewSnapshot();
+      const snap = all ? rambleSnapshot(itemsRef.current, rambleImgFor, null, { diagrams: await rambleDiagramPictures(itemsRef.current) })
+        : await viewSnapshot();
       if (!snap || !snap.count) return { ok: true, empty: true, note: all ? "The canvas is empty." : "Nothing is in the user's view. Try area all." };
       return {
         ok: true,
@@ -117929,7 +118055,9 @@ function RambleView({ onClose, onSendToChat }) {
       if (interactRef.current.stroke) commitStroke();
       await new Promise((r) => setTimeout(r, 30));
       const arr = itemsRef.current.filter((x) => !x.temp);
-      const snap = arr.length ? rambleSnapshot(arr, rambleImgFor, null, { badges: false }) : null;
+      const snap = arr.length
+        ? rambleSnapshot(arr, rambleImgFor, null, { badges: false, maxPx: 2000, diagrams: await rambleDiagramPictures(arr) })
+        : null;
       const attachments = [];
       if (snap && snap.url) {
         const up = await uploadDataUriAttachment(snap.url, "ramble-board.jpg");
@@ -117971,7 +118099,7 @@ function RambleView({ onClose, onSendToChat }) {
   toggleDrawRef.current = toggleDraw;
   useEffect(() => {
     const onKey = (e) => {
-      if ((e.key !== "d" && e.key !== "D") || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+      if ((e.key !== "d" && e.key !== "D") || e.metaKey || e.ctrlKey || e.altKey || e.repeat || minRef.current) return;
       const tg = e.target;
       if (tg && (tg.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(tg.tagName || ""))) return;
       if (setupOpenRef.current) return;
@@ -118000,6 +118128,7 @@ function RambleView({ onClose, onSendToChat }) {
       heldKeyRef.current = null; heldToolRef.current = null; setHeldTool(null);
     };
     const down = (e) => {
+      if (minRef.current) return;
       if (e.key === "Shift") {
         if (!shiftRef.current) { shiftRef.current = true; setShiftHeld(true); }
         return;
@@ -118029,6 +118158,18 @@ function RambleView({ onClose, onSendToChat }) {
       window.removeEventListener("blur", lift);
     };
   }, []);
+  // Minimising lifts a held pen key and Shift and closes Controls.
+  useEffect(() => {
+    if (!minimised) return;
+    shiftRef.current = false; setShiftHeld(false);
+    heldKeyRef.current = null; heldToolRef.current = null; setHeldTool(null);
+    setCcOpen(false);
+  }, [minimised]);
+  // The talk's state for the composers' wave icons (rambleSetParked).
+  useEffect(() => {
+    rambleSetParked({ talk: liveStatus === "live" ? (liveMuted ? "muted" : "live") : "off" });
+  }, [liveStatus, liveMuted]);
+  useEffect(() => () => rambleSetParked({ talk: "off" }), []);
 
   // Drawing check: the stored correction follows the drawing hand and the
   // camera flips; the check applies each refit live and Skip restores the
@@ -118118,6 +118259,8 @@ function RambleView({ onClose, onSendToChat }) {
           ${liveStatus === "live" ? html`<span className="go-live-dot is-live"></span>` : html`<${Icon.Wave}/>`}
           <span className="go-live-label">${liveLabel}</span>
         </button>
+        ${onMinimise && html`<button type="button" className="th-icon-btn ramble-min-btn" title="Minimise - ⌥/Alt+R"
+          aria-label="Minimise" aria-keyshortcuts="Alt+R" onClick=${onMinimise}><${Icon.Minus}/></button>`}
         <button type="button" className="th-icon-btn ramble-close-btn" title="Close - Esc" aria-label="Close"
           onClick=${onClose}><${Icon.Close}/></button>
       </div>
@@ -118274,21 +118417,59 @@ function RambleView({ onClose, onSendToChat }) {
 // tree, and it outlives the composer that opened it.
 function RambleHost() {
   const [req, setReq] = useState(null);   // { onSend }
+  // Minimised: the popup stays mounted (board, camera and talk carry on) but
+  // hidden; a composer's wave icon or ⌥/Alt+R brings it back.
+  const [min, setMin] = useState(false);
   useEffect(() => {
     const onOpen = (e) => {
       const d = e && e.detail;
       if (!d) return;
       d.handled = true;
-      setReq((cur) => cur || { onSend: d.onSend });
+      // Brought back from a composer, Send to chat lands in that composer.
+      setReq((cur) => (cur ? { ...cur, onSend: d.onSend || cur.onSend } : { onSend: d.onSend }));
+      setMin(false);
     };
     window.addEventListener("th:ramble-open", onOpen);
     return () => window.removeEventListener("th:ramble-open", onOpen);
   }, []);
-  const close = useCallback(() => setReq(null), []);
+  // ⌥/Alt+R brings it back from anywhere, with or without a composer on
+  // screen (capture phase: a composer's own ⌥/Alt+R sees it taken).
+  useEffect(() => {
+    if (!req || !min) return;
+    const onKey = (e) => {
+      if (e.code !== "KeyR" || !e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || e.repeat) return;
+      e.preventDefault();
+      setMin(false);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [req, min]);
+  useEffect(() => { rambleSetParked({ min: !!(req && min) }); }, [req, min]);
+  const close = useCallback(() => { setReq(null); setMin(false); }, []);
+  const minimise = useCallback(() => setMin(true), []);
   if (!req) return null;
-  return createPortal(html`<div className="ramble-scrim">
-    <${RambleView} onClose=${close} onSendToChat=${req.onSend}/>
+  return createPortal(html`<div className="ramble-scrim" data-minimised=${min ? "true" : "false"} aria-hidden=${min ? "true" : undefined}>
+    <${RambleView} onClose=${close} onSendToChat=${req.onSend} minimised=${min} onMinimise=${minimise}/>
   </div>`, rambleLayer());
+}
+// Ramble's state for the chat composers' wave icons: { min } while the popup
+// is minimised, { talk: "off" | "live" | "muted" } for its voice talk.
+let _rambleParked = { min: false, talk: "off" };
+const _rambleParkedSubs = new Set();
+function rambleSetParked(patch) {
+  const next = { ..._rambleParked, ...patch };
+  if (next.min === _rambleParked.min && next.talk === _rambleParked.talk) return;
+  _rambleParked = next;
+  for (const fn of _rambleParkedSubs) fn(next);
+}
+function useRambleParked() {
+  const [v, setV] = useState(_rambleParked);
+  useEffect(() => {
+    _rambleParkedSubs.add(setV);
+    setV(_rambleParked);
+    return () => { _rambleParkedSubs.delete(setV); };
+  }, []);
+  return v;
 }
 // The popup's own node under <body>. Keys, clipboard and drops inside it
 // stop here, so the editor's and the canvas's window shortcuts never fire

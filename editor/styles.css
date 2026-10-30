@@ -26767,6 +26767,23 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
 }
 .chat-composer-side:hover, .chat-composer-ramble:hover { color: var(--text); }
 .chat-composer-side svg, .chat-composer-ramble svg { width: 16px; height: 16px; }
+/* A minimised Ramble: the wave icon takes the accent and brings it back,
+   with a pulsing dot while its mic is on. */
+.chat-composer-ramble[data-parked="true"] {
+  position: relative; border-radius: 6px;
+  color: var(--accent-text, var(--accent)); background: var(--accent-soft);
+}
+.chat-composer-ramble[data-parked="true"][data-talk="live"]::after {
+  content: ""; position: absolute; top: 3px; right: 1px;
+  width: 7px; height: 7px; border-radius: 50%;
+  background: color-mix(in oklab, var(--success, #16A34A) 80%, var(--text));
+  box-shadow: 0 0 0 1.5px var(--bg);
+  animation: ramble-parked-pulse 1.4s ease-in-out infinite;
+}
+@keyframes ramble-parked-pulse { 50% { transform: scale(0.72); } }
+@media (prefers-reduced-motion: reduce) {
+  .chat-composer-ramble[data-parked="true"][data-talk="live"]::after { animation: none; }
+}
 .chat-composer-send:hover:not([disabled]) { filter: brightness(1.05); }
 .chat-composer-send[disabled] {
   background: var(--surface-3);
@@ -35471,6 +35488,9 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
 :root[data-theme="dark"] .ramble-scrim { background: rgba(0, 0, 0, 0.55); }
 :root[data-theme="dark"] .ramble-view { border-color: var(--border-strong); }
 .ramble-close-btn { margin-left: 2px; }
+/* Minimised (RambleHost): hidden but kept laid out, so the stage keeps its
+   size and the board, camera and talk carry on behind the app. */
+.ramble-scrim[data-minimised="true"] { visibility: hidden; pointer-events: none; }
 /* Stage on the left, the prompt column on the right. */
 .ramble-main { flex: 1 1 auto; min-height: 0; display: flex; }
 /* The stage is an endless canvas with the workflow canvas's dot lattice. */
