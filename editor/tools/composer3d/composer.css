@@ -71,7 +71,6 @@ main { grid-template-columns:240px minmax(140px,1fr) 280px; min-height:0; }
 #timeline { flex:0 0 150px; overflow:auto; background:var(--wv-surface); }
 #objectsPanel { width:240px; background:var(--wv-surface); }
 #inspector { width:280px; background:var(--wv-surface); }
-body.detached-panels #topbar { left:0!important; right:0!important; }
 button[aria-selected=true],button[aria-pressed=true] { background:var(--wv-accent-soft); color:var(--accent); }
 .transport { flex-wrap:wrap; }
 body[data-tab=render] #coreCanvas { min-width:0; }

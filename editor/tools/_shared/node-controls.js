@@ -75,6 +75,13 @@
     document.body.classList.add('wn-hosted-outputs');
     root.addEventListener('message',e=>{const d=e.data;if(e.source===root.parent && e.origin===location.origin && d?.nodeId===nodeId && d.type===prefix+':chrome-command' && ids.includes(d.action))document.getElementById(d.action)?.click();});
   }
+  function observeTopBars(){
+    const observer=new ResizeObserver(entries=>{
+      if(entries.some(entry=>{const height=entry.target.offsetHeight;const changed=entry.target.__wnTopHeight!==height;entry.target.__wnTopHeight=height;return changed;}))root.dispatchEvent(new Event('resize'));
+    });
+    document.querySelectorAll('[data-float-panel="top"]').forEach(el=>observer.observe(el));
+  }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',observeTopBars,{once:true});else observeTopBars();
   root.WovenNodeControls={icon,menu,close,group,action,outputs,chromeZoom:1};
   root.addEventListener('message',e=>{const d=e.data;const id=new URLSearchParams(location.search).get('nodeId');
     if(e.source!==root.parent || e.origin!==location.origin || d?.nodeId!==id || !['font:chrome-zoom','image:chrome-zoom','hyperframes:chrome-zoom','c3d:chrome-zoom'].includes(d.type))return;

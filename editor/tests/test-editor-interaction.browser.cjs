@@ -206,9 +206,10 @@ async function native(page, base) {
     for(const z of [.7,1,1.4]){
       await page.evaluate(z=>drivenScale(z),z);await page.waitForTimeout(150);
       const frame=await page.locator('.workflow-driven-frame').boundingBox();
-      const local=await iframe.locator('body').evaluate(()=>({viewport:innerWidth,button:document.querySelector('[data-float-panel] .wn-button')?.getBoundingClientRect().width,core:document.getElementById('coreCanvas').getBoundingClientRect().width}));
+      const local=await iframe.locator('body').evaluate(()=>({viewport:innerWidth,button:document.querySelector('[data-float-panel] .wn-button')?.getBoundingClientRect().width,core:document.getElementById('coreCanvas').getBoundingClientRect().width,toolbar:document.querySelector('[data-float-panel="top"]')?.getBoundingClientRect().width}));
       assert.ok(Math.abs(frame.width/local.viewport-1)<.02,'iframe chrome stays at screen scale '+kind+' '+z);
       assert.ok(Math.abs(local.core-700*z)<3,'artwork stays attached to node at '+z);
+      assert.ok(Math.abs(local.toolbar-local.core)<2,'toolbar stays above the middle node for '+kind+' at '+z);
       await page.screenshot({path:path.join(output,kind+'-host-'+z+'.png')});
     }
   }

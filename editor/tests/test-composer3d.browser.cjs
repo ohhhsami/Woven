@@ -60,6 +60,8 @@ async function main(){
       assert.ok(Math.abs(frame.y+layout.core.top-node.y-30*zoom)<2,'core top clears node header');
       assert.ok(frame.y+layout.toolbar.bottom<=node.y-6,'toolbar clears node header');
       assert.equal(Math.round(layout.left.width),240);assert.equal(Math.round(layout.right.width),280);
+      assert.ok(Math.abs(layout.toolbar.left-layout.core.left)<1,'toolbar starts at the middle node');
+      assert.ok(Math.abs(layout.toolbar.right-layout.core.right)<1,'toolbar ends at the middle node');
       await page.screenshot({path:path.join(output,'panels-'+theme+'-'+zoom+'.png')});
     }
     await page.evaluate(()=>{fixture.setZoom(1);fixture.setActive(false);});

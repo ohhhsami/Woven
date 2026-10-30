@@ -92,7 +92,9 @@ body.detached-panels [data-float-panel="right"] {
   right: 0 !important; left: auto !important;
   top: var(--panel-t, 0px) !important; bottom: var(--panel-b, 0px) !important;
 }
+/* Top chrome spans the middle node, excluding the outside side panels. */
 body.detached-panels [data-float-panel="top"] {
+  min-width: 0; width: auto !important; box-sizing: border-box;
   top: 0 !important; bottom: auto !important;
   left: var(--panel-l, 0px) !important; right: var(--panel-r, 0px) !important;
 }
