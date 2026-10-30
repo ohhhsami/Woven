@@ -179,6 +179,7 @@ _GITIGNORE_LOCAL = [
     "editor/chat.jsonl",        # local chat transcript - large, machine-local, never sync
     "editor/chat-queues.json",  # pending follow-ups per run - machine-local, same lifecycle as chat.jsonl
     "editor/side-chats.json",   # side chats per run (side_chat.py) - machine-local, same lifecycle as chat.jsonl
+    "editor/chat-context/",     # last context breakdown per run (_ctx_usage_save) - machine-local, same lifecycle as chat.jsonl
     "editor/.chat-trash.jsonl", # LEGACY deleted-chat log, no longer written (see _chat_jsonl_purge_run); listed so projects that already committed one untrack it
     ".history/",                # undo stack - transient (matches duplicate's skip set)
     ".trash/",                  # transient scratch
@@ -14867,9 +14868,69 @@ def _ctx_usage_take(state: "RunState", frame: dict) -> bool:
                                                if appended and binary else None)
         except Exception as e:
             print(f"[ctx-usage] {state.run_id}: {e}", flush=True)
+        _ctx_usage_save(state)
     if done is not None:
         done.set()
     return True
+
+
+# The last breakdown of each run also lives on disk beside its transcript.
+# Memory holds it only while the RunState lives, so a daemon restart left a
+# parked thread with no breakdown and the window guess in its place. One
+# small file per run, rewritten each time the CLI answers; a compact or a
+# runtime handoff deletes it with the memory copy, a chat delete with the run.
+def _ctx_usage_dir(project_root=None, system=False) -> str:
+    if system:
+        return os.path.join(_system_chats_dir(), "chat-context")
+    return os.path.join(project_root or DEFAULT_PROJECT_ROOT, "editor", "chat-context")
+
+
+def _ctx_usage_dir_of(state: "RunState") -> str:
+    return _ctx_usage_dir(getattr(state, "project_root", None),
+                          getattr(state, "scope", None) == "system")
+
+
+def _ctx_usage_save(state: "RunState") -> None:
+    snap = state._ctx_usage
+    if not snap:
+        return
+    try:
+        d = _ctx_usage_dir_of(state)
+        os.makedirs(d, exist_ok=True)
+        path = os.path.join(d, state.run_id + ".json")
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(snap, f)
+        os.replace(tmp, path)
+    except Exception as e:
+        print(f"[ctx-usage] {state.run_id}: save failed: {e}", flush=True)
+
+
+def _ctx_usage_load(run_id: str, dirs):
+    """The saved breakdown of `run_id` from the first of `dirs` holding one."""
+    for d in dirs:
+        try:
+            with open(os.path.join(d, run_id + ".json"), "r", encoding="utf-8") as f:
+                snap = json.load(f)
+        except Exception:
+            continue
+        if isinstance(snap, dict):
+            return snap
+    return None
+
+
+def _ctx_usage_drop(d: str, run_ids) -> None:
+    for rid in ([run_ids] if isinstance(run_ids, str) else run_ids):
+        try:
+            os.remove(os.path.join(d, rid + ".json"))
+        except OSError:
+            pass
+
+
+def _ctx_usage_forget(state: "RunState") -> None:
+    """Drop the breakdown of a session that is gone (compact, handoff)."""
+    state._ctx_usage = None
+    _ctx_usage_drop(_ctx_usage_dir_of(state), state.run_id)
 
 
 def _compact_gate_pending(state: "RunState") -> bool:
@@ -15009,7 +15070,7 @@ def _compact_commit(state: "RunState", summary: str, ctx_before, reason: str, co
     })
     state.session_id = None
     state.context_tokens = None
-    state._ctx_usage = None
+    _ctx_usage_forget(state)
     return {"ok": True, "deferred": False, "reason": reason,
             "contextTokensBefore": ctx_before,
             "summaryChars": len(summary)}
@@ -15162,7 +15223,7 @@ def _switch_chat_execution(state, choice):
     if handoff:
         state.session_id = None
         state.context_tokens = None
-        state._ctx_usage = None
+        _ctx_usage_forget(state)
         state._compact_epoch += 1
         state.permission_mode = AGENT_DEFS[runtime].get("permission_default")
     state.agent_id, state.model = runtime, model
@@ -18401,7 +18462,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self._run_queue_get(m_q.group(1))
         m_ctx = re.match(r"^/__run/([0-9a-f]{6,64})/context$", url_path)
         if m_ctx:
-            return self._run_context_get(m_ctx.group(1))
+            return self._run_context_get(m_ctx.group(1), urllib.parse.parse_qs(parsed.query))
         if url_path == "/__chat":
             return self._chat_history(urllib.parse.parse_qs(parsed.query))
         if url_path == "/__chat_search":
@@ -39315,13 +39376,24 @@ class H(http.server.SimpleHTTPRequestHandler):
     #   or exited run answers with the last cached one, `live: false`.
     #   {available: false} when there is neither (other runtimes, a run from
     #   before the daemon restarted, or a fresh session after a compact).
-    def _run_context_get(self, run_id):
+    def _run_context_get(self, run_id, qs):
         with RUNS_LOCK:
             state = RUNS.get(run_id)
-        if not state:
-            return self._reply(200, {"available": False})
-        fresh = _ctx_usage_request(state, wait=True)
-        snap = fresh or state._ctx_usage
+        fresh = _ctx_usage_request(state, wait=True) if state else None
+        snap = fresh or (state._ctx_usage if state else None)
+        if not snap:
+            # Parked, or from before a daemon restart: the last one saved.
+            if state:
+                dirs = [_ctx_usage_dir_of(state)]
+            else:
+                try:
+                    dirs = [_ctx_usage_dir(resolve_project_root(qs))]
+                except ValueError:
+                    dirs = []
+                dirs.append(_ctx_usage_dir(system=True))
+            snap = _ctx_usage_load(run_id, dirs)
+            if snap and state:
+                state._ctx_usage = snap
         if not snap:
             return self._reply(200, {"available": False})
         return self._reply(200, dict(snap, available=True, live=fresh is not None))
@@ -39529,12 +39601,14 @@ class H(http.server.SimpleHTTPRequestHandler):
             purged += _chat_jsonl_purge_run(_chat_jsonl_path(project_root, "main"),
                                             proj_targets)
             _run_titles_forget(_run_titles_path(project_root), proj_targets)
+            _ctx_usage_drop(_ctx_usage_dir(project_root), proj_targets)
         # A ghost might be a system thread; sweep the section files for those.
         sys_targets = system_ids | ghosts
         if sys_targets:
             for pth, _sec in _system_chat_candidate_files():
                 purged += _chat_jsonl_purge_run(pth, sys_targets)
             _run_titles_forget(_system_run_titles_path(), sys_targets)
+            _ctx_usage_drop(_ctx_usage_dir(system=True), sys_targets)
         with RUNS_LOCK:
             for r in run_ids:
                 RUNS.pop(r, None)
@@ -39591,6 +39665,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             # drop this run's entry so it can't outlive the history.
             _run_titles_forget(os.path.join(os.path.dirname(p), "run-titles.json"),
                                run_id)
+            _ctx_usage_drop(os.path.join(os.path.dirname(p), "chat-context"), run_id)
         # Drop from the live registry last so a concurrent _runs_list can't
         # re-merge in-memory state after we've purged the on-disk history.
         with RUNS_LOCK:
