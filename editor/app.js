@@ -90789,7 +90789,7 @@ function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize
       data-lod=${workflowAppNodeLodHidden(lodVisible, zoom) ? "far" : "full"}
       style=${embedded
         ? { position: "absolute", inset: 0, width: "100%", height: "100%" }
-        : { "--node-control-scale":1/Math.max(.1,zoom||1), "--node-panel-height":Math.max(80,(h-30)*(zoom||1))+"px",left: node.x + "px", top: node.y + "px", width: w + "px", height: h + "px", overflow: detached ? "visible" : undefined }}
+        : { "--node-panel-height":Math.max(80,h-30)+"px",left: node.x + "px", top: node.y + "px", width: w + "px", height: h + "px", overflow: detached ? "visible" : undefined }}
     >
       ${workflowAppNodeLodHidden(lodVisible, zoom) && html`<${WorkflowLodVeil} zoom=${zoom} glyph=${"▣"} label=${"Composer"} mode="fill"/>`}
       <div className="workflow-node-bar" onMouseDown=${onHandleDown}>
@@ -90831,7 +90831,7 @@ function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize
         <span className="workflow-node-composer-dim" title="Canvas pixel dimensions">${canvasW}×${canvasH}</span>
         <button title="Remove" className="workflow-node-close" onClick=${(e) => { e.stopPropagation(); onRemove(); }}><${Icon.Close}/></button>
       </div>
-      ${selected && html`<div className="wn-toolbar workflow-composer-top" style=${{transform:'scale('+(1/Math.max(.1,zoom||1))+')'}} onMouseDown=${e=>e.stopPropagation()}>
+      ${selected && html`<div className="wn-toolbar workflow-composer-top" onMouseDown=${e=>e.stopPropagation()}>
         <button className="wn-button" title="Select and move" aria-label="Select and move" aria-pressed="true"><${WovenNodeIcon} name="select"/></button>
         <${WovenNodeMenu} label="Align to canvas" icon="layers" items=${COMPOSER_ALIGN_PRESETS.filter(p=>!p.id.startsWith("stretch")&&p.id!=="fill").map(p=>({label:p.hint||p.id,disabled:activeLayerIdx==null||_posActive,reason:_posActive?'Controlled by Position node':'Select a layer',run:()=>applyAlign(p)}))}/>
         <${WovenNodeMenu} label="Arrange selected layer" items=${[
@@ -93275,7 +93275,7 @@ function WorkflowVectorEditorNode({
       onFocusCapture=${e => { wfClaimSurface(e.currentTarget.closest('[data-input-surface]')?.dataset.inputSurface, e); localHistory.beginField(e); }} onBlurCapture=${localHistory.endField} onKeyDownCapture=${localHistory.fieldKey}
       data-editor-node="vector" data-node-id=${node.id}
       data-lod=${workflowAppNodeLodHidden(lodVisible, zoom) ? "far" : "full"}
-      style=${{ "--node-control-scale":1/Math.max(.1,zoom||1), "--node-panel-height":Math.max(80,(h-30)*(zoom||1))+"px",left: node.x + "px", top: node.y + "px", width: w + "px", height: h + "px", overflow: detached ? "visible" : undefined }}
+      style=${{ "--node-panel-height":Math.max(80,h-30)+"px",left: node.x + "px", top: node.y + "px", width: w + "px", height: h + "px", overflow: detached ? "visible" : undefined }}
     >
       ${workflowAppNodeLodHidden(lodVisible, zoom) && html`<${WorkflowLodVeil} zoom=${zoom} glyph=${"✐"} label=${"Vector editor"} mode="fill"/>`}
       <div className="workflow-node-bar" onMouseDown=${onHandleDown}>
@@ -93312,7 +93312,7 @@ function WorkflowVectorEditorNode({
         <span className="workflow-node-vector-dim" title="Canvas pixel dimensions">${canvasW}×${canvasH}</span>
         <button title="Remove" className="workflow-node-close" onClick=${(e) => { e.stopPropagation(); onRemove(); }}><${Icon.Close}/></button>
       </div>
-        <div className="wn-toolbar workflow-vector-top" style=${{ "--node-control-scale": 1 / Math.max(.1, zoom || 1) }} onMouseDown=${e => e.stopPropagation()}>
+        <div className="wn-toolbar workflow-vector-top" onMouseDown=${e => e.stopPropagation()}>
           ${nodeEditId ? html`<span className="wn-mode-label">Editing points</span>
             <button className="wn-button" title="Select points" aria-label="Select points" aria-pressed=${pointTool === 'select'} onClick=${() => setPointTool('select')}><${WovenNodeIcon} name="points"/></button>
             <button className="wn-button" title="Add point" aria-label="Add point" aria-pressed=${pointTool === 'add'} onClick=${() => setPointTool('add')}><${WovenNodeIcon} name="plus"/></button>
@@ -96524,7 +96524,8 @@ function WorkflowDrivenToolNode({ node, zoom, selected, onSelect, onDeselect, on
   // ProtoViewerAppHost) and the node body shows a placeholder.
   const { host: tabHost, inTab, inTabRef } = useAppNodeTab(node.id, iframeRef, reportAppNodeLayout, reportLayerGeom);
   const tabLabel = node.title || cfg.label;
-  const chromeZoom = !inTab && ['font','image','hyperframes','c3d'].includes(cfg.prefix) ? Math.max(.1,zoom || 1) : 1;
+  // Graph zoom scales the entire node. Keep internal chrome dimensions unchanged.
+  const chromeZoom = 1;
   const chromeZoomRef=useRef(chromeZoom);chromeZoomRef.current=chromeZoom;
   const w = node.w || 720;
   const h = node.h || 540;

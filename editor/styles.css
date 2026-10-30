@@ -38332,7 +38332,7 @@ button.critique-row:hover .critique-row-go { color: var(--text-muted); }
 
 /* Shared node revision: floating tools, contextual properties and stable rows. */
 .wn-icon{display:inline-flex;align-items:center;justify-content:center}.wn-icon svg{width:18px;height:18px}
-.workflow-vector-top{position:absolute;left:0;bottom:calc(100% + 8px);z-index:25;transform:scale(var(--node-control-scale,1));transform-origin:left bottom;white-space:nowrap}
+.workflow-vector-top{position:absolute;left:0;bottom:calc(100% + 8px);z-index:25;transform-origin:left bottom;white-space:nowrap}
 .workflow-node-vector:not([data-detached="true"]) .workflow-vector-top{display:none}
 .wn-mode-label{font:12px var(--font-sans);padding:0 6px;color:var(--text-muted)}
 .wn-selection-popover{position:relative;font:12px var(--font-sans)}
@@ -38362,7 +38362,7 @@ button.critique-row:hover .critique-row-go { color: var(--text-muted); }
 .wn-selection-menu{position:relative}.wn-selection-menu>summary{list-style:none;cursor:pointer;font-size:12px;padding:6px}.wn-selection-menu[open]>.woven-selection-actions{display:flex;position:absolute;right:0;top:100%;background:var(--surface);padding:8px;border:1px solid var(--border);border-radius:8px;z-index:50;box-shadow:0 8px 20px #0002}
 
 .workflow-composer-top{position:absolute;left:0;bottom:calc(100% + 8px);transform-origin:left bottom;z-index:25}
-.workflow-node-vector[data-detached="true"] .workflow-node-float-panel,.workflow-node-composer[data-detached="true"] .workflow-node-float-panel{transform:scale(var(--node-control-scale,1));height:var(--node-panel-height,auto);bottom:auto}
+.workflow-node-vector[data-detached="true"] .workflow-node-float-panel,.workflow-node-composer[data-detached="true"] .workflow-node-float-panel{height:var(--node-panel-height,auto);bottom:auto}
 .workflow-vector-left.workflow-node-float-panel,.workflow-composer-left.workflow-node-float-panel{transform-origin:right top}
 .workflow-vector-right.workflow-node-float-panel,.workflow-composer-right.workflow-node-float-panel{transform-origin:left top}
 .workflow-vector-layer-row .wn-button,.workflow-composer-layer-row .wn-button{visibility:hidden}.workflow-vector-layer-row:hover .wn-button,.workflow-vector-layer-row:focus-within .wn-button,.workflow-composer-layer-row:hover .wn-button,.workflow-composer-layer-row:focus-within .wn-button{visibility:visible}

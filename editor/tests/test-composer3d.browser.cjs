@@ -53,12 +53,12 @@ async function main(){
       await page.waitForTimeout(250);
       const node=await page.locator('[data-node-id="shot"]').boundingBox(),frame=await page.locator('iframe[title="3D composer"]').boundingBox();
       const layout=await iframe.locator('body').evaluate(()=>{const rect=id=>{const r=document.getElementById(id).getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height};};return {left:rect('objectsPanel'),right:rect('inspector'),core:rect('coreCanvas'),toolbar:rect('topbar'),viewport:innerWidth};});
-      assert.ok(Math.abs(frame.width/layout.viewport-1)<.02,'chrome is screen stable at '+zoom);
-      assert.ok(frame.x+layout.left.right<=node.x-6,'objects panel stays outside the node');
-      assert.ok(frame.x+layout.right.left>=node.x+node.width+6,'inspector stays outside the node');
-      assert.ok(Math.abs(frame.x+layout.core.left-node.x)<2,'core left aligns with node');
-      assert.ok(Math.abs(frame.y+layout.core.top-node.y-30*zoom)<2,'core top clears node header');
-      assert.ok(frame.y+layout.toolbar.bottom<=node.y-6,'toolbar clears node header');
+      assert.ok(Math.abs(frame.width/layout.viewport-zoom)<.02,'chrome scales with the node at '+zoom);
+      assert.ok(frame.x+layout.left.right*zoom<=node.x-6*zoom,'objects panel stays outside the node');
+      assert.ok(frame.x+layout.right.left*zoom>=node.x+node.width+6*zoom,'inspector stays outside the node');
+      assert.ok(Math.abs(frame.x+layout.core.left*zoom-node.x)<2,'core left aligns with node');
+      assert.ok(Math.abs(frame.y+layout.core.top*zoom-node.y-30*zoom)<2,'core top clears node header');
+      assert.ok(frame.y+layout.toolbar.bottom*zoom<=node.y-6*zoom,'toolbar clears node header');
       assert.equal(Math.round(layout.left.width),240);assert.equal(Math.round(layout.right.width),280);
       assert.ok(Math.abs(layout.toolbar.left-layout.core.left)<1,'toolbar starts at the middle node');
       assert.ok(Math.abs(layout.toolbar.right-layout.core.right)<1,'toolbar ends at the middle node');
