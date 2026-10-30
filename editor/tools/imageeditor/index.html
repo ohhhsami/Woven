@@ -62,7 +62,7 @@
     border-radius:6px; padding:5px 10px; cursor:pointer; font-size:12px;
   }
   button.btn:hover{background:var(--panel2); border-color:var(--accent);}
-  button.btn:active{transform:translateY(1px);}
+  button.btn:active{transform:none;}
   button.btn.primary{background:var(--accent); border-color:var(--accent); color:var(--wv-text-on-accent, #fff); font-weight:600;}
   button.btn.primary:hover{background:var(--accent2);}
   /* ── layout ── */
@@ -260,24 +260,30 @@
   .scroll-thin::-webkit-scrollbar{width:9px; height:9px;}
   .scroll-thin::-webkit-scrollbar-thumb{background:var(--line2); border-radius:5px; border:2px solid var(--bg2);}
   .scroll-thin::-webkit-scrollbar-track{background:transparent;}
+#toolrail{width:64px;flex-basis:64px}.wn-primary-options{display:flex;align-items:center;gap:12px;max-width:420px}.wn-primary-options>div{display:flex;align-items:center;gap:6px;min-width:90px}.wn-primary-options input[type=range]{width:80px}.wn-primary-options .row{gap:4px}.wn-primary-options label{flex-basis:auto}#topbar{min-height:48px;background:var(--bg2)}.acts [hidden]{display:none}.tool.active{background:var(--wv-accent-soft);color:var(--accent)}
+body.detached-panels #topbar{left:0!important;right:0!important}body.wn-hosted-outputs #exportBtn,body.wn-hosted-outputs #bakeBtn,body.wn-hosted-outputs #undoBtn,body.wn-hosted-outputs #redoBtn{display:none}#topbar{flex-wrap:wrap;gap:8px}#rightcol{width:280px;flex-basis:280px}#sampleChip{position:absolute;display:none;pointer-events:none;padding:4px 7px;border:1px solid var(--line);border-radius:5px;color:var(--ink);background:var(--panel);z-index:21;font:11px var(--wv-font-mono)}
+.layer{min-height:40px}.layer .vis{background:transparent;border:0;padding:0;cursor:pointer}.layer .layer-more{width:28px;height:28px;visibility:hidden}.layer:hover .layer-more,.layer:focus-within .layer-more{visibility:visible}
 </style>
   <script src="../_shared/interaction.js"></script>
   <script>WovenInteraction.installFrame();</script>
+<link rel="stylesheet" href="../_shared/node-controls.css">
+<script src="../_shared/node-controls.js"></script>
 </head>
 <body>
 
 <!-- data-float-panel="top" lets detached-panels.css float this full-width bar
      across the top of the node when selected (hidden when deselected). -->
 <div id="topbar" data-float-panel="top">
-  <span class="brand">Woven <b>Image</b></span>
+  <span id="primaryToolOptions" class="wn-primary-options"></span>
   <span class="sep"></span>
   <button class="btn" id="undoBtn" title="Undo (⌘Z)">Undo</button>
   <button class="btn" id="redoBtn" title="Redo (⌘⇧Z)">Redo</button>
   <span class="spacer"></span>
+  <button class="wn-button" id="lutMenu" aria-label="Color and LUT" title="Color and LUT"></button>
   <span class="doc-size" id="docSize">1024 × 1024</span>
   <span class="sep"></span>
-  <button class="btn" id="importLutBtn" title="Import a .cube LUT as a Color Lookup layer">Import LUT</button>
-  <button class="btn" id="exportLutBtn" title="Export the selected adjustment layer as a .cube LUT">Export LUT</button>
+  <button hidden class="btn" id="importLutBtn" title="Import a .cube LUT as a Color Lookup layer">Import LUT</button>
+  <button hidden class="btn" id="exportLutBtn" title="Export the selected adjustment layer as a .cube LUT">Export LUT</button>
   <input type="file" id="lutFile" accept=".cube,.CUBE" style="display:none">
   <button class="btn" id="exportBtn">Export PNG</button>
   <button class="btn primary" id="bakeBtn">Save to node</button>
@@ -296,7 +302,7 @@
       <canvas id="viewCanvas"></canvas>
       <canvas id="overlay"></canvas>
     </div>
-    <div id="cursorRing"></div>
+    <div id="sampleChip"></div><div id="cursorRing"></div><div id="toolContextHint" class="wn-context-hint"></div>
     <div id="selBar">
       <span>Selection active</span>
       <button class="btn" id="invertSel">Invert</button>
@@ -322,13 +328,15 @@
       <div class="pane-h">
         <span>Layers</span>
         <div class="acts">
+          <button class="iconbtn" id="adjustmentsMenu" title="Adjustments" aria-label="Adjustments"></button>
+          <button class="iconbtn" id="layerMoreMenu" title="Layer actions" aria-label="Layer actions"></button>
           <button class="iconbtn" id="addRaster" title="Add raster layer"></button>
           <button class="iconbtn" id="addMask" title="Add an alpha mask to the selected layer"></button>
-          <button class="iconbtn" id="addGrad" title="Add a gradient-map layer"></button>
-          <button class="iconbtn" id="addLevels" title="Add a Levels (RGB) adjustment"></button>
-          <button class="iconbtn" id="addHueSat" title="Add a Hue / Saturation adjustment"></button>
-          <button class="iconbtn" id="addCurves" title="Add a Curves adjustment"></button>
-          <button class="iconbtn danger" id="delLayer" title="Delete the selected layer"></button>
+          <button hidden class="iconbtn" id="addGrad" title="Add a gradient-map layer"></button>
+          <button hidden class="iconbtn" id="addLevels" title="Add a Levels (RGB) adjustment"></button>
+          <button hidden class="iconbtn" id="addHueSat" title="Add a Hue / Saturation adjustment"></button>
+          <button hidden class="iconbtn" id="addCurves" title="Add a Curves adjustment"></button>
+          <button hidden class="iconbtn danger" id="delLayer" title="Delete the selected layer"></button>
         </div>
       </div>
       <div id="layersWrap" class="scroll-thin"></div>
@@ -1388,6 +1396,7 @@ function onDown(e) {
     }); return;
   }
   if (tool === 'eyedrop') { const p = toDoc(e); pickColor(p[0], p[1]); return; }
+  if(heldToolKey){heldToolKey.temporary=true;buildToolrail();}
   const before = snapshot(), historyBefore = HIST.slice(), redoBefore = REDO.slice();
   const layerId = activeId;
   beginPaint(e);
@@ -1401,11 +1410,12 @@ function onDown(e) {
       if (!lastP && !['lasso','rect','ellipse','patch'].includes(tool)) lastP = toDoc(ev);
       onMove(ev);
     },
-    commit: onUp,
+    commit: ev => {onUp(ev);if(restoreAfterStroke){const previous=restoreAfterStroke;restoreAfterStroke=null;chooseTool(previous,true);}},
     cancel: () => {
       painting = false; lastP = shapeStart = shapePreview = livePoints = patchState = smudgeBuf = null;
       HIST.splice(0, HIST.length, ...historyBefore); REDO.splice(0, REDO.length, ...redoBefore);
       restoreSnap(before); updateUndo();
+      if(restoreAfterStroke){const previous=restoreAfterStroke;restoreAfterStroke=null;chooseTool(previous,true);}
     },
   });
 }
@@ -1492,6 +1502,10 @@ function onUp(e){
 }
 
 function updateCursorRing(e){
+  const chip=document.getElementById('sampleChip');
+  if(chip){const visible=tool==='eyedrop' && e && stage.contains(e.target);chip.style.display=visible?'block':'none';if(visible){const r=stage.getBoundingClientRect();chip.textContent=opt.color;chip.style.borderColor=opt.color;chip.style.left=(e.clientX-r.left+16)+'px';chip.style.top=(e.clientY-r.top+16)+'px';}}
+  if(WovenInteraction.held.has('Space')){cursorRing.style.display='none';stage.style.cursor='grab';return;}
+
   if(['brush','eraser','blur','smudge','dodge','burn'].includes(tool) && e && stage.contains(e.target)){
     const screenScale = stage.getBoundingClientRect().width / stage.clientWidth;
     const d=Math.max(5 / screenScale, opt.size*zoom);
@@ -2032,7 +2046,7 @@ function reportPanels(){
   // Float the full-width #topbar across the top: reserve its own height (+8px gap)
   // so the floated bar clears the node's core rect.
   const tb = document.querySelector('#topbar');
-  const panelT = tb ? tb.offsetHeight + 8 + 30 : 0; /* +30 = node title-bar height, so the floated bar sits ABOVE it, not over it */
+  const panelT = tb ? tb.offsetHeight + 8 + 30 * WovenNodeControls.chromeZoom : 0; /* +30 = node title-bar height, so the floated bar sits ABOVE it, not over it */
   const panelB=0;   // this tool has no floating bottom panel
   const b=document.body.style;
   b.setProperty('--panel-l',panelL+'px');
@@ -2066,26 +2080,26 @@ function reportLayerGeom(){
 // ============================================================================
 // UI BUILDERS
 // ============================================================================
+const railFamilies = [['lasso'],['eyedrop'],['brush'],['eraser'],['bucket'],['patch'],['blur','smudge'],['dodge','burn'],['rect','ellipse']];
+const railMemory = new Map();
+let railCleanup = [], heldToolKey = null, restoreAfterStroke = null;
 function buildToolrail(){
-  const rail=document.getElementById('toolrail'); rail.innerHTML='';
-  let lastGroup=null;
-  for(const t of TOOLS){
-    if(lastGroup && t.group!==lastGroup){
-      const sep=document.createElement('div'); sep.className='tool-sep'; rail.appendChild(sep);
-    }
-    lastGroup=t.group;
-    const el=document.createElement('button');
-    el.type='button';
-    el.className='tool'+(t.id===tool?' active':'');
-    el.innerHTML=t.icon;
-    // A `title` (NOT an in-rail <span>) so _shared/tooltip.js adopts it into the
-    // body-level fixed tip - an absolutely-positioned span is clipped by this
-    // rail's overflow-y:auto and never actually shows.
-    el.title=t.name+(t.key?' ('+t.key.toUpperCase()+')':'')+(t.hint?' - '+t.hint:'');
-    el.setAttribute('aria-pressed', t.id===tool ? 'true' : 'false');
-    el.onclick=()=>chooseTool(t.id);
-    rail.appendChild(el);
+  railCleanup.forEach(dispose=>dispose()); railCleanup=[];
+  const rail=document.getElementById('toolrail'); rail.replaceChildren();
+  for(const ids of railFamilies){
+    const remembered = railMemory.get(ids[0]) || ids[0];
+    const id = ids.includes(tool) ? tool : remembered;
+    if(ids.includes(tool) && !temporaryTool)railMemory.set(ids[0],tool);
+    const t=TOOLS.find(t=>t.id===id), wrap=document.createElement('div');wrap.className='wn-tool-group';
+    const el=WovenNodeControls.action(t.name+' ('+t.key.toUpperCase()+')', 'more', ()=>chooseTool(id));
+    el.innerHTML=t.icon; el.classList.add('tool');el.classList.toggle('active',ids.includes(tool));
+    el.setAttribute('aria-pressed',String(ids.includes(tool)));el.dataset.temporary=String(!!temporaryTool && ids.includes(tool));
+    wrap.append(el);
+    if(ids.length>1){const caret=WovenNodeControls.action('Choose '+ids.map(id=>TOOLS.find(t=>t.id===id).name).join(' or '),'chevron',()=>{});caret.className='wn-caret';caret.setAttribute('aria-haspopup','menu');wrap.append(caret);
+      railCleanup.push(WovenNodeControls.group(el,caret,()=>ids.map(id=>{const t=TOOLS.find(t=>t.id===id);return {label:t.name,shortcut:t.key.toUpperCase(),checked:id===tool,run:()=>chooseTool(id)};})));}
+    rail.append(wrap);
   }
+  const hint=document.getElementById('toolContextHint');if(hint)hint.textContent=temporaryTool?'Alt: sample colour':heldToolKey?.temporary?'Hold '+heldToolKey.key.toUpperCase()+': temporary '+tool:'';
 }
 
 const PALETTE=['#000000','#ffffff','#ff5252','#ff9800','#ffd54f','#66bb6a','#26c6da','#5b8cff','#7e57c2','#ec407a','#8d6e63','#9e9e9e'];
@@ -2096,6 +2110,7 @@ function buildOpts(){
   const target = activeLayer();
   title.textContent=(t?t.name:'Tool') + (target ? ' · ' + (target.type === 'alpha-mask' ? 'Mask: ' : '') + target.name : '');
   updateCursorRing(lastCursorEvent);
+  document.getElementById('primaryToolOptions').replaceChildren();
   box.innerHTML='';
   const add=(html)=>{ const w=document.createElement('div'); w.innerHTML=html; box.appendChild(w.firstElementChild); };
 
@@ -2206,7 +2221,7 @@ function buildLayers(){
     el.onclick=(e)=>{ if(e.target.closest('.vis')||e.target.closest('.reorder')) return; activeId=l.id; buildLayers(); buildGradEditor(); };
 
     // visibility
-    const vis=document.createElement('div'); vis.className='vis';
+    const vis=document.createElement('button'); vis.type='button';vis.className='vis';vis.title=l.visible===false?'Show layer':'Hide layer';vis.setAttribute('aria-label',vis.title);
     vis.innerHTML = l.visible===false?ICON.eyeoff:ICON.eye;
     vis.onclick=(e)=>{ e.stopPropagation(); pushHistory(); l.visible=!(l.visible!==false); buildLayers(); render(); emitUserEdit(); };
     el.appendChild(vis);
@@ -2242,14 +2257,14 @@ function buildLayers(){
     meta.appendChild(sub);
     el.appendChild(meta);
 
-    // reorder
-    const re=document.createElement('div'); re.className='reorder';
-    const upb=document.createElement('button'); upb.innerHTML=ICON.up; upb.title='Move up';
-    upb.onclick=(e)=>{ e.stopPropagation(); moveLayer(l.id,1); };
-    const dnb=document.createElement('button'); dnb.innerHTML=ICON.down; dnb.title='Move down';
-    dnb.onclick=(e)=>{ e.stopPropagation(); moveLayer(l.id,-1); };
-    re.appendChild(upb); re.appendChild(dnb);
-    el.appendChild(re);
+    const more=WovenNodeControls.action('Actions for '+l.name,'more',e=>{
+      e.stopPropagation();WovenNodeControls.menu(more,[
+        {label:'Move up',disabled:i===DOC.layers.length-1,run:()=>moveLayer(l.id,1)},
+        {label:'Move down',disabled:i===0,run:()=>moveLayer(l.id,-1)},
+        {label:'Delete layer',icon:'trash',danger:true,run:()=>deleteLayer(l.id)}
+      ]);
+    });
+    more.classList.add('layer-more');more.onpointerdown=e=>e.stopPropagation();el.append(more);
 
     box.appendChild(el);
   }
@@ -2677,18 +2692,30 @@ window.addEventListener('keydown', e => {
   if (meta && e.key.toLowerCase() === 'y') { WovenInteraction.consume(e); redo(); return; }
   if (meta && e.key.toLowerCase() === 'd') { WovenInteraction.consume(e); clearSelection(); return; }
   if (e.key === 'Escape') { WovenInteraction.consume(e); if (!WovenInteraction.cancel() && DOC.selection) clearSelection(); return; }
-  if (e.key === ' ') { e.preventDefault(); return; }
+  if (e.key === ' ') { e.preventDefault(); document.getElementById('toolContextHint').textContent='Space: pan image';stage.style.cursor='grab';document.getElementById('cursorRing').style.display='none';return; }
   if (e.key === 'Alt' && !e.repeat && !painting && ['brush','eraser','blur','smudge','dodge','burn'].includes(tool)) {
     temporaryTool = tool; chooseTool('eyedrop', true); return;
   }
   if (e.key === 'Delete' || e.key === 'Backspace') { WovenInteraction.consume(e); return; }
   const hit = TOOLS.find(t => t.key === e.key.toLowerCase());
-  if (!meta && !e.altKey && hit) { WovenInteraction.consume(e); chooseTool(hit.id); }
+  if (!meta && !e.altKey && hit && !e.repeat) {
+    if(painting){WovenInteraction.consume(e);return;}
+    WovenInteraction.consume(e);
+    if(heldToolKey)clearTimeout(heldToolKey.timer);
+    heldToolKey={key:e.key.toLowerCase(),previous:tool,memory:new Map(railMemory),temporary:false,timer:0};
+    chooseTool(hit.id);
+    heldToolKey.timer=setTimeout(()=>{if(heldToolKey){heldToolKey.temporary=true;buildToolrail();}},300);
+  }
   if (!meta && (e.key === '[' || e.key === ']')) {
     WovenInteraction.consume(e); opt.size=Math.max(1,Math.min(200,opt.size+(e.key==='['?-2:2))); buildOpts();
   }
 });
-window.addEventListener('keyup', e => { if (e.key === 'Alt') restoreTemporaryTool(); });
+window.addEventListener('keyup', e => {
+  if (e.key === 'Alt') restoreTemporaryTool();
+  if(heldToolKey && e.key.toLowerCase()===heldToolKey.key){const held=heldToolKey;clearTimeout(held.timer);heldToolKey=null;if(held.temporary){railMemory.clear();for(const [key,value] of held.memory)railMemory.set(key,value);if(painting)restoreAfterStroke=held.previous;else chooseTool(held.previous,true);}buildToolrail();}
+  if(e.key===' '){document.getElementById('toolContextHint').textContent='';stage.style.cursor='';}
+});
+window.addEventListener('blur',()=>{if(heldToolKey){clearTimeout(heldToolKey.timer);const previous=heldToolKey.previous;heldToolKey=null;chooseTool(previous,true);}restoreAfterStroke=null;document.getElementById('toolContextHint').textContent='';stage.style.cursor='';});
 window.addEventListener('blur', restoreTemporaryTool);
 document.addEventListener('focusin', e => { if (WovenInteraction.isText(e.target)) restoreTemporaryTool(); });
 window.addEventListener('pagehide', () => WovenInteraction.cancel());
@@ -2722,6 +2749,17 @@ function toast(msg){ const t=document.getElementById('toast'); t.textContent=msg
 // ============================================================================
 // BOOT
 // ============================================================================
+const primaryOptions=document.getElementById('primaryToolOptions');
+new MutationObserver(()=>{
+  const opts=document.getElementById('opts');
+  const candidates=[...opts.children].filter(el=>el.querySelector('input[type="range"],input[type="color"]')).slice(0,3);
+  for(const el of candidates)if(primaryOptions.children.length<3)primaryOptions.append(el);
+}).observe(document.getElementById('opts'),{childList:true});
+const bindMenu=(id,icon,items)=>{const b=document.getElementById(id);b.innerHTML=WovenNodeControls.icon(icon);b.onclick=()=>WovenNodeControls.menu(b,items.map(([label,target])=>({label,run:()=>document.getElementById(target).click()})));};
+bindMenu('adjustmentsMenu','settings',[['Gradient map','addGrad'],['Levels','addLevels'],['Hue and saturation','addHueSat'],['Curves','addCurves']]);
+bindMenu('layerMoreMenu','more',[['Delete selected layer','delLayer']]);
+bindMenu('lutMenu','settings',[['Import LUT','importLutBtn'],['Export LUT','exportLutBtn']]);
+WovenNodeControls.outputs('image',NODE,['bakeBtn','exportBtn','undoBtn','redoBtn','importLutBtn','exportLutBtn']);
 buildToolrail(); buildOpts(); updateUndo();
 
 if(EMBEDDED){

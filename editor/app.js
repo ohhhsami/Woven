@@ -48605,7 +48605,7 @@ const WORKFLOW_ADD_CATALOG = [
   { kind: "spline-3d",         label: "3D editor",            glyph: "⬢", sub: "editable 3D scene" },
   { kind: "composer",          label: "Composer",             glyph: "▣", sub: "layered canvas" },
   { kind: "composer-3d", label: "3D composer", glyph: "3D", sub: "scene · camera · video" },
-  { kind: "hyperframes",       label: "Motion editor",          glyph: "Hf", sub: "motion timeline" },
+  { kind: "hyperframes",       label: "Motion editor",          glyph: "Motion", sub: "motion timeline" },
   { kind: "font-editor",       label: "Font creator",         glyph: "Aa", sub: "glyphs → otf" },
   { kind: "image-editor",      label: "Image editor",         glyph: "▦", sub: "raster · layers" },
   { kind: "ai-image-editor",   label: "AI image editor",      glyph: "◓", sub: "detect · move · regen" },
@@ -72207,7 +72207,7 @@ function WorkflowLibrary({ tab = "nodes" }) {
             }}
             title="Drag onto canvas - Motion editor. Build timed HTML motion graphics with text, shapes, and wired assets. Bakes a deterministic GSAP timeline .html for Hyperframes rendering."
           >
-            <span className="workflow-library-item-glyph">Hf</span>
+            <span className="workflow-library-item-glyph"><${WovenNodeIcon} name="motion"/></span>
             <span className="workflow-library-item-label">Motion editor</span>
             <span className="workflow-library-item-id">motion timeline</span>
           </div>
@@ -75713,6 +75713,7 @@ function ZoomOverlay({ filePath, branch, sourceNode, data, setData, onClose, onR
         </button>
         ${t.sepAfter && html`<div key=${t.id + "-sep"} className="zoom-toolbar-sep" role="separator"/>`}
       `)}
+      <button className="zoom-tool" aria-label="Insert" title="Insert text, frame or component" onClick=${()=>{chooseTool('select');wovenFindSet({tab:'library'});}}><${Icon.Plus}/></button>
       <div className="zoom-toolbar-spacer"/>
       <button
         className="zoom-tool zoom-tool-save"
@@ -75820,7 +75821,7 @@ function ZoomOverlay({ filePath, branch, sourceNode, data, setData, onClose, onR
     const selectedElement = selectedId ? zoomFindById(docRef.current, selectedId) : null;
     overlayChildren.push(html`<aside key="layers" className="woven-layers-panel" aria-label="Layers"
       onMouseDown=${e => e.stopPropagation()} onClick=${e => e.stopPropagation()} onWheel=${e => e.stopPropagation()}>
-      <${WovenLayersPanel} element=${selectedElement || docRef.current.body} find=${findContext} onNavigate=${target => {
+      <${WovenLayersPanel} element=${selectedElement || docRef.current.body} onCommand=${onSelectionCommand} find=${findContext} onNavigate=${target => {
         zoomTagAll(target.ownerDocument);
         setSelectedId(target.getAttribute(ZOOM_ID_ATTR));
         const info = _capturePicked(target);
@@ -80278,7 +80279,7 @@ function WorkflowPickedInspectorDock({
       data-scroll-internally="true"
       style=${{ left: (frameLeft - 248) + "px", top: top + "px", width: "240px", height: height + "px" }}
       onMouseDown=${e => e.stopPropagation()} onClick=${e => e.stopPropagation()} onWheel=${e => e.stopPropagation()}>
-      <${WovenLayersPanel} element=${pickedDomRef.current} onNavigate=${navigateTo} find=${findContext}/>
+      <${WovenLayersPanel} element=${pickedDomRef.current} onCommand=${onCommand} onNavigate=${navigateTo} find=${findContext}/>
     </aside>
     <div
       className=${"workflow-inspector-panel" + (closing ? " is-closing" : "")}
@@ -90633,7 +90634,7 @@ function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize
       data-lod=${workflowAppNodeLodHidden(lodVisible, zoom) ? "far" : "full"}
       style=${embedded
         ? { position: "absolute", inset: 0, width: "100%", height: "100%" }
-        : { left: node.x + "px", top: node.y + "px", width: w + "px", height: h + "px", overflow: detached ? "visible" : undefined }}
+        : { "--node-control-scale":1/Math.max(.1,zoom||1), "--node-panel-height":Math.max(80,(h-30)*(zoom||1))+"px",left: node.x + "px", top: node.y + "px", width: w + "px", height: h + "px", overflow: detached ? "visible" : undefined }}
     >
       ${workflowAppNodeLodHidden(lodVisible, zoom) && html`<${WorkflowLodVeil} zoom=${zoom} glyph=${"▣"} label=${"Composer"} mode="fill"/>`}
       <div className="workflow-node-bar" onMouseDown=${onHandleDown}>
@@ -90675,6 +90676,14 @@ function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize
         <span className="workflow-node-composer-dim" title="Canvas pixel dimensions">${canvasW}×${canvasH}</span>
         <button title="Remove" className="workflow-node-close" onClick=${(e) => { e.stopPropagation(); onRemove(); }}><${Icon.Close}/></button>
       </div>
+      ${selected && html`<div className="wn-toolbar workflow-composer-top" style=${{transform:'scale('+(1/Math.max(.1,zoom||1))+')'}} onMouseDown=${e=>e.stopPropagation()}>
+        <button className="wn-button" title="Select and move" aria-label="Select and move" aria-pressed="true"><${WovenNodeIcon} name="select"/></button>
+        <${WovenNodeMenu} label="Align to canvas" icon="layers" items=${COMPOSER_ALIGN_PRESETS.filter(p=>!p.id.startsWith("stretch")&&p.id!=="fill").map(p=>({label:p.hint||p.id,disabled:activeLayerIdx==null||_posActive,reason:_posActive?'Controlled by Position node':'Select a layer',run:()=>applyAlign(p)}))}/>
+        <${WovenNodeMenu} label="Arrange selected layer" items=${[
+          {label:'Move up',disabled:activeLayerIdx==null||activeLayerIdx===layers.length-1,run:()=>moveLayer(activeLayerIdx,+1)},
+          {label:'Move down',disabled:activeLayerIdx==null||activeLayerIdx===0,run:()=>moveLayer(activeLayerIdx,-1)}
+        ]}/>
+      </div>`}
       <div className="workflow-composer-body">
         <div className=${"workflow-composer-left" + (detached ? " workflow-node-float-panel" : "")}>
           <div className="workflow-composer-section">
@@ -90700,20 +90709,14 @@ function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize
                     <button className="workflow-composer-layer-vis" disabled=${!!_layerSpecById[layer.assetId]}
                       title=${layer.visible !== false ? "Hide layer" : "Show layer"}
                       onClick=${(e) => { e.stopPropagation(); updateLayer(i, { visible: !(layer.visible !== false) }); }}
-                    >${layer.visible !== false ? "●" : "○"}</button>
+                    ><${WovenNodeIcon} name=${layer.visible !== false ? "eye" : "hidden"}/></button>
                     <span className="workflow-composer-layer-label" title=${label}>${label}</span>
-                    <button className="workflow-composer-layer-mv" disabled=${i === layers.length - 1}
-                      title="Move up (increase z-index)"
-                      onClick=${(e) => { e.stopPropagation(); moveLayer(i, +1); }}
-                    >↑</button>
-                    <button className="workflow-composer-layer-mv" disabled=${i === 0}
-                      title="Move down (decrease z-index)"
-                      onClick=${(e) => { e.stopPropagation(); moveLayer(i, -1); }}
-                    >↓</button>
-                    <button className="workflow-composer-layer-rm"
-                      title="Remove layer and disconnect its unused input"
-                      onClick=${(e) => { e.stopPropagation(); dropLayer(i); }}
-                    ><${Icon.Close}/></button>
+                    <${WovenNodeMenu} label=${'Actions for '+label} items=${[
+                      {label:'Move up',disabled:i===layers.length-1,run:()=>moveLayer(i,+1)},
+                      {label:'Move down',disabled:i===0,run:()=>moveLayer(i,-1)},
+                      {label:'Remove layer and disconnect unused input',icon:'trash',danger:true,run:()=>dropLayer(i)}
+                    ]}/>
+
                   </div>
                 `;
               })}
@@ -90806,7 +90809,8 @@ function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize
           const _alFitMode = layers[activeLayerIdx].tile ? "tile" : _composerFitCss(layers[activeLayerIdx].fit);
           return html`
           <div className="workflow-composer-section workflow-composer-layer-edit-panel">
-            <div className="workflow-composer-section-head">Selected layer</div>
+            <div className="workflow-composer-section-head">${_alNode ? _composerLayerLabel(_alNode) : 'Selected layer'}</div>
+            <div className="workflow-composer-source">${_alKind || 'Asset'} · Source: ${_alNode?.id || layers[activeLayerIdx].assetId}</div>
             ${_layerSpecById[layers[activeLayerIdx].assetId] && html`<div className="workflow-composer-hint">Visibility and opacity are controlled by the connected Layer node.</div>`}
             <div className="workflow-composer-row">
               <label className="workflow-composer-field workflow-composer-field-wide">
@@ -90842,7 +90846,7 @@ function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize
             `}
             <div className="workflow-composer-edit-grids">
               <div className="workflow-composer-edit-col">
-                <div className="workflow-composer-subhead">Anchor - pin one edge (layer stays put)</div>
+                <div className="workflow-composer-subhead">Responsive constraints</div>
                 <div className="workflow-composer-anchor-grid">
                   ${COMPOSER_ANCHOR_MODES.map(m => html`
                     <button
@@ -90856,12 +90860,12 @@ function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize
                 </div>
               </div>
               <div className="workflow-composer-edit-col">
-                <div className="workflow-composer-subhead">Align - snap to canvas position</div>
+                <div className="workflow-composer-subhead">Align to canvas</div>
                 <div className="workflow-composer-align-grid">
-                  ${COMPOSER_ALIGN_PRESETS.map(p => html`
+                  ${COMPOSER_ALIGN_PRESETS.filter(p=>!p.id.startsWith("stretch")&&p.id!=="fill").map(p => html`
                     <button
                       key=${"a-" + p.id}
-                      disabled=${_posActive} className=${"workflow-composer-align" + (layers[activeLayerIdx].anchor === p.anchor && (layers[activeLayerIdx].offsetX || 0) === 0 && (layers[activeLayerIdx].offsetY || 0) === 0 ? " is-on" : "")}
+                      disabled=${_posActive} className="workflow-composer-align"
                       data-group=${p.id.startsWith("stretch") || p.id === "fill" ? "stretch" : "snap"}
                       title=${p.hint}
                       onClick=${(e) => { e.stopPropagation(); applyAlign(p); }}
@@ -91718,6 +91722,15 @@ function WorkflowVectorEditorNode({
   const [pathPreview, setPathPreview] = useState(null);
   const [hoverShape, setHoverShape] = useState(null);
   const [insertPreview, setInsertPreview] = useState(null);
+  const [pointTool, setPointTool] = useState('select');
+  const [modifierHint, setModifierHint] = useState('');
+  useEffect(() => {
+    if (!selected) { setModifierHint(''); return; }
+    const update=e=>{if(WovenInteraction.isText(e.target))return;setModifierHint(e.altKey && rootRef.current?.querySelector('.workflow-vector-nodeedit')?'Alt: independent handle':e.shiftKey?'Shift: constrain':'');};
+    const clear=()=>setModifierHint('');
+    window.addEventListener('keydown',update);window.addEventListener('keyup',update);window.addEventListener('blur',clear);
+    return ()=>{window.removeEventListener('keydown',update);window.removeEventListener('keyup',update);window.removeEventListener('blur',clear);};
+  }, [selected]);
   const [penCursor, setPenCursor] = useState(null);
   const [viewOffset, setViewOffset] = useState({ x: 0, y: 0 });
   const gestureRef = useRef(null);
@@ -92307,6 +92320,7 @@ function WorkflowVectorEditorNode({
       // so Cmd+V (paste) doesn't get hijacked into "select tool".
       if (!editingTextId && !draftShape && !mod && !e.altKey) {
         const sk = e.key.toLowerCase();
+        if(nodeEditId && sk.length === 1 && 'vrolspbt'.includes(sk)){WovenInteraction.consume(e);if(sk === 'v')setPointTool('select');return;}
         if ("vrolspbt".includes(sk) && sk.length === 1) WovenInteraction.consume(e);
         if (sk === "v") setTool("select");
         else if (sk === "r") setTool("rect");
@@ -92765,14 +92779,14 @@ function WorkflowVectorEditorNode({
         <button className="workflow-vector-layer-vis"
           title=${vis ? "Hide layer" : "Show layer"}
           onClick=${(e) => { e.stopPropagation(); setShape(s.id, { visible: !vis }); }}
-        >${vis ? "●" : "○"}</button>
+        ><${WovenNodeIcon} name=${vis ? "eye" : "hidden"}/></button>
         <span className="workflow-vector-layer-label" title=${s.name}>${s.name || s.type}</span>
-        <button className="workflow-vector-layer-mv"
-          title="Move up" onClick=${(e) => { e.stopPropagation(); reorderShape(s.id, +1); }}>↑</button>
-        <button className="workflow-vector-layer-mv"
-          title="Move down" onClick=${(e) => { e.stopPropagation(); reorderShape(s.id, -1); }}>↓</button>
-        <button className="workflow-vector-layer-rm"
-          title="Delete layer" onClick=${(e) => { e.stopPropagation(); removeShape(s.id); }}><${Icon.Close}/></button>
+        <${WovenNodeMenu} label=${'Actions for '+(s.name||s.type)} items=${[
+          {label:'Move up',run:()=>reorderShape(s.id,+1)},
+          {label:'Move down',run:()=>reorderShape(s.id,-1)},
+          {label:'Delete layer',icon:'trash',danger:true,run:()=>removeShape(s.id)}
+        ]}/>
+
       </div>`;
   };
 
@@ -92970,17 +92984,17 @@ function WorkflowVectorEditorNode({
     const panelEl = root.querySelector(".workflow-vector-left");
     if (panelEl) {
       const pr = panelEl.getBoundingClientRect();
-      panelL = pr.left - rootRect.left;
-      panelR = pr.right - rootRect.left;
-      panelT = pr.top - rootRect.top;
-      panelB = pr.bottom - rootRect.top;
+      panelL = (pr.left - rootRect.left) / (zoom || 1);
+      panelR = (pr.right - rootRect.left) / (zoom || 1);
+      panelT = (pr.top - rootRect.top) / (zoom || 1);
+      panelB = (pr.bottom - rootRect.top) / (zoom || 1);
       havePanel = true;
     }
     for (const el of root.querySelectorAll(".workflow-vector-layer-row[data-port-layer]")) {
       const layerId = el.getAttribute("data-port-layer");
       if (!layerId) continue;
       const r = el.getBoundingClientRect();
-      rows.push({ layerId, side: "left", top: r.top - rootRect.top, height: r.height, visible: true });
+      rows.push({ layerId, side: "left", top: (r.top - rootRect.top) / (zoom || 1), height: r.height / (zoom || 1), visible: true });
     }
     // Panel floats to the LEFT of the node, so the wire should land on the
     // panel's RIGHT edge (the side facing the node). workflowPortPosition uses
@@ -92989,7 +93003,7 @@ function WorkflowVectorEditorNode({
       panel: havePanel ? { side: "left", left: panelR, right: panelR, top: panelT, bottom: panelB } : null,
       rows,
     });
-  }, [detached, node.id, reportLayerGeom]);
+  }, [detached, node.id, reportLayerGeom, zoom]);
 
   // Recompute on shapes/groups/selection change + on detach toggle.
   useEffect(() => { measureLayerGeom(); }, [measureLayerGeom, shapes, groups, selection]);
@@ -93106,7 +93120,7 @@ function WorkflowVectorEditorNode({
       onFocusCapture=${e => { wfClaimSurface(e.currentTarget.closest('[data-input-surface]')?.dataset.inputSurface, e); localHistory.beginField(e); }} onBlurCapture=${localHistory.endField} onKeyDownCapture=${localHistory.fieldKey}
       data-editor-node="vector" data-node-id=${node.id}
       data-lod=${workflowAppNodeLodHidden(lodVisible, zoom) ? "far" : "full"}
-      style=${{ left: node.x + "px", top: node.y + "px", width: w + "px", height: h + "px", overflow: detached ? "visible" : undefined }}
+      style=${{ "--node-control-scale":1/Math.max(.1,zoom||1), "--node-panel-height":Math.max(80,(h-30)*(zoom||1))+"px",left: node.x + "px", top: node.y + "px", width: w + "px", height: h + "px", overflow: detached ? "visible" : undefined }}
     >
       ${workflowAppNodeLodHidden(lodVisible, zoom) && html`<${WorkflowLodVeil} zoom=${zoom} glyph=${"✐"} label=${"Vector editor"} mode="fill"/>`}
       <div className="workflow-node-bar" onMouseDown=${onHandleDown}>
@@ -93143,35 +93157,27 @@ function WorkflowVectorEditorNode({
         <span className="workflow-node-vector-dim" title="Canvas pixel dimensions">${canvasW}×${canvasH}</span>
         <button title="Remove" className="workflow-node-close" onClick=${(e) => { e.stopPropagation(); onRemove(); }}><${Icon.Close}/></button>
       </div>
-      <div className="workflow-vector-body">
-        <div className=${"workflow-vector-left" + (detached ? " workflow-node-float-panel" : "")}>
-          <div className="workflow-vector-section">
-            <div className="workflow-vector-section-head">Tools</div>
-            <div className="workflow-vector-tools">
-              ${VECTOR_TOOLS.map(t => html`
-                <${HoverTip}
-                  key=${t.id}
-                  tip=${t.label + "  ·  " + t.key + "\n" + t.hint}
-                  ariaLabel=${t.label}
-                  className=${"workflow-vector-tool" + (tool === t.id ? " is-on" : "")}
-                  onMouseDown=${(e) => e.stopPropagation()}
-                  onClick=${(e) => { e.stopPropagation(); setTool(t.id); setDraftShape(null); }}
-                ><span className="workflow-vector-tool-glyph"><${t.icon}/></span><//>
-              `)}
-            </div>
-          </div>
-          ${selection.length >= 2 && html`
-          <div className="workflow-vector-section">
-            <div className="workflow-vector-section-head">Boolean ops</div>
-            <div className="workflow-vector-bool-grid">
-              <button className="workflow-vector-bool" title="Union - combine selected shapes" onClick=${(e) => { e.stopPropagation(); runBooleanOp("union"); }}>∪</button>
-              <button className="workflow-vector-bool" title="Subtract - subtract from base" onClick=${(e) => { e.stopPropagation(); runBooleanOp("difference"); }}>−</button>
-              <button className="workflow-vector-bool" title="Intersect - overlap only" onClick=${(e) => { e.stopPropagation(); runBooleanOp("intersection"); }}>∩</button>
-              <button className="workflow-vector-bool" title="XOR - non-overlapping parts" onClick=${(e) => { e.stopPropagation(); runBooleanOp("xor"); }}>⊕</button>
-            </div>
-          </div>
-          `}
-          ${selection.length >= 1 && html`
+        <div className="wn-toolbar workflow-vector-top" style=${{ "--node-control-scale": 1 / Math.max(.1, zoom || 1) }} onMouseDown=${e => e.stopPropagation()}>
+          ${nodeEditId ? html`<span className="wn-mode-label">Editing points</span>
+            <button className="wn-button" title="Select points" aria-label="Select points" aria-pressed=${pointTool === 'select'} onClick=${() => setPointTool('select')}><${WovenNodeIcon} name="points"/></button>
+            <button className="wn-button" title="Add point" aria-label="Add point" aria-pressed=${pointTool === 'add'} onClick=${() => setPointTool('add')}><${WovenNodeIcon} name="plus"/></button>
+            <${WovenNodeMenu} label="Point type" icon="corner" items=${[['corner','Corner'],['smooth','Mirrored'],['asymmetric','Independent']].map(([type,label])=>({label,icon:type==='smooth'?'mirrored':type==='asymmetric'?'independent':'corner',disabled:!selectedAnchor,reason:'Select a point',run:()=>rootRef.current?.querySelector('[data-point-type="'+type+'"]')?.click()}))}/>
+            <button className="wn-button" title=${selectedAnchor ? 'Delete point' : 'Select a point to delete'} aria-label="Delete point" disabled=${!selectedAnchor} onClick=${() => {const target=shapes.find(s=>s.id===nodeEditId); if(target && selectedAnchor){const [si,ai]=selectedAnchor.split(':').map(Number);deleteSelectedAnchor(target,_vecGetAnchorStruct(target),si,ai);}}}><${WovenNodeIcon} name="trash"/></button>
+            <button className="workflow-vector-outline-btn" onClick=${() => {setNodeEditId(null);setSelectedAnchor(null);setPointTool('select');}}>Done</button>` : html`
+            ${[['select'],['rect','ellipse','line','star'],['pen','pencil'],['text']].map((ids,i) => html`<${WovenNodeToolGroup} key=${i} tools=${VECTOR_TOOLS.filter(t=>ids.includes(t.id))} active=${tool} label=${['Selection','Shapes','Drawing','Text'][i]} onChoose=${id=>{setTool(id);setDraftShape(null);}}/>`)}
+            <span className="wn-toolbar-separator"/>
+            <${WovenNodeMenu} label="Selection actions" items=${[
+              {label:'Group',disabled:!hasGroupableSelection,reason:'Select layers to group',run:groupSelected},
+              {label:'Ungroup',disabled:!hasUngroupableSelection,reason:'Select a group',run:ungroupSelected},
+              ...(singleSel?.type==='path'?[{label:'Edit points',icon:'points',run:()=>{setNodeEditId(singleSel.id);setSelectedAnchor(null);}}]:[])
+            ]}/>
+            ${selection.length >= 2 && html`<${WovenNodeMenu} label="Boolean operations" icon="union" items=${[
+              {label:'Union',icon:'union',run:()=>runBooleanOp('union')},
+              {label:'Subtract from base selection',icon:'subtract',run:()=>runBooleanOp('difference')},
+              {label:'Intersect',icon:'intersect',run:()=>runBooleanOp('intersection')},
+              {label:'Exclude',icon:'exclude',run:()=>runBooleanOp('xor')}
+            ]}/>`}
+            ${selection.length >= 1 && html`<details className="wn-selection-popover"><summary title="Path actions">Path actions</summary><div className="wn-selection-popover-body">          ${selection.length >= 1 && html`
           <div className="workflow-vector-section">
             <div className="workflow-vector-section-head">Offset path</div>
             <div className="workflow-vector-pos-grid">
@@ -93239,22 +93245,28 @@ function WorkflowVectorEditorNode({
                   setNodeEditId(nodeEditId === singleSel.id ? null : singleSel.id);
                   setSelectedAnchor(null);
                 }}
-              >${nodeEditId === singleSel.id ? "Exit node-edit" : "Edit nodes (points + handles)"}</button>
+              >${nodeEditId === singleSel.id ? "Done" : "Edit points"}</button>
             `}
             ${opState.phase !== "idle" && html`
               <div className=${"workflow-vector-op-banner workflow-vector-op-" + opState.phase}>${opState.message}</div>
             `}
           </div>
           `}
+</div></details>`}
+          `}
+          <details className="wn-selection-popover"><summary>Import</summary><div className="wn-selection-popover-body">${vectorImportSection}</div></details>
+          <details className="wn-selection-popover"><summary>Canvas</summary><div className="wn-selection-popover-body">
+            <label>Width <input type="number" min="1" value=${canvasW} onInput=${e=>onChange({canvasW:Math.max(1,+e.target.value||1)})}/></label>
+            <label>Height <input type="number" min="1" value=${canvasH} onInput=${e=>onChange({canvasH:Math.max(1,+e.target.value||1)})}/></label>
+            <label>Background <input type="color" value=${node.background || '#ffffff'} onInput=${e=>onChange({background:e.target.value})}/></label>
+          </div></details>
+        </div>
+      <div className="workflow-vector-body">
+        <div className=${"workflow-vector-left" + (detached ? " workflow-node-float-panel" : "")}>
           <div className="workflow-vector-section workflow-vector-layers-section">
             <div className="workflow-vector-section-head">
               Layers <span className="workflow-vector-count">${shapes.length}</span>
-              <span className="workflow-vector-layer-actions">
-                <button className="workflow-vector-mini-btn" disabled=${!hasGroupableSelection}
-                  title="Group the selected layers" onClick=${(e) => { e.stopPropagation(); groupSelected(); }}>⊞ Group</button>
-                <button className="workflow-vector-mini-btn" disabled=${!hasUngroupableSelection}
-                  title="Ungroup the selected group(s)" onClick=${(e) => { e.stopPropagation(); ungroupSelected(); }}>⊟ Ungroup</button>
-              </span>
+
             </div>
             <div className="workflow-vector-layers" ref=${layersScrollRef}>
               ${shapes.length === 0 && html`<div className="workflow-vector-hint">No shapes yet. Pick a tool and draw on the stage.</div>`}
@@ -93275,14 +93287,17 @@ function WorkflowVectorEditorNode({
                       <button className="workflow-vector-group-twist" title=${collapsed ? "Expand" : "Collapse"}
                         onClick=${(e) => { e.stopPropagation(); setGroup(seg.gid, { collapsed: !collapsed }); }}>${collapsed ? "▸" : "▾"}</button>
                       <button className="workflow-vector-layer-vis" title=${gvis ? "Hide group" : "Show group"}
-                        onClick=${(e) => { e.stopPropagation(); setGroup(seg.gid, { visible: !gvis }); }}>${gvis ? "●" : "○"}</button>
+                        onClick=${(e) => { e.stopPropagation(); setGroup(seg.gid, { visible: !gvis }); }}><${WovenNodeIcon} name=${gvis ? "eye" : "hidden"}/></button>
                       <span className="workflow-vector-group-label" title=${g.src ? (g.name || "Group") + " - linked to a connected layer block" : (g.name || "Group")}>
                         ${g.src ? "⛓ " : ""}${g.name || "Group"} <span className="workflow-vector-count">${members.length}</span>
                       </span>
-                      <button className="workflow-vector-layer-mv" title="Move group up" onClick=${(e) => { e.stopPropagation(); reorderGroup(seg.gid, +1); }}>↑</button>
-                      <button className="workflow-vector-layer-mv" title="Move group down" onClick=${(e) => { e.stopPropagation(); reorderGroup(seg.gid, -1); }}>↓</button>
-                      <button className="workflow-vector-layer-mv" title="Ungroup (keep layers)" onClick=${(e) => { e.stopPropagation(); ungroupGroup(seg.gid); }}>⊟</button>
-                      <button className="workflow-vector-layer-rm" title="Delete group and its layers" onClick=${(e) => { e.stopPropagation(); deleteGroup(seg.gid); }}><${Icon.Close}/></button>
+                      <${WovenNodeMenu} label=${'Actions for '+(g.name||'Group')} items=${[
+                        {label:'Move group up',run:()=>reorderGroup(seg.gid,+1)},
+                        {label:'Move group down',run:()=>reorderGroup(seg.gid,-1)},
+                        {label:'Ungroup and keep layers',run:()=>ungroupGroup(seg.gid)},
+                        {label:'Delete group and its layers',icon:'trash',danger:true,run:()=>deleteGroup(seg.gid)}
+                      ]}/>
+
                     </div>
                     ${!collapsed && html`<div className="workflow-vector-group-members">
                       ${members.slice().reverse().map(m => renderShapeRow(m, { member: true }))}
@@ -93340,13 +93355,13 @@ function WorkflowVectorEditorNode({
                 const shape = shapes.find(s => s.id === hoverShape);
                 const box = shape && !isShapeHidden(shape) && _vecShapeBBox(liveShape(shape));
                 return box && html`<rect className="workflow-vector-hover-outline" x=${box.x} y=${box.y} width=${box.w} height=${box.h}
-                  fill="none" stroke="#3b82f6" strokeWidth="1" vectorEffect="non-scaling-stroke" pointerEvents="none"/>`;
+                  fill="none" stroke="var(--accent)" strokeWidth="1" vectorEffect="non-scaling-stroke" pointerEvents="none"/>`;
               })()}
               ${draftShape && _vecRenderShape(draftShape, { nodeId: node.id, draft: true })}
               ${tool === 'pen' && draftShape?._penAnchors?.length && penCursor && (() => {
                 const last = draftShape._penAnchors[draftShape._penAnchors.length - 1];
                 const d = `M ${last.x} ${last.y} C ${last.outX ?? last.x} ${last.outY ?? last.y} ${penCursor.x} ${penCursor.y} ${penCursor.x} ${penCursor.y}`;
-                return html`<path d=${d} fill="none" stroke="#3b82f6" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" pointerEvents="none"
+                return html`<path d=${d} fill="none" stroke="var(--accent)" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" pointerEvents="none"
                   transform=${draftShape.rotation ? `rotate(${draftShape.rotation} ${_vecCenterX(draftShape)} ${_vecCenterY(draftShape)})` : undefined}/>`;
               })()}
 
@@ -93358,7 +93373,7 @@ function WorkflowVectorEditorNode({
                           x=${px - 4 / (svgRef.current?.getScreenCTM()?.a || 1)} y=${py - 4 / (svgRef.current?.getScreenCTM()?.a || 1)}
                           width=${8 / (svgRef.current?.getScreenCTM()?.a || 1)} height=${8 / (svgRef.current?.getScreenCTM()?.a || 1)}
                           fill=${pi === draftShape._penAnchors.length - 1 ? "#3b82f6" : "#fff"}
-                          stroke="#3b82f6" strokeWidth="1.5"
+                          stroke="var(--accent)" strokeWidth="1.5"
                           vectorEffect="non-scaling-stroke"/>
                   `)}
                 </g>
@@ -93373,7 +93388,7 @@ function WorkflowVectorEditorNode({
                   <rect key=${"sel-" + s.id}
                         className="workflow-vector-sel-outline"
                         x=${bb.x} y=${bb.y} width=${bb.w} height=${bb.h}
-                        fill="none" stroke="#3b82f6" strokeWidth="1"
+                        fill="none" stroke="var(--accent)" strokeWidth="1"
                         strokeDasharray="4 3" vectorEffect="non-scaling-stroke"
                         pointerEvents="none"/>
                 `;
@@ -93386,7 +93401,7 @@ function WorkflowVectorEditorNode({
                 if (!target || target.type !== "path") return null;
                 const parsed = _vecGetAnchorStruct(target);
                 return _vecRenderNodeEditOverlay({
-                  parsed, target, selectedAnchor, insertPreview,
+                  parsed, target, selectedAnchor, insertPreview, addOnClick:pointTool === 'add',
                   pointScale: Math.hypot(svgRef.current?.getScreenCTM()?.a || 1, svgRef.current?.getScreenCTM()?.b || 0),
                   onSegmentHover: (si, ai, ev) => onInsertAnchor(target, parsed, si, ai, ev, true),
                   onSegmentLeave: () => setInsertPreview(null),
@@ -93397,17 +93412,17 @@ function WorkflowVectorEditorNode({
                     onHandleMouseDown(target, parsed, subIdx, anchorIdx, side, ev, phantomOpts);
                   },
                   onSegmentMouseDown: (subIdx, segIdx, ev) => {
-                    onInsertAnchor(target, parsed, subIdx, segIdx, ev);
+                    if(pointTool === 'add' || ev.detail >= 2) { if(pointTool === 'add' && ev.type === 'dblclick') return; onInsertAnchor(target, parsed, subIdx, segIdx, ev); }
                   },
                 });
               })()}
             </svg>
+            <div className="wn-context-hint">${modifierHint}</div>
           </div>
         </div>
         <div className=${"workflow-vector-right" + (detached ? " workflow-node-float-panel" : "")}>
           ${draftShape?._penAnchors?.length >= 2 && html`<button className="workflow-vector-outline-btn"
             title="Finish path (Enter). Escape cancels the current draft." onClick=${() => finishPen()}>Finish path (Enter)</button>`}
-          ${vectorImportSection}
           ${(() => {
             // Node-edit mode: surface the per-anchor panel above the
             // shape's regular properties (which still apply to the
@@ -93438,14 +93453,14 @@ function WorkflowVectorEditorNode({
             />`;
           })()}
           ${singleSel
-            ? html`<${VectorPropertiesPanel}
+            ? html`<details open=${!nodeEditId}><summary>${nodeEditId ? 'Path appearance' : 'Selection properties'}</summary><${VectorPropertiesPanel}
                 shape=${singleSel}
                 onPatch=${(p) => setShape(singleSel.id, p)}
-              />`
+              /></details>`
             : selectedShapes.length > 1
               ? html`<div className="workflow-vector-hint">${selectedShapes.length} shapes selected.</div>`
               : html`<div className="workflow-vector-hint">Select a shape to edit its properties.</div>`}
-          <div className="workflow-vector-section workflow-vector-canvas-controls">
+          <div hidden=${selection.length > 0} className="workflow-vector-section workflow-vector-canvas-controls">
             <div className="workflow-vector-section-head">Canvas</div>
             <div className="workflow-vector-pos-grid">
               <label className="workflow-vector-field workflow-vector-field-stacked">
@@ -94183,14 +94198,14 @@ function _vecPrimitiveToPath(shape) {
 // always shown (even if the segments are straight on both sides) so
 // the user has a visible affordance to drag them out and add curvature.
 function _vecRenderNodeEditOverlay(opts) {
-  const { parsed, target, selectedAnchor, onAnchorMouseDown, onHandleMouseDown, onSegmentMouseDown, onSegmentHover, onSegmentLeave, insertPreview, pointScale = 1 } = opts;
+  const { parsed, target, selectedAnchor, onAnchorMouseDown, onHandleMouseDown, onSegmentMouseDown, onSegmentHover, onSegmentLeave, insertPreview, addOnClick = false, pointScale = 1 } = opts;
   const items = [];
   // Subtle outline of the path itself so anchors aren't floating in space.
   items.push(html`
     <path key="ne-outline"
           d=${target.d || ""}
           fill="none"
-          stroke="#3b82f6"
+          stroke="var(--accent)"
           strokeWidth="1"
           vectorEffect="non-scaling-stroke"
           strokeDasharray="3 3"
@@ -94222,7 +94237,7 @@ function _vecRenderNodeEditOverlay(opts) {
         }
         items.push(html`
           <path key=${"ne-seg-" + subIdx + "-" + segIdx}
-                d=${segD}
+                className="wn-segment-hit" d=${segD}
                 fill="none"
                 stroke="rgba(0,0,0,0.001)"
                 strokeWidth="10"
@@ -94231,7 +94246,8 @@ function _vecRenderNodeEditOverlay(opts) {
                 onPointerDown=${ev => { ev.stopPropagation(); ev.preventDefault(); }}
                 onPointerMove=${ev => onSegmentHover?.(subIdx, segIdx, ev)}
                 onPointerLeave=${onSegmentLeave}
-                onDoubleClick=${ev => onSegmentMouseDown(subIdx, segIdx, ev)}/>
+                onClick=${ev => {if(addOnClick && ev.detail === 1)onSegmentMouseDown(subIdx, segIdx, ev);}}
+                onDoubleClick=${ev => {if(!addOnClick)onSegmentMouseDown(subIdx, segIdx, ev);}}/>
         `);
       }
     });
@@ -94285,7 +94301,7 @@ function _vecRenderNodeEditOverlay(opts) {
         items.push(html`
           <line key=${"ne-inl-" + selKey}
                 x1=${a.x} y1=${a.y} x2=${inX} y2=${inY}
-                stroke="#3b82f6"
+                stroke="var(--accent)"
                 strokeWidth=${phantom ? "1" : "1"}
                 strokeOpacity=${phantom ? 0.45 : 1}
                 strokeDasharray=${phantom ? "3 3" : undefined}
@@ -94294,7 +94310,7 @@ function _vecRenderNodeEditOverlay(opts) {
           <circle key=${"ne-in-" + selKey}
                   cx=${inX} cy=${inY} r=${(phantom ? 4 : 4.5) / pointScale}
                   fill=${phantom ? "rgba(255,255,255,0.85)" : "#fff"}
-                  stroke="#3b82f6" strokeWidth="1.5"
+                  stroke="var(--accent)" strokeWidth="1.5"
                   strokeDasharray=${phantom ? "2 2" : undefined}
                   vectorEffect="non-scaling-stroke"
                   style=${{ cursor: "grab" }}
@@ -94314,7 +94330,7 @@ function _vecRenderNodeEditOverlay(opts) {
         items.push(html`
           <line key=${"ne-outl-" + selKey}
                 x1=${a.x} y1=${a.y} x2=${outX} y2=${outY}
-                stroke="#3b82f6"
+                stroke="var(--accent)"
                 strokeWidth="1"
                 strokeOpacity=${phantom ? 0.45 : 1}
                 strokeDasharray=${phantom ? "3 3" : undefined}
@@ -94323,7 +94339,7 @@ function _vecRenderNodeEditOverlay(opts) {
           <circle key=${"ne-out-" + selKey}
                   cx=${outX} cy=${outY} r=${(phantom ? 4 : 4.5) / pointScale}
                   fill=${phantom ? "rgba(255,255,255,0.85)" : "#fff"}
-                  stroke="#3b82f6" strokeWidth="1.5"
+                  stroke="var(--accent)" strokeWidth="1.5"
                   strokeDasharray=${phantom ? "2 2" : undefined}
                   vectorEffect="non-scaling-stroke"
                   style=${{ cursor: "grab" }}
@@ -94335,8 +94351,8 @@ function _vecRenderNodeEditOverlay(opts) {
       items.push(html`
         <rect key=${"ne-a-" + selKey}
               x=${a.x - r} y=${a.y - r} width=${r * 2} height=${r * 2}
-              fill=${isSel ? "#3b82f6" : "#fff"}
-              stroke="#3b82f6" strokeWidth="1.5"
+              fill=${isSel ? "var(--accent)" : "var(--surface)"}
+              stroke="var(--accent)" strokeWidth="1.5"
               vectorEffect="non-scaling-stroke"
               style=${{ cursor: "grab" }}
               onPointerDown=${(ev) => onAnchorMouseDown(subIdx, anchorIdx, ev)}/>
@@ -94344,7 +94360,7 @@ function _vecRenderNodeEditOverlay(opts) {
     });
   });
   if (insertPreview) items.push(html`<circle key="insert-preview" cx=${insertPreview.x} cy=${insertPreview.y}
-    r=${4 / pointScale} fill="white" stroke="#3b82f6" vectorEffect="non-scaling-stroke" pointerEvents="none"/>`);
+    r=${4 / pointScale} fill="white" stroke="var(--accent)" vectorEffect="non-scaling-stroke" pointerEvents="none"/>`);
   return html`<g key="node-edit-overlay" className="workflow-vector-nodeedit"
     transform=${target.rotation ? `rotate(${target.rotation} ${_vecCenterX(target)} ${_vecCenterY(target)})` : undefined}>${items}</g>`;
 }
@@ -94968,13 +94984,27 @@ function VectorAnchorPanel({ anchor, parsed, subIdx, anchorIdx, onAnchorChange, 
     <div className="workflow-vector-section">
       <div className="workflow-vector-section-head">Anchor ${anchorIdx + 1}</div>
 
+      <div className="workflow-vector-subhead">Position</div>
+      <div className="workflow-vector-pos-grid">
+        <label className="workflow-vector-field workflow-vector-field-stacked">
+          <span>x</span>
+          <input type="number" value=${Math.round(anchor.x * 100) / 100}
+            onInput=${(e) => onAnchorChange({ x: +e.target.value || 0 })}/>
+        </label>
+        <label className="workflow-vector-field workflow-vector-field-stacked">
+          <span>y</span>
+          <input type="number" value=${Math.round(anchor.y * 100) / 100}
+            onInput=${(e) => onAnchorChange({ y: +e.target.value || 0 })}/>
+        </label>
+      </div>
+
       <div className="workflow-vector-row">
         <button className=${"workflow-vector-paint-mode" + (type === "corner" ? " is-on" : "")}
-          onClick=${() => setType("corner")}>corner</button>
+          data-point-type="corner" aria-pressed=${type === "corner"} onClick=${() => setType("corner")}>Corner</button>
         <button className=${"workflow-vector-paint-mode" + (type === "smooth" ? " is-on" : "")}
-          onClick=${() => setType("smooth")}>smooth</button>
+          data-point-type="smooth" aria-pressed=${type === "smooth"} onClick=${() => setType("smooth")}>Mirrored</button>
         <button className=${"workflow-vector-paint-mode" + (type === "asymmetric" ? " is-on" : "")}
-          onClick=${() => setType("asymmetric")}>asymm.</button>
+          data-point-type="asymmetric" aria-pressed=${type === "asymmetric"} onClick=${() => setType("asymmetric")}>Independent</button>
       </div>
 
       ${type === "corner" && prev && next && maxRadius > 0 && html`
@@ -94990,20 +95020,7 @@ function VectorAnchorPanel({ anchor, parsed, subIdx, anchorIdx, onAnchorChange, 
         </div>
       `}
 
-      <div className="workflow-vector-subhead">Position</div>
-      <div className="workflow-vector-pos-grid">
-        <label className="workflow-vector-field workflow-vector-field-stacked">
-          <span>x</span>
-          <input type="number" value=${Math.round(anchor.x * 100) / 100}
-            onInput=${(e) => onAnchorChange({ x: +e.target.value || 0 })}/>
-        </label>
-        <label className="workflow-vector-field workflow-vector-field-stacked">
-          <span>y</span>
-          <input type="number" value=${Math.round(anchor.y * 100) / 100}
-            onInput=${(e) => onAnchorChange({ y: +e.target.value || 0 })}/>
-        </label>
-      </div>
-
+      <details><summary>Handle coordinates</summary>
       ${(hasIn || type !== "corner") && html`
         <div className="workflow-vector-subhead">Incoming handle</div>
         <div className="workflow-vector-pos-grid">
@@ -95040,6 +95057,7 @@ function VectorAnchorPanel({ anchor, parsed, subIdx, anchorIdx, onAnchorChange, 
         </div>
       `}
 
+      </details>
       ${onDelete && html`
         <div className="workflow-vector-row">
           <button className="workflow-vector-outline-btn"
@@ -95050,7 +95068,7 @@ function VectorAnchorPanel({ anchor, parsed, subIdx, anchorIdx, onAnchorChange, 
       `}
 
       <div className="workflow-vector-hint workflow-vector-tip">
-        Tip: alt-drag a handle to break symmetry; drag the anchor square to move + carry handles with it. Click a segment to add a point.
+        Tip: alt-drag a handle to break symmetry; drag the anchor square to move + carry handles with it. Use Add point or double-click a segment to insert a point.
       </div>
     </div>
   `;
@@ -95920,7 +95938,7 @@ const APP_NODE_TOOLS = {
     outTitle: "Render an MP4, then wire it into Video generation.",
   },
   "hyperframes": {
-    glyph: "Hf", label: "Motion editor", tool: "/editor/tools/hyperframes/index.html",
+    glyph: "Motion", label: "Motion editor", tool: "/editor/tools/hyperframes/index.html",
     prefix: "hyperframes", stateField: "doc",
     canonical: (b, id) => `source/${b}/hyperframes-${id}.json`,
     baked:     (b, id) => `source/${b}/hyperframes-${id}.html`,
@@ -96338,6 +96356,8 @@ function _bindingIsDynamic(binding) {
 
 function WorkflowDrivenToolNode({ node, zoom, selected, onSelect, onDeselect, onMove, onResize, onRemove, onChange, onDragStart, onDragEnd, onStartEdge, onBakeAutoCreateOutput, reportAppNodeLayout, reportLayerGeom, allNodes, allEdges, lodVisible }) {
   const cfg = APP_NODE_TOOLS[node.kind];
+  const chromeZoom = ['font','image','hyperframes'].includes(cfg.prefix) ? Math.max(.1,zoom || 1) : 1;
+  const chromeZoomRef=useRef(chromeZoom);chromeZoomRef.current=chromeZoom;
   const w = node.w || 720;
   const h = node.h || 540;
   const onHandleDown = useCallback(dragHandler(zoom, onMove, onDragStart, onDragEnd), [zoom, onMove, onDragStart, onDragEnd]);
@@ -96594,6 +96614,7 @@ function WorkflowDrivenToolNode({ node, zoom, selected, onSelect, onDeselect, on
                    groups: specsRef.current.groups,
                    logic: specsRef.current.logic, branch, videoPath: cfg.prefix === "c3d" ? bakedPathRef.current : null });
     postToIframe({ type: cfg.prefix + ":select", selected: !!selectedRef.current });
+    postToIframe({type:cfg.prefix+":chrome-zoom",zoom:chromeZoomRef.current});
     // W3E: restore the run/live seam after a (re)load so a persisted toggle holds.
     if (supportsLive) postToIframe({ type: cfg.prefix + ":logic-run", on: !!liveRef.current });
   }, [cfg.prefix, branch, postToIframe, supportsLive]);
@@ -96644,10 +96665,11 @@ function WorkflowDrivenToolNode({ node, zoom, selected, onSelect, onDeselect, on
         // Tool reports its floating-panel extents (CSS px). Drives iframe break-out.
         const lay = { panelL: d.panelL || 0, panelR: d.panelR || 0, panelT: d.panelT || 0, panelB: d.panelB || 0 };
         setPanelExtents(lay);
-        reportAppNodeLayout && reportAppNodeLayout(node.id, lay);
+        reportAppNodeLayout && reportAppNodeLayout(node.id, Object.fromEntries(Object.entries(lay).map(([k,v])=>[k,v/chromeZoomRef.current])));
       } else if (d.type === cfg.prefix + ":layers-geometry") {
         // Tool reports per-layer-row geometry (iframe-local px) for layer ports.
-        reportLayerGeom && reportLayerGeom(node.id, { panel: d.panel || null, rows: Array.isArray(d.rows) ? d.rows : [] });
+        const normalize=rect=>rect && Object.fromEntries(Object.entries(rect).map(([k,v])=>[k,['left','right','top','bottom','height','width'].includes(k) && typeof v==='number'?v/chromeZoomRef.current:v]));
+        reportLayerGeom && reportLayerGeom(node.id, { panel: normalize(d.panel) || null, rows: Array.isArray(d.rows) ? d.rows.map(normalize) : [] });
       } else if (d.type === cfg.prefix + ":deselect") {
         // Click on the floating-iframe backdrop (outside panels/canvas) → collapse.
         onDeselect && onDeselect();
@@ -96725,16 +96747,20 @@ function WorkflowDrivenToolNode({ node, zoom, selected, onSelect, onDeselect, on
     if (readyRef.current && node[cfg.stateField]) postToIframe({ type: cfg.prefix + ":set-state", state: node[cfg.stateField] });
   }, [node[cfg.stateField], cfg.prefix, cfg.stateField, postToIframe]);
 
+  useEffect(()=>{if(readyRef.current)postToIframe({type:cfg.prefix+':chrome-zoom',zoom:chromeZoom});},[chromeZoom,cfg.prefix,postToIframe]);
   const hasIn = !!(WORKFLOW_CONNECT_DEFS[node.kind] && WORKFLOW_CONNECT_DEFS[node.kind].accepts && WORKFLOW_CONNECT_DEFS[node.kind].accepts.in);
   // Floating-panel break-out: when selected and the tool has reported nonzero
   // panel extents, grow the iframe beyond the node's core rect onto a transparent
   // backdrop. The core canvas (inset by the same extents inside the tool) lands
   // back on the node rect; node chrome + in/out ports stay put.
   const detached = !!(selected && panelExtents && (panelExtents.panelL || panelExtents.panelR || panelExtents.panelT || panelExtents.panelB));
-  const lay = panelExtents || { panelL: 0, panelR: 0, panelT: 0, panelB: 0 };
+  const rawLay = panelExtents || { panelL: 0, panelR: 0, panelT: 0, panelB: 0 };
+  const lay=Object.fromEntries(Object.entries(rawLay).map(([k,v])=>[k,v/chromeZoom]));
+  useEffect(()=>{if(detached && reportAppNodeLayout)reportAppNodeLayout(node.id,lay);},[detached,chromeZoom,rawLay.panelL,rawLay.panelR,rawLay.panelT,rawLay.panelB,node.id,reportAppNodeLayout]);
   const frameStyle = detached
     ? { position: "absolute", left: (-lay.panelL) + "px", top: (30 - lay.panelT) + "px",
-        width: (w + lay.panelL + lay.panelR) + "px", height: (h - 30 + lay.panelT + lay.panelB) + "px",
+        width: (w*chromeZoom + rawLay.panelL + rawLay.panelR) + "px", height: ((h - 30)*chromeZoom + rawLay.panelT + rawLay.panelB) + "px",
+        transform:'scale('+(1/chromeZoom)+')',transformOrigin:'left top',
         border: 0, display: "block", background: "transparent", pointerEvents: "auto", zIndex: 1 }
     : { width: "100%", height: "calc(100% - 30px)", border: 0, display: "block", background: "#0b0b0f" };
   return html`
@@ -96749,7 +96775,7 @@ function WorkflowDrivenToolNode({ node, zoom, selected, onSelect, onDeselect, on
     >
       ${workflowAppNodeLodHidden(lodVisible, zoom) && html`<${WorkflowLodVeil} zoom=${zoom} glyph=${"✦"} label=${cfg.label} mode="fill"/>`}
       <div className="workflow-node-bar" onMouseDown=${onHandleDown}>
-        <span className="workflow-node-glyph">${cfg.glyph}</span>
+        <span className="workflow-node-glyph">${cfg.prefix === "hyperframes" ? html`<${WovenNodeIcon} name="motion"/>` : cfg.glyph}</span>
         <span className="workflow-node-label">${cfg.label}</span>
         <span className="workflow-node-bar-spacer"/>
         ${cfg.imports && importUrls.length > 0 && html`<span className="workflow-node-fmttext-tag" title=${importUrls.length + " wired import(s)"}>${importUrls.length}</span>`}
@@ -96761,6 +96787,9 @@ function WorkflowDrivenToolNode({ node, zoom, selected, onSelect, onDeselect, on
           onClick=${(e) => { e.stopPropagation(); const next = !live; setLive(next); onChange({ logicLive: next }); }}>
           <${Icon.Bolt}/><span className="workflow-node-live-label">Live</span>
         </button>`}
+        ${cfg.prefix === 'font' && html`<button className="workflow-node-action" title="Download OTF" onMouseDown=${e=>e.stopPropagation()} onClick=${e=>{e.stopPropagation();postToIframe({type:'font:chrome-command',action:'downloadBtn'});}}>Download OTF</button>`}
+        ${cfg.prefix === 'image' && html`<button className="workflow-node-action" title="Save image to node" onMouseDown=${e=>e.stopPropagation()} onClick=${e=>{e.stopPropagation();postToIframe({type:'image:chrome-command',action:'bakeBtn'});}}>Save to node</button>
+          <${WovenNodeMenu} label="Image document actions" items=${[['Undo','undoBtn'],['Redo','redoBtn'],['Export PNG','exportBtn'],['Import LUT','importLutBtn'],['Export LUT','exportLutBtn']].map(([label,action])=>({label,run:()=>postToIframe({type:'image:chrome-command',action})}))}/>`}
         ${node.bakedAt && html`<span className="workflow-node-composer-baked-tag" title=${"Saved → " + bakedPathTarget}>saved</span>`}
         ${node.sendBackTarget && html`<button
           className=${"workflow-node-sendback" + (sendBack === "done" ? " is-done" : sendBack === "error" ? " is-error" : "")}
@@ -99457,7 +99486,7 @@ function WorkflowSpecNode({ node, zoom, selected, onSelect, onMove, onResize, on
         data-node-id=${node.id}
         style=${{ left: node.x + "px", top: node.y + "px", width: w + "px", height: h + "px" }}>
         <div className="workflow-node-bar" onMouseDown=${onHandleDown}>
-          <span className="workflow-node-glyph">${cfg.glyph}</span>
+          <span className="workflow-node-glyph">${cfg.prefix === "hyperframes" ? html`<${WovenNodeIcon} name="motion"/>` : cfg.glyph}</span>
           <span className="workflow-node-label">Timeline</span>
           <span className="workflow-node-bar-spacer"/>
           <button title="Remove" className="workflow-node-close" onClick=${(e) => { e.stopPropagation(); onRemove(); }}><${Icon.Close}/></button>
@@ -99530,7 +99559,7 @@ function WorkflowSpecNode({ node, zoom, selected, onSelect, onMove, onResize, on
       data-node-id=${node.id}
       style=${{ left: node.x + "px", top: node.y + "px", width: w + "px", height: h + "px" }}>
       <div className="workflow-node-bar" onMouseDown=${onHandleDown}>
-        <span className="workflow-node-glyph">${cfg.glyph}</span>
+        <span className="workflow-node-glyph">${cfg.prefix === "hyperframes" ? html`<${WovenNodeIcon} name="motion"/>` : cfg.glyph}</span>
         <span className="workflow-node-label">${cfg.label}</span>
         <span className="workflow-node-bar-spacer"/>
         <button title="Remove" className="workflow-node-close" onClick=${(e) => { e.stopPropagation(); onRemove(); }}><${Icon.Close}/></button>

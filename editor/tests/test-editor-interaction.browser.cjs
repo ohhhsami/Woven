@@ -5,7 +5,7 @@ const http = require('node:http');
 const assert = require('node:assert/strict');
 const { chromium } = require('../tools/node_modules/playwright');
 const root = path.resolve(__dirname, '../..');
-const output = path.join(__dirname, '.interaction-output');
+const output = process.env.WOVEN_QA_OUTPUT || path.join(__dirname, '.interaction-output');
 fs.mkdirSync(output, { recursive: true });
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://fixture');
@@ -36,7 +36,8 @@ async function native(page, base) {
   await page.goto(base + '/fixture');
   for (const url of ['https://unpkg.com/react@18.3.1/umd/react.development.js','https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js','https://unpkg.com/htm@3.1.1/dist/htm.umd.js']) await page.addScriptTag({ url });
   await page.addStyleTag({ path: path.join(root, 'editor/styles.css') });
-  for (const name of ['tools/_shared/interaction.js','edit-engine.js','edit-components.js','edit-controls.js','context-policy.js','kinds/logic_nodes.js']) await page.addScriptTag({ path: path.join(root, 'editor', name) });
+  await page.addStyleTag({ path: path.join(root, 'editor/tools/_shared/node-controls.css') });
+  for (const name of ['tools/_shared/node-controls.js','tools/_shared/interaction.js','edit-engine.js','edit-components.js','edit-controls.js','context-policy.js','kinds/logic_nodes.js']) await page.addScriptTag({ path: path.join(root, 'editor', name) });
   await page.evaluate(() => { window.EDITOR_DATA = {meta:{project:'Fixture',prototype:'demo'},frames:[],entities:[],tokens:[],primitives:[]}; });
   let app = fs.readFileSync(path.join(root,'editor/app.js'),'utf8');
   app = app.replace('createRoot(document.getElementById("root")).render(html`<${React.Fragment}><${Root}/><${DialogHost}/><//>`);', 'window.fixtureRoot = createRoot(document.getElementById("root"));');
@@ -62,6 +63,15 @@ async function native(page, base) {
         onUnwireAsset=\${id=>setEdges(es=>es.filter(e=>e.from!==id+'.out'))} onRestoreEdges=\${setEdges}/>\`;})}
     </div>\`;
   }
+  function DrivenFixture({kind}) {
+    const [scale,setScale]=useState(1),[node,setNode]=useState({id:'driven',kind,x:420,y:180,w:700,h:520});
+    const change=useCallback(p=>setNode(n=>({...n,...p})),[]);
+    const report=useCallback((id,layout)=>{window.drivenLayout=layout;},[]);
+    const empty=useMemo(()=>[],[]), noop=useCallback(()=>{},[]);
+    window.drivenScale=setScale;
+    return React.createElement('div',{style:{position:'relative',transform:'scale('+scale+')',transformOrigin:'0 0'}},React.createElement(WorkflowDrivenToolNode,{node,zoom:scale,selected:true,onSelect:noop,onDeselect:noop,onChange:change,onMove:noop,onResize:noop,onRemove:noop,onStartEdge:noop,allNodes:empty,allEdges:empty,reportAppNodeLayout:report,lodVisible:true}));
+  }
+  window.mountDriven=kind=>fixtureRoot.render(React.createElement(DrivenFixture,{kind,key:kind}));
   fixtureRoot.render(html\`<\${InteractionFixture}/>\`);
   `;
   await page.addScriptTag({ content: app });
@@ -80,6 +90,17 @@ async function native(page, base) {
   assert.equal(moved.x, original.x + 1); assert.equal(moved.radius, 9); assert.equal(moved.mirror, false); assert.equal(moved.note, 'retain');
   await page.keyboard.press('Control+z');
   assert.equal(await page.evaluate(() => fixture.nodes[0].shapes[0].anchors.subpaths[0].anchors[0].x), original.x);
+  // A single click in Add point mode and a double-click each insert once.
+  const countPoints=()=>page.evaluate(()=>fixture.nodes[0].shapes[0].anchors.subpaths[0].anchors.length);
+  const segmentMid=()=>v.locator('.wn-segment-hit').first().evaluate(el=>{const p=el.getPointAtLength(el.getTotalLength()/2);const q=new DOMPoint(p.x,p.y).matrixTransform(el.getScreenCTM());return {x:q.x,y:q.y};});
+  const countBefore=await countPoints();
+  await v.getByRole('button',{name:'Add point',exact:true}).click();
+  let midpoint=await segmentMid();await page.mouse.click(midpoint.x,midpoint.y);
+  assert.equal(await countPoints(),countBefore+1,'Add point single click inserts one anchor');
+  await page.keyboard.press('Control+z');assert.equal(await countPoints(),countBefore);
+  midpoint=await segmentMid();await page.mouse.dblclick(midpoint.x,midpoint.y);
+  assert.equal(await countPoints(),countBefore+1,'double click in Add point mode inserts only one anchor');
+  await page.keyboard.press('Control+z');await v.getByRole('button',{name:'Select points',exact:true}).click();await anchor.click();
   for (const zoom of [.5, 1, 2]) {
     await page.evaluate(z => fixture.setScale(z), zoom); await page.waitForTimeout(80);
     const p = await boxPoint(anchor);
@@ -152,7 +173,45 @@ async function native(page, base) {
   assert.notEqual(await page.evaluate(()=>JSON.stringify(fixture.nodes.find(n=>n.id==='second').shapes)),oldShapes);
   await page.keyboard.press('Control+z');
   assert.equal(await page.evaluate(()=>JSON.stringify(fixture.nodes.find(n=>n.id==='second').shapes)),oldShapes,'object drag undoes once');
+  // Presentation contract on the populated host editor.
+  await page.evaluate(()=>fixture.setNodes(ns=>ns.map(n=>n.id==='second'?{...n,x:320,y:160}:n)));
+  const pilot=page.locator('[data-node-id="second"]');
+  await pilot.getByRole('button',{name:'Shapes',exact:true}).click();
+  await page.getByRole('menuitemradio',{name:'Ellipse',exact:false}).click();
+  assert.equal(await page.evaluate(()=>fixture.nodes.find(n=>n.id==='second').activeTool),'ellipse');
+  await pilot.getByRole('button',{name:'Select',exact:true}).click();
+  await pilot.getByRole('button',{name:'Ellipse',exact:true}).click();
+  assert.equal(await page.evaluate(()=>fixture.nodes.find(n=>n.id==='second').activeTool),'ellipse','family remembers last tool');
+  await pilot.getByRole('button',{name:'Shapes',exact:true}).click();
+  const selectionBefore=await page.evaluate(()=>JSON.stringify(fixture.nodes.find(n=>n.id==='second').selection));
+  await page.keyboard.press('Escape');
+  assert.equal(await page.getByRole('menu').count(),0);
+  assert.equal(await page.evaluate(()=>JSON.stringify(fixture.nodes.find(n=>n.id==='second').selection)),selectionBefore,'menu Escape preserves artwork selection');
+  const trigger=pilot.getByRole('button',{name:'Ellipse',exact:true});const tb=await trigger.boundingBox();
+  await page.mouse.move(tb.x+12,tb.y+12);await page.mouse.down();await page.waitForTimeout(380);
+  await page.getByRole('menu').waitFor();await page.mouse.move(20,20);await page.mouse.up();
+  assert.equal(await page.getByRole('menu').count(),0,'release outside cancels held menu');
+  assert.equal(await page.evaluate(()=>fixture.nodes.find(n=>n.id==='second').activeTool),'ellipse','long press does not activate another tool');
+  for(const theme of ['light','dark'])for(const z of [.7,1,1.4]){
+    await page.evaluate(({theme,z})=>{document.documentElement.dataset.theme=theme;fixture.setScale(z);},{theme,z});await page.waitForTimeout(60);
+    const box=await pilot.getByRole('button',{name:'Ellipse',exact:true}).boundingBox();assert.ok(Math.abs(box.width-32)<1,'screen stable tool cells at '+z);
+    await page.screenshot({path:path.join(output,'vector-controls-'+theme+'-'+z+'.png')});
+  }
+  await page.evaluate(()=>fixture.setScale(1));
   await page.screenshot({path:path.join(output,'native.png'),fullPage:true});
+  for(const kind of ['image-editor','font-editor','hyperframes']){
+    await page.evaluate(kind=>mountDriven(kind),kind);
+    const iframe=page.frameLocator('.workflow-driven-frame');
+    await iframe.locator('body.detached-panels').waitFor();
+    for(const z of [.7,1,1.4]){
+      await page.evaluate(z=>drivenScale(z),z);await page.waitForTimeout(150);
+      const frame=await page.locator('.workflow-driven-frame').boundingBox();
+      const local=await iframe.locator('body').evaluate(()=>({viewport:innerWidth,button:document.querySelector('[data-float-panel] .wn-button')?.getBoundingClientRect().width,core:document.getElementById('coreCanvas').getBoundingClientRect().width}));
+      assert.ok(Math.abs(frame.width/local.viewport-1)<.02,'iframe chrome stays at screen scale '+kind+' '+z);
+      assert.ok(Math.abs(local.core-700*z)<3,'artwork stays attached to node at '+z);
+      await page.screenshot({path:path.join(output,kind+'-host-'+z+'.png')});
+    }
+  }
   console.log('PASS native: point modes, metadata, 50/100/200 zoom cancellation, local undo, no destructive fallback, composer first drag and bake');
 }
 async function motion(page, base) {
@@ -199,6 +258,16 @@ async function image(page, base) {
   assert.equal(await page.evaluate(()=>painting),false);
   assert.equal(await page.evaluate(()=>livePoints),null);
   await page.evaluate(()=>{document.body.classList.add('detached-panels');reportPanels();});
+  await page.evaluate(()=>chooseTool('brush'));
+  await page.keyboard.down('e');await page.waitForTimeout(330);await page.keyboard.up('e');
+  assert.equal(await page.evaluate(()=>tool),'brush','held tool restores prior tool');
+  await page.keyboard.press('e');assert.equal(await page.evaluate(()=>tool),'eraser','tap selects the tool');
+  await page.getByRole('button',{name:'Choose Blur or Smudge',exact:true}).click();
+  await page.getByRole('menuitemradio',{name:'Smudge',exact:false}).click();
+  assert.equal(await page.evaluate(()=>tool),'smudge');
+  await page.getByRole('button',{name:'Adjustments',exact:true}).click();
+  assert.equal(await page.getByRole('menuitem').count(),4);
+  await page.keyboard.press('Escape');assert.equal(await page.getByRole('menu').count(),0);
   await page.screenshot({path:path.join(output,'image.png')});
   console.log('PASS image: stroke cancel/undo, temporary eyedropper, immediate brush cursor and lasso cancellation');
 }
@@ -206,6 +275,11 @@ async function font(page, base) {
   await page.goto(base+'/editor/tools/fonteditor/index.html');
   await page.waitForFunction(()=>window.fontTest && fontTest("!suppressEmit"));
   const run = code => page.evaluate(code => fontTest(code), code);
+  await page.evaluate(()=>{document.body.classList.add('detached-panels');fontTest('reportPanels();drawCanvas()');});
+  await run('Promise.all([renderGrid(),renderGrid(),renderGrid()])');
+  assert.equal(await page.locator('#grid .cell').count(),await run('glyphList().length'),'stale glyph renders cannot append duplicate cells');
+  const cellBox=await page.locator('#grid .cell').first().boundingBox();assert.ok(cellBox.height>=55 && cellBox.width>45,'glyph cells retain readable bounds');
+
   await run(`(()=>{
     current='A'; doc.glyphs.A={from:'custom',advanceWidth:600,path:'M 100 0 L 300 700 L 500 0 Z'};
     editState={data:doc.glyphs.A.path,advanceWidth:600,from:'custom',nodeEdit:true,selAnchor:null}; rebuildNodes();
@@ -225,6 +299,7 @@ async function font(page, base) {
   const exportResult=await run("compileAndBake().then(b=>({dataUrl:b?.dataUrl,width:b?.font.charToGlyph('A').advanceWidth}))");
   assert.equal(await run("compileAndBake().then(b=>{try{b.font.getPath('Handgloves 0123',8,70,42);return true}catch(e){return e.message}})"),true,'exported preview tolerates missing glyphs');
   assert.match(exportResult.dataUrl,/^data:font\/otf;base64,/); assert.equal(exportResult.width,600);
+  assert.ok(await run("compileAndBake().then(b=>b.font.charToGlyph('A').path.getBoundingBox().y2>600)"),'export keeps the cap above its baseline');
   await page.evaluate(()=>{document.body.classList.add('detached-panels');fontTest('reportPanels();drawCanvas()');});
   const xField=page.locator('#anchorX');
   await run("editState.selAnchor='0:0';renderAnchorPanel();");

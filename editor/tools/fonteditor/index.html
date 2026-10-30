@@ -162,14 +162,24 @@
   .modal .row label.fld{flex:1}
   .modal .actions{display:flex; gap:8px; justify-content:flex-end; margin-top:6px}
   .modal .note{font-size:11px; color:var(--ink3); margin:2px 0 10px}
+[hidden]{display:none!important}#toolbar{min-height:48px;align-items:center;flex-wrap:nowrap}#toolbar .brand{display:none}#grid-pane{width:280px}#grid{grid-template-columns:repeat(4,minmax(0,1fr))}#grid .cell{overflow:hidden;min-width:0;min-height:0}#grid .cell svg{width:100%;height:100%;display:block;overflow:hidden}#grid .cell:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}.wn-font-settings{position:relative;font-size:12px}.wn-font-settings summary{cursor:pointer;padding:8px;list-style:none}.wn-font-settings-body{position:absolute;top:100%;left:0;width:280px;max-height:60vh;overflow:auto;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);box-shadow:0 8px 28px #0002;z-index:100;display:flex;flex-direction:column;gap:10px}.wn-font-settings-body input{max-width:100%}
+.wn-glyph-properties{padding:12px;display:flex;flex-direction:column;gap:10px}.wn-glyph-properties label{width:100%}.wn-glyph-properties input,.wn-glyph-properties select{width:100%}#anchor-body>details{padding:8px 0}#anchor-body>details>summary{cursor:pointer;font-size:12px}
+body.detached-panels #toolbar{left:0!important;right:0!important}body.wn-hosted-outputs #downloadBtn{display:none}#grid{grid-template-columns:repeat(4,minmax(0,1fr));grid-auto-rows:60px}#grid .cell{width:100%;height:60px;min-height:60px;aspect-ratio:1;position:relative}#grid .cell svg{position:absolute;inset:0;width:100%;height:100%}
 </style>
   <script src="../_shared/interaction.js"></script>
   <script>WovenInteraction.installFrame();</script>
+<link rel="stylesheet" href="../_shared/node-controls.css">
+<script src="../_shared/node-controls.js"></script>
 </head>
 <body>
   <div id="toolbar" data-float-panel="top">
     <div class="brand">Font Creator<small>Woven driven view</small></div>
-    <label class="fld"><span>Family name</span><input id="familyName" type="text" value="My Font" style="width:160px"></label>
+    <button id="editNodesBtn" class="tiny">Edit points</button>
+    <button id="fontPointSelect" class="wn-button" title="Select points" aria-label="Select points"></button>
+    <button id="fontPointAdd" class="wn-button" title="Add point" aria-label="Add point"></button>
+    <button id="fontPointType" class="wn-button" title="Point type" aria-label="Point type"></button>
+    <button id="fontPointDelete" class="wn-button" title="Delete point" aria-label="Delete point"></button>
+    <details id="fontSettings" class="wn-font-settings"><summary>Font settings</summary><div class="wn-font-settings-body">    <label class="fld"><span>Family name</span><input id="familyName" type="text" value="My Font" style="width:160px"></label>
     <label class="fld"><span>Units / em</span><input id="unitsPerEm" type="number" value="1000" min="64" max="16384" step="1"></label>
     <label class="fld"><span>Ascender</span><input id="ascender" type="number" value="800"></label>
     <label class="fld"><span>Descender</span><input id="descender" type="number" value="-200"></label>
@@ -183,6 +193,8 @@
     <label class="fld"><span>Or upload .ttf/.otf</span>
       <input id="uploadFont" type="file" accept=".ttf,.otf,font/ttf,font/otf,application/font-sfnt" style="width:170px">
     </label>
+</div></details>
+    <details class="wn-font-settings"><summary>Help</summary><div class="wn-font-settings-body">Double-click an outline to edit points. Alt: independent handle. Shift: constrain. Delete: remove selected point. Coordinates use font units with a y-up baseline.</div></details>
     <div class="spacer"></div>
     <button id="downloadBtn" class="tiny">Download .otf</button>
     <div id="status">starting…</div>
@@ -203,16 +215,6 @@
     <div id="coreCanvas">
       <div id="edit-head">
         <div class="glyph-title" id="glyphTitle">-<small id="glyphCode"></small></div>
-        <label class="fld"><span>Advance width</span><input id="advanceWidth" type="number" value="600"></label>
-        <label class="fld"><span>Source</span>
-          <select id="glyphFrom">
-            <option value="base">base font</option>
-            <option value="font">borrow Google font…</option>
-            <option value="custom">custom path</option>
-          </select>
-        </label>
-        <button id="reloadBaseBtn" class="tiny">Reset to base</button>
-        <button id="editNodesBtn" class="tiny">Edit nodes</button>
         <div class="spacer" style="flex:1"></div>
         <span class="pill" id="fromBadge">base</span>
       </div>
@@ -224,7 +226,7 @@
           <span><i style="background:var(--accent)"></i>advance</span>
         </div>
         <div class="spacer" style="flex:1"></div>
-        <div id="editHint" class="">Drag square anchors and round Bézier handles (Hold Alt while dragging for an independent handle). Double-click the outline to insert a node; select one and press Delete to remove it. Type, roundness and handle coordinates sit in the Anchor panel. Y-up, baseline = 0.</div>
+        <div id="editHint">Double-click an outline to edit points.</div>
       </div>
     </div>
 
@@ -236,9 +238,9 @@
         <div id="anchor-empty" class="hint" style="padding:10px 12px">Click an anchor on the canvas to edit its type, roundness and Bézier handles.</div>
         <div id="anchor-body">
           <div class="seg" id="anchorType">
-            <button type="button" data-t="corner" title="No handles - a hard corner.">corner</button>
-            <button type="button" data-t="smooth" title="Dragging one handle mirrors the other through the anchor.">smooth</button>
-            <button type="button" data-t="asymmetric" title="Each handle moves on its own - the geometry stays put, only the drag behaviour changes.">asymm.</button>
+            <button type="button" data-t="corner" title="No handles - a hard corner.">Corner</button>
+            <button type="button" data-t="smooth" title="Dragging one handle mirrors the other through the anchor.">Mirrored</button>
+            <button type="button" data-t="asymmetric" title="Each handle moves on its own - the geometry stays put, only the drag behaviour changes.">Independent</button>
           </div>
           <div id="anchorRadiusRow">
             <div class="sub">Roundness <span class="pill" id="anchorRadiusVal">0</span></div>
@@ -250,6 +252,7 @@
             <label class="fld"><span>x</span><input id="anchorX" type="number"></label>
             <label class="fld"><span>y</span><input id="anchorY" type="number"></label>
           </div>
+          <details><summary>Handle coordinates</summary>
           <div class="sub">Incoming handle</div>
           <div class="row2">
             <label class="fld"><span>x</span><input id="anchorInX" type="number" placeholder="none"></label>
@@ -260,22 +263,30 @@
             <label class="fld"><span>x</span><input id="anchorOutX" type="number" placeholder="none"></label>
             <label class="fld"><span>y</span><input id="anchorOutY" type="number" placeholder="none"></label>
           </div>
+          </details>
           <div class="row2" style="margin-top:10px">
             <button id="anchorDelete" class="tiny">Delete anchor</button>
           </div>
-          <div class="hint">Drag a round handle to curve the segment. A <b>smooth</b> anchor mirrors the opposite handle, an <b>asymm.</b> one doesn't; <b>Alt</b> temporarily moves one handle independently. Double-click the outline to insert an anchor.</div>
+          <div class="hint">Drag a round handle to curve the segment. A <b>Mirrored</b> anchor mirrors the opposite handle, an <b>Independent</b> one does not; <b>Alt</b> temporarily moves one handle independently. Double-click the outline to insert an anchor.</div>
         </div>
       </div>
+      <div class="wn-glyph-properties">        <label class="fld"><span>Advance width</span><input id="advanceWidth" type="number" value="600"></label>
+        <label class="fld"><span>Source</span>
+          <select id="glyphFrom">
+            <option value="base">base font</option>
+            <option value="font">borrow Google font…</option>
+            <option value="custom">custom path</option>
+          </select>
+        </label>
+        <button id="reloadBaseBtn" class="tiny">Reset to base</button>
+
+</div>
       <div class="ph">Preview</div>
       <div id="preview-body">
         <canvas id="preview-canvas" width="216" height="120"></canvas>
         <input id="preview-text" type="text" value="Handgloves 0123" />
         <div class="hint" id="bakeInfo">No compiled font yet.</div>
-        <div class="hint">
-          Path data is stored in <b>font units</b>, y-up, baseline at 0.
-          opentype.js is y-down, so outlines are flipped on import
-          (y&nbsp;→&nbsp;ascenderBaseline&minus;y conceptually; here y&nbsp;→&nbsp;&minus;y after origin shift).
-        </div>
+
       </div>
     </div>
   </div>
@@ -339,6 +350,7 @@ function blankDoc(){
   };
 }
 let doc = blankDoc();
+let fontPointTool="select";
 let current = "A";              // selected glyph char
 
 /* base font cache: family name -> opentype.Font */
@@ -480,14 +492,14 @@ function pathCmdsToData(cmds, scale){
   return out.join(" ");
 }
 
-/* Parse our font-unit path-data (y-up) into an opentype.Path (y-down) for compile. */
+/* Compile font-unit paths in native y-up glyph coordinates. */
 function dataToOpentypePath(data){
   const p = new opentype.Path();
   if(!data) return p;
   const toks = data.match(/[a-zA-Z]|-?\d*\.?\d+(?:e-?\d+)?/g) || [];
   let i = 0;
   const num = ()=> parseFloat(toks[i++]);
-  const Y = (y)=> -y;   // y-up -> y-down for opentype
+  const Y = (y)=> y;    // opentype glyph paths use font coordinates
   while(i < toks.length){
     const cmd = toks[i++];
     switch(cmd){
@@ -679,7 +691,9 @@ function glyphList(){
   return Array.from(set);
 }
 
+let gridGeneration=0;
 async function renderGrid(){
+  const generation=++gridGeneration;
   const grid = document.getElementById("grid");
   const chars = glyphList();
   document.getElementById("glyphCount").textContent = chars.length;
@@ -687,7 +701,8 @@ async function renderGrid(){
   for(const ch of chars){
     const cell = document.createElement("div");
     cell.className = "cell" + (ch===current?" sel":"");
-    cell.title = ch;
+    cell.title = ch + " U+" + ch.codePointAt(0).toString(16).toUpperCase().padStart(4,"0");
+    cell.tabIndex=0;cell.setAttribute("role","button");cell.setAttribute("aria-label",cell.title);cell.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();selectGlyph(ch);}});
     cell.addEventListener("click", ()=> selectGlyph(ch));
     // mini preview svg (resolve synchronously where possible)
     const upm = doc.unitsPerEm;
@@ -695,13 +710,14 @@ async function renderGrid(){
     const svg=document.createElementNS(ns,"svg");
     svg.setAttribute("viewBox","0 0 100 100");
     const r = await resolveGlyph(ch);
+    if(generation!==gridGeneration)return;
     if(r.data){
       const p=document.createElementNS(ns,"path");
-      // fit em-box into 0..100 with padding; baseline at 80
-      const s = 80/upm;
-      const ox = 50 - (r.advanceWidth*s)/2;
-      const oy = 82;
-      p.setAttribute("d", dataToScreenPath(r.data, s, s, ox, oy));
+      const bounds=dataToOpentypePath(r.data).getBoundingBox();
+      const width=Math.max(1,bounds.x2-bounds.x1),height=Math.max(1,bounds.y2-bounds.y1);
+      const scale=Math.min(76/width,76/height,80/upm);
+      const ox=50-(bounds.x1+bounds.x2)*scale/2,oy=50+(bounds.y1+bounds.y2)*scale/2;
+      p.setAttribute("d", dataToScreenPath(r.data, scale, scale, ox, oy));
       p.setAttribute("fill","var(--ink)");
       p.setAttribute("class","glyphfill");
       svg.appendChild(p);
@@ -751,7 +767,12 @@ function syncEditHeader(){
   document.getElementById("glyphFrom").value = fromToSelectValue(editState.from);
   const badge = document.getElementById("fromBadge");
   badge.textContent = String(editState.from);
-  document.getElementById("editNodesBtn").textContent = editState.nodeEdit ? "Done editing" : "Edit nodes";
+  for(const id of ['fontPointType','fontPointDelete'])document.getElementById(id).hidden=!editState.nodeEdit;
+  document.getElementById('fontPointSelect').hidden=!editState.nodeEdit;
+  document.getElementById('fontPointAdd').hidden=!editState.nodeEdit;
+  document.getElementById('fontPointSelect').setAttribute('aria-pressed',String(fontPointTool==='select'));
+  document.getElementById('fontPointAdd').setAttribute('aria-pressed',String(fontPointTool==='add'));
+  document.getElementById("editNodesBtn").textContent = editState.nodeEdit ? "Done" : "Edit points";
 }
 
 /* =========================================================================
@@ -1193,6 +1214,8 @@ function renderAnchorPanel(){
   if(!pane) return;
   pane.hidden = !editState.nodeEdit;
   const sel = editState.nodeEdit ? feSelected() : null;
+  document.getElementById('fontPointDelete').disabled=!sel;
+  document.getElementById('fontPointType').disabled=!sel;
   pane.classList.toggle("has-sel", !!sel);
   const label=document.getElementById("anchorLabel");
   if(!sel){ if(label) label.textContent="-"; return; }
@@ -1492,6 +1515,7 @@ function setupCanvasInteraction(){
       }); return;
     }
     if (!editState.nodeEdit) return;
+    if(fontPointTool==='add')return;
     const parsed = editState.anchors || { subpaths: [] };
     const start = { x: s2ux(px.x), y: s2uy(px.y) };
     const scale = cv.getBoundingClientRect().width / cv.clientWidth * WovenInteraction.frameScale();
@@ -1537,7 +1561,9 @@ function setupCanvasInteraction(){
     });
     drawCanvas(); renderAnchorPanel();
   });
+  cv.addEventListener('click',e=>{if(editState.nodeEdit && fontPointTool==='add' && e.detail===1){const p=fontPointer(e,cv);addNodeAt(p.x,p.y);}});
   cv.addEventListener('dblclick', e => {
+    if(fontPointTool==='add')return;
     if (!editState.nodeEdit) { editState.nodeEdit = true; syncEditHeader(); drawCanvas(); renderAnchorPanel(); return; }
     const p = fontPointer(e, cv); addNodeAt(p.x, p.y);
   });
@@ -1665,6 +1691,9 @@ function wireToolbar(){
     scheduleEmit();
   });
 
+  const typeButton=document.getElementById('fontPointType');typeButton.innerHTML=WovenNodeControls.icon('corner');typeButton.onclick=()=>WovenNodeControls.menu(typeButton,[['corner','Corner'],['smooth','Mirrored'],['asymmetric','Independent']].map(([type,label])=>({label,icon:type==='smooth'?'mirrored':type==='asymmetric'?'independent':'corner',run:()=>feSetAnchorType(type)})));
+  const deleteButton=document.getElementById('fontPointDelete');deleteButton.innerHTML=WovenNodeControls.icon('trash');deleteButton.onclick=deleteSelectedAnchor;
+  for(const [id,name,mode] of [['fontPointSelect','points','select'],['fontPointAdd','plus','add']]){const b=document.getElementById(id);b.innerHTML=WovenNodeControls.icon(name);b.onclick=()=>{fontPointTool=mode;syncEditHeader();};}
   document.getElementById("editNodesBtn").addEventListener("click", ()=>{
     editState.nodeEdit=!editState.nodeEdit;
     if(editState.nodeEdit) rebuildNodes(); else editState.selAnchor=null;
@@ -1740,9 +1769,10 @@ async function renderPreview(baked){
     ctx.fillStyle=getCSS("--ink3"); ctx.font="12px ui-sans-serif"; ctx.fillText("(no compiled font)",10,60); return;
   }
   const text=document.getElementById("preview-text").value||"Aa";
-  const fs=42;
+  const fs=Math.min(42,(W-16)/Math.max(1,font.getAdvanceWidth(text,1)),(H-20)/Math.max(1,(font.ascender-font.descender)/font.unitsPerEm));
   try{
-    const path=font.getPath(text, 8, 70, fs);
+    const baseline=(H+(font.ascender+font.descender)/font.unitsPerEm*fs)/2;
+    const path=font.getPath(text, 8, baseline, fs);
     ctx.fillStyle=getCSS("--ink");
     const p2=new Path2D(path.toPathData(2));
     ctx.fill(p2);
@@ -1859,7 +1889,7 @@ function reportPanels(){
   // Float the global toolbar (brand + font metadata + status) on TOP, above the
   // node title bar (+30) - else #coreCanvas covers it and only the red status
   // tail peeks out clipped. +8 = breathing gap.
-  const panelT = floating ? (toolbar ? toolbar.offsetHeight + 8 + 30 : 0) : 0;
+  const panelT = floating ? (toolbar ? toolbar.offsetHeight + 8 + 30 * WovenNodeControls.chromeZoom : 0) : 0;
   const panelB = 0;   // …no bottom panel
   if(floating){
     document.body.style.setProperty("--panel-l", panelL+"px");
@@ -1922,6 +1952,7 @@ function boot(){
     setStatus("opentype.js failed to load","err");
   }
   wireToolbar();
+  WovenNodeControls.outputs('font',nodeId,['downloadBtn']);
   wireAnchorPanel();
   populateGoogleFontList();
   setupCanvasInteraction();

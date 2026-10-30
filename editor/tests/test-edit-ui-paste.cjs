@@ -54,7 +54,7 @@ const server = http.createServer(async (req,res)=>{
     await page.goto('http://127.0.0.1:'+server.address().port+'/?project=fixture');
     for (const url of ['https://unpkg.com/react@18.3.1/umd/react.development.js','https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js','https://unpkg.com/htm@3.1.1/dist/htm.umd.js']) await page.addScriptTag({url});
     await page.addStyleTag({content:fs.readFileSync(path.join(root,'styles.css'),'utf8')});
-    for (const name of ['edit-engine.js','edit-components.js','edit-controls.js','context-policy.js','kinds/logic_nodes.js']) await page.addScriptTag({path:path.join(root,name)});
+    for (const name of ['tools/_shared/node-controls.js','tools/_shared/interaction.js','edit-engine.js','edit-components.js','edit-controls.js','context-policy.js','kinds/logic_nodes.js']) await page.addScriptTag({path:path.join(root,name)});
     await page.evaluate(()=>{ window.EDITOR_DATA={meta:{project:'Fixture',prototype:'demo',dsRef:{id:'woven',version:'1'}},frames:[],entities:[],tokens:[],library:[],primitives:[]}; });
     let app=fs.readFileSync(path.join(root,'app.js'),'utf8');
     app=app.replace('createRoot(document.getElementById("root")).render(html`<${React.Fragment}><${Root}/><${DialogHost}/><//>`);', 'createRoot(document.getElementById("root")).render(html`<${React.Fragment}><${ZoomOverlay} filePath="source/demo/index.html" branch="demo" data=${{nodes:[],edges:[]}} setData=${()=>{}} onClose=${()=>{}}/><${DialogHost}/><//>`);');
@@ -74,7 +74,7 @@ const server = http.createServer(async (req,res)=>{
     assert.equal(await logo.getAttribute('src'), '../../design-systems/woven/assets/logo.svg');
     await page.waitForFunction(()=>[...document.querySelector('.zoom-overlay iframe').contentDocument.querySelectorAll('[data-ds-paste] img')].every(i=>i.complete&&i.naturalWidth>0));
     const baked = await frame.locator('[data-ds-paste]').evaluateAll(ns => ns.map(n => n.outerHTML).join('\n'));
-    await page.getByRole('button',{name:'Close insert'}).click();
+    await page.getByRole('tab',{name:'Layers',exact:true}).click();
     await page.getByRole('button',{name:'Save',exact:true}).click();
     await page.waitForFunction(()=>document.querySelector('.zoom-tool-save').dataset.dirty==='false');
     assert.ok(/<script data-th-patch="1">/.test(source), 'the inserts are saved as editor edits');

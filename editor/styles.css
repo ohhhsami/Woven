@@ -38306,3 +38306,45 @@ button.critique-row:hover .critique-row-go { color: var(--text-muted); }
 .workflow-vector-nodeedit circle:hover, .workflow-vector-nodeedit rect:hover { fill: #dbeafe; }
 
 .workflow-vector-layer-row.is-hover, .workflow-composer-layer-row.is-hover { background: var(--hover-bg, rgba(59,130,246,.10)); }
+
+/* Shared node revision: floating tools, contextual properties and stable rows. */
+.wn-icon{display:inline-flex;align-items:center;justify-content:center}.wn-icon svg{width:18px;height:18px}
+.workflow-vector-top{position:absolute;left:0;bottom:calc(100% + 8px);z-index:25;transform:scale(var(--node-control-scale,1));transform-origin:left bottom;white-space:nowrap}
+.workflow-node-vector:not([data-detached="true"]) .workflow-vector-top{display:none}
+.wn-mode-label{font:12px var(--font-sans);padding:0 6px;color:var(--text-muted)}
+.wn-selection-popover{position:relative;font:12px var(--font-sans)}
+.wn-selection-popover>summary{list-style:none;cursor:pointer;border-radius:6px;padding:8px;color:var(--text-muted)}
+.wn-selection-popover>summary:hover{background:var(--surface-hover)}
+.wn-selection-popover-body{position:absolute;top:calc(100% + 6px);left:0;width:260px;max-height:50vh;overflow:auto;padding:12px;background:var(--surface);border:1px solid var(--border);border-radius:8px;box-shadow:0 8px 28px #0002;white-space:normal;z-index:50}
+.wn-selection-popover-body label{display:flex;align-items:center;gap:8px;margin:6px 0}.wn-selection-popover-body input{min-width:0;width:100%;height:28px}
+.workflow-vector-stage-wrap{position:relative}
+.workflow-node-vector[data-detached="true"] .workflow-vector-left,.workflow-node-composer[data-detached="true"] .workflow-composer-left{width:240px;border-radius:8px}
+.workflow-node-vector[data-detached="true"] .workflow-vector-right,.workflow-node-composer[data-detached="true"] .workflow-composer-right{width:280px;border-radius:8px}
+.workflow-vector-layer-row,.workflow-composer-layer-row{min-height:32px}
+.workflow-vector-layer-row button,.workflow-composer-layer-row button{flex-shrink:0}
+.workflow-vector-layer-row button svg,.workflow-composer-layer-row button svg{width:15px;height:15px}
+.workflow-vector-layer-label,.workflow-composer-layer-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.workflow-vector-layer-row .wn-button,.workflow-composer-layer-row .wn-button{width:28px;height:28px;padding:5px}
+.workflow-vector-row button:focus-visible,.workflow-composer-anchor:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.workflow-vector-right>details>summary{padding:10px 0;color:var(--text-muted);font:12px var(--font-sans);cursor:pointer}
+.workflow-composer-edit-grids{display:flex;flex-direction:column;gap:12px}
+.workflow-composer-layer-edit-panel{display:flex;flex-direction:column}
+.workflow-composer-layer-edit-panel>.workflow-composer-pos-grid{order:-2}
+.workflow-composer-layer-edit-panel>.workflow-composer-section-head{order:-5}
+.workflow-composer-layer-edit-panel>.workflow-composer-source{order:-4}
+.workflow-composer-layer-edit-panel>.workflow-composer-subhead{order:-3}
+.wn-component-identity{border-bottom:1px solid var(--border);padding-bottom:8px}
+.wn-library-tabs{display:flex;gap:4px;padding:8px;border-bottom:1px solid var(--border)}
+.wn-library-tabs button{flex:1;padding:7px;border:0;border-radius:6px;background:transparent;color:var(--text-muted);cursor:pointer}.wn-library-tabs button[aria-selected="true"]{background:var(--accent-soft);color:var(--accent)}
+.wn-selection-menu{position:relative}.wn-selection-menu>summary{list-style:none;cursor:pointer;font-size:12px;padding:6px}.wn-selection-menu[open]>.woven-selection-actions{display:flex;position:absolute;right:0;top:100%;background:var(--surface);padding:8px;border:1px solid var(--border);border-radius:8px;z-index:50;box-shadow:0 8px 20px #0002}
+
+.workflow-composer-top{position:absolute;left:0;bottom:calc(100% + 8px);transform-origin:left bottom;z-index:25}
+.workflow-node-vector[data-detached="true"] .workflow-node-float-panel,.workflow-node-composer[data-detached="true"] .workflow-node-float-panel{transform:scale(var(--node-control-scale,1));height:var(--node-panel-height,auto);bottom:auto}
+.workflow-vector-left.workflow-node-float-panel,.workflow-composer-left.workflow-node-float-panel{transform-origin:right top}
+.workflow-vector-right.workflow-node-float-panel,.workflow-composer-right.workflow-node-float-panel{transform-origin:left top}
+.workflow-vector-layer-row .wn-button,.workflow-composer-layer-row .wn-button{visibility:hidden}.workflow-vector-layer-row:hover .wn-button,.workflow-vector-layer-row:focus-within .wn-button,.workflow-composer-layer-row:hover .wn-button,.workflow-composer-layer-row:focus-within .wn-button{visibility:visible}
+.workflow-vector-nodeedit rect:hover,.workflow-vector-nodeedit circle:hover{stroke:var(--accent);filter:drop-shadow(0 0 2px var(--accent))}
+
+.wn-segment-hit:hover{stroke:color-mix(in srgb,var(--accent) 20%,transparent)}
+
+.workflow-node-apptool .workflow-node-bar>.workflow-node-action{width:auto;min-width:32px;white-space:nowrap;padding:4px 8px;font-size:11px}.workflow-node-apptool .workflow-node-bar>.wn-button{height:24px;width:24px}

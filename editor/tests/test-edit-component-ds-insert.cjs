@@ -70,7 +70,7 @@ const server = http.createServer(async (req, res) => {
     await page.goto(origin + '/?project=fixture');
     for (const url of ['https://unpkg.com/react@18.3.1/umd/react.development.js', 'https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js', 'https://unpkg.com/htm@3.1.1/dist/htm.umd.js']) await page.addScriptTag({ url });
     await page.addStyleTag({ content: fs.readFileSync(path.join(root, 'styles.css'), 'utf8') });
-    for (const name of ['edit-engine.js', 'edit-components.js', 'edit-controls.js', 'context-policy.js', 'kinds/logic_nodes.js']) await page.addScriptTag({ path: path.join(root, name) });
+    for (const name of ['tools/_shared/node-controls.js','tools/_shared/interaction.js','edit-engine.js', 'edit-components.js', 'edit-controls.js', 'context-policy.js', 'kinds/logic_nodes.js']) await page.addScriptTag({ path: path.join(root, name) });
     await page.evaluate(() => { window.EDITOR_DATA = { meta: { project: 'Fixture', prototype: 'demo', dsRef: { id: 'mini', version: '1' } }, frames: [], entities: [], tokens: [], library: [], primitives: [] }; });
     let app = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
     app = app.replace('createRoot(document.getElementById("root")).render(html`<${React.Fragment}><${Root}/><${DialogHost}/><//>`);',
@@ -132,7 +132,7 @@ const server = http.createServer(async (req, res) => {
     await card.locator('p[contenteditable]').fill('Body edited');
     await card.locator('p').press('Enter');
 
-    // 2. Inspector Add drawer lists the same blocks; insert a button and a filter chip.
+    // 2. Left Library lists the same blocks; insert a button and a filter chip.
     await frame.locator('#sample').click();
     await page.getByRole('button', { name: 'Add', exact: true }).click();
     await page.getByLabel('Component library').selectOption('ds');
@@ -143,7 +143,7 @@ const server = http.createServer(async (req, res) => {
     }
     assert.equal(await frame.locator('[data-ds="button"].btn--primary').count(), 1);
     assert.equal(await frame.locator('[data-ds="filter-chip"]').count(), 1);
-    await page.getByRole('button', { name: 'Close insert' }).click();
+    await page.getByRole('tab', { name: 'Layers', exact: true }).click();
     const placed = await frame.locator('main > [data-ds]').evaluateAll(ns => ns.map(n => n.getAttribute('data-ds')));
     assert.deepEqual([...placed].sort(), ['button', 'card', 'filter-chip']);
     await save(page);

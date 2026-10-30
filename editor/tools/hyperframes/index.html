@@ -319,7 +319,7 @@
       height: 14px;
       min-width: 4px;
       border-radius: 4px;
-      background: linear-gradient(90deg, var(--accent), var(--wv-hot));
+      background: color-mix(in srgb, var(--accent) 24%, var(--panel));
       border: 1px solid var(--tl-line);
       cursor: grab;
       touch-action: none;
@@ -427,17 +427,18 @@
   .duration-edge { position:absolute; right:0; top:0; bottom:0; width:8px; cursor:ew-resize; border-right:2px solid currentColor; }
   .kf:hover { outline:2px solid var(--ink, #333); outline-offset:2px; }
   #ruler { cursor:crosshair; }
+[hidden]{display:none!important}.topbar{min-height:48px}.timeline-head{justify-content:flex-start;gap:8px;min-height:44px}.time-readout{margin-left:auto}.timeline-head button{flex-shrink:0}#compositionSettings{max-height:55vh;overflow:auto}.segment.active{outline:2px solid var(--accent);outline-offset:1px}.kf.active{background:var(--accent);outline:2px solid var(--ink);outline-offset:2px}.ctl-label{font-size:12px}.ctl input,.ctl select{min-height:28px}
+body.detached-panels #topbar{left:0!important;right:0!important}#leftPanel{width:240px}#rightPanel{width:280px}
 </style>
   <script src="../_shared/interaction.js"></script>
   <script>WovenInteraction.installFrame();</script>
+<link rel="stylesheet" href="../_shared/node-controls.css">
+<script src="../_shared/node-controls.js"></script>
 </head>
 <body>
   <div class="app">
     <div class="topbar" id="topbar" data-float-panel="top">
-      <div class="brand">Motion editor</div>
-      <button id="playBtn" class="primary">Play</button>
-      <button id="restartBtn">Restart</button>
-      <button id="addKeyBtn" title="Add a keyframe to the selected clip at the playhead (K)">Key</button>
+      <button id="compositionMenu" class="wn-button" aria-label="Composition settings" title="Composition settings"></button>
       <button id="addTextBtn">Text</button>
       <button id="addShapeBtn">Shape</button>
       <button id="addAssetBtn">Asset</button>
@@ -447,7 +448,32 @@
     </div>
 
     <aside class="panel" id="leftPanel" data-float-panel="left">
-      <div class="section stack">
+      <div class="section">
+        <h2>Clips</h2>
+        <div id="clipList" class="clip-list"></div>
+      </div>
+    </aside>
+
+    <main class="stage-wrap" id="coreCanvas">
+      <div class="stage-shell" id="stageShell">
+        <div id="stage"></div>
+      </div>
+      <div class="timeline" id="timelineControl">
+        <div class="timeline-head">
+      <button id="playBtn" class="primary">Play</button>
+      <button id="restartBtn">Restart</button>
+      <button id="addKeyBtn" title="Add a keyframe to the selected clip at the playhead (K)">Key</button>
+          <span>Timeline</span>
+          <span class="time-readout"><span id="timeReadout">0.00s</span> / <span id="durationReadout">0.00s</span></span>
+        </div>
+        <div class="ruler" id="ruler"></div>
+        <div class="track" id="track"></div>
+        <div class="playhead" id="playhead" style="left:0%"></div>
+      </div>
+    </main>
+
+    <aside class="panel right" id="rightPanel" data-float-panel="right">
+      <div class="section stack" id="compositionSettings">
         <h2>Composition</h2>
         <label class="ctl">
           <span class="ctl-label">Frame</span>
@@ -487,28 +513,6 @@
           </div>
         </div>
       </div>
-      <div class="section">
-        <h2>Clips</h2>
-        <div id="clipList" class="clip-list"></div>
-      </div>
-    </aside>
-
-    <main class="stage-wrap" id="coreCanvas">
-      <div class="stage-shell" id="stageShell">
-        <div id="stage"></div>
-      </div>
-      <div class="timeline" id="timelineControl">
-        <div class="timeline-head">
-          <span>Timeline</span>
-          <span class="time-readout"><span id="timeReadout">0.00s</span> / <span id="durationReadout">0.00s</span></span>
-        </div>
-        <div class="ruler" id="ruler"></div>
-        <div class="track" id="track"></div>
-        <div class="playhead" id="playhead" style="left:0%"></div>
-      </div>
-    </main>
-
-    <aside class="panel right" id="rightPanel" data-float-panel="right">
       <div class="section stack" id="inspector"></div>
     </aside>
   </div>
@@ -517,6 +521,11 @@
   (function () {
     "use strict";
 
+    const compositionButton=document.getElementById('compositionMenu');compositionButton.innerHTML=WovenNodeControls.icon('settings');compositionButton.onclick=()=>{const panel=document.getElementById('compositionSettings');panel.hidden=!panel.hidden;};
+    for(const [id,name,label] of [['restartBtn','restart','Restart'],['addKeyBtn','key','Add key at playhead (K)'],['addTextBtn','text','Add text'],['addShapeBtn','rect','Add shape'],['addAssetBtn','asset','Add connected asset']]){const b=document.getElementById(id);b.classList.add('wn-button');b.innerHTML=WovenNodeControls.icon(name);b.title=label;b.setAttribute('aria-label',label);}
+    const motionHint=document.createElement('div');motionHint.className='wn-context-hint';document.getElementById('coreCanvas').append(motionHint);
+    document.addEventListener('keydown',e=>{if(!WovenInteraction.isText(e.target)){motionHint.textContent=e.code==='Space'?'Space: pan timeline':e.shiftKey?'Shift: snap':'';}});
+    document.addEventListener('keyup',e=>{if(!e.shiftKey&&e.code==='Space'||e.key==='Shift')motionHint.textContent='';});window.addEventListener('blur',()=>motionHint.textContent='');
     var params = new URLSearchParams(location.search);
     var NODE_ID = params.get("nodeId") || "";
     var PREFIX = "hyperframes";
@@ -1387,8 +1396,9 @@
 
     function renderInspector() {
       var c = selectedClip();
+      document.getElementById('compositionSettings').hidden=!!c;
       if (!c) {
-        els.inspector.innerHTML = '<div class="empty">Add a clip to start.</div>';
+        els.inspector.innerHTML = '<div class="empty">Select a clip to edit its properties, or add content from the toolbar.</div>';
         return;
       }
       var k = selectedKey();
@@ -1445,8 +1455,8 @@
           return '<button type="button" class="kf-chip ' + (key.id === selectedKeyId ? "active" : "") +
             '" data-key-pick="' + esc(key.id) + '">' + (i + 1) + " &middot; " + key.t.toFixed(2) + "s</button>";
         }).join("") + "</div>",
-        '<div class="btn-row"><button type="button" id="addKeyInspector">Add key</button>' +
-          '<button type="button" id="deleteKey" class="danger"' + (c.keys.length <= 1 ? " disabled" : "") + ">Delete key</button></div>",
+        '<div class="btn-row"><button hidden type="button" id="addKeyInspector">Add key</button>' +
+          '<button hidden type="button" id="deleteKey" class="danger"' + (c.keys.length <= 1 ? " disabled" : "") + ">Delete key</button></div>",
         k ? [
           numberCtl("Time (into clip)", "t", k.t, 0.05, { key: true, min: 0, max: c.duration }),
           '<div class="row">' +
@@ -1461,9 +1471,10 @@
             : '<div class="hint">The first key is the pose the clip starts from, so it has no incoming ease.</div>'
         ].join("") : "",
         selectCtl("Default ease", "ease", easeOptions(c.ease)),
-        '<button type="button" id="deleteClip" class="danger">Delete clip</button>'
+        '<button hidden type="button" id="deleteClip" class="danger">Delete clip</button><button id="clipActions" class="wn-button" aria-label="Clip actions" title="Clip actions">'+WovenNodeControls.icon('more')+'</button>'
       ].join("");
 
+      const actions=document.getElementById('clipActions');if(actions)actions.onclick=()=>WovenNodeControls.menu(actions,[...(selectedKeyId?[{label:'Delete selected key',icon:'key',disabled:c.keys.length<=1,run:deleteSelectedKey}]:[]),{label:'Delete clip',icon:'trash',danger:true,run:deleteSelectedClip}]);
       Array.prototype.forEach.call(els.inspector.querySelectorAll("input,select,textarea"), function (input) {
         input.addEventListener("input", onInspectorInput);
         input.addEventListener("change", onInspectorInput);
@@ -1688,7 +1699,7 @@
       var gap = 8;
       var panelL = detached && els.leftPanel ? els.leftPanel.offsetWidth + gap : 0;
       var panelR = detached && els.rightPanel ? els.rightPanel.offsetWidth + gap : 0;
-      var panelT = detached && els.topbar ? els.topbar.offsetHeight + gap : 0;
+      var panelT = detached && els.topbar ? els.topbar.offsetHeight + gap + 30 * WovenNodeControls.chromeZoom : 0;
       var panelB = 0;
       setBodyPanelVars(panelL, panelR, panelT, panelB);
       try {

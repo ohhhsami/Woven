@@ -4,6 +4,7 @@ function WovenInspectorIcon({ name }) {
     plus: 'M8 3v10M3 8h10', close: 'm4 4 8 8M12 4l-8 8',
     copy: 'M5 5h8v8H5zM3 10H2V2h8v1', cut: 'M6 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0Zm8 0a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM5.4 10.6 12 2M10.6 10.6 4 2', paste: 'M5 3H3v11h10V3h-2M6 2h4v3H6zM5 8h6M5 11h4',
     duplicate: 'M6 6h8v8H6zM3 10H2V2h8v1M10 8v4M8 10h4',
+    instance: 'M8 1 7 7-7 7-7-7 7-7Z',
     component: 'm8 1 3 3-3 3-3-3 3-3Zm-4 4 3 3-3 3-3-3 3-3Zm8 0 3 3-3 3-3-3 3-3Zm-4 4 3 3-3 3-3-3 3-3Z',
     variables: 'm8 2 6 6-6 6-6-6 6-6ZM5 8h6M8 5v6',
     frame: 'M5 1v14M11 1v14M1 5h14M1 11h14', text: 'M3 3h10M8 3v10M5 13h6',
@@ -212,7 +213,6 @@ function WovenSelectionTools({ element, picked, onCommand, onStyle }) {
   const [position, setPosition] = useState("after");
   const [error, setError] = useState("");
   const [property, setProperty] = useState("color");
-  const [open, setOpen] = useState(false);
   const [variablesOpen, setVariablesOpen] = useState(false);
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -223,7 +223,7 @@ function WovenSelectionTools({ element, picked, onCommand, onStyle }) {
     return () => window.removeEventListener('woven:edit-session', listener);
   }, [element]);
   const instanceId = element && WovenComponents.owner(element)?.getAttribute(WovenComponents.REF);
-  const lib = useWovenComponentLibrary(element, { ds: open || (instanceId && !instanceId.startsWith('local:')), project: open || !!instanceId });
+  const lib = useWovenComponentLibrary(element, { ds: instanceId && !instanceId.startsWith('local:'), project: !!instanceId });
   const { dsId, definitions, library, setLibrary, setDsDefinitions, loadingDs, libraryError, dsError } = lib;
   if (!element || !onCommand) return null;
   const C = WovenComponents;
@@ -299,19 +299,21 @@ function WovenSelectionTools({ element, picked, onCommand, onStyle }) {
     <div className="woven-inspector-header"><strong>Design</strong>
       <span className="woven-inspector-status">${session?.saving ? "Saving..." : session?.dirty ? "Unsaved" : ""}</span>
       <${WovenIconButton} icon="variables" label="Variables" active=${variablesOpen} onClick=${() => setVariablesOpen(v => !v)}/>
-      <button className="woven-insert-trigger" type="button" onClick=${() => setOpen(v => !v)} aria-expanded=${open}><${WovenInspectorIcon} name="plus"/>Add</button>
+      <button className="woven-insert-trigger" type="button" onClick=${() => wovenFindSet({tab:'library'})}><${WovenInspectorIcon} name="plus"/>Add</button>
     </div>
-    <div className="woven-selection-heading"><${WovenInspectorIcon} name=${current ? "component" : "frame"}/>
+    <div className="woven-selection-heading"><${WovenInspectorIcon} name=${current ? "instance" : "frame"}/>
       <strong title=${picked?.label || selectionName}>${selectionName}</strong>
       <${WovenIconButton} icon="component" label="Create project component from selection" disabled=${busy} onClick=${() => publish(false)}/>
     </div>
-    <div className="woven-selection-actions">
+    <details className="wn-selection-menu"><summary>Selection actions</summary>
+      <div className="woven-selection-actions">
       <${WovenIconButton} icon="copy" label="Copy" onClick=${() => perform("copy")}/>
       <${WovenIconButton} icon="cut" label="Cut" onClick=${() => perform("cut")}/>
       <${WovenIconButton} icon="paste" label="Paste" onClick=${() => perform("paste", { position })}/>
       <${WovenIconButton} icon="duplicate" label="Duplicate" onClick=${() => perform("duplicate")}/>
       <span className="woven-selection-kind">${current ? "Component instance" : element.tagName.toLowerCase()}</span>
     </div>
+    </details>
     ${session?.error && html`<div role="alert" className="woven-edit-error">${session.error}
       <div className="woven-edit-actions">
         ${!session.baselineReady && html`<button onClick=${() => WovenEdit.retry(element.ownerDocument).catch(() => {})}>Retry editing services</button>`}
@@ -322,20 +324,7 @@ function WovenSelectionTools({ element, picked, onCommand, onStyle }) {
     ${session?.recoveryError && html`<div role="alert" className="woven-edit-error">${session.recoveryError}</div>`}
     ${session?.recovered && html`<small className="woven-edit-note">Recovered pending edits.</small>`}
     ${session?.matchWarnings?.length > 0 && html`<small className="woven-edit-note" role="alert">${session.matchWarnings.length} saved change(s) could not match this page state.</small>`}
-    ${open && html`<div className="woven-edit-library woven-edit-drawer">
-      <div className="woven-section-heading"><strong>Insert</strong><${WovenIconButton} icon="close" label="Close insert" onClick=${() => setOpen(false)}/></div>
-      <label className="woven-labeled-row">Placement <select aria-label="Insert position" value=${position} onChange=${e => setPosition(e.target.value)}>
-        <option value="before">Before selection</option><option value="after">After selection</option><option value="inside">Inside selection</option>
-      </select></label>
-      <div className="woven-edit-actions">
-        <button onClick=${() => perform("insert", { html: "<p>Text</p>", position })}><${WovenInspectorIcon} name="text"/>Text</button>
-        <button onClick=${() => perform("insert", { html: '<div style="display:flex;gap:8px;padding:16px;min-width:80px;min-height:48px"></div>', position })}><${WovenInspectorIcon} name="frame"/>Frame</button>
-      </div>
-      <${WovenComponentPicker} doc=${element.ownerDocument} lib=${lib} scopes=${true} onPick=${def => perform("insert-component", { definition: def, position })}/>
-      ${dsId ? html`<small className="woven-edit-note">Connected to <a href=${apiUrl('/design-systems/' + encodeURIComponent(dsId) + '/gallery.html')} target="_blank" rel="noopener">${dsId}</a>. Inserted DS components keep their library link.</small>` : html`<small className="woven-edit-note">No design system is bound to this page. Bind one in the project to browse its components.</small>`}
-      <small className="woven-edit-note">Create component saves to this project. Shared components are managed in the design-system library.</small>
-    </div>`}
-    ${current && html`<details className="woven-edit-component woven-inspector-section">
+    ${current && html`<details open className="woven-edit-component woven-inspector-section wn-component-identity">
       <summary><${WovenInspectorIcon} name="component"/><strong>${current.name}</strong><span>Instance</span></summary>
       <div className="woven-section-content">
         <small className="woven-edit-note">${current.dsId ? html`Design system: <a href=${apiUrl('/design-systems/' + encodeURIComponent(current.dsId) + '/gallery.html') + '#' + encodeURIComponent(current.family || '')} target="_blank" rel="noopener">${current.dsId}</a>${current.dsVersion ? ' / ' + current.dsVersion : ''}` : 'Project component'}${loadingDs ? ' / Loading library...' : ''}</small>
@@ -349,11 +338,11 @@ function WovenSelectionTools({ element, picked, onCommand, onStyle }) {
           ${!definitions.some(d => d.id === current.id) && html`<option value=${current.id}>${current.name}</option>`}
           ${definitions.filter(def => !def.block).map(def => html`<option key=${def.id} value=${def.id}>${def.name}</option>`)}
         </select></label>
-        <div className="woven-edit-actions">
-          <button disabled=${busy} onClick=${() => updateInstance()}>Update</button>
-          <button disabled=${busy} onClick=${() => updateInstance(true)}>Reset overrides</button>
-          <button onClick=${() => perform("detach-component")}>Detach</button>
-        </div>
+        <${WovenNodeMenu} label="Component actions" items=${[
+          {label:'Update from source',disabled:busy,run:()=>updateInstance()},
+          {label:'Reset overrides',disabled:busy,run:()=>updateInstance(true)},
+          {label:'Detach component',danger:true,run:()=>perform('detach-component')}
+        ]}/>
         ${current.id.startsWith("local:") && html`<button disabled=${busy} onClick=${() => publish(true)}>Publish selection as main</button>`}
       </div>
     </details>`}
@@ -377,8 +366,8 @@ function WovenSelectionTools({ element, picked, onCommand, onStyle }) {
         <button onClick=${createVariable}>New variable</button>
       </div>
     </div>`}
-    ${libraryError && (open || current) && html`<div role="alert" className="woven-edit-error">${libraryError}<button onClick=${lib.retryLibrary}>Retry component library</button></div>`}
-    ${dsError && (open || current) && html`<div role="alert" className="woven-edit-error">${dsError}<button onClick=${lib.retryDs}>Retry design system</button></div>`}
+    ${libraryError && current && html`<div role="alert" className="woven-edit-error">${libraryError}<button onClick=${lib.retryLibrary}>Retry component library</button></div>`}
+    ${dsError && current && html`<div role="alert" className="woven-edit-error">${dsError}<button onClick=${lib.retryDs}>Retry design system</button></div>`}
     ${error && html`<div role="alert" className="woven-edit-error">${error}<button onClick=${() => setError("")}>Dismiss</button></div>`}
   </div>`;
 }
@@ -1015,7 +1004,10 @@ function WovenPropertiesPanel({ picked, styles, computedStyles, onStyle, onNavig
   </div>`;
 }
 
-function WovenLayersPanel({ element, onNavigate, find }) {
+function WovenLayersPanel({ element, onNavigate, find, onCommand }) {
+  const library=useWovenComponentLibrary(element,{ds:wovenFindMemo.tab==='library',project:wovenFindMemo.tab==='library'});
+  const [libraryPosition,setLibraryPosition]=useState('after');
+  const [libraryError,setLibraryError]=useState('');
   const [query, setQuery] = useState('');
   const [hoverId, setHoverId] = useState(null);
   const highlighted = React.useRef(null);
@@ -1138,9 +1130,19 @@ function WovenLayersPanel({ element, onNavigate, find }) {
   };
   const tab = wovenFindMemo.tab;
   const tabs = html`<div className="woven-layers-header" role="tablist" aria-label="Layers panel">
-    ${[['layers', 'Layers'], ['find', 'Find']].map(([id, label]) => html`<button key=${id} type="button" role="tab" className="woven-layers-tab"
+    ${[['layers', 'Layers'], ['library','Library'], ['find', 'Find']].map(([id, label]) => html`<button key=${id} type="button" role="tab" className="woven-layers-tab"
       aria-selected=${tab === id} onClick=${() => setFind({ tab: id })}>${label}</button>`)}
   </div>`;
+  if(tab==='library')return html`<div className="woven-layers" ref=${ref}>${tabs}
+    <div className="woven-edit-library woven-section-content">
+      <label className="woven-labeled-row">Insert <select aria-label="Insert position" value=${libraryPosition} onChange=${e=>setLibraryPosition(e.target.value)}><option value="before">Before selection</option><option value="after">After selection</option><option value="inside">Inside selection</option></select></label>
+      <small className="woven-edit-note">Inserts ${libraryPosition} ${element?.tagName?.toLowerCase() || 'selection'} using its CSS layout.</small>
+      <div className="woven-edit-actions">${[['Text','<p>Text</p>'],['Frame','<div style="display:flex;gap:8px;padding:16px;min-width:80px;min-height:48px"></div>']].map(([label,markup])=>html`<button onClick=${async()=>{try{await onCommand('insert',{html:markup,position:libraryPosition});}catch(e){setLibraryError(e.message);}}}>${label}</button>`)}</div>
+      <${WovenComponentPicker} doc=${doc} lib=${library} scopes=${true} onPick=${async definition=>{try{await onCommand('insert-component',{definition,position:libraryPosition});}catch(e){setLibraryError(e.message);}}}/>
+      ${library.libraryError && html`<div role="alert" className="woven-edit-error">${library.libraryError}<button onClick=${library.retryLibrary}>Retry component library</button></div>`}
+      ${library.dsError && html`<div role="alert" className="woven-edit-error">${library.dsError}<button onClick=${library.retryDs}>Retry design system</button></div>`}
+      ${libraryError && html`<div role="alert" className="woven-edit-error">${libraryError}</div>`}
+    </div></div>`;
   if (tab === 'find') return html`<div className="woven-layers" ref=${ref}>${tabs}
     <${WovenFindPanel} doc=${doc} find=${find} memo=${wovenFindMemo} setFind=${setFind} onNavigate=${findNavigate}/>
   </div>`;
@@ -2582,5 +2584,32 @@ function WovenFindPanel({ doc, onNavigate, find, memo, setFind }) {
         })}
       </div>`}
     </div>
+  </div>`;
+}
+
+/* Host adapters for the shared node control kit. */
+function WovenNodeIcon({ name }) {
+  return html`<span className="wn-icon" dangerouslySetInnerHTML=${{ __html: WovenNodeControls.icon(name) }}/>`;
+}
+function WovenNodeMenu({ label = "More actions", icon = "more", items }) {
+  useEffect(() => () => WovenNodeControls.close(), []);
+  return html`<button type="button" className="wn-button" title=${label} aria-label=${label} aria-haspopup="menu"
+    onPointerDown=${e => e.stopPropagation()} onMouseDown=${e => e.stopPropagation()}
+    onClick=${e => { e.stopPropagation(); WovenNodeControls.menu(e.currentTarget, items); }}><${WovenNodeIcon} name=${icon}/></button>`;
+}
+function WovenNodeToolGroup({ tools, active, onChoose, label }) {
+  const remembered = React.useRef(tools[0].id), button = React.useRef(null), caret = React.useRef(null);
+  const latest = React.useRef(null);
+  if (tools.some(t => t.id === active)) remembered.current = active;
+  const current = tools.find(t => t.id === remembered.current) || tools[0];
+  latest.current = { tools, active, onChoose };
+  useEffect(() => {
+    if (tools.length < 2) return;
+    return WovenNodeControls.group(button.current, caret.current, () => latest.current.tools.map(t => ({ label:t.label, shortcut:t.key, checked:t.id === latest.current.active, run:() => latest.current.onChoose(t.id) })));
+  }, [tools.length]);
+  return html`<div className="wn-tool-group" role="group" aria-label=${label}>
+    <button ref=${button} type="button" className="wn-button" aria-label=${current.label} title=${current.label + " (" + current.key + ")"}
+      aria-pressed=${tools.some(t => t.id === active)} onMouseDown=${e => e.stopPropagation()} onClick=${e => {e.stopPropagation();onChoose(current.id);}}><${current.icon}/></button>
+    ${tools.length > 1 && html`<button ref=${caret} type="button" className="wn-caret" title=${label} aria-label=${label} aria-haspopup="menu" onMouseDown=${e => e.stopPropagation()}><${WovenNodeIcon} name="chevron"/></button>`}
   </div>`;
 }
