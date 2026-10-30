@@ -381,7 +381,20 @@ def _mcp_config_path() -> str:
         os.path.join(_PROTOCOL_ROOT, ".claude", "mcp-config.json")
 
 
-def _mcp_server_inventory() -> list:
+def _mcp_server_inventory(project_root: Optional[str] = None) -> list:
+    """Catalog + config rows. With a project, the servers it switched off
+    (editor/mcp_toggles.py) are left out: its spawns do not get them."""
+    rows = _mcp_server_rows()
+    if project_root:
+        try:
+            off = set(_editor_import("mcp_toggles").load_disabled(project_root))
+        except Exception:
+            off = set()
+        rows = [r for r in rows if r.get("id") not in off]
+    return rows
+
+
+def _mcp_server_rows() -> list:
     catalog_path = os.path.join(_PROTOCOL_ROOT, ".claude", "mcp-catalog.json")
     entries: list = []
     by_id: dict = {}
@@ -2316,7 +2329,7 @@ def capabilities_preamble(project_root: Optional[str] = None, tier: str = "full"
     # The detailed when-to-use routing lives in the MCP routing prompt the
     # daemon appends when a config exists; this block is the capabilities-level
     # truth so "do you have <X> MCP?" is answerable even mid-session.
-    _mcp_rows = _mcp_server_inventory()
+    _mcp_rows = _mcp_server_inventory(project_root)
     if _mcp_rows:
         _mcp_lines = "\n".join(
             f"  • {r.get('label') or r['id']:20s} {'✓ WIRED' if r.get('wired') else '⚠ NOT WIRED'}  tools: {r.get('toolPrefix') or ('mcp__' + r['id'] + '__')}*  - {(r.get('purpose') or '')[:140]}"

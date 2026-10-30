@@ -30317,13 +30317,15 @@ const DS_TEMPLATE_KINDS = [
     sub: "Strict: each component is its own code that pages place directly. Screens always match." },
 ];
 
-/* New-project Orchestrators field: one input-style box holding the picks as
-   small removable chips, with a list to add more. "All" is its own pick: the
-   project starts with every family and its first build plan keeps the ones it
-   picks. Picking one family while All is set starts a specific set. The list
-   is portalled + position:fixed from the field's rect (re-measured on scroll
-   and resize, never per frame) so the scrolling form body cannot clip it. */
-function OrchestratorPickField({ families, value, onChange, disabled }) {
+/* New-project pick field (Orchestrators, MCP servers): one input-style box
+   holding the picks as small removable chips, with a list to add more. "All"
+   is its own pick: for orchestrators the project starts with every family and
+   its first build plan keeps the ones it picks. Picking one row while All is
+   set starts a specific set. The list is portalled + position:fixed from the
+   field's rect (re-measured on scroll and resize, never per frame) so the
+   scrolling form body cannot clip it. */
+function NewProjectPickField({ families, value, onChange, disabled,
+                               allTagline = "Not sure what the project needs", addLabel = "Add orchestrator" }) {
   const fieldRef = useRef(null);
   const inputRef = useRef(null);
   const [open, setOpen] = useState(false);
@@ -30335,7 +30337,7 @@ function OrchestratorPickField({ families, value, onChange, disabled }) {
   const byId = useMemo(() => new Map(families.map(o => [o.id, o])), [families]);
   const q = query.trim().toLowerCase();
   const rows = [
-    ...(isAll ? [] : [{ id: "all", label: "All", tagline: "Not sure what the project needs" }]),
+    ...(isAll ? [] : [{ id: "all", label: "All", tagline: allTagline }]),
     ...families.filter(o => !picked.includes(o.id)),
   ].filter(o => !q || (o.label || o.id).toLowerCase().includes(q));
   const hiC = Math.min(hi, rows.length - 1);
@@ -30414,7 +30416,7 @@ function OrchestratorPickField({ families, value, onChange, disabled }) {
         ${isAll && chip("all", "All")}
         ${picked.map(id => chip(id, (byId.get(id) || {}).label || id))}
         <input ref=${inputRef} className="newproj-orch-input" value=${query} disabled=${disabled}
-          role="combobox" aria-expanded=${open} aria-label="Add orchestrator"
+          role="combobox" aria-expanded=${open} aria-label=${addLabel}
           placeholder=${isAll || picked.length ? "" : "None. Type to add"}
           onFocus=${() => setOpen(true)} onClick=${() => setOpen(true)}
           onInput=${(e) => { setQuery(e.target.value); setHi(0); setOpen(true); }}
@@ -30466,6 +30468,11 @@ function NewProjectWizard({ workspaceProjects, onClose, onCreated }) {
   // families = not loaded, so the daemon applies the default itself.
   const [orchFamilies, setOrchFamilies] = useState(null);
   const [orchPick, setOrchPick] = useState("all");
+  // MCP servers the same way: Woven's wired ones plus the user's Claude
+  // account servers, pre-picked from the workspace default. null = not
+  // loaded, so the daemon copies the default itself.
+  const [mcpServers, setMcpServers] = useState(null);
+  const [mcpPick, setMcpPick] = useState("all");
 
   // Workspace scope on purpose (no ?project=): the default, not whichever
   // project happens to be open.
@@ -30479,6 +30486,19 @@ function NewProjectWizard({ workspaceProjects, onClose, onCreated }) {
         setOrchFamilies(fams);
         const on = fams.filter(o => o.enabled !== false).map(o => o.id);
         setOrchPick(on.length === fams.length ? "all" : on);
+      })
+      .catch(() => {});
+    fetch("/__mcp_catalog")
+      .then(r => (r.ok ? r.json() : null))
+      .then(j => {
+        if (dead || !j) return;
+        const rows = [...(j.servers || []).filter(s => s && s.wired), ...(j.account || [])]
+          .map(s => ({ id: s.id, label: s.label || s.id, enabled: s.enabled !== false,
+                       tagline: s.source === "claude.ai" ? "claude.ai connector"
+                         : s.source === "user" ? "Your Claude config" : (s.purpose || "") }));
+        setMcpServers(rows);
+        const on = rows.filter(s => s.enabled).map(s => s.id);
+        setMcpPick(on.length === rows.length ? "all" : on);
       })
       .catch(() => {});
     return () => { dead = true; };
@@ -30545,6 +30565,7 @@ function NewProjectWizard({ workspaceProjects, onClose, onCreated }) {
     try {
       const payload = { id: slugId, label: name.trim() };
       if (orchFamilies) payload.orchestrators = orchPick;
+      if (mcpServers) payload.mcp = mcpPick;
       if (useDefaultDs) {
         const dsLabel = name.trim() ? (name.trim() + " - design system")
           : (dsKind === "component" ? "Template Component System" : "Template Design System");
@@ -30713,8 +30734,15 @@ function NewProjectWizard({ workspaceProjects, onClose, onCreated }) {
           ${orchFamilies && orchFamilies.length > 0 && html`
             <div className="newproj-ds-choice" role="group" aria-label="Orchestrators">
               <span className="newproj-ds-choice-label">Orchestrators</span>
-              <${OrchestratorPickField} families=${orchFamilies} value=${orchPick} onChange=${setOrchPick} disabled=${busy}/>
+              <${NewProjectPickField} families=${orchFamilies} value=${orchPick} onChange=${setOrchPick} disabled=${busy}/>
               <span className="newproj-hint">Not sure? Keep All: the first build plan keeps only the ones it picks.</span>
+            </div>`}
+
+          ${mcpServers && mcpServers.length > 0 && html`
+            <div className="newproj-ds-choice" role="group" aria-label="MCP servers">
+              <span className="newproj-ds-choice-label">MCP servers</span>
+              <${NewProjectPickField} families=${mcpServers} value=${mcpPick} onChange=${setMcpPick} disabled=${busy}
+                allTagline="Every server Woven and your Claude account bring" addLabel="Add MCP server"/>
             </div>`}
 
           ${err && html`<div className="newproj-error">${err}</div>`}
@@ -33970,6 +33998,84 @@ function SubagentsLanding({ caps }) {
 
 
 // ─── McpLanding ───────────────────────────────────────────────────────────
+/* MCP servers on/off: for this project, or on the landing for new projects
+   (the workspace default each project copies at creation). Two groups:
+   Woven's own wired servers, and the ones the user's Claude account brings
+   (claude.ai connectors, user-scope servers), which every spawned claude
+   loads by itself. GET /__mcp_catalog reads, POST /__mcp_catalog/toggle
+   writes; editor/mcp_toggles.py says how an off server leaves a spawn. */
+function McpToggleList() {
+  const [data, setData] = useState(null);
+  const [err, setErr] = useState(null);
+  const [busy, setBusy] = useState(null);
+  const load = useCallback(async () => {
+    try {
+      const r = await fetch(apiUrl("/__mcp_catalog"));
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      setData(j); setErr(null);
+    } catch (e) { setErr(e.message || String(e)); }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    window.addEventListener("th:system-changed", load);
+    return () => window.removeEventListener("th:system-changed", load);
+  }, [load]);
+  const toggle = async (id, enabled) => {
+    setBusy(id);
+    // Optimistic - flip locally, reconcile on error.
+    const flip = rows => (rows || []).map(s => s.id === id ? { ...s, enabled } : s);
+    setData(d => d ? { ...d, servers: flip(d.servers), account: flip(d.account) } : d);
+    try {
+      const r = await fetch(apiUrl("/__mcp_catalog/toggle"), {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, enabled }),
+      });
+      if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || `HTTP ${r.status}`); }
+    } catch (e) { setErr(e.message || String(e)); await load(); }
+    finally { setBusy(null); }
+  };
+  if (!data) return err
+    ? html`<div className="onboarding-tool-err">${err}</div>`
+    : html`<div className="orchestrators-loading">Loading MCP servers…</div>`;
+  const groups = [
+    { key: "woven", label: "Woven", rows: (data.servers || []).filter(s => s.wired) },
+    { key: "account", label: "From your Claude account", rows: data.account || [],
+      desc: "Claude loads these by itself. Off hides their tools; their short server note stays." },
+  ].filter(g => g.rows.length);
+  const sub = s => s.source === "claude.ai" ? "claude.ai connector"
+    : s.source === "user" ? "Your Claude config" : (s.purpose || "");
+  return html`
+    <div className="onboarding-orchestrators mcp-toggle-list">
+      ${err && html`<div className="onboarding-tool-err">${err}</div>`}
+      ${groups.map(g => html`
+        <div key=${g.key} className="mcp-toggle-group">
+          <div className="orchestrator-section-title">${g.label}</div>
+          ${g.desc && html`<div className="onboarding-section-desc">${g.desc}</div>`}
+          <div className="onboarding-orchestrators-list">
+            ${g.rows.map(s => {
+              const on = s.enabled !== false, label = s.label || s.id;
+              return html`
+                <div key=${s.id} className="onboarding-orch-row">
+                  <div className="onboarding-orch-main">
+                    <span className="onboarding-orch-name">${label}</span>
+                    <div className="onboarding-orch-tagline">${sub(s)}</div>
+                  </div>
+                  <button type="button" role="switch" aria-checked=${on}
+                    aria-label=${`${label} - ${on ? "on" : "off"}`}
+                    className="onboarding-orch-switch" data-on=${on}
+                    disabled=${busy === s.id}
+                    title=${`${label} - ${on ? "on" : "off"}`}
+                    onClick=${() => toggle(s.id, !on)}
+                  ><span className="onboarding-orch-switch-knob"/></button>
+                </div>`;
+            })}
+          </div>
+        </div>`)}
+      ${!groups.length && html`<div className="onboarding-section-desc">No MCP servers found.</div>`}
+    </div>`;
+}
+
 // MCP server inventory. Reads /__mcp_catalog (display metadata + a `wired`
 // flag computed against .claude/mcp-config.json) and renders a card per
 // server. Read-only: editing the catalog or the runtime config still happens
@@ -34040,6 +34146,10 @@ function McpLanding() {
           <${Icon.Plus}/><span>Add server</span></button>`}
         extra=${html`<div className="sys-shead-extra">${wiredCount} of ${servers.length} wired into the runtime config.</div>`}
       />
+      <div className="mcp-landing-toggles">
+        ${!activeProjectId() && html`<div className="onboarding-section-desc">Defaults for new projects. Each project keeps its own set, changed in its Settings.</div>`}
+        <${McpToggleList}/>
+      </div>
 
       ${addOpen && html`
         <div className="modal-scrim" onMouseDown=${(e) => { if (e.target === e.currentTarget) setAddOpen(false); }}>
@@ -34538,6 +34648,8 @@ function OrchestratorCard({ orchestrator, busy, onToggle }) {
             <span className="orchestrator-card-version">${p.version || ""}</span>
           </div>
           <div className="orchestrator-card-tagline">${p.tagline}</div>
+          ${!p.enabled && p.keptFor && p.keptFor.length > 0 && html`
+            <div className="orchestrator-card-kept">Still loaded for ${p.keptFor.join(", ")}</div>`}
         </div>
         <${OrchestratorModelSelect} orchestratorId=${p.id} disabled=${!p.enabled}/>
         <button
@@ -34545,9 +34657,7 @@ function OrchestratorCard({ orchestrator, busy, onToggle }) {
           data-enabled=${p.enabled ? "true" : "false"}
           disabled=${busy}
           onClick=${(e) => { e.stopPropagation(); onToggle(); }}
-          title=${p.enabled
-            ? "Disable this orchestrator - its dispatch hard-rule will be removed from the spawn preamble"
-            : "Enable this orchestrator - restore its dispatch hard-rule in the spawn preamble"}
+          title=${p.enabled ? "On - agents can dispatch it" : "Off - hidden from agents"}
         >
           <span className="orchestrator-toggle-track"><span className="orchestrator-toggle-knob"/></span>
           <span className="orchestrator-toggle-label">${p.enabled ? "ON" : "OFF"}</span>
@@ -109291,6 +109401,7 @@ function WorkflowSettingsDialog({ onClose }) {
     { id: "install", label: "Things to install" },
     { id: "figma", label: "Send to Figma" },
     { id: "orchestrators", label: "Orchestrators" },
+    { id: "mcp", label: "MCP servers" },
     ...(activeProject ? [{ id: "exports", label: "Exports" }] : []),
     { id: "sendkey", label: "Preferences" },
   ];
@@ -109308,6 +109419,9 @@ function WorkflowSettingsDialog({ onClose }) {
     orchestrators: activeProject
       ? "Which orchestrators this project may dispatch · pick each one's default model"
       : "Which orchestrators new projects start with · pick each one's default model",
+    mcp: activeProject
+      ? "Which MCP servers this project's agents get"
+      : "Which MCP servers new projects start with",
     exports: "Per-asset export destination · workspace.json · per-project",
     sendkey: "Editor preferences · saved in this browser, applies live",
   };
@@ -109373,6 +109487,8 @@ function WorkflowSettingsDialog({ onClose }) {
             <${WorkflowFigmaSection}/>
           ` : tab === "orchestrators" ? html`
             <${OrchestratorsLanding} scopeLabel="workspace"/>
+          ` : tab === "mcp" ? html`
+            <${McpToggleList}/>
           ` : tab === "exports" && activeProject ? html`
             <${WorkflowExportsSection} activeProjectId=${activeProject}/>
           ` : html`

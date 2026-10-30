@@ -120,6 +120,7 @@ import personas as _personas  # simulated personas: research profiles + isolated
 import references as _references  # project references: the sources of truth agents read first
 import screen_capture as _screen_capture  # global screenshots (clipboard watcher) into the chat composer
 import agent_browser as _agent_browser  # signed-in Chrome agents read login-walled references in
+import mcp_toggles as _mcp_toggles  # per-project MCP server on/off (spawn config + deny rules)
 
 
 def _pick_port() -> int:
@@ -8308,8 +8309,13 @@ AGENTS_PLUGIN_DIR = os.environ.get("TH_AGENTS_PLUGIN") or os.path.join(
 )
 
 
-def _agents_plugin_spawn_args() -> list:
+def _agents_plugin_spawn_args(project_root=None, keep=()) -> list:
     """Load callable woven:* agents once in the model-visible catalog.
+
+    With a project, the agents of its switched-off orchestrator families
+    leave the catalog too (orchestrators.hidden_agents); `keep` names the
+    agent or family a node / planner spawn runs, which stays listed. Without
+    one (workspace system threads) every agent is listed.
 
     The plugin keeps dispatch working across project git boundaries. Its bare
     aliases, discovered through .claude/agents, are excluded from the prompt by
@@ -8332,11 +8338,19 @@ def _agents_plugin_spawn_args() -> list:
             continue
         if profile["runtime"] == "claude" and profile["model"]:
             models[rel] = profile["model"]
+    hidden = []
+    if project_root:
+        try:
+            import orchestrators as _pl
+            hidden = _pl.hidden_agents(project_root, keep)
+        except Exception as e:
+            print(f"[agents] hidden-agent lookup failed, listing all: {e}", flush=True)
     return plugin_spawn_args(with_models(AGENTS_PLUGIN_DIR, models,
-                                         os.path.join(MEDIA_CONFIG_DIR, "agents-plugin"), INSTALL_ROOT))
+                                         os.path.join(MEDIA_CONFIG_DIR, "agents-plugin"), INSTALL_ROOT),
+                             hidden)
 
 
-def _mcp_config_spawn_args() -> list:
+def _mcp_config_spawn_args(project_root=None) -> list:
     """Return `["--mcp-config", <path>]` if the config file exists, else `[]`.
 
     Called by every claude spawn site (chat /__run, node ▶ Run, planner).
@@ -8344,32 +8358,48 @@ def _mcp_config_spawn_args() -> list:
     wired don't fail with "config file not found" at spawn-time.
     With the agent browser on, the path is a machine-local copy that also
     carries the `reference_browser` server (see _mcp_servers_for_spawn).
+    With a project, its switched-off servers (mcp_toggles) stay out: Woven's
+    through a filtered copy of the config, and every switched-off server -
+    the user's own claude.ai / user-scope ones included - through an
+    `mcp__<key>` deny rule.
     """
-    servers = _mcp_servers_for_spawn()
-    if _agent_browser.SERVER_ID in servers:
+    servers = _mcp_servers_for_spawn(project_root)
+    deny = _mcp_toggles.deny_rules(project_root) if project_root else []
+    off = {rule[len("mcp__"):] for rule in deny}
+    args = []
+    if off & (set(_mcp_servers_from_config()) | {_agent_browser.SERVER_ID}):
+        path = _mcp_toggles.write_config(servers, os.path.join(MEDIA_CONFIG_DIR, "mcp-spawn")) \
+            if servers else None
+        if path:
+            args = ["--mcp-config", path]
+    elif _agent_browser.SERVER_ID in servers:
         path = _agent_browser.write_spawn_config(servers)
         if path:
-            return ["--mcp-config", path]
-    if AGENT_MCP_CONFIG and os.path.isfile(AGENT_MCP_CONFIG):
-        return ["--mcp-config", AGENT_MCP_CONFIG]
-    return []
+            args = ["--mcp-config", path]
+    if not args and servers and AGENT_MCP_CONFIG and os.path.isfile(AGENT_MCP_CONFIG):
+        args = ["--mcp-config", AGENT_MCP_CONFIG]
+    if deny:
+        args.append("--disallowedTools=" + ",".join(deny))
+    return args
 
 
-def _mcp_servers_for_spawn() -> dict:
+def _mcp_servers_for_spawn(project_root=None) -> dict:
     """What a spawned agent gets: the configured servers, plus the signed-in
     agent browser (`reference_browser`) when the user turned it on in
     Preview > References. Starting the Woven browser when it is down happens
     here, at spawn, never on a listing. The plain `chrome` server stays
-    isolated either way."""
+    isolated either way. With a project, its switched-off servers are left
+    out (mcp_toggles)."""
     servers = dict(_mcp_servers_from_config())
+    off = set(_mcp_toggles.load_disabled(project_root)) if project_root else set()
     try:
         spec = _agent_browser.mcp_server_spec()
-        if spec and _agent_browser.SERVER_ID not in servers:
+        if spec and _agent_browser.SERVER_ID not in servers and _agent_browser.SERVER_ID not in off:
             servers[_agent_browser.SERVER_ID] = spec
             _agent_browser.ensure_running()
     except Exception:
         pass
-    return servers
+    return {sid: spec for sid, spec in servers.items() if sid not in off}
 
 
 def _mcp_servers_from_config() -> dict:
@@ -8422,7 +8452,7 @@ def _mcp_server_env(spec, visual_deny=False) -> dict:
     return env
 
 
-def _codex_mcp_spawn_args(visual_deny=False) -> list:
+def _codex_mcp_spawn_args(visual_deny=False, project_root=None) -> list:
     """codex has no `--mcp-config`; its MCP servers live in config.toml under
     `[mcp_servers.*]`. Translate AGENT_MCP_CONFIG into per-invocation
     `-c mcp_servers.<id>.…=<toml>` overrides so nothing is written into the
@@ -8431,9 +8461,10 @@ def _codex_mcp_spawn_args(visual_deny=False) -> list:
     arrays, which is all mcp-config.json carries. Each server also gets an
     explicit `env` table (see _mcp_server_env) because codex does NOT hand
     its own environment down to MCP server processes. visual_deny: pass True
-    for MAIN CHAT spawns only (see _mcp_server_env)."""
+    for MAIN CHAT spawns only (see _mcp_server_env). With a project, its
+    switched-off servers are left out (mcp_toggles)."""
     args = []
-    for sid, spec in _mcp_servers_for_spawn().items():
+    for sid, spec in _mcp_servers_for_spawn(project_root).items():
         translated = mcp_routing.translate(spec, "codex", _mcp_server_env(spec, visual_deny=visual_deny))
         for key, value in translated.items():
             args += ["-c", "mcp_servers.%s.%s=%s" % (json.dumps(sid), key, mcp_routing.toml(value))]
@@ -14749,10 +14780,39 @@ def _ctx_system_prompt_split(text: str, system_tokens: int, base=None):
     }
 
 
-def _ctx_usage_trim(resp: dict, project_root: str, appended: str = "", base=None) -> dict:
+_CTX_AGENT_RULE = re.compile(r"Agent\(([^()]+)\)")
+
+
+def _argv_denied_agents(argv) -> set:
+    """Agent names a spawn denies with `--disallowedTools` Agent(...) rules
+    (the bare plugin aliases, a project's switched-off families). The CLI's
+    context report still lists and counts them; its requests never carry
+    them, so the breakdown drops them (_ctx_usage_trim)."""
+    argv = [str(a) for a in (argv or [])]
+    out = set()
+    for i, a in enumerate(argv):
+        vals = []
+        if a.startswith(("--disallowedTools=", "--disallowed-tools=")):
+            vals = [a.split("=", 1)[1]]
+        elif a in ("--disallowedTools", "--disallowed-tools"):
+            for b in argv[i + 1:]:
+                if b.startswith("-"):
+                    break
+                vals.append(b)
+        for v in vals:
+            out.update(_CTX_AGENT_RULE.findall(v))
+    return out
+
+
+def _ctx_usage_trim(resp: dict, project_root: str, appended: str = "", base=None,
+                    denied=()) -> dict:
     """The CLI's answer minus what the popover never shows (the /context
     grid, every agent and skill path), with per-server MCP totals and the
-    system prompt split into Woven's preamble sections."""
+    system prompt split into Woven's preamble sections. `denied` agents
+    (_argv_denied_agents) leave the agent list and the Custom agents figure:
+    with real API usage the total is already right and the CLI derived
+    Messages as the remainder, so their tokens move there; without it they
+    come off the total and go back to free space."""
     def short(p):
         p = str(p or "")
         try:
@@ -14779,6 +14839,16 @@ def _ctx_usage_trim(resp: dict, project_root: str, appended: str = "", base=None
         s["tools"] += 1
         s["tokens" if t.get("isLoaded") else "deferredTokens"] += int(t.get("tokens") or 0)
     agents = [a for a in resp.get("agents") or [] if isinstance(a, dict)]
+    denied = set(denied or ())
+    gone = sum(int(a.get("tokens") or 0) for a in agents if a.get("agentType") in denied)
+    agents = [a for a in agents if a.get("agentType") not in denied]
+    total = int(resp.get("totalTokens") or 0)
+    moved = {"custom_agents": -gone}
+    if gone and resp.get("apiUsage"):
+        moved["messages"] = gone
+    elif gone:
+        moved["free_space"] = gone
+        total = max(0, total - gone)
     skills = resp.get("skills") or {}
     mb = resp.get("messageBreakdown") or {}
     tools = []
@@ -14792,10 +14862,11 @@ def _ctx_usage_trim(resp: dict, project_root: str, appended: str = "", base=None
     return {
         "at": time.time(),
         "model": resp.get("model"),
-        "totalTokens": int(resp.get("totalTokens") or 0),
+        "totalTokens": total,
         "maxTokens": int(resp.get("maxTokens") or 0) or None,
         "categories": [{"id": c.get("id"), "name": c.get("name"),
-                        "tokens": int(c.get("tokens") or 0), "kind": c.get("kind")}
+                        "tokens": max(0, int(c.get("tokens") or 0) + moved.get(c.get("id"), 0)),
+                        "kind": c.get("kind")}
                        for c in resp.get("categories") or [] if isinstance(c, dict)],
         "memoryFiles": [{"path": short(m.get("path")), "type": m.get("type"),
                          "tokens": int(m.get("tokens") or 0)}
@@ -14865,7 +14936,8 @@ def _ctx_usage_take(state: "RunState", frame: dict) -> bool:
             binary = (getattr(state.proc, "args", None) or [None])[0] or state.bin_path
             state._ctx_usage = _ctx_usage_trim(resp["response"], state.project_root, appended,
                                                _ctx_cli_base(binary, resp["response"].get("model"))
-                                               if appended and binary else None)
+                                               if appended and binary else None,
+                                               _argv_denied_agents(getattr(state.proc, "args", None)))
         except Exception as e:
             print(f"[ctx-usage] {state.run_id}: {e}", flush=True)
         _ctx_usage_save(state)
@@ -16512,7 +16584,7 @@ absolute path), `TH_PROTOCOL_ROOT` (the shared protocol mount), \
 # agent the routing policy: built-in WebFetch / WebSearch are primary; the
 # MCP servers are escalation paths. Without this guidance the agent reaches
 # for `chrome` on every web task and burns time spinning up the browser.
-def _mcp_routing_prompt() -> str:
+def _mcp_routing_prompt(project_root=None) -> str:
     """v3.12 - Generated from .claude/mcp-catalog.json + the runtime
     mcp-config.json instead of the old hardcoded chrome/figma-only constant,
     so manually-added servers (System tab → MCP → Add server, or hand-edits
@@ -16522,10 +16594,11 @@ def _mcp_routing_prompt() -> str:
     tools this run - describing it would invite "tool not found" loops).
     Wired servers without a catalog entry get a generic bullet built from
     the config: the tools are self-describing once listed, the agent just
-    needs to know the prefix exists."""
+    needs to know the prefix exists. With a project, its switched-off servers
+    are not described (mcp_toggles)."""
     try:
         from kinds.capabilities import _mcp_server_inventory
-        rows = [r for r in _mcp_server_inventory() if r.get("wired")]
+        rows = [r for r in _mcp_server_inventory(project_root) if r.get("wired")]
     except Exception:
         rows = []
     if not rows:
@@ -16628,8 +16701,8 @@ def _chat_system_prompt(project_root: str, branch: str, tier: str, prototype: st
         sys_prompt = sys_prompt + "\n\n" + capabilities_preamble(project_root=project_root, tier=tier, prototype=prototype, guards=guards)
     except Exception:
         pass
-    if _mcp_config_spawn_args():
-        sys_prompt = sys_prompt + _mcp_routing_prompt()
+    if _mcp_config_spawn_args(project_root):
+        sys_prompt = sys_prompt + _mcp_routing_prompt(project_root)
     # cwd=project_root means the CLI auto-loads a project-root CLAUDE.md; that
     # file is for EXTERNAL agents (clones without Woven), so tell this agent
     # to disregard it. Emitted unconditionally to keep spawn/resume prompts
@@ -17957,6 +18030,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                 return self._mcp_catalog_add()
             if parsed.path == "/__mcp_catalog/remove":
                 return self._mcp_catalog_remove()
+            if parsed.path == "/__mcp_catalog/toggle":
+                return self._mcp_catalog_toggle(qs)
             if parsed.path == "/__media_config":
                 return self._media_config_set()
             if parsed.path in ("/__context/reference", "/__context/contract"):
@@ -18441,7 +18516,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         if url_path.startswith("/__caretaker"):
             return _caretaker.handle_get(self, url_path, urllib.parse.parse_qs(parsed.query))
         if url_path == "/__mcp_catalog":
-            return self._mcp_catalog()
+            return self._mcp_catalog(urllib.parse.parse_qs(parsed.query))
         if url_path == "/__workspace":
             return self._workspace_info()
         if url_path == "/__projects":
@@ -20427,8 +20502,8 @@ class H(http.server.SimpleHTTPRequestHandler):
         # *.html writes until visual-orchestrator is dispatched). codex/opencode
         # manage MCP via their own config and have no --settings flag.
         if agent_id == "claude":
-            spawn_args += _mcp_config_spawn_args()
-            spawn_args += _agents_plugin_spawn_args()
+            spawn_args += _mcp_config_spawn_args(project_root)
+            spawn_args += _agents_plugin_spawn_args(project_root, [_orch_for_node(node_id)])
             _harness_settings = _ensure_harness_settings()
             if _harness_settings:
                 spawn_args += ["--settings", _harness_settings]
@@ -20436,7 +20511,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             # Same MCP servers, codex's config-override surface. opencode
             # needs no argv - _build_child_env points OPENCODE_CONFIG at the
             # managed translation.
-            spawn_args += _codex_mcp_spawn_args()
+            spawn_args += _codex_mcp_spawn_args(project_root=project_root)
         # The per-node preamble IS the full system prompt for this run. Plus
         # the question-form protocol so <decision-request> / <question-form>
         # still parses if the subagent emits one. Workspace layout block too
@@ -20449,7 +20524,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             sys_prompt += (WORKSPACE_LAYOUT_PROMPT if agent_id == "claude"
                            else WORKSPACE_LAYOUT_PROMPT_ARGV)
         if _mcp_servers_from_config():
-            sys_prompt += _mcp_routing_prompt()
+            sys_prompt += _mcp_routing_prompt(project_root)
         # bake the capabilities catalog into the preamble so the
         # spawned subagent knows what the app supports (image providers,
         # subagent drawers, endpoints, node kinds). Without this, agents
@@ -21615,6 +21690,8 @@ class H(http.server.SimpleHTTPRequestHandler):
             try:
                 import orchestrators as _pl
                 orch_applied = _pl.apply_plan(project_root, values)
+                if orch_applied and orch_applied.get("turnedOn"):
+                    _release_idle_runs(project_root)
             except Exception:
                 orch_applied = None
         # The surface-reconciliation pick resolves the archetype (whole / section
@@ -26905,8 +26982,8 @@ class H(http.server.SimpleHTTPRequestHandler):
             sys_prompt_parts.append(QUESTION_FORM_SYSTEM_PROMPT)
             if WORKSPACE_DIR and project_root != INSTALL_ROOT:
                 sys_prompt_parts.append(WORKSPACE_LAYOUT_PROMPT)
-            if _mcp_config_spawn_args():
-                sys_prompt_parts.append(_mcp_routing_prompt())
+            if _mcp_config_spawn_args(project_root):
+                sys_prompt_parts.append(_mcp_routing_prompt(project_root))
             sys_prompt = "\n\n".join(p.strip() for p in sys_prompt_parts if p and p.strip())
             spawn_args = [
                 "--print",
@@ -26921,8 +26998,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                 "--add-dir", project_root,
                 "--append-system-prompt", sys_prompt,
             ]
-            spawn_args += _mcp_config_spawn_args()
-            spawn_args += _agents_plugin_spawn_args()
+            spawn_args += _mcp_config_spawn_args(project_root)
+            spawn_args += _agents_plugin_spawn_args(project_root, [planner_type])
             spawn_args += _planner_model_args
             stdin_pipe = subprocess.PIPE
             prompt_stdin = _claude_user_frame(brief)
@@ -26949,13 +27026,13 @@ class H(http.server.SimpleHTTPRequestHandler):
                 + brief
             )
             if _mcp_servers_from_config():
-                full_prompt += "\n" + _mcp_routing_prompt()
+                full_prompt += "\n" + _mcp_routing_prompt(project_root)
             if agent_id == "codex":
                 # danger-full-access matches AGENT_DEFS["codex"]["args"] -
                 # required so the planner can curl back to /__dispatch_planner
                 # for nested subagent dispatch (workspace-write blocks network).
                 spawn_args = (["exec", "--sandbox", "danger-full-access"]
-                              + _codex_mcp_spawn_args() + _planner_model_args)
+                              + _codex_mcp_spawn_args(project_root=project_root) + _planner_model_args)
             elif agent_id == "gemini":
                 # MCP via the managed system-defaults file and --prompt= via
                 # _spawn_runtime_process; only the base args + model here.
@@ -34951,6 +35028,12 @@ class H(http.server.SimpleHTTPRequestHandler):
             reg["scope"]      = "project" if "?project=" in qs.__class__.__name__ else (
                                   "workspace" if target == WORKSPACE_DIR else "project")
             reg["targetRoot"] = target
+            # Off families an on family still dispatches stay in the agent
+            # catalog (orchestrators.hidden_agents); the card says which.
+            kept = _pl.kept_for(target)
+            for o in reg["orchestrators"]:
+                if kept.get(o.get("id")):
+                    o["keptFor"] = kept[o["id"]]
             return self._reply(200, reg)
         except Exception as e:
             return self._reply(500, {"error": f"orchestrators load failed: {e}"})
@@ -34982,11 +35065,19 @@ class H(http.server.SimpleHTTPRequestHandler):
         try:
             import orchestrators as _pl
             new_disabled = _pl.set_orchestrator_enabled(project_root, orchestrator_id, enabled)
+            # The family's agents join or leave the agent catalog, which a
+            # live process fixed at spawn (_agents_plugin_spawn_args). Only
+            # switching ON needs the process released: an off family just
+            # stays listed until the next spawn, and a release costs the
+            # thread a fresh cache write of its whole transcript.
+            released = (_release_idle_runs(project_root)
+                        if enabled and project_root != WORKSPACE_DIR else 0)
             return self._reply(200, {
                 "ok":          True,
                 "orchestratorId":   orchestrator_id,
                 "enabled":     enabled,
                 "disabledIds": new_disabled,
+                "released":    released,
             })
         except Exception as e:
             return self._reply(500, {"error": f"orchestrator toggle failed: {e}"})
@@ -35373,8 +35464,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                 })
         return self._reply(200, {"count": len(out), "skills": out, "root": user_root})
 
-    def _mcp_catalog(self):
-        """GET /__mcp_catalog - emit the MCP servers shipped with this repo.
+    def _mcp_catalog(self, qs=None):
+        """GET /__mcp_catalog[?project=<id>] - emit the MCP servers shipped with this repo.
 
         Reads .claude/mcp-catalog.json (display metadata) and cross-checks
         whether each server is currently wired into .claude/mcp-config.json
@@ -35392,7 +35483,13 @@ class H(http.server.SimpleHTTPRequestHandler):
               configuredCount: <int>  # # of servers in the runtime config
               catalogPath: <absolute path to mcp-catalog.json>
               note:        <str|None> # top-level _note from catalog
+              account:     [{id, label, source, enabled}]  # the user's own
+                           # claude.ai / user-scope servers (names only)
+              disabledIds: [..], scope: "project" | "workspace"
             }
+        Every server row carries `enabled`: on for this project (with
+        ?project=) or for new projects (the workspace default). See
+        mcp_toggles for how a switched-off server leaves a spawn.
         """
         catalog_path = os.path.join(INSTALL_ROOT, ".claude", "mcp-catalog.json")
         catalog = {"servers": [], "_note": None}
@@ -35441,14 +35538,54 @@ class H(http.server.SimpleHTTPRequestHandler):
                 "source": "config-only",
             })
 
+        target = self._orchestrators_disable_target(qs or {})
+        off = set(_mcp_toggles.load_disabled(target))
+        for entry in out_servers:
+            entry["enabled"] = entry.get("id") not in off
+        woven_ids = {e.get("id") for e in out_servers}
+        account = [dict(r, enabled=r["id"] not in off)
+                   for r in _mcp_toggles.account_servers() if r["id"] not in woven_ids]
         return self._reply(200, {
             "servers":         out_servers,
+            "account":         account,
+            "disabledIds":     sorted(off),
+            "scope":           "workspace" if target == WORKSPACE_DIR else "project",
             "configPath":      AGENT_MCP_CONFIG,
             "configured":      configured_count > 0,
             "configuredCount": configured_count,
             "catalogPath":     catalog_path,
             "note":            catalog.get("_note"),
         })
+
+    def _mcp_catalog_toggle(self, qs):
+        """POST /__mcp_catalog/toggle[?project=<id>] body {id, enabled}.
+        Switches one server on/off for the project, or without ?project= for
+        new projects (the workspace default, like /__orchestrators/disable).
+        Switching one ON parks the project's idle chats (_release_idle_runs)
+        so their next message starts with it; one switched off stays in an
+        open thread until its next spawn."""
+        try:
+            target = self._orchestrators_disable_target(qs)
+        except ValueError as e:
+            return self._reply(400, {"error": str(e)})
+        try:
+            body = self._read_json_body() or {}
+        except Exception as e:
+            return self._reply(400, {"error": f"invalid JSON body: {e}"})
+        if not isinstance(body, dict):
+            return self._reply(400, {"error": "body must be an object"})
+        sid, enabled = body.get("id"), body.get("enabled")
+        if not isinstance(sid, str) or not sid or not isinstance(enabled, bool):
+            return self._reply(400, {"error": "id (string) and enabled (boolean) required"})
+        try:
+            disabled = _mcp_toggles.set_enabled(target, sid, enabled)
+        except ValueError as e:
+            return self._reply(400, {"error": str(e)})
+        except OSError as e:
+            return self._reply(500, {"error": f"MCP toggle failed: {e}"})
+        released = _release_idle_runs(target) if enabled and target != WORKSPACE_DIR else 0
+        return self._reply(200, {"ok": True, "id": sid, "enabled": enabled,
+                                 "disabledIds": disabled, "released": released})
 
     # ── manually-added MCP servers ───────────────────────────────
     # POST /__mcp_catalog/add    - body {id, command, label?, purpose?,
@@ -35877,6 +36014,18 @@ class H(http.server.SimpleHTTPRequestHandler):
                 raw_orch = body.get("orchestrators")
                 _pl.seed_project(dest, WORKSPACE_DIR,
                                  raw_orch if isinstance(raw_orch, list) or raw_orch == "all" else None)
+            except Exception:
+                pass
+            # MCP servers the same way: the form's `mcp` pick (ids kept on, or
+            # "all"), else the workspace default.
+            try:
+                raw_mcp = body.get("mcp")
+                from kinds.capabilities import _mcp_server_rows
+                known = [r["id"] for r in _mcp_server_rows()] \
+                    + [r["id"] for r in _mcp_toggles.account_servers()]
+                _mcp_toggles.seed_project(dest, WORKSPACE_DIR,
+                                          raw_mcp if isinstance(raw_mcp, list) or raw_mcp == "all" else None,
+                                          known)
             except Exception:
                 pass
         except OSError as e:
@@ -38795,8 +38944,8 @@ class H(http.server.SimpleHTTPRequestHandler):
             # auto-load and override the visual-orchestrator pipeline. Subagents
             # dispatched via the Task tool are unaffected.
             spawn_args += ["--disable-slash-commands"]
-            spawn_args += _mcp_config_spawn_args()
-            spawn_args += _agents_plugin_spawn_args()
+            spawn_args += _mcp_config_spawn_args(project_root)
+            spawn_args += _agents_plugin_spawn_args(project_root)
             # Hook gate: block *.html writes until visual-orchestrator dispatched.
             _harness_settings = _ensure_harness_settings()
             if _harness_settings:
@@ -38814,7 +38963,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             # taken HERE bloat every later turn, so preview_mcp withholds
             # pixels (path-only) and the look-loop routes through
             # visual-verifier / __qa/run instead.
-            spawn_args += _codex_mcp_spawn_args(visual_deny=True)
+            spawn_args += _codex_mcp_spawn_args(visual_deny=True, project_root=project_root)
             spawn_args += _agent_model_spawn_args(agent_id, defs, agent_model, resolved=True)
         elif agent_id == "gemini":
             # Unattended approval is in AGENT_DEFS args; MCP servers arrive via
@@ -39935,8 +40084,8 @@ class H(http.server.SimpleHTTPRequestHandler):
         sys_prompt_parts.append(QUESTION_FORM_SYSTEM_PROMPT)
         if WORKSPACE_DIR and state.project_root != INSTALL_ROOT:
             sys_prompt_parts.append(WORKSPACE_LAYOUT_PROMPT)
-        if _mcp_config_spawn_args():
-            sys_prompt_parts.append(_mcp_routing_prompt())
+        if _mcp_config_spawn_args(state.project_root):
+            sys_prompt_parts.append(_mcp_routing_prompt(state.project_root))
         sys_prompt = "\n\n".join(p.strip() for p in sys_prompt_parts if p and p.strip())
         # Same model resolution as the original planner spawn.
         _omodel = (state.model
@@ -39960,8 +40109,8 @@ class H(http.server.SimpleHTTPRequestHandler):
             "--add-dir", state.project_root,
             "--append-system-prompt", sys_prompt,
         ]
-        spawn_args += _mcp_config_spawn_args()
-        spawn_args += _agents_plugin_spawn_args()
+        spawn_args += _mcp_config_spawn_args(state.project_root)
+        spawn_args += _agents_plugin_spawn_args(state.project_root, [planner_type])
         spawn_args += _model_args
         transcript = _transcript_from_run_events(state)
         if transcript:
@@ -40068,7 +40217,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                 state.session_id = None
             spawn_args = list(defs["args"]) + _agent_model_spawn_args(state.agent_id, defs, state.model, resolved=bool(state.execution_profile))
             if state.agent_id == "codex":
-                spawn_args += _codex_mcp_spawn_args(visual_deny=_main_thread)
+                spawn_args += _codex_mcp_spawn_args(visual_deny=_main_thread, project_root=state.project_root)
             prompt = (send or text) if state.session_id else _transcript_from_run_events(state) + "\n\nUSER: " + (send or text)
             try:
                 proc = _spawn_runtime_process(state.agent_id, [bin_path, *spawn_args, prompt],
@@ -40099,7 +40248,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             # `codex exec resume [OPTIONS] [SESSION_ID] [PROMPT]`.
             spawn_args = (["exec", "resume",
                            "-c", 'sandbox_mode="danger-full-access"']
-                          + _codex_mcp_spawn_args(visual_deny=_main_thread)
+                          + _codex_mcp_spawn_args(visual_deny=_main_thread, project_root=state.project_root)
                           + _agent_model_spawn_args(state.agent_id, defs, state.model, resolved=bool(state.execution_profile))
                           + [resume_sid, send or text])
             try:
@@ -40212,7 +40361,8 @@ class H(http.server.SimpleHTTPRequestHandler):
         # OPENCODE_CONFIG below): the original spawn carried them, and without
         # them every resumed codex chat silently lost its MCP servers.
         # visual_deny/main_thread: a resume IS the long-lived chat thread.
-        _resume_mcp = _codex_mcp_spawn_args(visual_deny=_main_thread) if state.agent_id == "codex" else []
+        _resume_mcp = (_codex_mcp_spawn_args(visual_deny=_main_thread, project_root=state.project_root)
+                       if state.agent_id == "codex" else [])
         spawn_args = (list(defs["args"])
                       + _resume_mcp
                       + _agent_model_spawn_args(state.agent_id, defs, state.model, resolved=bool(state.execution_profile))
@@ -40445,8 +40595,9 @@ class H(http.server.SimpleHTTPRequestHandler):
             # Re-attach the MCP servers the original spawn had; without this
             # a resumed chat's MCP tool calls all fail and it burns turns
             # working around them.
-            spawn_args += _mcp_config_spawn_args()
-            spawn_args += _agents_plugin_spawn_args()
+            spawn_args += _mcp_config_spawn_args(state.project_root)
+            spawn_args += _agents_plugin_spawn_args(
+                state.project_root, [_orch_for_node(getattr(state, "workflow_node_id", None))])
             # Rebuild the SAME system prompt as the original spawn (same tier,
             # same prototype scope, same DS note). Sending a different
             # --append-system-prompt on --resume cache-busts the entire
@@ -40876,9 +41027,10 @@ def _idle_resumable(s) -> bool:
             and bool(getattr(s, "session_id", None)))
 
 
-def _parkable(s, now: float) -> bool:
+def _parkable(s, now: float, min_idle=None) -> bool:
     """Idle at a turn boundary with nothing owed to anyone - the state a Stop
-    followed by a reply already handles, minus the Stop."""
+    followed by a reply already handles, minus the Stop. `min_idle` (default
+    PARK_AFTER_S) is how long it must have rested."""
     if not _idle_resumable(s) or s.done or not s.turn_done or s.stop_reason:
         return False
     if not s.is_live or getattr(s, "msg_queue", None) or getattr(s, "_queue_draining", False):
@@ -40887,19 +41039,43 @@ def _parkable(s, now: float) -> bool:
         return False
     if _pending_run_jobs(s):
         return False
-    return now - (getattr(s, "updated_at", None) or s.started_at) >= PARK_AFTER_S
+    rest = PARK_AFTER_S if min_idle is None else min_idle
+    return now - (getattr(s, "updated_at", None) or s.started_at) >= rest
 
 
-def _park_run(s, now: float) -> bool:
+def _park_run(s, now: float, min_idle=None, why=None) -> bool:
     with _PARK_LOCK:
-        if not _parkable(s, now):
+        if not _parkable(s, now, min_idle):
             return False
         s.stop_reason = "parked"
     mins = int((now - (getattr(s, "updated_at", None) or s.started_at)) // 60)
-    print(f"[park] {s.run_id} idle {mins} min - released its process tree: {s.title}",
+    print(f"[park] {s.run_id} {why or f'idle {mins} min'} - released its process tree: {s.title}",
           flush=True)
     _kill_run_tree(s)
     return True
+
+
+def _release_idle_runs(project_root) -> int:
+    """Park this project's chats that rest between turns, whatever their idle
+    time, so their next message resumes with spawn flags built from the
+    project's settings as they are now. Their agent catalog and MCP servers
+    are fixed when the process starts, so a family or server switched ON
+    would otherwise stay unreachable in an open thread. Runs mid-turn keep
+    their process until their next spawn. Returns how many were parked."""
+    if not project_root:
+        return 0
+    root = os.path.realpath(project_root)
+    with RUNS_LOCK:
+        states = list(RUNS.values())
+    now, parked = time.time(), 0
+    for s in states:
+        try:
+            if (os.path.realpath(getattr(s, "project_root", None) or "") == root
+                    and _park_run(s, now, min_idle=0, why="project settings changed")):
+                parked += 1
+        except Exception as e:
+            print(f"[park] {getattr(s, 'run_id', '?')} release failed: {e}", flush=True)
+    return parked
 
 
 def _run_writes_1h_cache(s) -> bool:

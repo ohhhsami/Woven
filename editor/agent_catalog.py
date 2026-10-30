@@ -117,7 +117,10 @@ def with_models(plugin_dir, models, cache_root, protocol_root=None):
     return str(root)
 
 
-def plugin_spawn_args(plugin_dir):
+SIMPLE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+
+
+def plugin_spawn_args(plugin_dir, hidden=()):
     """Keep plugin names callable and hide their bare aliases from the prompt.
 
     Claude discovers .claude/agents both from the project ancestry and from
@@ -125,6 +128,13 @@ def plugin_spawn_args(plugin_dir):
     out of the model-visible catalog, including nested agents. Using these
     rules preserves project settings, hooks, auth, and unrelated custom agents.
     Only names from valid definitions in this plugin are filtered.
+
+    `hidden` names plugin agents this spawn should not list at all (a
+    project's switched-off orchestrator families); they are denied under the
+    plugin's own `<plugin>:<name>` too. So are top-level docs with no
+    frontmatter (ORCHESTRATORS.md), which Claude still loads from a plugin
+    as an all-tools agent named after the file. The CLI's context report
+    still counts denied agents; the request it sends does not carry them.
     """
     if not plugin_dir or not Path(plugin_dir).is_dir():
         return []
@@ -136,8 +146,9 @@ def plugin_spawn_args(plugin_dir):
             return args
     except (OSError, ValueError):
         return args
+    plugin = str(manifest["name"])
 
-    names = set()
+    names, docs = set(), set()
     for path in sorted((root / "agents").rglob("*.md")):
         try:
             with path.open() as handle:
@@ -147,6 +158,8 @@ def plugin_spawn_args(plugin_dir):
             continue
         frontmatter = FRONTMATTER.match(text)
         if not frontmatter:
+            if path.parent == root / "agents" and SIMPLE_NAME.fullmatch(path.stem):
+                docs.add(path.stem)
             continue
         fields = frontmatter.group(1)
         name = re.search(r"^name:[ \t]*([^\r\n]+)$", fields, re.M)
@@ -158,9 +171,13 @@ def plugin_spawn_args(plugin_dir):
             value = value[1:-1]
         # Reject rule syntax and namespaced names, which could deny the plugin
         # itself. The shipped agents all use these simple identifiers.
-        if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", value):
+        if SIMPLE_NAME.fullmatch(value):
             names.add(value)
-    if names:
+    rules = [f"Agent({name})" for name in sorted(names)]
+    if SIMPLE_NAME.fullmatch(plugin):
+        own = docs | (names & {str(h) for h in hidden or ()})
+        rules += [f"Agent({plugin}:{name})" for name in sorted(own)]
+    if rules:
         # '=' keeps the variadic flag from swallowing a trailing CLI prompt.
-        args.append("--disallowedTools=" + ",".join(f"Agent({name})" for name in sorted(names)))
+        args.append("--disallowedTools=" + ",".join(rules))
     return args

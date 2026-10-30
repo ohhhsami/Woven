@@ -25,6 +25,11 @@ The capabilities preamble (capabilities.capabilities_preamble) consults the
 project's disable list when composing the per-spawn system prompt - disabled
 orchestrators' hard-rule blocks are omitted, so agents spawned in that project
 do NOT see "dispatch this orchestrator FIRST" cues for off orchestrators.
+
+The same list hides an off family's agents from a spawn's agent catalog
+(hidden_agents): the orchestrator and the research / component / per-medium
+drawers its manifest lists, minus anything an enabled family still dispatches
+(its lenses, its collaborators and their drawers).
 """
 from __future__ import annotations
 
@@ -275,6 +280,83 @@ def enabled_orchestrator_ids(project_root: Optional[str] = None) -> set:
     blocks should be included in the per-spawn system prompt?"""
     reg = get_registry(project_root)
     return {p["id"] for p in reg["orchestrators"] if p.get("enabled")}
+
+
+# Manifest `dispatches` groups a family owns outright. Lenses are shared by
+# every family; collaborators (and hero-3d's `orchestrators`) are other
+# families or shared drawers the family calls on, so a family needs them
+# without owning them.
+_OWNED_GROUPS  = ("research", "components", "drawers")
+_NEEDED_GROUPS = ("lenses", "collaborators", "orchestrators")
+
+
+def _dispatch_names(manifest: dict, groups) -> set:
+    d = manifest.get("dispatches") or {}
+    out = set()
+    for g in groups:
+        for name in (d.get(g) or []) if isinstance(d.get(g), list) else []:
+            if isinstance(name, str) and name:
+                out.add(name)
+    return out
+
+
+def _owned_agents(manifest: dict) -> set:
+    return {manifest["id"]} | _dispatch_names(manifest, _OWNED_GROUPS)
+
+
+def _needed_agents(family_ids, by_id: dict) -> set:
+    """Every agent the given families may dispatch: what they own, their
+    lenses and collaborators, and - for a collaborator that is itself a
+    family - everything that family needs in turn."""
+    out, todo, seen = set(), list(family_ids), set()
+    while todo:
+        oid = todo.pop()
+        if oid in seen or oid not in by_id:
+            continue
+        seen.add(oid)
+        m = by_id[oid]
+        names = _owned_agents(m) | _dispatch_names(m, _NEEDED_GROUPS)
+        out |= names
+        todo.extend(n for n in names if n in by_id and n not in seen)
+    return out
+
+
+def hidden_agents(project_root: Optional[str] = None, keep=()) -> list:
+    """Agent names a spawn in this project should not list: the agents of
+    switched-off families that no switched-on family needs. `keep` names
+    agents (or family ids) the spawn runs or works for, e.g. a node's drawer;
+    the families owning them count as on for this spawn. No project = none."""
+    if not project_root:
+        return []
+    reg = get_registry(project_root)
+    by_id = {p["id"]: p for p in reg["orchestrators"] if p.get("id")}
+    keep = {str(k) for k in (keep or ()) if k}
+    on = {oid for oid, p in by_id.items()
+          if p.get("enabled") or oid in keep or keep & _owned_agents(p)}
+    off = set(by_id) - on
+    if not off:
+        return []
+    owned_off = set()
+    for oid in off:
+        owned_off |= _owned_agents(by_id[oid])
+    return sorted(owned_off - _needed_agents(on, by_id) - keep)
+
+
+def kept_for(project_root: Optional[str] = None) -> dict:
+    """{switched-off family id: labels of the switched-on families that still
+    dispatch it}, for the families hidden_agents has to leave listed."""
+    reg = get_registry(project_root)
+    by_id = {p["id"]: p for p in reg["orchestrators"] if p.get("id")}
+    on = [oid for oid, p in by_id.items() if p.get("enabled")]
+    out: dict = {}
+    for oid, p in by_id.items():
+        if p.get("enabled"):
+            continue
+        users = sorted((by_id[o].get("label") or o) for o in on
+                       if o != oid and oid in _needed_agents([o], by_id))
+        if users:
+            out[oid] = users
+    return out
 
 
 def direction_impact_map() -> dict:

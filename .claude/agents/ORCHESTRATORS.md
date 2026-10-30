@@ -174,10 +174,21 @@ When a orchestrator is in the disable list:
 - The Orchestrators tab card is visually dimmed + the toggle shows OFF
 - Spawned Claude sessions in that scope don't see "dispatch this orchestrator
   FIRST" cues
-- The orchestrator agent ITSELF still exists - user can manually invoke via
-  `Task(subagent_type: "<id>", prompt: "...")` if they know the name
+- Its agents leave the spawn's agent catalog (`orchestrators.hidden_agents`,
+  denied as `Agent(woven:<name>)`): the orchestrator plus the `research`,
+  `components` and `drawers` its manifest lists. Lenses stay, and so does
+  anything an ON family still dispatches through its `collaborators`; the
+  card then says "Still loaded for <family>". A node or planner run keeps
+  the family it runs for.
+- An open chat keeps the catalog it started with. Switching a family ON
+  parks the project's idle chats so their next message has it; switching
+  one OFF waits for the next spawn.
 
-This is intentional: disabling cuts AUTO-DISPATCH, not capability.
+The `dispatches` lists are therefore load-bearing: a drawer the manifest
+does not list stays in every project's catalog.
+
+MCP servers follow the same model in `editor/mcp_toggles.py`
+(`.mcp-disabled.json`, Settings > MCP servers, the new-project form).
 
 ## Surface map
 
@@ -188,6 +199,8 @@ This is intentional: disabling cuts AUTO-DISPATCH, not capability.
 - **Landing UI**: `editor/app.js:OrchestratorsLanding` - tab next to Projects.
 - **Spawn preamble**: `editor/kinds/capabilities.py:capabilities_preamble`
   takes `project_root` and strips disabled-orchestrator blocks before return.
+- **Agent catalog**: `editor/serve.py:_agents_plugin_spawn_args(project_root)`
+  -> `agent_catalog.plugin_spawn_args(plugin_dir, hidden)`.
 
 ## Adding a new orchestrator - checklist
 

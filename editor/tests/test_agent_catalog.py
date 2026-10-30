@@ -46,12 +46,25 @@ class AgentCatalogTests(PluginFixture):
         self.assertEqual(plugin_spawn_args(self.plugin)[-1],
                          "--disallowedTools=Agent(alpha),Agent(beta)")
 
-    def test_skips_docs_malformed_and_rule_syntax(self):
+    def test_skips_malformed_and_rule_syntax_and_hides_docs(self):
+        # Claude loads a frontmatter-less plugin file as an agent named after
+        # the file, so a doc is denied under the plugin name only.
         (self.agents / "ORCHESTRATORS.md").write_text("# Documentation\nname: not-an-agent\n")
+        (self.agents / "nested").mkdir()
+        (self.agents / "nested/notes.md").write_text("# Nested notes\n")
         (self.agents / "missing-description.md").write_text("---\nname: incomplete\n---\n")
         self.agent("namespace.md", "woven:worker")
         self.agent("injection.md", "worker),Agent(*)")
-        self.assertEqual(plugin_spawn_args(self.plugin), ["--plugin-dir", str(self.plugin)])
+        self.assertEqual(plugin_spawn_args(self.plugin), [
+            "--plugin-dir", str(self.plugin), "--disallowedTools=Agent(woven:ORCHESTRATORS)"])
+
+    def test_hidden_agents_are_denied_under_the_plugin_name(self):
+        self.agent("worker.md", "worker")
+        self.agent("drawer.md", "drawer")
+        self.assertEqual(plugin_spawn_args(self.plugin, hidden=["drawer", "unknown", "x),Agent(*"])[-1],
+                         "--disallowedTools=Agent(drawer),Agent(worker),Agent(woven:drawer)")
+        self.assertEqual(plugin_spawn_args(self.plugin, hidden=None)[-1],
+                         "--disallowedTools=Agent(drawer),Agent(worker)")
 
     def test_missing_plugin_never_denies_bare_agents(self):
         self.assertEqual(plugin_spawn_args(None), [])

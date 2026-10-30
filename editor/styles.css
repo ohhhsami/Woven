@@ -1760,6 +1760,8 @@ button {
   font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; font-family: var(--font-mono);
   color: var(--text-muted);
 }
+/* An off orchestrator an on one still dispatches stays in the agent catalog. */
+.orchestrator-card-kept { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
 .orchestrator-dispatch-group { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
 .orchestrator-dispatch-group-title {
   font-size: 11px; font-weight: 600; color: var(--text-muted);
@@ -19367,6 +19369,16 @@ a.ds-badge:hover, button.ds-badge:hover {
   transition: transform .14s;
 }
 .onboarding-orch-switch[data-on="true"] .onboarding-orch-switch-knob { transform: translateX(16px); }
+
+/* MCP servers on/off (Settings > MCP servers, landing MCP page): the same
+   compact toggle rows, grouped, one-line subtitles. */
+.mcp-toggle-list { gap: 14px; }
+.mcp-toggle-group { display: grid; gap: 6px; }
+.mcp-toggle-group .onboarding-section-desc { margin: 0; }
+.mcp-toggle-list .onboarding-orchestrators-list { max-height: none; overflow: visible; }
+.mcp-toggle-list .onboarding-orch-row { align-items: center; padding: 8px 12px; }
+.mcp-toggle-list .onboarding-orch-tagline { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mcp-landing-toggles { display: grid; gap: 8px; margin: 0 0 16px; }
 
 /* Wizard-scoped variant of the choice grid - slightly tighter padding,
    smaller icon, single-line description so two cards fit cleanly inside

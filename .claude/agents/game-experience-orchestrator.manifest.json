@@ -25,6 +25,7 @@
       "game-world-builder",
       "game-physics-author",
       "game-input-pointer",
+      "game-input-keyboard",
       "game-feedback-author",
       "game-loop-author",
       "game-overlay-author",
