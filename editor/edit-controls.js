@@ -509,7 +509,8 @@ function wovenRetypeEffect(it, kind) {
 function WovenScrubNumber({ label, title, value, unit = 'px', min = -Infinity, max = Infinity, step = 1, onPreview, onCommit }) {
   const shown = v => { const s = String(v ?? ''); return unit && s.endsWith(unit) && WOVEN_LENGTH.test(s) ? s.slice(0, -unit.length) : s; };
   const [draft, setDraft] = useState(shown(value));
-  const pending = React.useRef(false);
+  const pending = React.useRef(false), gesture = React.useRef(null), reverted = React.useRef(false);
+  useEffect(() => () => gesture.current?.cancel(), []);
   useEffect(() => { setDraft(shown(value)); pending.current = false; }, [value]);
   const numeric = /^-?(\d+\.?\d*|\.\d+)$/.test(draft.trim());
   const normalize = text => {
@@ -524,6 +525,7 @@ function WovenScrubNumber({ label, title, value, unit = 'px', min = -Infinity, m
   };
   const preview = text => { pending.current = true; setDraft(text); onPreview?.(normalize(text)); };
   const commit = () => {
+    if (reverted.current) { reverted.current = false; return; }
     const next = normalize(draft);
     pending.current = false;
     if (String(next) !== String(value)) onCommit(next); else onPreview?.(value);
@@ -531,29 +533,26 @@ function WovenScrubNumber({ label, title, value, unit = 'px', min = -Infinity, m
   const scrub = e => {
     if (e.button !== 0) return;
     e.preventDefault();
-    const target = e.currentTarget, startX = e.clientX, start = draft;
+    const startX = e.clientX, start = draft;
     let moved = false, latest = start;
-    try { target.setPointerCapture(e.pointerId); } catch {}
-    const onMove = ev => {
-      const dx = ev.clientX - startX;
-      if (!moved && Math.abs(dx) < 3) return;
-      moved = true;
-      latest = nudge(start, Math.round(dx / 2) * step * (ev.shiftKey ? 10 : 1));
-      preview(latest);
-    };
-    const onUp = () => {
-      target.removeEventListener('pointermove', onMove); target.removeEventListener('pointerup', onUp); target.removeEventListener('pointercancel', onUp);
-      if (moved) { const next = normalize(latest); pending.current = false; if (String(next) !== String(value)) onCommit(next); }
-    };
-    target.addEventListener('pointermove', onMove); target.addEventListener('pointerup', onUp); target.addEventListener('pointercancel', onUp);
+    gesture.current = WovenInteraction.gesture(e, {
+      move: ev => {
+        const dx = ev.clientX - startX;
+        if (!moved && Math.abs(dx) < 3) return;
+        moved = true;
+        latest = nudge(start, Math.round(dx / 2) * step * (ev.shiftKey ? 10 : 1)); preview(latest);
+      },
+      commit: () => { pending.current = false; if (moved && String(normalize(latest)) !== String(value)) onCommit(normalize(latest)); },
+      cancel: () => { pending.current = false; setDraft(shown(value)); onPreview?.(value); },
+    });
   };
   return html`<label className="woven-scrub" title=${title || label}>
     ${label && html`<span className="woven-scrub-label" onPointerDown=${scrub} aria-hidden="true">${label}</span>`}
     <input aria-label=${title || label} inputMode="decimal" value=${draft}
-      onChange=${e => setDraft(e.target.value)} onBlur=${commit}
+      onChange=${e => { reverted.current = false; setDraft(e.target.value); }} onBlur=${commit}
       onKeyDown=${e => {
         if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); }
-        else if (e.key === 'Escape') { e.preventDefault(); setDraft(shown(value)); if (pending.current) { pending.current = false; onPreview?.(value); } }
+        else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); reverted.current = true; setDraft(shown(value)); if (pending.current) { pending.current = false; onPreview?.(value); } }
         else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); preview(nudge(draft, (e.key === 'ArrowUp' ? step : -step) * (e.shiftKey ? 10 : 1))); }
       }}/>
     ${(numeric || !draft) && unit && html`<span className="woven-unit">${unit}</span>`}
@@ -1018,6 +1017,8 @@ function WovenPropertiesPanel({ picked, styles, computedStyles, onStyle, onNavig
 
 function WovenLayersPanel({ element, onNavigate, find }) {
   const [query, setQuery] = useState('');
+  const [hoverId, setHoverId] = useState(null);
+  const highlighted = React.useRef(null);
   const [expanded, setExpanded] = useState(new Set());
   const [collapsed, setCollapsed] = useState(new Set());
   const [, refresh] = useState(0);
@@ -1036,6 +1037,35 @@ function WovenLayersPanel({ element, onNavigate, find }) {
     setExpanded(prev => new Set([...prev, ...parents]));
     setCollapsed(prev => new Set([...prev].filter(id => !parents.includes(id))));
   }, [element, doc]);
+  const hover = target => {
+    highlighted.current?.classList.remove('th-pick-hover');
+    highlighted.current = target;
+    target?.classList.add('th-pick-hover');
+    setHoverId(target ? WovenEdit.identify(target) : null);
+  };
+  useEffect(() => {
+    if (!doc) return;
+    const style = doc.createElement('style');
+    style.setAttribute('data-th-pick-style', 'layers');
+    style.textContent = '.th-pick-hover:not(.th-pick-selected){outline:1px dashed #3b82f6!important;outline-offset:2px!important}';
+    doc.head.appendChild(style);
+    const move = e => setHoverId(e.target?.nodeType === 1 ? WovenEdit.identify(e.target) : null);
+    const leave = () => setHoverId(null);
+    doc.addEventListener('pointermove', move); doc.addEventListener('pointerleave', leave);
+    return () => { style.remove(); highlighted.current?.classList.remove('th-pick-hover');
+      doc.removeEventListener('pointermove', move); doc.removeEventListener('pointerleave', leave); };
+  }, [doc]);
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const row = ref.current?.querySelector('[role="treeitem"][aria-selected="true"]');
+      const tree = ref.current?.querySelector('.woven-layer-tree');
+      if (!row || !tree) return;
+      const r = row.getBoundingClientRect(), t = tree.getBoundingClientRect();
+      if (r.top < t.top) tree.scrollTop -= t.top - r.top;
+      else if (r.bottom > t.bottom) tree.scrollTop += r.bottom - t.bottom;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [element, expanded]);
   // Find tab state lives in wovenFindMemo; the Find search bar follows the
   // selected element's own text and any text highlighted in the page, so it
   // is filled in by the time the tab is opened. A pick the Find tab made
@@ -1118,7 +1148,7 @@ function WovenLayersPanel({ element, onNavigate, find }) {
     ${tabs}
     <div className="woven-layer-search"><input type="search" aria-label="Find layer" placeholder="Find a layer..." value=${query} onChange=${e => setQuery(e.target.value)}/></div>
     <div className="woven-layer-tree" role="tree" aria-label="Page layers">
-      ${rows.map((row,i) => html`<div key=${row.id} className="woven-layer-row" role="treeitem" aria-level=${row.depth+1} aria-label=${row.name} aria-selected=${row.el===element} aria-expanded=${row.children.length ? !!row.open : undefined} tabIndex=${row.el===element || !selectedVisible && i===0 ? 0 : -1} title=${row.el.tagName.toLowerCase() + ' · ' + row.name} style=${{paddingLeft:8+Math.min(row.depth,12)*12+'px'}} onClick=${() => onNavigate(row.el)} onKeyDown=${e => keyboard(e,row,i)}>
+      ${rows.map((row,i) => html`<div key=${row.id} className=${"woven-layer-row" + (hoverId === row.id ? " is-hover" : "")} onPointerEnter=${() => hover(row.el)} onPointerLeave=${() => hover(null)} role="treeitem" aria-level=${row.depth+1} aria-label=${row.name} aria-selected=${row.el===element} aria-expanded=${row.children.length ? !!row.open : undefined} tabIndex=${row.el===element || !selectedVisible && i===0 ? 0 : -1} title=${row.el.tagName.toLowerCase() + ' · ' + row.name} style=${{paddingLeft:8+Math.min(row.depth,12)*12+'px'}} onClick=${() => onNavigate(row.el)} onKeyDown=${e => keyboard(e,row,i)}>
         <button tabIndex="-1" className="woven-layer-chevron" aria-label=${(row.open ? 'Collapse ' : 'Expand ') + row.name} disabled=${!row.children.length} onClick=${e => {e.stopPropagation();toggle(row);}}>${row.children.length ? row.open ? '⌄' : '›' : ''}</button>
         <${WovenInspectorIcon} name=${row.el.hasAttribute('data-woven-component') ? 'component' : /^(P|SPAN|H[1-6]|LABEL|A)$/.test(row.el.tagName) ? 'text' : 'frame'}/>
         <span>${row.name}</span>

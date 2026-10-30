@@ -163,6 +163,8 @@
   .modal .actions{display:flex; gap:8px; justify-content:flex-end; margin-top:6px}
   .modal .note{font-size:11px; color:var(--ink3); margin:2px 0 10px}
 </style>
+  <script src="../_shared/interaction.js"></script>
+  <script>WovenInteraction.installFrame();</script>
 </head>
 <body>
   <div id="toolbar" data-float-panel="top">
@@ -222,7 +224,7 @@
           <span><i style="background:var(--accent)"></i>advance</span>
         </div>
         <div class="spacer" style="flex:1"></div>
-        <div id="editHint" class="">Drag square anchors and round Bézier handles (Alt-drag inverts the anchor's mirror mode). Double-click the outline to insert a node; select one and press Delete to remove it. Type, roundness and handle coordinates sit in the Anchor panel. Y-up, baseline = 0.</div>
+        <div id="editHint" class="">Drag square anchors and round Bézier handles (Hold Alt while dragging for an independent handle). Double-click the outline to insert a node; select one and press Delete to remove it. Type, roundness and handle coordinates sit in the Anchor panel. Y-up, baseline = 0.</div>
       </div>
     </div>
 
@@ -261,7 +263,7 @@
           <div class="row2" style="margin-top:10px">
             <button id="anchorDelete" class="tiny">Delete anchor</button>
           </div>
-          <div class="hint">Drag a round handle to curve the segment. A <b>smooth</b> anchor mirrors the opposite handle, an <b>asymm.</b> one doesn't; <b>Alt</b> inverts that for one drag. Double-click the outline to insert an anchor.</div>
+          <div class="hint">Drag a round handle to curve the segment. A <b>smooth</b> anchor mirrors the opposite handle, an <b>asymm.</b> one doesn't; <b>Alt</b> temporarily moves one handle independently. Double-click the outline to insert an anchor.</div>
         </div>
       </div>
       <div class="ph">Preview</div>
@@ -630,7 +632,8 @@ async function compileAndBake(){
     const ab = font.toArrayBuffer();
     const b64 = arrayBufferToBase64(ab);
     lastBakedUrl = "data:font/otf;base64,"+b64;
-    return { dataUrl:lastBakedUrl, font };
+    // Preview the exported font so missing characters use its saved .notdef glyph.
+    return { dataUrl:lastBakedUrl, font: opentype.parse(ab) };
   }catch(err){
     console.warn("compile failed:", err);
     lastBakedUrl = null;
@@ -719,6 +722,8 @@ let editState = { data:"", advanceWidth:600, from:"base",
                   anchors:{subpaths:[]}, selAnchor:null, nodeEdit:false };
 
 async function selectGlyph(ch){
+  WovenInteraction.cancel();
+  clearTimeout(feCommitTimer); finishFontField(false);
   current = ch;
   const r = await resolveGlyph(ch);
   editState.data = r.data;
@@ -729,6 +734,7 @@ async function selectGlyph(ch){
   rebuildNodes();
   drawCanvas();
   renderGrid();
+  fontCommitted = fontSnapshot();
 }
 
 function fromToSelectValue(from){
@@ -987,7 +993,8 @@ function feDeleteAnchorAt(parsed, subIdx, anchorIdx){
 /* Reparse editState.data into the anchor graph. Any stale selection is
  * dropped - indices shift when the outline is replaced wholesale. */
 function rebuildNodes(){
-  editState.anchors = feParsePathD(editState.data);
+  const saved = doc.glyphs[current];
+  editState.anchors = saved?.anchors && saved.path === editState.data ? WovenInteraction.clone(saved.anchors) : feParsePathD(editState.data);
   editState.selAnchor = null;
   renderAnchorPanel();
 }
@@ -1048,6 +1055,7 @@ function fePatchAnchor(subIdx, anchorIdx, patch, commit){
 let feCommitTimer=null;
 function feCommitSoon(){
   clearTimeout(feCommitTimer);
+  if (fontField) return;
   feCommitTimer=setTimeout(()=>{ feCommitTimer=null; commitGlyph("custom"); }, 200);
 }
 
@@ -1285,7 +1293,8 @@ function computeView(){
   view.oy = H/2 + (doc.ascender)*s - contentH/2 + (doc.descender)*s/2 ; // tuned below
   // Simpler: baseline y so ascender fits near top.
   view.oy = (H - contentH)/2 + doc.ascender*s;
-  view.ox = (W - editState.advanceWidth*s)/2;
+  view.ox = (W - editState.advanceWidth*s)/2 + fontPan.x;
+  view.oy += fontPan.y;
 }
 
 function u2sx(x){ return view.ox + x*view.scale; }
@@ -1343,6 +1352,7 @@ function drawCanvas(){
   // anchor doesn't own that handle yet) under the anchor squares.
   if(editState.nodeEdit){
     const parsed = editState.anchors || {subpaths:[]};
+    const screenScale = WovenInteraction.frameScale();
     const accent=getCSS("--accent"), surface=getCSS("--canvas-bg"), good=getCSS("--good");
     for(const h of feHandles()){
       const A=(parsed.subpaths[h.si].anchors||[])[h.ai];
@@ -1357,7 +1367,7 @@ function drawCanvas(){
       ctx.setLineDash(h.phantom?[2,2]:[]);
       ctx.fillStyle = live ? good : surface;
       ctx.lineWidth=1.5;
-      ctx.beginPath(); ctx.arc(hx,hy, h.phantom?4:4.5, 0, Math.PI*2);
+      ctx.beginPath(); ctx.arc(hx,hy, (h.phantom?4:4.5)/screenScale, 0, Math.PI*2);
       ctx.fill(); ctx.stroke();
       ctx.restore();
     }
@@ -1365,7 +1375,7 @@ function drawCanvas(){
       (sub.anchors||[]).forEach((a,ai)=>{
         const sx=u2sx(a.x), sy=u2sy(a.y);
         const isSel = editState.selAnchor === (si+":"+ai);
-        const r = isSel ? 5 : 4;
+        const r = (isSel ? 5 : 4) / screenScale;
         ctx.fillStyle = isSel ? accent : surface;
         ctx.strokeStyle = accent; ctx.lineWidth=1.5;
         ctx.fillRect(sx-r,sy-r,r*2,r*2); ctx.strokeRect(sx-r,sy-r,r*2,r*2);
@@ -1381,6 +1391,47 @@ function getCSS(v){ return getComputedStyle(document.documentElement).getPropert
 let dragAnchor=null;   // {si, ai, base, start}
 let dragHandle=null;   // {si, ai, side, base, start, sx, sy, mirror}
 
+function fontSnapshot() {
+  const { data, advanceWidth, from, anchors } = editState;
+  return WovenInteraction.clone({ doc, current, editState: { data, advanceWidth, from, anchors } });
+}
+let fontCommitted = null, fontField = null;
+const fontHistory = WovenInteraction.history(fontSnapshot, state => {
+  clearTimeout(feCommitTimer);
+  doc = state.doc; current = state.current; editState = { ...editState, ...state.editState };
+  fontCommitted = fontSnapshot();
+  syncEditHeader(); renderGrid(); drawCanvas(); renderAnchorPanel(); scheduleEmit();
+});
+function beginFontField(event) {
+  if (!event.target.closest?.('#anchor-pane') || !WovenInteraction.isText(event.target) || fontField) return;
+  clearTimeout(feCommitTimer); fontField = fontSnapshot();
+}
+function finishFontField(cancelled) {
+  if (!fontField) return;
+  clearTimeout(feCommitTimer);
+  const before = fontField; fontField = null;
+  if (cancelled) { doc = before.doc; editState = { ...editState, ...before.editState };
+    if (document.activeElement?.closest?.('#anchor-pane')) document.activeElement.blur();
+    drawCanvas(); renderAnchorPanel(); }
+  else commitGlyph('custom');
+}
+document.addEventListener('focusin', beginFontField);
+document.addEventListener('focusout', () => finishFontField(false));
+document.addEventListener('change', () => finishFontField(false));
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && fontField) { WovenInteraction.consume(event); finishFontField(true); event.target.blur(); }
+}, true);
+document.addEventListener('pointerdown', event => {
+  if (event.target.id !== 'anchorRadius') return;
+  beginFontField(event);
+  WovenInteraction.gesture(event, { commit: () => finishFontField(false), cancel: () => finishFontField(true) });
+}, true);
+let fontPan = { x: 0, y: 0 };
+function fontPointer(e, cv) {
+  const r = cv.getBoundingClientRect();
+  return { x: (e.clientX - r.left) * cv.clientWidth / r.width,
+    y: (e.clientY - r.top) * cv.clientHeight / r.height };
+}
 /* Delete the selected anchor. A contour that falls below 2 anchors goes
  * with it; an outline with nothing left becomes an empty glyph. */
 function deleteSelectedAnchor(){
@@ -1427,108 +1478,100 @@ function addNodeAt(px,py){
 }
 
 function setupCanvasInteraction(){
-  const cv=document.getElementById("canvas");
-  cv.addEventListener("pointerdown", e=>{
-    if(!editState.nodeEdit) return;
-    const r=cv.getBoundingClientRect();
-    const px=e.clientX-r.left, py=e.clientY-r.top;
-    const parsed=editState.anchors||{subpaths:[]};
-    const start={x:s2ux(px), y:s2uy(py)};
-    const PICK=11*11;
-    // Handles win ties with anchors - a zero-length handle sits right on
-    // top of its anchor and would otherwise be unreachable.
-    let bh=null, bhd=PICK;
-    for(const h of feHandles()){
-      const dx=u2sx(h.x)-px, dy=u2sy(h.y)-py, d=dx*dx+dy*dy;
-      if(d<=bhd){ bhd=d; bh=h; }
-    }
-    let ba=null, bad=PICK;
-    parsed.subpaths.forEach((sub,si)=>{
-      (sub.anchors||[]).forEach((a,ai)=>{
-        const dx=u2sx(a.x)-px, dy=u2sy(a.y)-py, d=dx*dx+dy*dy;
-        if(d<bad){ bad=d; ba={si,ai,a}; }
-      });
-    });
-    if(bh && (!ba || bhd<=bad)){
-      const A=(parsed.subpaths[bh.si].anchors||[])[bh.ai];
-      // The anchor's own mode decides whether the opposite handle
-      // follows; Alt inverts it for this drag (break a smooth tangent,
-      // or re-mirror an asymmetric one). A corner being pulled open
-      // starts out smooth - that's the curve people expect.
-      const mirrorByType = feAnchorType(A) !== "asymmetric";
-      dragHandle={ si:bh.si, ai:bh.ai, side:bh.side, base:Object.assign({},A), start,
-                   // a phantom drag picks up from where the ghost dot is
-                   // drawn, not from the anchor hidden under the square
-                   sx:bh.x, sy:bh.y, mirror: e.altKey ? !mirrorByType : mirrorByType };
-      editState.selAnchor=bh.si+":"+bh.ai;
-      cv.setPointerCapture(e.pointerId); drawCanvas(); renderAnchorPanel(); return;
-    }
-    if(ba){
-      dragAnchor={ si:ba.si, ai:ba.ai, base:Object.assign({},ba.a), start };
-      editState.selAnchor=ba.si+":"+ba.ai;
-      cv.setPointerCapture(e.pointerId); drawCanvas(); renderAnchorPanel(); return;
-    }
-    if(editState.selAnchor){ editState.selAnchor=null; drawCanvas(); renderAnchorPanel(); }
-  });
-  cv.addEventListener("pointermove", e=>{
-    if(!dragAnchor && !dragHandle) return;
-    const r=cv.getBoundingClientRect();
-    const p={x:s2ux(e.clientX-r.left), y:s2uy(e.clientY-r.top)};
-    const R=(v)=>Math.round(v);
-    if(dragHandle){
-      const d=dragHandle;
-      const dx=p.x-d.start.x, dy=p.y-d.start.y;
-      const nx=R(d.sx+dx), ny=R(d.sy+dy);
-      const patch = d.side==="in" ? {inX:nx, inY:ny} : {outX:nx, outY:ny};
-      // The drag settles the anchor's mode: mirroring makes it smooth,
-      // moving one handle alone makes it asymmetric.
-      patch.hType = d.mirror ? "smooth" : "asymmetric";
-      if(d.mirror){
-        // Mirror the opposite handle through the anchor.
-        if(d.side==="in"){ patch.outX=R(2*d.base.x-nx); patch.outY=R(2*d.base.y-ny); }
-        else             { patch.inX =R(2*d.base.x-nx); patch.inY =R(2*d.base.y-ny); }
-      }
-      fePatchAnchor(d.si, d.ai, patch, false);
-      return;
-    }
-    const d=dragAnchor;
-    const dx=R(p.x)-d.base.x, dy=R(p.y)-d.base.y;
-    // The anchor's own handles ride along so the curve keeps its shape.
-    fePatchAnchor(d.si, d.ai, {
-      x: d.base.x+dx, y: d.base.y+dy,
-      inX:  d.base.inX  !=null ? d.base.inX +dx : null,
-      inY:  d.base.inY  !=null ? d.base.inY +dy : null,
-      outX: d.base.outX !=null ? d.base.outX+dx : null,
-      outY: d.base.outY !=null ? d.base.outY+dy : null,
-    }, false);
-  });
-  cv.addEventListener("pointerup", ()=>{
-    if(dragAnchor||dragHandle){
-      dragAnchor=null; dragHandle=null;
-      commitGlyph("custom");   // node edits make the glyph custom
-      drawCanvas(); renderAnchorPanel();
-    }
-  });
-  cv.addEventListener("dblclick", e=>{
-    if(!editState.nodeEdit) return;
-    const r=cv.getBoundingClientRect();
-    addNodeAt(e.clientX-r.left, e.clientY-r.top);
-  });
-  document.addEventListener("keydown", e=>{
-    if(!editState.nodeEdit || !editState.selAnchor) return;
-    if(e.key!=="Backspace" && e.key!=="Delete") return;
-    const t=e.target, tag=(t&&t.tagName||"").toLowerCase();
-    if(tag==="input"||tag==="textarea"||tag==="select"||(t&&t.isContentEditable)) return;
+  const cv = document.getElementById('canvas');
+  cv.style.touchAction = 'none';
+  cv.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
     e.preventDefault();
-    deleteSelectedAnchor();
+    const px = fontPointer(e, cv);
+    if (WovenInteraction.held.has('Space')) {
+      const before = { ...fontPan };
+      WovenInteraction.gesture(e, {
+        move: ev => { const p = fontPointer(ev, cv); fontPan = { x: before.x + p.x - px.x, y: before.y + p.y - px.y }; drawCanvas(); },
+        cancel: () => { fontPan = before; drawCanvas(); },
+      }); return;
+    }
+    if (!editState.nodeEdit) return;
+    const parsed = editState.anchors || { subpaths: [] };
+    const start = { x: s2ux(px.x), y: s2uy(px.y) };
+    const scale = cv.getBoundingClientRect().width / cv.clientWidth * WovenInteraction.frameScale();
+    let best = null, distance = (11 / scale) ** 2;
+    parsed.subpaths.forEach((sub, si) => sub.anchors.forEach((a, ai) => {
+      const d = (u2sx(a.x) - px.x) ** 2 + (u2sy(a.y) - px.y) ** 2;
+      if (d < distance) { best = { si, ai, base: a }; distance = d; }
+    }));
+    for (const h of feHandles()) {
+      const d = (u2sx(h.x) - px.x) ** 2 + (u2sy(h.y) - px.y) ** 2;
+      if (d <= distance) { best = { ...h, base: parsed.subpaths[h.si].anchors[h.ai] }; distance = d; }
+    }
+    if (!best) { editState.selAnchor = null; drawCanvas(); renderAnchorPanel(); return; }
+    editState.selAnchor = best.si + ':' + best.ai;
+    const initial = WovenInteraction.clone(editState);
+    let moved = false;
+    WovenInteraction.gesture(e, {
+      move: ev => {
+        const xy = fontPointer(ev, cv), p = { x: s2ux(xy.x), y: s2uy(xy.y) };
+        const base = best.base;
+        let next;
+        if (best.side) {
+          const keys = best.side === 'in' ? ['inX', 'inY', 'outX', 'outY'] : ['outX', 'outY', 'inX', 'inY'];
+          let nx = best.x + p.x - start.x, ny = best.y + p.y - start.y;
+          if (ev.shiftKey) { const r = Math.hypot(nx - base.x, ny - base.y);
+            const a = Math.round(Math.atan2(ny - base.y, nx - base.x) / (Math.PI / 4)) * Math.PI / 4;
+            nx = base.x + r * Math.cos(a); ny = base.y + r * Math.sin(a); }
+          next = { ...base, [keys[0]]: Math.round(nx), [keys[1]]: Math.round(ny) };
+          if (feAnchorType(base) !== 'asymmetric' && !ev.altKey) {
+            next[keys[2]] = Math.round(2 * base.x - nx); next[keys[3]] = Math.round(2 * base.y - ny);
+          }
+        } else {
+          const delta = WovenInteraction.constrain(p.x - start.x, p.y - start.y, ev.shiftKey);
+          next = WovenInteraction.translateAnchor(base, Math.round(delta.dx), Math.round(delta.dy));
+        }
+        moved = true;
+        const graph = { ...parsed, subpaths: parsed.subpaths.map((sub, si) => si !== best.si ? sub : ({ ...sub,
+          anchors: sub.anchors.map((a, ai) => ai !== best.ai ? a : next) })) };
+        feApplyAnchors(graph, false);
+      },
+      commit: () => { if (moved) commitGlyph('custom'); },
+      cancel: () => { editState = initial; drawCanvas(); renderAnchorPanel(); },
+    });
+    drawCanvas(); renderAnchorPanel();
   });
-  window.addEventListener("resize", ()=>{ drawCanvas(); });
+  cv.addEventListener('dblclick', e => {
+    if (!editState.nodeEdit) { editState.nodeEdit = true; syncEditHeader(); drawCanvas(); renderAnchorPanel(); return; }
+    const p = fontPointer(e, cv); addNodeAt(p.x, p.y);
+  });
+  document.addEventListener('keydown', e => {
+    if (WovenInteraction.isText(e.target) || e.isComposing) return;
+    const mod = e.metaKey || e.ctrlKey;
+    if (mod && e.key.toLowerCase() === 'z') { WovenInteraction.consume(e); WovenInteraction.cancel(); e.shiftKey ? fontHistory.redo() : fontHistory.undo(); return; }
+    if (e.key === ' ') { e.preventDefault(); return; }
+    if (e.key === 'Enter') { WovenInteraction.consume(e); editState.nodeEdit = true; syncEditHeader(); drawCanvas(); renderAnchorPanel(); return; }
+    if (e.key === 'Escape') {
+      WovenInteraction.consume(e); if (WovenInteraction.cancel()) return;
+      if (editState.selAnchor) editState.selAnchor = null;
+      else editState.nodeEdit = false;
+      syncEditHeader(); drawCanvas(); renderAnchorPanel(); return;
+    }
+    if (e.key === 'Delete' || e.key === 'Backspace') { WovenInteraction.consume(e); if (editState.nodeEdit) deleteSelectedAnchor(); return; }
+    const sel = feSelected();
+    if (editState.nodeEdit && sel && /^Arrow(Left|Right|Up|Down)$/.test(e.key)) {
+      WovenInteraction.consume(e);
+      const step = e.shiftKey ? 10 : 1;
+      const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
+      const dy = e.key === 'ArrowUp' ? step : e.key === 'ArrowDown' ? -step : 0;
+      fePatchAnchor(sel.subIdx, sel.anchorIdx, WovenInteraction.translateAnchor(sel.anchor, dx, dy));
+    }
+  });
+  window.addEventListener('resize', drawCanvas);
+  window.addEventListener('pagehide', () => WovenInteraction.cancel());
 }
 
 /* =========================================================================
  * Commit helpers (these are USER edits -> emit)
  * =======================================================================*/
 function commitGlyph(forceFrom){
+  const before = fontCommitted || fontSnapshot();
   const upm = doc.unitsPerEm;
   let from = forceFrom || editState.from;
   let g;
@@ -1543,8 +1586,11 @@ function commitGlyph(forceFrom){
     g = { from:"base", advanceWidth:Math.round(editState.advanceWidth) };
     if(editState.data) g.path = editState.data;
   }
+  g.anchors = WovenInteraction.clone(editState.anchors);
   doc.glyphs[current] = g;
   editState.from = g.from;
+  fontHistory.push(before);
+  fontCommitted = fontSnapshot();
   syncEditHeader();
   renderGrid();
   scheduleEmit();
@@ -1749,6 +1795,7 @@ async function ensureBaseFontLoaded(){
 }
 
 async function initFromState(state, opts){
+  WovenInteraction.cancel(); fontField=null; fontHistory.clear();
   suppressEmit=true;
   doc = (state && typeof state==="object") ? normalizeDoc(state) : blankDoc();
   applyDocToToolbar();
@@ -1781,7 +1828,8 @@ function normalizeDoc(s){
       d.glyphs[k]={
         from: g.from||"base",
         advanceWidth: (typeof g.advanceWidth==="number")?g.advanceWidth:Math.round(d.unitsPerEm*0.5),
-        ...(g.path?{path:g.path}:{})
+        ...(g.path != null ? {path:g.path} : {}),
+        ...(g.anchors?.subpaths ? { anchors: WovenInteraction.clone(g.anchors) } : {})
       };
     }
   }

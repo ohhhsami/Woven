@@ -1974,7 +1974,7 @@ KINDS = {
         "notes": "Arrange 3D models and image planes, animate camera and objects, and render a deterministic MP4. Canonical source/{branch}/composer3d-{id}.json; rendered output source/{branch}/video/composer3d-{id}.mp4.",
     },
     "hyperframes": {
-        "title":        "Hyperframes motion",
+        "title":        "Motion editor",
         "category":     "container",
         "inputs": {
             "doc":       {"type": "object", "userEditable": True},
@@ -1989,7 +1989,7 @@ KINDS = {
         "runStatusFlow": ["queued", "done"],
         "completion":   {"requires": []},
         "pauseAfter":   False,
-        "notes": "User-driven Hyperframes motion editor for kinetic type, logo stings, explainers, and asset-based motion graphics. Autosaves source/<branch>/hyperframes-<id>.json and bakes a deterministic GSAP timeline HTML file. Agent edits the JSON.",
+        "notes": "User-driven Motion editor for kinetic type, logo stings, explainers, and asset-based motion graphics. Autosaves source/<branch>/hyperframes-<id>.json and bakes a deterministic GSAP timeline HTML file. Agent edits the JSON.",
     },
     "gaussian-splat-3d": {
         "title":        "Splat Lab",
@@ -4199,7 +4199,7 @@ KIND_IO = {
                        "resolve": "bakedFile", "resolveArgs": {"ext": "html"}}],
         "accepts":  [
             {"port": "in", "label": "Clip asset / timeline", "tags": ["asset", "layer", "number"], "ingest": "context"},
-            {"port": "edit", "label": "Edit Hyperframes", "tags": ["text-gen", "asset-gen"],
+            {"port": "edit", "label": "Edit Motion", "tags": ["text-gen", "asset-gen"],
               "ingest": "editTarget", "canonical": "source/{branch}/hyperframes-{id}.json",
               "authoring": _HYPERFRAMES_AUTHORING},
         ],

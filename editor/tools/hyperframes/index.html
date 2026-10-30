@@ -4,7 +4,7 @@
   <script src="/editor/tools/_shared/tool-theme.js"></script>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Hyperframes</title>
+  <title>Motion editor</title>
   <link rel="stylesheet" href="/editor/tools/_shared/woven-theme.css">
   <link rel="stylesheet" href="/editor/tools/_shared/detached-panels.css">
   <script src="/editor/tools/_shared/tooltip.js" defer></script>
@@ -241,6 +241,7 @@
       grid-template-rows: auto 18px 1fr;
       gap: 6px;
       pointer-events: auto;
+      overflow: hidden;
       z-index: 3;
       box-shadow: var(--wv-shadow-md);
     }
@@ -422,12 +423,18 @@
     .btn-row { display: flex; gap: 6px; }
     .btn-row button { flex: 1; min-width: 0; }
     .hint { color: var(--faint); font-size: 10px; line-height: 1.4; }
-  </style>
+    .segment:hover { filter: brightness(1.15); outline: 1px solid var(--accent, #6b70ff); }
+  .duration-edge { position:absolute; right:0; top:0; bottom:0; width:8px; cursor:ew-resize; border-right:2px solid currentColor; }
+  .kf:hover { outline:2px solid var(--ink, #333); outline-offset:2px; }
+  #ruler { cursor:crosshair; }
+</style>
+  <script src="../_shared/interaction.js"></script>
+  <script>WovenInteraction.installFrame();</script>
 </head>
 <body>
   <div class="app">
     <div class="topbar" id="topbar" data-float-panel="top">
-      <div class="brand">Hyperframes</div>
+      <div class="brand">Motion editor</div>
       <button id="playBtn" class="primary">Play</button>
       <button id="restartBtn">Restart</button>
       <button id="addKeyBtn" title="Add a keyframe to the selected clip at the playhead (K)">Key</button>
@@ -526,6 +533,20 @@
     // Pointer drag on the timeline: one of "scrub" | "kf" | "clip" (or null).
     var drag = null;
 
+    var committedDoc = null, fieldBefore = null, fieldTarget = null;
+    var spacePressed = false, spaceDragged = false, timelineViewStart = 0;
+    var localHistory = WovenInteraction.history(() => doc, state => {
+      doc = state; committedDoc = WovenInteraction.clone(doc); renderAll(false); schedulePersist();
+    });
+    function rememberCommit() {
+      if (committedDoc) localHistory.push(committedDoc);
+      committedDoc = WovenInteraction.clone(doc);
+    }
+    function finishField(cancelled) {
+      if (!fieldBefore) return;
+      var before = fieldBefore; fieldBefore = null; fieldTarget = null;
+      if (cancelled) { doc = before; if (WovenInteraction.isText(document.activeElement)) document.activeElement.blur(); renderAll(false); } else commit({ inspector: true });
+    }
     var els = {
       play: document.getElementById("playBtn"),
       restart: document.getElementById("restartBtn"),
@@ -682,7 +703,7 @@
           {
             id: "title",
             kind: "text",
-            text: "Hyperframes",
+            text: "Motion editor",
             start: 0.15,
             duration: 2.6,
             x: 110,
@@ -890,7 +911,7 @@
         duration: Math.max(0.5, num(d.duration, base.duration)),
         fps: Math.max(1, num(d.fps, base.fps)),
         background: String(d.background || base.background),
-        clips: (Array.isArray(d.clips) && d.clips.length ? d.clips : base.clips).map(function (c, i) {
+        clips: (Array.isArray(d.clips) ? d.clips : base.clips).map(function (c, i) {
           var clip = normalizeClip(c, i);
           var baseId = clip.id || uid("clip");
           if (seenIds[baseId]) {
@@ -908,7 +929,7 @@
       }
       var sel = out.clips.find(function (c) { return c.id === selectedId; });
       if (sel && !sel.keys.some(function (k) { return k.id === selectedKeyId; })) {
-        selectedKeyId = sel.keys[0] ? sel.keys[0].id : null;
+        selectedKeyId = null;
       }
       return out;
     }
@@ -1152,7 +1173,7 @@
       var ticks = [];
       for (var i = 0; i < tickCount; i++) {
         var pct = tickCount === 1 ? 0 : i / (tickCount - 1) * 100;
-        var t = pct / 100 * duration;
+        var t = timelineViewStart + pct / 100 * duration;
         ticks.push('<span class="tick" style="left:' + pct + '%"></span><span class="tick-label" style="left:' + pct + '%">' + t.toFixed(t < 10 ? 1 : 0) + 's</span>');
       }
       els.ruler.innerHTML = ticks.join("");
@@ -1168,7 +1189,7 @@
           '<div class="track-label">' + esc(clipLabel(c)) + '</div>' +
           '<div class="lane"><div class="segment ' + (c.id === selectedId ? "active" : "") +
             '" data-id="' + esc(c.id) + '" title="' + esc(clipLabel(c)) +
-            '" style="left:' + box.left + '%;width:' + box.width + '%"></div>' + kfs + '</div>' +
+            '" style="left:' + box.left + '%;width:' + box.width + '%"><span class="duration-edge" title="Stretch duration and retime keys"></span></div>' + kfs + '</div>' +
           '</div>';
       }).join("");
       bindTimelineRows();
@@ -1177,14 +1198,14 @@
 
     function clipBox(c) {
       var duration = activeDuration();
-      var left = clamp(displayTimeForDoc(c.start) / duration * 100, 0, 100);
-      var width = clamp(c.duration * timingScale() / duration * 100, 1, 100 - left);
+      var left = (displayTimeForDoc(c.start) - timelineViewStart) / duration * 100;
+      var width = Math.max(.1, c.duration * timingScale() / duration * 100);
       return { left: left, width: width };
     }
 
     function keyPct(c, k) {
       var duration = activeDuration();
-      return clamp(displayTimeForDoc(c.start + k.t) / duration * 100, 0, 100);
+      return (displayTimeForDoc(c.start + k.t) - timelineViewStart) / duration * 100;
     }
 
     // Reposition the existing segments / diamonds without rebuilding them - the
@@ -1238,10 +1259,11 @@
       if (!doc) return;
       var ph = els.timelineControl.querySelector("#playhead");
       var duration = activeDuration();
-      var pct = clamp(currentTime / duration * 100, 0, 100);
+      var pct = (currentTime - timelineViewStart) / duration * 100;
       if (ph) {
         var host = els.timelineControl.getBoundingClientRect();
         var range = timelineRangeRect();
+        ph.style.visibility = pct < 0 || pct > 100 ? 'hidden' : '';
         ph.style.left = (range.left - host.left + range.width * pct / 100) + "px";
       }
       els.timeReadout.textContent = currentTime.toFixed(2) + "s";
@@ -1251,7 +1273,7 @@
     function displayTimeAt(clientX) {
       var rect = timelineRangeRect();
       var x = clamp(clientX - rect.left, 0, rect.width || 1);
-      return x / Math.max(1, rect.width) * activeDuration();
+      return timelineViewStart + x / Math.max(1, rect.width) * activeDuration();
     }
 
     function seekFromPointer(ev) {
@@ -1304,7 +1326,7 @@
     function selectClip(id, keyId) {
       selectedId = id;
       var c = selectedClip();
-      selectedKeyId = keyId || (c && c.keys[0] ? c.keys[0].id : null);
+      selectedKeyId = keyId || null;
       renderList();
       renderTimeline();
       renderInspector();
@@ -1400,7 +1422,7 @@
         contentRow,
         '<div class="row">' +
           numberCtl("Start", "start", c.start, 0.05, { min: 0 }) +
-          numberCtl("Length", "duration", c.duration, 0.05, { min: 0.1 }) +
+          numberCtl("Stretch duration", "duration", c.duration, 0.05, { min: 0.1 }) +
         "</div>",
         '<div class="row">' +
           numberCtl("X", "x", c.x, 1) + numberCtl("Y", "y", c.y, 1) +
@@ -1499,7 +1521,7 @@
         // Stretch the keys with the clip so retiming a clip never throws motion away.
         var next = Math.max(0.1, num(value, c.duration));
         var factor = next / c.duration;
-        c.keys.forEach(function (key) { key.t = round3(clamp(key.t * factor, 0, next)); });
+        c.keys.forEach(function (key) { key.t = clamp(key.t * factor, 0, next); });
         c.duration = next;
       } else {
         c[field] = numeric ? num(value, c[field]) : value;
@@ -1562,7 +1584,7 @@
       var c = selectedClip();
       if (!c || !selectedKeyId) return;
       if (!deleteKey(c, selectedKeyId)) return;
-      selectedKeyId = c.keys[0] ? c.keys[0].id : null;
+      selectedKeyId = null;
       commit({ structure: true, inspector: true });
     }
 
@@ -1636,7 +1658,7 @@
       if (opts.structure) renderTimeline();
       else syncTimelineGeometry();
       if (opts.inspector) renderInspector();
-      schedulePersist();
+      if (!fieldBefore) { rememberCommit(); schedulePersist(); }
     }
 
     function schedulePersist() {
@@ -1702,7 +1724,7 @@
       }, doc.clips.length);
       doc.clips.push(c);
       selectedId = c.id;
-      selectedKeyId = c.keys[0].id;
+      selectedKeyId = null;
       commit({ structure: true, inspector: true });
     }
 
@@ -1795,9 +1817,11 @@
     }
 
     function initFromHost(state, content, numbers, timelines) {
+      WovenInteraction.cancel(); fieldBefore = null;
       contentAssets = Array.isArray(content) ? content : contentAssets;
       setTimelineSources(numbers || [], timelines || []);
       doc = normalizeDoc(state || doc || defaultDoc());
+      committedDoc = WovenInteraction.clone(doc); localHistory.clear();
       renderAll(!state);
       sendBakedOnly();
     }
@@ -1808,7 +1832,9 @@
       if (d.type === PREFIX + ":init") {
         initFromHost(d.state, d.content || [], d.numbers || [], d.timelines || []);
       } else if (d.type === PREFIX + ":set-state") {
+        WovenInteraction.cancel(); fieldBefore = null;
         doc = normalizeDoc(d.state || defaultDoc());
+        committedDoc = WovenInteraction.clone(doc); localHistory.clear();
         renderAll(false);
         sendBakedOnly();
       } else if (d.type === PREFIX + ":content") {
@@ -1842,71 +1868,105 @@
     // ── Timeline pointer ──────────────────────────────────────────────────────
     // One handler, three modes: drag a keyframe diamond to retime it, drag a
     // clip bar to slide the whole clip, or scrub anywhere else.
-    els.timelineControl.addEventListener("pointerdown", function (ev) {
-      var target = ev.target;
-      var kfEl = target && target.closest ? target.closest(".kf") : null;
-      var segEl = target && target.closest ? target.closest(".segment") : null;
-
-      if (kfEl) {
-        var kc = doc.clips.find(function (x) { return x.id === kfEl.getAttribute("data-id"); });
-        var kk = kc && kc.keys.find(function (x) { return x.id === kfEl.getAttribute("data-key"); });
-        if (!kc || !kk) return;
-        selectedId = kc.id;
-        selectedKeyId = kk.id;
-        drag = { mode: "kf", clipId: kc.id, keyId: kk.id };
-        renderTimeline();
-        renderInspector();
-      } else if (segEl) {
-        var sc = doc.clips.find(function (x) { return x.id === segEl.getAttribute("data-id"); });
-        if (!sc) return;
-        if (sc.id !== selectedId) selectClip(sc.id, null);
-        drag = { mode: "clip", clipId: sc.id, grab: docTimeFor(displayTimeAt(ev.clientX)) - sc.start };
-        renderTimeline();
-      } else {
-        drag = { mode: "scrub" };
-        playing = false;
-        els.play.textContent = "Play";
-        seekFromPointer(ev);
+    els.timelineControl.style.touchAction = 'none';
+    els.timelineControl.addEventListener('pointerdown', function (ev) {
+      if (ev.button !== 0) return;
+      finishField(false); ev.preventDefault();
+      var keyEl = ev.target.closest('.kf'), segment = ev.target.closest('.segment');
+      var before = WovenInteraction.clone(doc), startX = ev.clientX;
+      var initialTime = currentTime, initialView = timelineViewStart;
+      var mode = spacePressed ? 'pan' : keyEl ? 'kf' : segment ? (ev.target.closest('.duration-edge') ? 'duration' : 'clip') : 'scrub';
+      var clip = doc.clips.find(c => c.id === (keyEl || segment)?.getAttribute('data-id'));
+      var key = keyEl && clip?.keys.find(k => k.id === keyEl.getAttribute('data-key'));
+      var clipBefore = clip && WovenInteraction.clone(clip);
+      if (clip) selectClip(clip.id, key ? key.id : null);
+      else if (mode === 'scrub') { selectedId = selectedKeyId = null; renderList(); renderInspector(); renderTimeline(); }
+      drag = { mode }; var moved = false;
+      if (mode === 'scrub') { playing = false; els.play.textContent = 'Play'; seekFromPointer(ev); }
+      var secondsPerPixel = docDuration() / Math.max(1, timelineRangeRect().width);
+      function snap(value, event) {
+        if (!event.shiftKey) return value;
+        var tolerance = secondsPerPixel * 8, result = value, points = [0, doc.duration];
+        doc.clips.forEach(c => { if (c.id !== clip?.id) { points.push(c.start, c.start + c.duration); c.keys.forEach(k => points.push(c.start + k.t)); } });
+        points.forEach(t => { if (Math.abs(t - value) < tolerance) { tolerance = Math.abs(t - value); result = t; } });
+        return result;
       }
-      try { els.timelineControl.setPointerCapture(ev.pointerId); } catch (_e) {}
+      WovenInteraction.gesture(ev, {
+        move: event => {
+          var dx = event.clientX - startX; moved = moved || Math.abs(dx) > 1;
+          if (mode === 'pan') {
+            spaceDragged = spaceDragged || moved;
+            timelineViewStart = initialView - dx * activeDuration() / Math.max(1, timelineRangeRect().width);
+            var labels = els.ruler.querySelectorAll('.tick-label');
+            labels.forEach((label, index) => { label.textContent = (timelineViewStart + index / Math.max(1, labels.length - 1) * activeDuration()).toFixed(1) + 's'; });
+            syncTimelineGeometry(); syncTimelineUi(); return;
+          }
+          if (mode === 'scrub') { seekFromPointer(event); return; }
+          if (!clip || !moved) return;
+          var delta = Math.round(dx * secondsPerPixel * doc.fps) / doc.fps;
+          if (mode === 'kf' && key) {
+            var original = clipBefore.keys.find(k => k.id === key.id);
+            key.t = clamp(snap(clip.start + original.t + delta, event) - clip.start, 0, clip.duration);
+            clip.keys.sort((a, b) => a.t - b.t); syncPoses(clip);
+          } else if (mode === 'duration') {
+            var duration = Math.max(1 / doc.fps, snap(clip.start + clipBefore.duration + delta, event) - clip.start);
+            clip.duration = duration;
+            clip.keys = clipBefore.keys.map(k => ({ ...k, t: k.t * duration / clipBefore.duration })); syncPoses(clip);
+          } else clip.start = Math.max(0, snap(clipBefore.start + delta, event));
+          syncTimelineGeometry(); syncStageStyles();
+          els.timeReadout.textContent = (mode === 'kf' ? clip.start + key.t : mode === 'duration' ? clip.duration : clip.start).toFixed(3) + 's (' + (delta >= 0 ? '+' : '') + delta.toFixed(3) + 's)';
+        },
+        commit: () => { drag = null; if (moved && mode !== 'scrub' && mode !== 'pan') commit({ inspector: true }); },
+        cancel: () => { drag = null; doc = before; if (mode === 'scrub') currentTime = initialTime;
+          if (mode === 'pan') timelineViewStart = initialView; renderAll(false); },
+      });
     });
-
-    els.timelineControl.addEventListener("pointermove", function (ev) {
-      if (!drag) return;
-      if (drag.mode === "scrub") { seekFromPointer(ev); return; }
-      var c = doc.clips.find(function (x) { return x.id === drag.clipId; });
-      if (!c) return;
-      var docTime = docTimeFor(displayTimeAt(ev.clientX));
-      if (drag.mode === "kf") {
-        var k = c.keys.find(function (x) { return x.id === drag.keyId; });
-        if (!k) return;
-        k.t = round3(clamp(docTime - c.start, 0, c.duration));
-        c.keys.sort(function (a, b) { return a.t - b.t; });
-        syncPoses(c);
-      } else {
-        c.start = round3(Math.max(0, docTime - drag.grab));
+    var motionCommands = WovenInteraction.commands([
+      { label: 'Undo', shortcut: 'Cmd/Ctrl+Z', match: e => (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z',
+        run: e => { WovenInteraction.cancel(); e.shiftKey ? localHistory.redo() : localHistory.undo(); } },
+      { label: 'Insert keyframe', shortcut: 'K', match: e => !e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'k', enabled: () => !!selectedClip(), run: addKeyAtPlayhead },
+      { label: 'Delete selection', shortcut: 'Delete', match: e => e.key === 'Delete' || e.key === 'Backspace',
+        run: () => { if (selectedKeyId) deleteSelectedKey(); else if (selectedId) deleteSelectedClip(); } },
+      { label: 'Cancel or clear selection', shortcut: 'Escape', match: e => e.key === 'Escape',
+        run: () => { if (WovenInteraction.cancel()) return; if (selectedKeyId) selectedKeyId = null; else selectedId = null; renderAll(false); } },
+      { label: 'Step one frame', shortcut: 'Left/Right (Shift: ten frames)', match: e => e.key === 'ArrowLeft' || e.key === 'ArrowRight',
+        run: e => { var delta = (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 10 : 1) / doc.fps;
+          var c = selectedClip(), k = selectedKey();
+          if (k) { k.t = clamp(k.t + delta, 0, c.duration); c.keys.sort((a, b) => a.t - b.t); syncPoses(c); commit({ inspector: true }); }
+          else if (c) { c.start = Math.max(0, c.start + delta); commit({ inspector: true }); }
+          else setTimelineTime(currentTime + delta * timingScale(), false); } },
+    ]);
+    els.timelineControl.title = motionCommands.help();
+    document.addEventListener('keydown', ev => {
+      if (WovenInteraction.isText(ev.target) || ev.isComposing) return;
+      if (ev.key === ' ') { WovenInteraction.consume(ev); if (!ev.repeat) { spacePressed = true; spaceDragged = false; } return; }
+      motionCommands.dispatch(ev);
+    });
+    document.addEventListener('keyup', ev => {
+      if (ev.key !== ' ' || !spacePressed) return;
+      spacePressed = false;
+      if (!spaceDragged && !WovenInteraction.isText(ev.target) && !drag) togglePlay(); spaceDragged = false;
+    });
+    window.addEventListener('blur', () => { spacePressed = spaceDragged = false; });
+    document.addEventListener('focusin', ev => {
+      if (!WovenInteraction.isText(ev.target)) return;
+      spacePressed = false;
+      if (fieldTarget !== ev.target) { finishField(false); fieldBefore = WovenInteraction.clone(doc); fieldTarget = ev.target; }
+    });
+    document.addEventListener('change', ev => { if (ev.target === fieldTarget) finishField(false); });
+    document.addEventListener('focusout', ev => { if (ev.target === fieldTarget) finishField(false); });
+    document.addEventListener('keydown', ev => {
+      if (ev.target !== fieldTarget) return;
+      if (ev.key === 'Escape') { WovenInteraction.consume(ev); finishField(true); }
+      else if (ev.key === 'Enter') { ev.preventDefault(); ev.target.blur(); }
+    }, true);
+    document.addEventListener('pointerdown', ev => {
+      if (ev.target.matches('input[type="range"]')) {
+        fieldBefore = WovenInteraction.clone(doc); fieldTarget = ev.target;
+        WovenInteraction.gesture(ev, { commit: () => finishField(false), cancel: () => finishField(true) });
       }
-      syncTimelineGeometry();
-      syncStageStyles();
-    });
-
-    function endTimelineDrag(ev) {
-      var was = drag;
-      drag = null;
-      if (ev) { try { els.timelineControl.releasePointerCapture(ev.pointerId); } catch (_e) {} }
-      if (!was || was.mode === "scrub") return;
-      commit({ inspector: true });
-    }
-    els.timelineControl.addEventListener("pointerup", endTimelineDrag);
-    els.timelineControl.addEventListener("pointercancel", endTimelineDrag);
-
-    document.addEventListener("keydown", function (ev) {
-      var t = ev.target;
-      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT")) return;
-      if (ev.key === "k" || ev.key === "K") { ev.preventDefault(); addKeyAtPlayhead(); }
-      else if (ev.key === "Delete" || ev.key === "Backspace") { ev.preventDefault(); deleteSelectedKey(); }
-      else if (ev.key === " ") { ev.preventDefault(); togglePlay(); }
-    });
+    }, true);
+    window.addEventListener('pagehide', () => WovenInteraction.cancel());
     window.addEventListener("resize", function () { fitStage(); reportPanels(); });
     document.addEventListener("mousedown", function (ev) {
       if (!document.body.classList.contains("detached-panels")) return;
@@ -1917,6 +1977,7 @@
 
     if (!NODE_ID) document.body.classList.add("sa-dock");
     doc = normalizeDoc(defaultDoc());
+    committedDoc = WovenInteraction.clone(doc);
     renderAll(false);
     reportPanels();
     parent.postMessage({ type: PREFIX + ":ready", nodeId: NODE_ID }, "*");

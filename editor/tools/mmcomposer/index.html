@@ -131,6 +131,8 @@
   .perm button.chip.off{background:var(--wv-surface);border-color:var(--wv-border);color:var(--wv-text);box-shadow:var(--wv-shadow-sm)}
   .perm button.chip.on{background:var(--wv-accent);border-color:var(--wv-accent);color:var(--wv-text-on-accent)}
 </style>
+  <script src="../_shared/interaction.js"></script>
+  <script>WovenInteraction.installFrame();</script>
 </head>
 <body>
 <div id="app">
@@ -1483,6 +1485,8 @@ stageHost.addEventListener('pointerdown',e=>{
   Engine.onPointerDown && Engine.onPointerDown(Input.px,Input.py);
 });
 window.addEventListener('pointerup',()=>{ Input.down=false; });
+window.addEventListener('blur',()=>{ Input.down=false; });
+window.addEventListener('pointercancel',()=>{ Input.down=false; });
 
 /* ---------- Camera / Mic permission (TOGGLES - on AND off) ----------------- */
 // When you turn the camera ON, add a visible Camera layer so the live feed
@@ -4498,17 +4502,23 @@ document.getElementById('resetClock').onclick=()=>Input.resetClock();
    DRAWN-PATH capture  (when a 'drawn' layer is selected, drag to draw)
    ===========================================================================*/
 let drawingLayer=null, curPath=null;
-stageHost.addEventListener('pointerdown',e=>{
-  const L=selectedLayer();
-  if(L && L.positioning.mode==='drawn'){
-    drawingLayer=L; curPath=[]; L.positioning.paths=L.positioning.paths||[];
-    L.positioning.paths.push(curPath);
-  }
+stageHost.addEventListener('pointerdown', e => {
+  const L = selectedLayer();
+  if (e.button !== 0 || !STATE.layers.includes(L) || L.positioning.mode !== 'drawn') return;
+  e.preventDefault();
+  const before = deep(L.positioning.paths || []);
+  drawingLayer = L; curPath = [[Input.px, Input.py]];
+  L.positioning.paths = [...before, curPath];
+  WovenInteraction.gesture(e, {
+    move: ev => {
+      const rect = stageHost.getBoundingClientRect();
+      curPath.push([clamp((ev.clientX - rect.left)/rect.width,0,1), clamp((ev.clientY - rect.top)/rect.height,0,1)]);
+    },
+    commit: () => { Input.down=false; drawingLayer=curPath=null; emit(); },
+    cancel: () => { Input.down=false; L.positioning.paths=before; drawingLayer=curPath=null; },
+  });
 });
-stageHost.addEventListener('pointermove',e=>{
-  if(drawingLayer&&curPath){ curPath.push([Input.px,Input.py]); }
-});
-window.addEventListener('pointerup',()=>{ if(drawingLayer){ drawingLayer=null; curPath=null; emit(); } });
+window.addEventListener('pagehide', () => WovenInteraction.cancel());
 
 /* ===========================================================================
    EDITOR UI
@@ -5359,8 +5369,55 @@ function rebuild(){
   renderAll();
 }
 
+let committedMM = deep(STATE), fieldMM = null;
+const mmHistory = WovenInteraction.history(() => STATE, state => {
+  STATE = state; committedMM = deep(STATE); rebuild(); emit();
+});
+function beginMMField(event) {
+  if (!WovenInteraction.isText(event.target) || fieldMM) return;
+  fieldMM = deep(STATE);
+}
+function finishMMField(cancelled) {
+  if (!fieldMM) return;
+  const before = fieldMM; fieldMM = null;
+  if (cancelled) { STATE = before; committedMM = deep(STATE); rebuild(); }
+  emit();
+}
+document.addEventListener('focusin', beginMMField);
+document.addEventListener('focusout', () => finishMMField(false));
+document.addEventListener('change', () => finishMMField(false));
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && fieldMM) { WovenInteraction.consume(e); finishMMField(true); }
+}, true);
+document.addEventListener('pointerdown', e => {
+  if (e.target.type !== 'range') return;
+  beginMMField(e);
+  WovenInteraction.gesture(e, { commit: () => finishMMField(false), cancel: () => finishMMField(true) });
+}, true);
+document.addEventListener('keydown', e => {
+  if (WovenInteraction.isText(e.target) || e.isComposing) return;
+  const mod = e.metaKey || e.ctrlKey;
+  if (mod && e.key.toLowerCase() === 'z') { WovenInteraction.consume(e); WovenInteraction.cancel(); e.shiftKey ? mmHistory.redo() : mmHistory.undo(); return; }
+  if (e.key === 'Escape') { WovenInteraction.consume(e); if (!WovenInteraction.cancel()) { selId=null; renderInspector(); renderLayerList(); } return; }
+  if (e.key === 'Delete' || e.key === 'Backspace') {
+    WovenInteraction.consume(e);
+    const layer = STATE.layers.find(l => l.id === selId), group = STATE.groups.find(g => g.id === selId);
+    if (layer) delLayer(layer); else if (group) deleteGroup(group); return;
+  }
+  if (/^Arrow(Left|Right|Up|Down)$/.test(e.key)) {
+    WovenInteraction.consume(e);
+    const layer = STATE.layers.find(l => l.id === selId);
+    if (!layer || layer.positioning.mode !== 'single') return;
+    const step = e.shiftKey ? 10 : 1;
+    layer.positioning.x += (e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0) / STATE.canvasW;
+    layer.positioning.y += (e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0) / STATE.canvasH;
+    emit(); renderInspector();
+  }
+});
 let emitTimer=null, bakeGeneration=0;
 function emit(){
+  if (fieldMM) return;
+  if (!suppressEmit) { mmHistory.push(committedMM); committedMM = deep(STATE); }
   renderLayerList(); renderCanvasControls();
   if(!EMBEDDED || suppressEmit) return;
   const generation=++bakeGeneration;
@@ -5451,15 +5508,16 @@ if(EMBEDDED){
     const d=ev.data; if(!d||typeof d!=='object') return;
     if(d.nodeId && d.nodeId!==NODE) return;
     if(d.type==='mm:init'){
+      WovenInteraction.cancel(); fieldMM=null; mmHistory.clear();
       gotInit=true; suppressEmit=true;
       CONTENT=d.content||[]; IMPORTS=d.imports||{}; Assets.reset();
       storeWired(d);                       // wired spec nodes are external inputs
-      STATE = d.state?normalizeState(d.state):defaultState();
+      STATE = d.state?normalizeState(d.state):defaultState(); committedMM=deep(STATE);
       if(WIRED.effects.length) ensureFXChain();   // warm the shared FX chain
       rebuild(); suppressEmit=false;       // NOTE: never echo an mm:state for wired inputs
       scheduleBakedRefresh();              // ...but DO refresh the baked output so it reflects the wiring
     } else if(d.type==='mm:set-state'){
-      suppressEmit=true; STATE=normalizeState(d.state); Assets.reset(); rebuild(); suppressEmit=false;
+      WovenInteraction.cancel(); fieldMM=null; suppressEmit=true; STATE=normalizeState(d.state); committedMM=deep(STATE); mmHistory.clear(); Assets.reset(); rebuild(); suppressEmit=false;
     } else if(d.type==='mm:content'){
       CONTENT=d.content||CONTENT; IMPORTS=d.imports||IMPORTS;
       storeWired(d);                       // re-receive wired arrays; re-render

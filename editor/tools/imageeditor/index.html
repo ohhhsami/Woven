@@ -261,6 +261,8 @@
   .scroll-thin::-webkit-scrollbar-thumb{background:var(--line2); border-radius:5px; border:2px solid var(--bg2);}
   .scroll-thin::-webkit-scrollbar-track{background:transparent;}
 </style>
+  <script src="../_shared/interaction.js"></script>
+  <script>WovenInteraction.installFrame();</script>
 </head>
 <body>
 
@@ -1358,17 +1360,59 @@ function pickColor(x,y){
 // ── Pointer → doc coordinates ──────────────────────────────────────────────
 function toDoc(e){
   const r=view.getBoundingClientRect();
-  return [ (e.clientX-r.left)/zoom, (e.clientY-r.top)/zoom ];
+  return [ (e.clientX-r.left)*DOC.w/r.width, (e.clientY-r.top)*DOC.h/r.height ];
 }
 
 view.parentElement.addEventListener('pointerdown', onDown);
-window.addEventListener('pointermove', onMove);
-window.addEventListener('pointerup', onUp);
+window.addEventListener('pointermove', e => { lastCursorEvent = e; updateCursorRing(e); });
 
-function onDown(e){
+let lastCursorEvent = null, temporaryTool = null, panOffset = { x: 0, y: 0 };
+function chooseTool(next, temporary = false) {
+  if (!temporary) { WovenInteraction.cancel(); temporaryTool = null; }
+  tool = next; buildToolrail(); buildOpts(); updateCursorRing(lastCursorEvent);
+}
+function restoreTemporaryTool() {
+  if (temporaryTool && tool === 'eyedrop') { const previous = temporaryTool; temporaryTool = null; chooseTool(previous, true); }
+  else temporaryTool = null;
+}
+function onDown(e) {
+  if (e.button !== 0 || !view.parentElement.contains(e.target)) return;
+  e.preventDefault(); e.stopPropagation();
+  if (WovenInteraction.held.has('Space')) {
+    const before = { ...panOffset }, x = e.clientX, y = e.clientY;
+    const scale = stage.getBoundingClientRect().width / stage.clientWidth;
+    const paintPan = () => { view.parentElement.style.transform = `translate(${panOffset.x}px, ${panOffset.y}px)`; };
+    WovenInteraction.gesture(e, {
+      move: ev => { panOffset = { x: before.x + (ev.clientX - x)/scale, y: before.y + (ev.clientY - y)/scale }; paintPan(); },
+      cancel: () => { panOffset = before; paintPan(); },
+    }); return;
+  }
+  if (tool === 'eyedrop') { const p = toDoc(e); pickColor(p[0], p[1]); return; }
+  const before = snapshot(), historyBefore = HIST.slice(), redoBefore = REDO.slice();
+  const layerId = activeId;
+  beginPaint(e);
+  if (!painting) return;
+  WovenInteraction.gesture(e, {
+    move: ev => {
+      if (activeId !== layerId) { WovenInteraction.cancel(); return; }
+      // A captured stroke cannot paint through a floating control.
+      const hit = document.elementFromPoint(ev.clientX, ev.clientY);
+      if (hit?.closest('[data-float-panel]')) { lastP = null; return; }
+      if (!lastP && !['lasso','rect','ellipse','patch'].includes(tool)) lastP = toDoc(ev);
+      onMove(ev);
+    },
+    commit: onUp,
+    cancel: () => {
+      painting = false; lastP = shapeStart = shapePreview = livePoints = patchState = smudgeBuf = null;
+      HIST.splice(0, HIST.length, ...historyBefore); REDO.splice(0, REDO.length, ...redoBefore);
+      restoreSnap(before); updateUndo();
+    },
+  });
+}
+function beginPaint(e){
   if(e.button!==0) return;
   const [x,y]=toDoc(e);
-  if(tool==='lasso'){ livePoints=[[x,y]]; painting=true; startAnts(); view.setPointerCapture&&view.setPointerCapture(e.pointerId); return; }
+  if(tool==='lasso'){ livePoints=[[x,y]]; painting=true; startAnts(); return; }
   if(tool==='eyedrop'){ pickColor(x,y); return; }
 
   const l=paintableLayer();
@@ -1449,12 +1493,16 @@ function onUp(e){
 
 function updateCursorRing(e){
   if(['brush','eraser','blur','smudge','dodge','burn'].includes(tool) && e && stage.contains(e.target)){
-    const d=opt.size*zoom;
+    const screenScale = stage.getBoundingClientRect().width / stage.clientWidth;
+    const d=Math.max(5 / screenScale, opt.size*zoom);
+    cursorRing.style.borderRadius=opt.tip === 'square' ? '0' : '50%';
+    cursorRing.style.borderStyle=paintableLayer() ? 'solid' : 'dashed';
+    stage.style.cursor=paintableLayer() ? 'none' : 'not-allowed';
     cursorRing.style.display='block';
     cursorRing.style.width=d+'px'; cursorRing.style.height=d+'px';
-    cursorRing.style.left=(e.clientX - stage.getBoundingClientRect().left - d/2)+'px';
-    cursorRing.style.top=(e.clientY - stage.getBoundingClientRect().top - d/2)+'px';
-  } else cursorRing.style.display='none';
+    cursorRing.style.left=((e.clientX - stage.getBoundingClientRect().left) / screenScale - d/2)+'px';
+    cursorRing.style.top=((e.clientY - stage.getBoundingClientRect().top) / screenScale - d/2)+'px';
+  } else { cursorRing.style.display='none'; stage.style.cursor=tool === 'eyedrop' ? 'crosshair' : ''; }
 }
 stage.addEventListener('pointerleave',()=>cursorRing.style.display='none');
 
@@ -1929,6 +1977,7 @@ if(EMBEDDED){
     if(!d||typeof d!=='object') return;
     if(d.nodeId && d.nodeId!==NODE) return;   // ignore other nodes
     if(d.type==='image:init'){
+      WovenInteraction.cancel();
       gotInit=true;
       suppressEmit=true;
       // Store wired spec arrays up front so the first compose() already reflects
@@ -1940,6 +1989,7 @@ if(EMBEDDED){
        .then(()=> ensureFXThenRender())
        .finally(()=>{ HIST.length=0; REDO.length=0; updateUndo(); setTimeout(()=>{suppressEmit=false;},0); });
     } else if(d.type==='image:set-state'){
+      WovenInteraction.cancel();
       gotInit=true; suppressEmit=true;
       loadFromState(d.state||null).finally(()=>{ HIST.length=0; REDO.length=0; updateUndo(); setTimeout(()=>{suppressEmit=false;},0); });
     } else if(d.type==='image:content'){
@@ -2033,7 +2083,7 @@ function buildToolrail(){
     // rail's overflow-y:auto and never actually shows.
     el.title=t.name+(t.key?' ('+t.key.toUpperCase()+')':'')+(t.hint?' - '+t.hint:'');
     el.setAttribute('aria-pressed', t.id===tool ? 'true' : 'false');
-    el.onclick=()=>{ tool=t.id; buildToolrail(); buildOpts(); };
+    el.onclick=()=>chooseTool(t.id);
     rail.appendChild(el);
   }
 }
@@ -2043,7 +2093,9 @@ function buildOpts(){
   const box=document.getElementById('opts');
   const title=document.getElementById('optTitle');
   const t=TOOLS.find(x=>x.id===tool);
-  title.textContent=t?t.name:'Tool';
+  const target = activeLayer();
+  title.textContent=(t?t.name:'Tool') + (target ? ' · ' + (target.type === 'alpha-mask' ? 'Mask: ' : '') + target.name : '');
+  updateCursorRing(lastCursorEvent);
   box.innerHTML='';
   const add=(html)=>{ const w=document.createElement('div'); w.innerHTML=html; box.appendChild(w.firstElementChild); };
 
@@ -2330,15 +2382,21 @@ function removeStop(l,i){
   gradSel=Math.max(0,Math.min(gradSel,l.stops.length-1));
   buildGradEditor(); buildLayers(); render(); emitUserEdit();
 }
+function adjustmentTransaction(e, before, past, future, move, commit) {
+  WovenInteraction.gesture(e, { move, commit,
+    cancel: () => { clearTimeout(emitTimer); HIST.splice(0,HIST.length,...past); REDO.splice(0,REDO.length,...future);
+      restoreSnap(before); updateUndo(); buildOpts(); } });
+}
 function startStopDrag(e,l,i){
   const bar=document.getElementById('gradBar');
   const r=bar.getBoundingClientRect();
+  const before=snapshot(), past=HIST.slice(), future=REDO.slice();
   pushHistory();
   let moved=false;
   const mv=(ev)=>{ moved=true; const t=Math.max(0,Math.min(1,(ev.clientX-r.left)/r.width)); l.stops[i].t=t; buildGradEditor(); render(); };
   const up=()=>{ window.removeEventListener('pointermove',mv); window.removeEventListener('pointerup',up);
     l.stops.sort((a,b)=>a.t-b.t); gradSel=l.stops.indexOf(l.stops.find(s=>s===l.stops[i])); buildGradEditor(); buildLayers(); if(moved) emitUserEdit(); };
-  window.addEventListener('pointermove',mv); window.addEventListener('pointerup',up);
+  adjustmentTransaction(e,before,past,future,mv,up);
 }
 
 // ── Levels editor ──────────────────────────────────────────────────────────
@@ -2420,8 +2478,8 @@ function wireHueRange(ed,band){
     // pick nearest handle by wrapped screen distance
     let bi=0,bd=1e9; for(let k=0;k<4;k++){ const hd=((r[k]%360+360)%360);
       let dd=Math.abs(hd-deg); dd=Math.min(dd,360-dd); if(dd<bd){bd=dd;bi=k;} }
+    const before=snapshot(), past=HIST.slice(), future=REDO.slice();
     pushHistory();
-    cv.setPointerCapture&&cv.setPointerCapture(e.pointerId);
     const mv=(ev)=>{
       const x=(ev.clientX-rect.left)/rect.width*360;
       // choose the unwrapped value nearest the handle's current position, then clamp to neighbours
@@ -2432,7 +2490,7 @@ function wireHueRange(ed,band){
       drawHueRange(band); render();
     };
     const up=()=>{ window.removeEventListener('pointermove',mv); window.removeEventListener('pointerup',up); scheduleMetaEmit(); };
-    window.addEventListener('pointermove',mv); window.addEventListener('pointerup',up);
+    adjustmentTransaction(e,before,past,future,mv,up);
   };
 }
 
@@ -2494,10 +2552,11 @@ function wireCurve(ed,l){
   const nearest=(pt)=>{ let bi=-1,bd=1e9; l[curvesChan].forEach((p,i)=>{ const r=cv.getBoundingClientRect();
     const d=Math.hypot((p[0]-pt[0])/255*r.width,(p[1]-pt[1])/255*r.height); if(d<bd){bd=d;bi=i;} }); return bd<12?bi:-1; };
   cv.onpointerdown=(e)=>{
+    const before=snapshot(), past=HIST.slice(), future=REDO.slice();
     const pt=toPt(e); let i=nearest(pt);
     if(i<0){ pushHistory(); l[curvesChan].push(pt); l[curvesChan].sort((a,b)=>a[0]-b[0]); i=l[curvesChan].findIndex(p=>p[0]===pt[0]&&p[1]===pt[1]); }
     else pushHistory();
-    cv.setPointerCapture&&cv.setPointerCapture(e.pointerId);
+
     const isEnd=(idx)=>idx===0||idx===l[curvesChan].length-1;
     const mv=(ev)=>{ const np=toPt(ev); const arr=l[curvesChan];
       // sort-stable identity: track by reference
@@ -2505,7 +2564,7 @@ function wireCurve(ed,l){
       arr.sort((a,b)=>a[0]-b[0]); i=arr.indexOf(cur);
       drawCurve(l); render(); };
     const up=()=>{ window.removeEventListener('pointermove',mv); window.removeEventListener('pointerup',up); scheduleMetaEmit(); };
-    window.addEventListener('pointermove',mv); window.addEventListener('pointerup',up);
+    adjustmentTransaction(e,before,past,future,mv,up);
   };
   cv.ondblclick=(e)=>{ const i=nearest(toPt(e)); if(i>0 && i<l[curvesChan].length-1){ pushHistory(); l[curvesChan].splice(i,1); drawCurve(l); render(); emitUserEdit(); } };
 }
@@ -2610,20 +2669,29 @@ document.getElementById('bakeBtn').onclick=()=>{
   } else { document.getElementById('exportBtn').click(); }
 };
 
-// keyboard
-window.addEventListener('keydown',(e)=>{
-  if(e.target.tagName==='INPUT'||e.target.tagName==='SELECT') return;
-  const meta=e.metaKey||e.ctrlKey;
-  if(meta && e.key.toLowerCase()==='z'){ e.preventDefault(); if(e.shiftKey) redo(); else undo(); return; }
-  if(meta && e.key.toLowerCase()==='y'){ e.preventDefault(); redo(); return; }
-  if(e.key==='Escape'){ if(DOC.selection){ clearSelection(); } return; }
-  // Tool shortcuts come straight off TOOLS[].key, so the rail tooltips can never
-  // drift from what the keyboard actually does.
-  const hit=TOOLS.find(t=>t.key===e.key.toLowerCase());
-  if(!meta && hit){ tool=hit.id; buildToolrail(); buildOpts(); }
-  if(e.key==='['){ opt.size=Math.max(1,opt.size-2); buildOpts(); }
-  if(e.key===']'){ opt.size=Math.min(200,opt.size+2); buildOpts(); }
+// Tool keys and the rail use the same TOOLS definitions.
+window.addEventListener('keydown', e => {
+  if (WovenInteraction.isText(e.target) || e.isComposing) return;
+  const meta = e.metaKey || e.ctrlKey;
+  if (meta && e.key.toLowerCase() === 'z') { WovenInteraction.consume(e); WovenInteraction.cancel(); e.shiftKey ? redo() : undo(); return; }
+  if (meta && e.key.toLowerCase() === 'y') { WovenInteraction.consume(e); redo(); return; }
+  if (meta && e.key.toLowerCase() === 'd') { WovenInteraction.consume(e); clearSelection(); return; }
+  if (e.key === 'Escape') { WovenInteraction.consume(e); if (!WovenInteraction.cancel() && DOC.selection) clearSelection(); return; }
+  if (e.key === ' ') { e.preventDefault(); return; }
+  if (e.key === 'Alt' && !e.repeat && !painting && ['brush','eraser','blur','smudge','dodge','burn'].includes(tool)) {
+    temporaryTool = tool; chooseTool('eyedrop', true); return;
+  }
+  if (e.key === 'Delete' || e.key === 'Backspace') { WovenInteraction.consume(e); return; }
+  const hit = TOOLS.find(t => t.key === e.key.toLowerCase());
+  if (!meta && !e.altKey && hit) { WovenInteraction.consume(e); chooseTool(hit.id); }
+  if (!meta && (e.key === '[' || e.key === ']')) {
+    WovenInteraction.consume(e); opt.size=Math.max(1,Math.min(200,opt.size+(e.key==='['?-2:2))); buildOpts();
+  }
 });
+window.addEventListener('keyup', e => { if (e.key === 'Alt') restoreTemporaryTool(); });
+window.addEventListener('blur', restoreTemporaryTool);
+document.addEventListener('focusin', e => { if (WovenInteraction.isText(e.target)) restoreTemporaryTool(); });
+window.addEventListener('pagehide', () => WovenInteraction.cancel());
 
 // zoom with wheel (ctrl/meta) + pan with wheel
 stage.addEventListener('wheel',(e)=>{

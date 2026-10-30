@@ -38286,3 +38286,11 @@ button.critique-row:hover .critique-row-go { color: var(--text-muted); }
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+
+/* Local editor hover never replaces selection. */
+.woven-layer-row.is-hover { background: color-mix(in srgb, var(--accent, #3b82f6) 12%, transparent); }
+.workflow-composer-layer.is-hover:not(.is-active) { outline: 1px dashed var(--accent, #3b82f6); outline-offset: 2px; }
+.workflow-vector-stage { touch-action: none; }
+.workflow-vector-nodeedit circle:hover, .workflow-vector-nodeedit rect:hover { fill: #dbeafe; }
+
+.workflow-vector-layer-row.is-hover, .workflow-composer-layer-row.is-hover { background: var(--hover-bg, rgba(59,130,246,.10)); }

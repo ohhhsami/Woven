@@ -41954,10 +41954,10 @@ const WORKFLOW_CONNECT_DEFS = {
       edit: { label: "Edit shot", tags: ["text-gen", "asset-gen"] } },
   },
   "hyperframes": {
-    label: "Hyperframes motion",
+    label: "Motion editor",
     provides: { out: { label: "Baked HTML", tags: ["asset", "blendable"] } },
     accepts:  { in:   { label: "Clip asset / timeline", tags: ["asset", "layer", "number"] },
-                edit: { label: "Edit Hyperframes", tags: ["text-gen", "asset-gen"] } },
+                edit: { label: "Edit Motion", tags: ["text-gen", "asset-gen"] } },
   },
   "gaussian-splat-3d": {
     label: "Splat Lab",
@@ -48493,7 +48493,7 @@ const WORKFLOW_ADD_CATALOG = [
   { kind: "spline-3d",         label: "3D editor",            glyph: "⬢", sub: "editable 3D scene" },
   { kind: "composer",          label: "Composer",             glyph: "▣", sub: "layered canvas" },
   { kind: "composer-3d", label: "3D composer", glyph: "3D", sub: "scene · camera · video" },
-  { kind: "hyperframes",       label: "Hyperframes",          glyph: "Hf", sub: "motion timeline" },
+  { kind: "hyperframes",       label: "Motion editor",          glyph: "Hf", sub: "motion timeline" },
   { kind: "font-editor",       label: "Font creator",         glyph: "Aa", sub: "glyphs → otf" },
   { kind: "image-editor",      label: "Image editor",         glyph: "▦", sub: "raster · layers" },
   { kind: "ai-image-editor",   label: "AI image editor",      glyph: "◓", sub: "detect · move · regen" },
@@ -49024,14 +49024,90 @@ const _wfNodeClipboard = { current: null };
 const _wfWbClipboard   = { current: null };
 
 let _wfActiveSurface = "main";
-function wfClaimSurface(id) { _wfActiveSurface = id || "main"; }
+function wfClaimSurface(id, event) {
+  _wfActiveSurface = id || "main";
+  const t = event && event.target;
+  const local = t?.closest?.('[data-editor-node]');
+  const header = t?.closest?.('.workflow-node-bar, .workflow-node-resize, .workflow-node-resize-corner, .workflow-port-zone');
+  window.WovenInteraction?.claim({ surface: _wfActiveSurface,
+    nodeId: local && !header ? local.getAttribute('data-node-id') : null,
+    element: local && !header ? local : null,
+    zone: local && !header ? window.WovenInteraction.zone(t) : 'canvas' });
+}
 function wfOwnsInput(idRef) {
   const id = (idRef && idRef.current) || "main";
-  return id === _wfActiveSurface;
+  const owner = window.WovenInteraction?.owner;
+  if (owner?.element && !owner.element.isConnected) WovenInteraction.claim({ surface: id, nodeId: null, element: null, zone: 'canvas' });
+  return id === _wfActiveSurface && !window.WovenInteraction?.owner.nodeId;
+}
+function wfEditorOwnsInput(id, element) {
+  const owner = window.WovenInteraction?.owner;
+  return owner?.nodeId === id && (!element || owner.element === element);
+}
+window.addEventListener('message', event => {
+  if (!['woven:input-owner', 'woven:input-release'].includes(event.data?.type)) return;
+  const frame = Array.from(document.querySelectorAll('iframe')).find(f => f.contentWindow === event.source);
+  const node = frame?.closest('[data-node-id]');
+  if (!node) return;
+  const surface = node.closest('[data-input-surface]')?.getAttribute('data-input-surface') || 'main';
+  _wfActiveSurface = surface;
+  window.WovenInteraction?.claim({ surface, nodeId: event.data.type === 'woven:input-release' ? null : node.dataset.nodeId,
+    element: node, zone: event.data.zone || 'artwork' });
+});
+
+// Per-node history contains document fields only. Navigation and selection never enter it.
+function useWfEditorDocument(node, write, fields, extras) {
+  const current = useRef(null), writer = useRef(write), expected = useRef(null);
+  const historyRef = useRef(null), extraRef = useRef(extras), fieldBefore = useRef(null);
+  writer.current = write; extraRef.current = extras;
+  const pick = value => Object.fromEntries(fields.map(key => [key, value[key]]));
+  const incoming = pick(node), signature = JSON.stringify(incoming);
+  if (!historyRef.current) historyRef.current = WovenInteraction.history(
+    () => ({ ...current.current, ...(extraRef.current ? { _connections: extraRef.current.read() } : {}) }),
+    value => { const { _connections, ...document } = value;
+      current.current = document; expected.current = JSON.stringify(document); writer.current(document);
+      if (_connections) extraRef.current?.restore(_connections); }
+  );
+  if (expected.current != null && signature !== expected.current) { historyRef.current.clear(); fieldBefore.current = null; }
+  current.current = incoming; expected.current = signature;
+  const change = patch => {
+    const before = current.current;
+    const next = { ...before, ...Object.fromEntries(Object.entries(patch).filter(([key]) => fields.includes(key))) };
+    current.current = next;
+    if (!fieldBefore.current) historyRef.current.push({ ...before, ...(extraRef.current ? { _connections: extraRef.current.read() } : {}) });
+    expected.current = JSON.stringify(next);
+    writer.current(patch);
+  };
+  const local = historyRef.current;
+  local.beginField = event => {
+    if (!WovenInteraction.isText(event.target) || fieldBefore.current) return;
+    fieldBefore.current = WovenInteraction.clone({ ...current.current,
+      ...(extraRef.current ? { _connections: extraRef.current.read() } : {}) });
+  };
+  local.endField = () => { if (fieldBefore.current) { const before = fieldBefore.current; fieldBefore.current = null; local.push(before); } };
+  local.cancelField = () => {
+    if (!fieldBefore.current) return;
+    const { _connections, ...document } = fieldBefore.current; fieldBefore.current = null;
+    current.current = document; expected.current = JSON.stringify(document); writer.current(document);
+    if (_connections) extraRef.current?.restore(_connections);
+  };
+  local.fieldKey = event => {
+    if (event.key === 'Escape' && fieldBefore.current) {
+      event.preventDefault(); event.stopPropagation(); local.cancelField(); event.target.blur();
+    }
+  };
+  local.fieldPointer = event => {
+    if (event.target?.type !== 'range') return;
+    local.beginField(event);
+    WovenInteraction.gesture(event, { commit: local.endField, cancel: local.cancelField });
+  };
+  return [change, local];
 }
 /* A surface that unmounts hands ownership back to the main canvas, so closing
    the scratchpad tile never leaves the keyboard pointed at a dead board. */
-function wfReleaseSurface(id) { if (_wfActiveSurface === id) _wfActiveSurface = "main"; }
+function wfReleaseSurface(id) {
+  if (_wfActiveSurface === id) { _wfActiveSurface = 'main'; WovenInteraction.claim({ surface: 'main', nodeId: null, element: null, zone: 'canvas' }); }
+}
 
 /* Keydown on this window AND on the deepest focused same-origin page inside
    it (Preview, a canvas node's page): a focused page keeps its keys on its
@@ -65082,7 +65158,8 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
   return html`
     <div className="workflow-root" data-fullscreen=${fullscreen ? "true" : "false"}
       data-embedded=${embedded ? "true" : "false"}
-      onPointerDownCapture=${() => wfClaimSurface(surfaceIdRef.current)}>
+      data-input-surface=${surfaceIdRef.current}
+      onPointerDownCapture=${e => wfClaimSurface(surfaceIdRef.current, e)}>
       ${!embedded && html`<div className="workflow-bar">
         <button className="project-home-btn" onClick=${backToProjects} title="Back to projects">
           <span className="project-home-arrow">←</span>
@@ -66675,6 +66752,9 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
                 onDragStart=${() => setNodeDragging(true)}
                 onDragEnd=${() => setNodeDragging(false)}
                 onStartEdge=${(side, ev) => startEdgeDrag(n.id, side, ev)}
+                onRestoreEdges=${edges => setData(d => ({ ...d,
+                  edges: [...(d.edges || []).filter(e => (e.to || '').split('.')[0] !== n.id),
+                    ...edges.filter(e => (d.nodes || []).some(peer => peer.id === (e.from || '').split('.')[0]))] }))}
                 onUnwireAsset=${(assetId) => {
                   // Drop the edge(s) feeding this asset into this composer
                   // so the layer doesn't auto-respawn on the next useMemo cycle.
@@ -72013,10 +72093,10 @@ function WorkflowLibrary({ tab = "nodes" }) {
               e.dataTransfer.effectAllowed = "copy";
               e.dataTransfer.setData("application/x-th-workflow", JSON.stringify({ kind: "hyperframes" }));
             }}
-            title="Drag onto canvas - Hyperframes motion editor. Build timed HTML motion graphics with text, shapes, and wired assets. Bakes a deterministic GSAP timeline .html for Hyperframes rendering."
+            title="Drag onto canvas - Motion editor. Build timed HTML motion graphics with text, shapes, and wired assets. Bakes a deterministic GSAP timeline .html for Hyperframes rendering."
           >
             <span className="workflow-library-item-glyph">Hf</span>
-            <span className="workflow-library-item-label">Hyperframes</span>
+            <span className="workflow-library-item-label">Motion editor</span>
             <span className="workflow-library-item-id">motion timeline</span>
           </div>
           <div
@@ -89500,7 +89580,10 @@ const COMPOSER_ALIGN_PRESETS = [
   { id: "fill",          label: "▣", anchor: "fill",          zeroAll: true, nullW: true, nullH: true, hint: "Fill canvas (anchor every edge)" },
 ];
 
-function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize, onRemove, onChange, onDragStart, onDragEnd, onStartEdge, onUnwireAsset, onBakeAutoCreateOutput, allNodes, allEdges, embedded, lodVisible }) {
+function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize, onRemove, onChange: writeNode, onDragStart, onDragEnd, onStartEdge, onUnwireAsset, onRestoreEdges, onBakeAutoCreateOutput, allNodes, allEdges, embedded, lodVisible }) {
+  const [onChange, localHistory] = useWfEditorDocument(node, writeNode, ["layers", "canvasW", "canvasH", "background", "maxWidth", "maxHeight", "positionMode"],
+    onRestoreEdges ? { read: () => (allEdges || []).filter(e => (e.to || '').split('.')[0] === node.id), restore: onRestoreEdges } : null);
+  const editorRootRef = useRef(null);
   const w = node.w || 520;
   const h = node.h || 460;
   const onHandleDown = useCallback(dragHandler(zoom, onMove, onDragStart, onDragEnd), [zoom, onMove, onDragStart, onDragEnd]);
@@ -89528,7 +89611,7 @@ function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize
     for (const i of _composerInputsRaw) {
       if (i.type === "layer") {
         const child = (i.children || []).find(c => c.type === "asset" || c.type === "glb-import");
-        if (child) out.push({ ...child, _layerSpec: i.spec || {} });
+        if (child) out.push({ ...child, _layerSpec: i.spec || {}, _layerSourceId: i.fromId });
         continue;
       }
       out.push(i);
@@ -89745,7 +89828,9 @@ function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize
   // the layer style fn so the layer follows the cursor in real-time
   // without thrashing React state on every pixel. The final value is
   // committed via onChange on mouseup.
-  const layerDragRef = useRef(null);
+  const layerDragRef = useRef(null), gestureRef = useRef(null);
+  const [hoverLayerIdx, setHoverLayerIdx] = useState(null);
+  useEffect(() => () => { gestureRef.current?.cancel(); }, []);
   const [, forceRerender] = useState(0);
 
   const updateLayer = (idx, patch) => {
@@ -89893,6 +89978,8 @@ function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize
     const stage = stageRef.current;
     const startLayer = layers[idx];
     if (!startLayer) return;
+    setActiveLayerIdx(idx);
+    if (_posActive) return;
     const startX = e.clientX, startY = e.clientY;
     const startOX = startLayer.offsetX || 0;
     const startOY = startLayer.offsetY || 0;
@@ -89909,7 +89996,9 @@ function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize
       // mouseup, leaving a stale resize listener that compounds into the next
       // gesture (move that also resizes). The overlay guarantees onUp fires.
       installDragShield("grabbing");
-      const { dx, dy } = _composerScreenToCanvas(stage, ev.clientX - startX, ev.clientY - startY, canvasW, canvasH);
+      if (!layerDragRef.current) return;
+      const raw = _composerScreenToCanvas(stage, ev.clientX - startX, ev.clientY - startY, canvasW, canvasH);
+      const { dx, dy } = WovenInteraction.constrain(raw.dx, raw.dy, ev.shiftKey);
       layerDragRef.current.liveOX = lockX ? startOX : Math.round(startOX + dx);
       layerDragRef.current.liveOY = lockY ? startOY : Math.round(startOY + dy);
       forceRerender(t => t + 1);
@@ -89928,8 +90017,8 @@ function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize
       window.removeEventListener("mousemove", onMv);
       window.removeEventListener("mouseup", onUp);
     };
-    window.addEventListener("mousemove", onMv);
-    window.addEventListener("mouseup", onUp);
+    gestureRef.current = WovenInteraction.gesture(e, { move: onMv, commit: onUp,
+      cancel: () => { removeDragShield(); layerDragRef.current = null; forceRerender(t => t + 1); } });
     setActiveLayerIdx(idx);
   };
   // Drag-to-resize via a bottom-right corner handle. Like the
@@ -89942,7 +90031,7 @@ function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize
     e.stopPropagation();
     const stage = stageRef.current;
     const startLayer = layers[idx];
-    if (!startLayer) return;
+    if (!startLayer || _posActive) return;
     // Seed with the layer's current rendered size when w/h is null (auto).
     const layerEl = stage && stage.querySelector(`[data-layer-idx="${idx}"]`);
     const lr = layerEl ? layerEl.getBoundingClientRect() : null;
@@ -89960,7 +90049,9 @@ function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize
     layerDragRef.current = { idx, kind: "resize", startW, startH };
     const onMv = (ev) => {
       installDragShield("nwse-resize");   // guarantee onUp even over an iframe layer
-      const { dx, dy } = _composerScreenToCanvas(stage, ev.clientX - startX, ev.clientY - startY, canvasW, canvasH);
+      if (!layerDragRef.current) return;
+      const raw = _composerScreenToCanvas(stage, ev.clientX - startX, ev.clientY - startY, canvasW, canvasH);
+      const { dx, dy } = WovenInteraction.constrain(raw.dx, raw.dy, ev.shiftKey);
       layerDragRef.current.liveW = lockW ? null : Math.max(8, Math.round(startW + dx));
       layerDragRef.current.liveH = lockH ? null : Math.max(8, Math.round(startH + dy));
       forceRerender(t => t + 1);
@@ -89978,8 +90069,8 @@ function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize
       window.removeEventListener("mousemove", onMv);
       window.removeEventListener("mouseup", onUp);
     };
-    window.addEventListener("mousemove", onMv);
-    window.addEventListener("mouseup", onUp);
+    gestureRef.current = WovenInteraction.gesture(e, { move: onMv, commit: onUp,
+      cancel: () => { removeDragShield(); layerDragRef.current = null; forceRerender(t => t + 1); } });
     setActiveLayerIdx(idx);
   };
   // Resolve the live layer (drag overrides on top of saved state) so the
@@ -90023,7 +90114,10 @@ function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize
     const layer = layers[idx];
     const next = layers.slice(); next.splice(idx, 1);
     onChange({ layers: next });
-    if (layer && onUnwireAsset) onUnwireAsset(layer.assetId);
+    if (layer && onUnwireAsset && !next.some(l => l.assetId === layer.assetId)) {
+      const input = _composerInputs.find(i => i.fromId === layer.assetId);
+      onUnwireAsset(input?._layerSourceId || layer.assetId);
+    }
     setActiveLayerIdx(null);
   };
   // Duplicate a layer in place (same wired asset, nudged so it's visible). The
@@ -90044,13 +90138,34 @@ function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize
   // removes that layer and Cmd/Ctrl+D duplicates it - intercepted in capture
   // phase with stopImmediatePropagation so the workspace's node delete/duplicate
   // handlers don't fire on the whole composer node. With no active layer, the
-  // keys fall through to the workspace (delete/duplicate the node) as before.
+  // keys remain local, even when no layer is selected.
   useEffect(() => {
     if (!selected) return;
     const onKey = (e) => {
-      const t = e.target;
-      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      if (!wfEditorOwnsInput(node.id, editorRootRef.current) || WovenInteraction.isText(e.target)) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        WovenInteraction.consume(e); WovenInteraction.cancel();
+        e.shiftKey ? localHistory.redo() : localHistory.undo(); return;
+      }
+      if (e.key === 'Escape') {
+        WovenInteraction.consume(e);
+        if (WovenInteraction.cancel()) return;
+        if (activeLayerIdx != null) setActiveLayerIdx(null);
+        else WovenInteraction.claim({ nodeId: null, element: null, zone: 'canvas' });
+        return;
+      }
+      if (e.key === 'Delete' || e.key === 'Backspace' || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'd')) WovenInteraction.consume(e);
       if (activeLayerIdx == null || !layers[activeLayerIdx]) return;
+      if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
+        WovenInteraction.consume(e);
+        if (_posActive) return;
+        const step = e.shiftKey ? 10 : 1, layer = layers[activeLayerIdx];
+        const anchor = layer.anchor || 'center';
+        updateLayerOffset(activeLayerIdx, {
+          offsetX: (layer.offsetX || 0) + (['fill', 'stretch-h'].includes(anchor) ? 0 : e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0),
+          offsetY: (layer.offsetY || 0) + (['fill', 'stretch-v'].includes(anchor) ? 0 : e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0),
+        }); return;
+      }
       const mod = e.metaKey || e.ctrlKey;
       if (e.key === "Backspace" || e.key === "Delete") {
         dropLayer(activeLayerIdx);
@@ -90396,10 +90511,12 @@ function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize
 
   return html`
     <div
+      ref=${editorRootRef} data-editor-node="composer"
       className=${"workflow-node workflow-node-composer" + (embedded ? " workflow-node-composer-embedded" : "")}
       data-selected=${selected ? "true" : "false"}
       data-detached=${detached ? "true" : "false"}
-      onMouseDownCapture=${() => onSelect && onSelect()}
+      onPointerDownCapture=${e => { onSelect && onSelect(); localHistory.fieldPointer(e); }}
+      onFocusCapture=${e => { wfClaimSurface(e.currentTarget.closest('[data-input-surface]')?.dataset.inputSurface, e); localHistory.beginField(e); }} onBlurCapture=${localHistory.endField} onKeyDownCapture=${localHistory.fieldKey}
       data-node-id=${node.id}
       data-lod=${workflowAppNodeLodHidden(lodVisible, zoom) ? "far" : "full"}
       style=${embedded
@@ -90464,10 +90581,11 @@ function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize
                 return html`
                   <div
                     key=${"row-" + layer.assetId + "-" + i}
-                    className=${"workflow-composer-layer-row" + (isActive ? " is-active" : "") + (orphan ? " is-orphan" : "")}
+                    className=${"workflow-composer-layer-row" + (isActive ? " is-active" : "") + (orphan ? " is-orphan" : "") + (hoverLayerIdx === i ? " is-hover" : "")}
+                    onPointerEnter=${() => setHoverLayerIdx(i)} onPointerLeave=${() => setHoverLayerIdx(null)}
                     onClick=${() => setActiveLayerIdx(i === activeLayerIdx ? null : i)}
                   >
-                    <button className="workflow-composer-layer-vis"
+                    <button className="workflow-composer-layer-vis" disabled=${!!_layerSpecById[layer.assetId]}
                       title=${layer.visible !== false ? "Hide layer" : "Show layer"}
                       onClick=${(e) => { e.stopPropagation(); updateLayer(i, { visible: !(layer.visible !== false) }); }}
                     >${layer.visible !== false ? "●" : "○"}</button>
@@ -90481,7 +90599,7 @@ function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize
                       onClick=${(e) => { e.stopPropagation(); moveLayer(i, -1); }}
                     >↓</button>
                     <button className="workflow-composer-layer-rm"
-                      title="Remove layer - the edge stays connected"
+                      title="Remove layer and disconnect its unused input"
                       onClick=${(e) => { e.stopPropagation(); dropLayer(i); }}
                     ><${Icon.Close}/></button>
                   </div>
@@ -90538,19 +90656,13 @@ function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize
               <div
                 key=${layer.assetId + "-" + i}
                 data-layer-idx=${i}
-                className=${"workflow-composer-layer" + (isActive ? " is-active" : "")}
+                className=${"workflow-composer-layer" + (isActive ? " is-active" : "") + (hoverLayerIdx === i ? " is-hover" : "")}
                 style=${{ ...style, cursor }}
-                onMouseDown=${(e) => {
-                  // First click selects, subsequent mousedown drags. Either
-                  // way prevent the wrap's marquee from starting.
-                  if (!isActive) {
-                    setActiveLayerIdx(i);
-                    e.stopPropagation();
-                    return;
-                  }
+                onPointerDown=${(e) => {
                   startLayerDrag(i, e);
                 }}
-                title=${label + " - drag to move (when selected)"}
+                onPointerEnter=${() => setHoverLayerIdx(i)} onPointerLeave=${() => setHoverLayerIdx(null)}
+                title=${_posActive ? 'Position is controlled by the connected Position node' : label + ' - drag to move'}
               >
                 ${url
                   ? (kind === "img" && liveLayer.tile
@@ -90565,7 +90677,7 @@ function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize
                   <div
                     className="workflow-composer-resize-handle workflow-composer-resize-handle-br"
                     title="Drag to resize this layer"
-                    onMouseDown=${(e) => startLayerResize(i, e)}
+                    onPointerDown=${(e) => startLayerResize(i, e)}
                   />
                 `}
               </div>
@@ -90574,6 +90686,7 @@ function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize
         </div>
         </div>
         <div className=${"workflow-composer-right" + (detached ? " workflow-node-float-panel" : "")}>
+        ${_posActive && html`<div className="workflow-composer-hint">Position and size are controlled by the connected Position node. Use its controls or switch to manual positioning.</div>`}
         ${activeLayerIdx != null && layers[activeLayerIdx] && (() => {
           const _alNode = (allNodes || []).find(n => n.id === layers[activeLayerIdx].assetId);
           const _alKind = _alNode ? _composerAssetKind(_alNode) : null;
@@ -90582,10 +90695,11 @@ function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize
           return html`
           <div className="workflow-composer-section workflow-composer-layer-edit-panel">
             <div className="workflow-composer-section-head">Selected layer</div>
+            ${_layerSpecById[layers[activeLayerIdx].assetId] && html`<div className="workflow-composer-hint">Visibility and opacity are controlled by the connected Layer node.</div>`}
             <div className="workflow-composer-row">
               <label className="workflow-composer-field workflow-composer-field-wide">
                 <span>opacity</span>
-                <input type="range" min="0" max="1" step="0.01"
+                <input type="range" min="0" max="1" step="0.01" disabled=${!!_layerSpecById[layers[activeLayerIdx].assetId]}
                   value=${layers[activeLayerIdx].opacity != null ? layers[activeLayerIdx].opacity : 1}
                   onInput=${(e) => updateLayer(activeLayerIdx, { opacity: +e.target.value })}/>
                 <span className="workflow-composer-field-val">${Math.round((layers[activeLayerIdx].opacity != null ? layers[activeLayerIdx].opacity : 1) * 100)}%</span>
@@ -90595,7 +90709,7 @@ function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize
               <div className="workflow-composer-row">
                 <label className="workflow-composer-field workflow-composer-field-wide">
                   <span>fit</span>
-                  <select
+                  <select disabled=${_posActive}
                     value=${_alFitMode}
                     onMouseDown=${(e) => e.stopPropagation()}
                     onChange=${(e) => {
@@ -90621,7 +90735,7 @@ function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize
                   ${COMPOSER_ANCHOR_MODES.map(m => html`
                     <button
                       key=${m.id}
-                      className=${"workflow-composer-anchor" + (layers[activeLayerIdx].anchor === m.id ? " is-on" : "")}
+                      disabled=${_posActive} className=${"workflow-composer-anchor" + (layers[activeLayerIdx].anchor === m.id ? " is-on" : "")}
                       data-group=${m.group}
                       title=${"Anchor: " + m.id + " - pins this side(s) for responsive resizing. Layer doesn't move."}
                       onClick=${(e) => { e.stopPropagation(); changeAnchor(m.id); }}
@@ -90635,7 +90749,7 @@ function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize
                   ${COMPOSER_ALIGN_PRESETS.map(p => html`
                     <button
                       key=${"a-" + p.id}
-                      className=${"workflow-composer-align" + (layers[activeLayerIdx].anchor === p.anchor && (layers[activeLayerIdx].offsetX || 0) === 0 && (layers[activeLayerIdx].offsetY || 0) === 0 ? " is-on" : "")}
+                      disabled=${_posActive} className=${"workflow-composer-align" + (layers[activeLayerIdx].anchor === p.anchor && (layers[activeLayerIdx].offsetX || 0) === 0 && (layers[activeLayerIdx].offsetY || 0) === 0 ? " is-on" : "")}
                       data-group=${p.id.startsWith("stretch") || p.id === "fill" ? "stretch" : "snap"}
                       title=${p.hint}
                       onClick=${(e) => { e.stopPropagation(); applyAlign(p); }}
@@ -90648,22 +90762,22 @@ function WorkflowComposerNode({ node, zoom, selected, onSelect, onMove, onResize
             <div className="workflow-composer-pos-grid">
               <label className="workflow-composer-field workflow-composer-field-stacked">
                 <span>x</span>
-                <input type="number" value=${layers[activeLayerIdx].offsetX || 0}
+                <input type="number" disabled=${_posActive} value=${layers[activeLayerIdx].offsetX || 0}
                   onInput=${(e) => updateLayerOffset(activeLayerIdx, { offsetX: +e.target.value || 0 })}/>
               </label>
               <label className="workflow-composer-field workflow-composer-field-stacked">
                 <span>y</span>
-                <input type="number" value=${layers[activeLayerIdx].offsetY || 0}
+                <input type="number" disabled=${_posActive} value=${layers[activeLayerIdx].offsetY || 0}
                   onInput=${(e) => updateLayerOffset(activeLayerIdx, { offsetY: +e.target.value || 0 })}/>
               </label>
               <label className="workflow-composer-field workflow-composer-field-stacked">
                 <span>w</span>
-                <input type="number" value=${layers[activeLayerIdx].width || ""} placeholder="auto"
+                <input type="number" disabled=${_posActive} value=${layers[activeLayerIdx].width || ""} placeholder="auto"
                   onInput=${(e) => updateLayer(activeLayerIdx, { width: +e.target.value || null })}/>
               </label>
               <label className="workflow-composer-field workflow-composer-field-stacked">
                 <span>h</span>
-                <input type="number" value=${layers[activeLayerIdx].height || ""} placeholder="auto"
+                <input type="number" disabled=${_posActive} value=${layers[activeLayerIdx].height || ""} placeholder="auto"
                   onInput=${(e) => updateLayer(activeLayerIdx, { height: +e.target.value || null })}/>
               </label>
             </div>
@@ -91445,12 +91559,13 @@ function _vecShapeBBox(shape) {
 
 function _vecScreenToCanvas(svgEl, clientX, clientY, canvasW, canvasH) {
   if (!svgEl) return { x: 0, y: 0 };
+  const point = window.WovenInteraction?.svgPoint(svgEl, clientX, clientY);
+  if (point) return { x: point.x, y: point.y };
   const r = svgEl.getBoundingClientRect();
-  if (r.width <= 0 || r.height <= 0) return { x: 0, y: 0 };
-  return {
-    x: ((clientX - r.x) / r.width)  * canvasW,
-    y: ((clientY - r.y) / r.height) * canvasH,
-  };
+  const scale = Math.min(r.width / canvasW, r.height / canvasH);
+  if (!(scale > 0)) return { x: 0, y: 0 };
+  return { x: (clientX - r.left - (r.width - canvasW * scale) / 2) / scale,
+    y: (clientY - r.top - (r.height - canvasH * scale) / 2) / scale };
 }
 
 const _vecFontUrlCache = new Map();
@@ -91467,10 +91582,11 @@ async function _vecFetchFontUrl(family, weight) {
 
 function WorkflowVectorEditorNode({
   node, zoom, selected, onSelect, onMove, onResize, onRemove,
-  onChange, onDragStart, onDragEnd, onStartEdge,
+  onChange: writeNode, onDragStart, onDragEnd, onStartEdge,
   allNodes, allEdges, onBakeAutoCreateOutput,
   reportLayerGeom, reportAppNodeLayout, lodVisible,
 }) {
+  const [onChange, localHistory] = useWfEditorDocument(node, writeNode, ["shapes", "groups", "canvasW", "canvasH", "background"]);
   const w = node.w || 720;
   const h = node.h || 520;
   const onHandleDown = useCallback(dragHandler(zoom, onMove, onDragStart, onDragEnd), [zoom, onMove, onDragStart, onDragEnd]);
@@ -91487,7 +91603,15 @@ function WorkflowVectorEditorNode({
   const svgRef = useRef(null);
   const canvasW = node.canvasW || 1200;
   const canvasH = node.canvasH || 800;
-  const shapes  = Array.isArray(node.shapes) ? node.shapes : [];
+  const [pathPreview, setPathPreview] = useState(null);
+  const [hoverShape, setHoverShape] = useState(null);
+  const [insertPreview, setInsertPreview] = useState(null);
+  const [penCursor, setPenCursor] = useState(null);
+  const [viewOffset, setViewOffset] = useState({ x: 0, y: 0 });
+  const gestureRef = useRef(null);
+  useEffect(() => () => gestureRef.current?.cancel(), []);
+  const savedShapes = Array.isArray(node.shapes) ? node.shapes : [];
+  const shapes = pathPreview ? savedShapes.map(s => s.id === pathPreview.id ? { ...s, ...pathPreview } : s) : savedShapes;
   const groups  = Array.isArray(node.groups) ? node.groups : [];
   const tool    = node.activeTool || "select";
   const selection = Array.isArray(node.selection) ? node.selection : [];
@@ -91641,7 +91765,7 @@ function WorkflowVectorEditorNode({
   const setSelection = (ids) => {
     onChange({ selection: Array.isArray(ids) ? ids : [ids].filter(Boolean) });
   };
-  const setTool = (t) => onChange({ activeTool: t, selection: [] });
+  const setTool = (t) => onChange({ activeTool: t });
 
   const selectedShapes = useMemo(
     () => selection.map(id => shapes.find(s => s.id === id)).filter(Boolean),
@@ -91667,11 +91791,34 @@ function WorkflowVectorEditorNode({
     ...geom,
   });
 
+  const finishPen = (closed = false) => {
+    const points = draftShape?._penAnchors;
+    if (!points || points.length < 2) return;
+    const anchors = { subpaths: [{ anchors: points, closed }] };
+    const final = { ...draftShape, anchors, closed, d: _vecBuildPathD(anchors) };
+    delete final._penAnchors;
+    commitShapes(savedShapes.some(s => s.id === final.id) ? savedShapes.map(s => s.id === final.id ? final : s) : [...savedShapes, final],
+      { selection: [final.id], activeTool: 'select' });
+    setDraftShape(null);
+  };
   const onStageMouseDown = (e) => {
     if (e.button !== 0) return;
     const svg = svgRef.current;
     if (!svg) return;
     const start = _vecScreenToCanvas(svg, e.clientX, e.clientY, canvasW, canvasH);
+    e.stopPropagation();
+    if (WovenInteraction.held.has('Space')) {
+      e.preventDefault();
+      const before = viewOffset, matrix = svg.getScreenCTM();
+      const scaleX = Math.hypot(matrix?.a || 1, matrix?.b || 0);
+      const scaleY = Math.hypot(matrix?.c || 0, matrix?.d || 1);
+      gestureRef.current = WovenInteraction.gesture(e, {
+        move: ev => setViewOffset({ x: before.x - (ev.clientX - e.clientX) / scaleX,
+          y: before.y - (ev.clientY - e.clientY) / scaleY }),
+        cancel: () => setViewOffset(before),
+      });
+      return;
+    }
 
     if (tool === "select") {
       let el = e.target;
@@ -91708,6 +91855,8 @@ function WorkflowVectorEditorNode({
       }
       e.stopPropagation();
       e.preventDefault();
+      const hitShape = shapes.find(s => s.id === id);
+      if (hitShape?.locked || groupById[hitShape?.groupId]?.locked) return;
       const next = e.shiftKey
         ? (selection.includes(id) ? selection.filter(x => x !== id) : [...selection, id])
         : (selection.length === 1 && selection[0] === id ? selection : [id]);
@@ -91719,8 +91868,10 @@ function WorkflowVectorEditorNode({
       dragRef.current = { kind: "move", startMouse: start, snapshot: startSnapshot, ids: next };
       const onMv = (ev) => {
         const p = _vecScreenToCanvas(svg, ev.clientX, ev.clientY, canvasW, canvasH);
-        dragRef.current.dx = p.x - start.x;
-        dragRef.current.dy = p.y - start.y;
+        if (!dragRef.current) return;
+        const delta = WovenInteraction.constrain(p.x - start.x, p.y - start.y, ev.shiftKey);
+        dragRef.current.dx = delta.dx;
+        dragRef.current.dy = delta.dy;
         forceRerender(t => t + 1);
       };
       const onUp = () => {
@@ -91736,8 +91887,8 @@ function WorkflowVectorEditorNode({
         window.removeEventListener("mousemove", onMv);
         window.removeEventListener("mouseup", onUp);
       };
-      window.addEventListener("mousemove", onMv);
-      window.addEventListener("mouseup", onUp);
+      gestureRef.current = WovenInteraction.gesture(e, { move: onMv, commit: onUp,
+        cancel: () => { dragRef.current = null; setDraftShape(null); forceRerender(t => t + 1); } });
       return;
     }
 
@@ -91810,8 +91961,8 @@ function WorkflowVectorEditorNode({
           return null;
         });
       };
-      window.addEventListener("mousemove", onMv);
-      window.addEventListener("mouseup", onUp);
+      gestureRef.current = WovenInteraction.gesture(e, { move: onMv, commit: onUp,
+        cancel: () => { dragRef.current = null; setDraftShape(null); forceRerender(t => t + 1); } });
       return;
     }
 
@@ -91843,32 +91994,59 @@ function WorkflowVectorEditorNode({
           return null;
         });
       };
-      window.addEventListener("mousemove", onMv);
-      window.addEventListener("mouseup", onUp);
+      gestureRef.current = WovenInteraction.gesture(e, { move: onMv, commit: onUp,
+        cancel: () => { dragRef.current = null; setDraftShape(null); forceRerender(t => t + 1); } });
       return;
     }
 
     if (tool === "pen") {
-      e.stopPropagation();
-      e.preventDefault();
-      const dbl = e.detail >= 2;
-      setDraftShape(prev => {
-        if (!prev || prev.type !== "path") {
-          const fresh = _makeShape("path", { d: `M ${start.x.toFixed(2)} ${start.y.toFixed(2)}`, closed: false, _penPoints: [[start.x, start.y]] });
-          fresh.fill = "none"; fresh.stroke = VECTOR_DEFAULT_STROKE; fresh.strokeWidth = 2;
-          return fresh;
+      e.stopPropagation(); e.preventDefault();
+      const previous = draftShape;
+      if (!previous) {
+        const candidate = [...selectedShapes, ...shapes].find(s => {
+          if (s.type !== 'path' || s.locked || isShapeHidden(s) || groupById[s.groupId]?.locked) return false;
+          const graph = _vecGetAnchorStruct(s), sub = graph.subpaths.length === 1 && graph.subpaths[0];
+          if (!sub || sub.closed || !sub.anchors.length) return false;
+          const p = pointForShape(s, e), scale = Math.hypot(svg.getScreenCTM()?.a || 1, svg.getScreenCTM()?.b || 0);
+          return [sub.anchors[0], sub.anchors[sub.anchors.length - 1]].some(a => Math.hypot(p.x - a.x, p.y - a.y) * scale < 10);
+        });
+        const parsed = candidate && _vecGetAnchorStruct(candidate);
+        const sub = parsed?.subpaths.length === 1 ? parsed.subpaths[0] : null;
+        if (sub && !sub.closed && sub.anchors.length) {
+          const p = pointForShape(candidate, e), points = WovenInteraction.clone(sub.anchors);
+          const scale = Math.hypot(svg.getScreenCTM()?.a || 1, svg.getScreenCTM()?.b || 0);
+          const near = a => Math.hypot(p.x - a.x, p.y - a.y) * scale < 10;
+          if (near(points[0]) || near(points[points.length - 1])) {
+            if (near(points[0])) points.reverse().forEach(a => {
+              const { inX, inY, outX, outY } = a;
+              a.inX = outX; a.inY = outY; a.outX = inX; a.outY = inY;
+            });
+            setDraftShape({ ...candidate, _penAnchors: points }); setNodeEditId(null); return;
+          }
         }
-        const pts = (prev._penPoints || []).slice();
-        if (dbl) {
-          if (pts.length < 2) return null;
-          const d = "M " + pts.map(([x, y]) => x.toFixed(2) + " " + y.toFixed(2)).join(" L ");
-          const final = { ...prev, d, _penPoints: undefined };
-          commitShapes([...shapes, final], { selection: [final.id], activeTool: "select" });
-          return null;
-        }
-        pts.push([start.x, start.y]);
-        const d = "M " + pts.map(([x, y]) => x.toFixed(2) + " " + y.toFixed(2)).join(" L ");
-        return { ...prev, d, _penPoints: pts };
+      }
+      const penStart = previous ? pointForShape(previous, e) : start;
+      const anchors = (previous?._penAnchors || []).slice();
+      const scale = Math.hypot(svg.getScreenCTM()?.a || 1, svg.getScreenCTM()?.b || 0);
+      if (anchors.length > 2 && Math.hypot(penStart.x - anchors[0].x, penStart.y - anchors[0].y) * scale < 10) {
+        finishPen(true); return;
+      }
+      const anchor = { x: penStart.x, y: penStart.y, mirror: true };
+      anchors.push(anchor);
+      const base = previous || { ..._makeShape('path', {}), fill: 'none', stroke: VECTOR_DEFAULT_STROKE, strokeWidth: 2 };
+      const preview = list => setDraftShape({ ...base, _penAnchors: list,
+        anchors: { subpaths: [{ anchors: list, closed: false }] },
+        d: _vecBuildPathD({ subpaths: [{ anchors: list, closed: false }] }) });
+      preview(anchors);
+      gestureRef.current = WovenInteraction.gesture(e, {
+        move: ev => {
+          const p = pointForShape(base, ev);
+          const { dx, dy } = WovenInteraction.constrain(p.x - penStart.x, p.y - penStart.y, ev.shiftKey);
+          if (Math.hypot(dx, dy) * scale < 3) return;
+          preview([...anchors.slice(0, -1), { ...anchor, outX: anchor.x + dx, outY: anchor.y + dy,
+            inX: anchor.x - dx, inY: anchor.y - dy }]);
+        },
+        cancel: () => setDraftShape(previous),
       });
       return;
     }
@@ -91914,8 +92092,13 @@ function WorkflowVectorEditorNode({
   useEffect(() => {
     if (!selected) return;
     const onKey = (e) => {
+      if (!wfEditorOwnsInput(node.id, rootRef.current) || WovenInteraction.isText(e.target) || e.isComposing) return;
       const t = e.target;
-      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        WovenInteraction.consume(e); WovenInteraction.cancel();
+        e.shiftKey ? localHistory.redo() : localHistory.undo(); return;
+      }
+      if (e.key === ' ') { e.preventDefault(); return; }
       const mod = e.metaKey || e.ctrlKey;
 
       // ── Clipboard: Cmd/Ctrl + C / V / D ──────────────────────────────
@@ -91948,18 +92131,25 @@ function WorkflowVectorEditorNode({
       }
 
       if (e.key === "Escape") {
-        if (draftShape) { setDraftShape(null); return; }
-        if (nodeEditId) { setNodeEditId(null); setSelectedAnchor(null); return; }
-        if (selection.length) { setSelection([]); return; }
+        WovenInteraction.consume(e);
+        if (WovenInteraction.cancel()) return;
         if (editingTextId) { setEditingTextId(null); return; }
-      }
-      if (e.key === "Enter" && draftShape && draftShape.type === "path" && (draftShape._penPoints || []).length >= 2) {
-        const pts = draftShape._penPoints;
-        const d = "M " + pts.map(([x, y]) => x.toFixed(2) + " " + y.toFixed(2)).join(" L ");
-        const final = { ...draftShape, d, _penPoints: undefined };
-        commitShapes([...shapes, final], { selection: [final.id], activeTool: "select" });
-        setDraftShape(null);
+        if (draftShape) { setDraftShape(null); return; }
+        if (selectedAnchor) { setSelectedAnchor(null); return; }
+        if (nodeEditId) { setNodeEditId(null); return; }
+        if (selection.length) { setSelection([]); return; }
+        WovenInteraction.claim({ nodeId: null, element: null, zone: 'canvas' });
         return;
+      }
+      if (e.key === "Enter") {
+        WovenInteraction.consume(e);
+        if (draftShape?._penAnchors) finishPen();
+        else if (singleSel?.type === 'path') { setNodeEditId(singleSel.id); setSelectedAnchor(null); }
+        return;
+      }
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        WovenInteraction.consume(e);
+        if (nodeEditId && !selectedAnchor) return;
       }
       // In node-edit mode with an anchor selected, Backspace/Delete
       // removes that anchor (not the whole shape).
@@ -91986,14 +92176,26 @@ function WorkflowVectorEditorNode({
         const step = e.shiftKey ? 10 : 1;
         const dx = e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0;
         const dy = e.key === "ArrowUp"   ? -step : e.key === "ArrowDown"  ? step : 0;
-        commitShapes(shapes.map(s => selection.includes(s.id) ? _vecTranslateShape(s, dx, dy) : s));
+        if (nodeEditId) {
+          if (selectedAnchor) {
+            const target = shapes.find(s => s.id === nodeEditId);
+            const parsed = _vecGetAnchorStruct(target);
+            const [si, ai] = selectedAnchor.split(':').map(Number);
+            const next = { ...parsed, subpaths: parsed.subpaths.map((sub, i) => i !== si ? sub : ({ ...sub,
+              anchors: sub.anchors.map((anchor, j) => j !== ai ? anchor : WovenInteraction.translateAnchor(anchor, dx, dy)) })) };
+            _commitPath(target.id, next);
+          }
+        } else commitShapes(shapes.map(s => selection.includes(s.id) && !s.locked ? _vecTranslateShape(s, dx, dy) : s));
+        WovenInteraction.consume(e);
+
         e.preventDefault();
         return;
       }
       // Single-letter tool shortcuts - only when no modifier is held,
       // so Cmd+V (paste) doesn't get hijacked into "select tool".
-      if (!editingTextId && !draftShape && !mod) {
+      if (!editingTextId && !draftShape && !mod && !e.altKey) {
         const sk = e.key.toLowerCase();
+        if ("vrolspbt".includes(sk) && sk.length === 1) WovenInteraction.consume(e);
         if (sk === "v") setTool("select");
         else if (sk === "r") setTool("rect");
         else if (sk === "o") setTool("ellipse");
@@ -92441,7 +92643,8 @@ function WorkflowVectorEditorNode({
     const vis = s.visible !== false;
     return html`
       <div key=${"l-" + s.id}
-        className=${"workflow-vector-layer-row" + (isSel ? " is-active" : "") + (member ? " is-grouped" : "")}
+        className=${"workflow-vector-layer-row" + (isSel ? " is-active" : "") + (member ? " is-grouped" : "") + (hoverShape === s.id ? " is-hover" : "")}
+        onPointerEnter=${() => setHoverShape(s.id)} onPointerLeave=${() => setHoverShape(null)}
         data-port-node=${node.id}
         data-port-layer=${s.id}
         data-port-side=${"layerin:" + s.id}
@@ -92545,100 +92748,58 @@ function WorkflowVectorEditorNode({
     });
   };
 
-  const onAnchorMouseDown = (target, parsed, subIdx, anchorIdx, ev) => {
-    if (ev.button !== 0) return;
-    ev.stopPropagation();
-    ev.preventDefault();
-    setSelectedAnchor(subIdx + ":" + anchorIdx);
-    const svg = svgRef.current;
-    if (!svg) return;
-    const start = _vecScreenToCanvas(svg, ev.clientX, ev.clientY, canvasW, canvasH);
-    const baseAnchor = { ...parsed.subpaths[subIdx].anchors[anchorIdx] };
-    const onMv = (e) => {
-      const p = _vecScreenToCanvas(svg, e.clientX, e.clientY, canvasW, canvasH);
-      const dx = p.x - start.x, dy = p.y - start.y;
-      const next = { subpaths: parsed.subpaths.map((sub, si) => si !== subIdx ? sub : ({
-        ...sub,
-        anchors: sub.anchors.map((a, ai) => ai !== anchorIdx ? a : ({
-          x: baseAnchor.x + dx,
-          y: baseAnchor.y + dy,
-          inX:  baseAnchor.inX  != null ? baseAnchor.inX  + dx : null,
-          inY:  baseAnchor.inY  != null ? baseAnchor.inY  + dy : null,
-          outX: baseAnchor.outX != null ? baseAnchor.outX + dx : null,
-          outY: baseAnchor.outY != null ? baseAnchor.outY + dy : null,
-        })),
-      }))};
-      _commitPath(target.id, next);
-    };
-    const onUp = () => {
-      window.removeEventListener("mousemove", onMv);
-      window.removeEventListener("mouseup", onUp);
-    };
-    window.addEventListener("mousemove", onMv);
-    window.addEventListener("mouseup", onUp);
+  const pointForShape = (target, ev) => {
+    const p = _vecScreenToCanvas(svgRef.current, ev.clientX, ev.clientY, canvasW, canvasH);
+    if (!target.rotation) return p;
+    const cx = _vecCenterX(target), cy = _vecCenterY(target), a = -target.rotation * Math.PI / 180;
+    return { x: cx + (p.x - cx) * Math.cos(a) - (p.y - cy) * Math.sin(a),
+      y: cy + (p.x - cx) * Math.sin(a) + (p.y - cy) * Math.cos(a) };
   };
-  // Handle drag - moves the in/out Bézier control point. Default
-  // behaviour mirrors the opposite handle around the anchor (smooth
-  // anchor); Alt-drag breaks the symmetry (corner anchor with
-  // independent handles).
-  const onHandleMouseDown = (target, parsed, subIdx, anchorIdx, side, ev, phantomOpts) => {
-    if (ev.button !== 0) return;
-    ev.stopPropagation();
-    ev.preventDefault();
-    setSelectedAnchor(subIdx + ":" + anchorIdx);
-    const svg = svgRef.current;
-    if (!svg) return;
-    const start = _vecScreenToCanvas(svg, ev.clientX, ev.clientY, canvasW, canvasH);
-    const baseAnchor = { ...parsed.subpaths[subIdx].anchors[anchorIdx] };
-    const inKey = side === "in" ? ["inX", "inY"] : ["outX", "outY"];
-    const oppKey = side === "in" ? ["outX", "outY"] : ["inX", "inY"];
-    // Phantom drags start from the displayed offset (so the first
-    // motion picks up where the cursor grabbed), not the anchor's
-    // current XY which is hidden under the anchor square.
-    const startHX = baseAnchor[inKey[0]] != null
-      ? baseAnchor[inKey[0]]
-      : (phantomOpts && phantomOpts.phantomXY ? phantomOpts.phantomXY.x : baseAnchor.x);
-    const startHY = baseAnchor[inKey[1]] != null
-      ? baseAnchor[inKey[1]]
-      : (phantomOpts && phantomOpts.phantomXY ? phantomOpts.phantomXY.y : baseAnchor.y);
-    // An anchor whose tangent was broken from the panel (asymm.) stays
-    // broken - dragging one handle never moves the other. Otherwise the
-    // handles are linked and alt is the transient escape hatch.
-    const mirror = baseAnchor.mirror === false ? false : !ev.altKey;
-    const onMv = (e) => {
-      const p = _vecScreenToCanvas(svg, e.clientX, e.clientY, canvasW, canvasH);
-      const dx = p.x - start.x, dy = p.y - start.y;
-      const nx = startHX + dx, ny = startHY + dy;
-      const patch = { [inKey[0]]: nx, [inKey[1]]: ny };
-      if (mirror) {
-        // Mirror the opposite handle through the anchor.
-        patch[oppKey[0]] = 2 * baseAnchor.x - nx;
-        patch[oppKey[1]] = 2 * baseAnchor.y - ny;
-      }
-      const next = { subpaths: parsed.subpaths.map((sub, si) => si !== subIdx ? sub : ({
-        ...sub,
-        anchors: sub.anchors.map((a, ai) => ai !== anchorIdx ? a : ({ ...baseAnchor, ...patch })),
-      }))};
-      _commitPath(target.id, next);
-    };
-    const onUp = () => {
-      window.removeEventListener("mousemove", onMv);
-      window.removeEventListener("mouseup", onUp);
-    };
-    window.addEventListener("mousemove", onMv);
-    window.addEventListener("mouseup", onUp);
+  const startPointGesture = (target, parsed, subIdx, anchorIdx, ev, update) => {
+    if (ev.button !== 0 || target.locked) return;
+    ev.stopPropagation(); ev.preventDefault();
+    setSelectedAnchor(subIdx + ':' + anchorIdx);
+    const base = { ...parsed.subpaths[subIdx].anchors[anchorIdx] };
+    const start = pointForShape(target, ev);
+    let latest = null;
+    gestureRef.current = WovenInteraction.gesture(ev, {
+      move: e => {
+        const p = pointForShape(target, e);
+        latest = { ...parsed, subpaths: parsed.subpaths.map((sub, si) => si !== subIdx ? sub : ({ ...sub,
+          anchors: sub.anchors.map((anchor, ai) => ai !== anchorIdx ? anchor : update(base, p, start, e)) })) };
+        setPathPreview({ id: target.id, anchors: latest, d: _vecBuildPathD(latest) });
+      },
+      commit: () => { setPathPreview(null); if (latest) _commitPath(target.id, latest); },
+      cancel: () => setPathPreview(null),
+    });
   };
+  const onAnchorMouseDown = (target, parsed, subIdx, anchorIdx, ev) =>
+    startPointGesture(target, parsed, subIdx, anchorIdx, ev, (base, p, start, e) => {
+      const { dx, dy } = WovenInteraction.constrain(p.x - start.x, p.y - start.y, e.shiftKey);
+      return WovenInteraction.translateAnchor(base, dx, dy);
+    });
+  const onHandleMouseDown = (target, parsed, subIdx, anchorIdx, side, ev, phantomOpts) =>
+    startPointGesture(target, parsed, subIdx, anchorIdx, ev, (base, p, start, e) => {
+      const keys = side === 'in' ? ['inX', 'inY', 'outX', 'outY'] : ['outX', 'outY', 'inX', 'inY'];
+      const hx = base[keys[0]] ?? phantomOpts?.phantomXY?.x ?? base.x;
+      const hy = base[keys[1]] ?? phantomOpts?.phantomXY?.y ?? base.y;
+      let nx = hx + p.x - start.x, ny = hy + p.y - start.y;
+      if (e.shiftKey) { const length = Math.hypot(nx - base.x, ny - base.y);
+        const angle = Math.round(Math.atan2(ny - base.y, nx - base.x) / (Math.PI / 4)) * Math.PI / 4;
+        nx = base.x + Math.cos(angle) * length; ny = base.y + Math.sin(angle) * length; }
+      const next = { ...base, [keys[0]]: nx, [keys[1]]: ny };
+      if (base.mirror !== false && !e.altKey) { next[keys[2]] = 2 * base.x - nx; next[keys[3]] = 2 * base.y - ny; }
+      return next;
+    });
 
   // Insert a new anchor on a clicked segment. Computes the curve
   // parameter t nearest the click by sampling the segment, then splits
   // via _vecInsertAnchorAt (de Casteljau for cubics, lerp for lines).
-  const onInsertAnchor = (target, parsed, subIdx, segIdx, ev) => {
-    if (ev.button !== 0) return;
+  const onInsertAnchor = (target, parsed, subIdx, segIdx, ev, previewOnly = false) => {
+    if (!previewOnly && ev.button !== 0) return;
     ev.stopPropagation();
-    ev.preventDefault();
-    const svg = svgRef.current;
-    if (!svg) return;
-    const p = _vecScreenToCanvas(svg, ev.clientX, ev.clientY, canvasW, canvasH);
+    if (!previewOnly) ev.preventDefault();
+    const p = pointForShape(target, ev);
     const sub = parsed.subpaths[subIdx];
     if (!sub) return;
     const anchors = sub.anchors || [];
@@ -92668,6 +92829,7 @@ function WorkflowVectorEditorNode({
       const dd = (pt.x - p.x) ** 2 + (pt.y - p.y) ** 2;
       if (dd < bestD) { bestD = dd; bestT = t; }
     }
+    if (previewOnly) { setInsertPreview(at(bestT)); return; }
     const next = _vecInsertAnchorAt(parsed, subIdx, segIdx, bestT);
     _commitPath(target.id, next);
     setSelectedAnchor(subIdx + ":" + (segIdx + 1));
@@ -92828,8 +92990,9 @@ function WorkflowVectorEditorNode({
       className="workflow-node workflow-node-vector"
       data-selected=${selected ? "true" : "false"}
       data-detached=${detached ? "true" : "false"}
-      onMouseDownCapture=${() => onSelect && onSelect()}
-      data-node-id=${node.id}
+      onPointerDownCapture=${e => { onSelect && onSelect(); localHistory.fieldPointer(e); }}
+      onFocusCapture=${e => { wfClaimSurface(e.currentTarget.closest('[data-input-surface]')?.dataset.inputSurface, e); localHistory.beginField(e); }} onBlurCapture=${localHistory.endField} onKeyDownCapture=${localHistory.fieldKey}
+      data-editor-node="vector" data-node-id=${node.id}
       data-lod=${workflowAppNodeLodHidden(lodVisible, zoom) ? "far" : "full"}
       style=${{ left: node.x + "px", top: node.y + "px", width: w + "px", height: h + "px", overflow: detached ? "visible" : undefined }}
     >
@@ -93025,10 +93188,15 @@ function WorkflowVectorEditorNode({
             <svg
               ref=${svgRef}
               className="workflow-vector-stage"
-              viewBox=${`0 0 ${canvasW} ${canvasH}`}
+              viewBox=${`${viewOffset.x} ${viewOffset.y} ${canvasW} ${canvasH}`}
               preserveAspectRatio="xMidYMid meet"
               style=${{ background: node.background || "#ffffff" }}
-              onMouseDown=${onStageMouseDown}
+              onPointerDown=${onStageMouseDown}
+              onDoubleClick=${e => { const id = e.target.closest('[data-shape-id]')?.getAttribute('data-shape-id');
+                if (shapes.find(s => s.id === id)?.type === 'path') { e.stopPropagation(); setNodeEditId(id); setSelectedAnchor(null); } }}
+              onPointerMove=${e => { setHoverShape(e.target.closest('[data-shape-id]')?.getAttribute('data-shape-id') || null);
+                if (tool === 'pen' && draftShape) setPenCursor(pointForShape(draftShape, e)); }}
+              onPointerLeave=${() => { setHoverShape(null); setInsertPreview(null); }}
             >
               <defs>
                 ${shapes.flatMap((s) => {
@@ -93046,7 +93214,7 @@ function WorkflowVectorEditorNode({
                 })}
               </defs>
               ${shapes.map((s) => {
-                if (isShapeHidden(s)) return null;
+                if (isShapeHidden(s) || s.id === draftShape?.id) return null;
                 return html`<${React.Fragment} key=${"sh-" + s.id}>${_vecRenderShape(liveShape(s), {
                   nodeId: node.id,
                   selected: selection.includes(s.id),
@@ -93056,13 +93224,28 @@ function WorkflowVectorEditorNode({
                   onDoubleClick: () => { if (s.type === "text") setEditingTextId(s.id); },
                 })}<//>`;
               })}
+              ${hoverShape && !selection.includes(hoverShape) && (() => {
+                const shape = shapes.find(s => s.id === hoverShape);
+                const box = shape && !isShapeHidden(shape) && _vecShapeBBox(liveShape(shape));
+                return box && html`<rect className="workflow-vector-hover-outline" x=${box.x} y=${box.y} width=${box.w} height=${box.h}
+                  fill="none" stroke="#3b82f6" strokeWidth="1" vectorEffect="non-scaling-stroke" pointerEvents="none"/>`;
+              })()}
               ${draftShape && _vecRenderShape(draftShape, { nodeId: node.id, draft: true })}
-              ${draftShape && draftShape.type === "path" && Array.isArray(draftShape._penPoints) && html`
-                <g key="pen-draft-dots" pointerEvents="none">
-                  ${draftShape._penPoints.map(([px, py], pi) => html`
+              ${tool === 'pen' && draftShape?._penAnchors?.length && penCursor && (() => {
+                const last = draftShape._penAnchors[draftShape._penAnchors.length - 1];
+                const d = `M ${last.x} ${last.y} C ${last.outX ?? last.x} ${last.outY ?? last.y} ${penCursor.x} ${penCursor.y} ${penCursor.x} ${penCursor.y}`;
+                return html`<path d=${d} fill="none" stroke="#3b82f6" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" pointerEvents="none"
+                  transform=${draftShape.rotation ? `rotate(${draftShape.rotation} ${_vecCenterX(draftShape)} ${_vecCenterY(draftShape)})` : undefined}/>`;
+              })()}
+
+              ${draftShape && draftShape.type === "path" && Array.isArray(draftShape._penAnchors) && html`
+                <g key="pen-draft-dots" pointerEvents="none"
+                  transform=${draftShape.rotation ? `rotate(${draftShape.rotation} ${_vecCenterX(draftShape)} ${_vecCenterY(draftShape)})` : undefined}>
+                  ${draftShape._penAnchors.map(({x: px, y: py}, pi) => html`
                     <rect key=${"pdot-" + pi}
-                          x=${px - 4} y=${py - 4} width="8" height="8"
-                          fill=${pi === draftShape._penPoints.length - 1 ? "#3b82f6" : "#fff"}
+                          x=${px - 4 / (svgRef.current?.getScreenCTM()?.a || 1)} y=${py - 4 / (svgRef.current?.getScreenCTM()?.a || 1)}
+                          width=${8 / (svgRef.current?.getScreenCTM()?.a || 1)} height=${8 / (svgRef.current?.getScreenCTM()?.a || 1)}
+                          fill=${pi === draftShape._penAnchors.length - 1 ? "#3b82f6" : "#fff"}
                           stroke="#3b82f6" strokeWidth="1.5"
                           vectorEffect="non-scaling-stroke"/>
                   `)}
@@ -93091,7 +93274,10 @@ function WorkflowVectorEditorNode({
                 if (!target || target.type !== "path") return null;
                 const parsed = _vecGetAnchorStruct(target);
                 return _vecRenderNodeEditOverlay({
-                  parsed, target, selectedAnchor,
+                  parsed, target, selectedAnchor, insertPreview,
+                  pointScale: Math.hypot(svgRef.current?.getScreenCTM()?.a || 1, svgRef.current?.getScreenCTM()?.b || 0),
+                  onSegmentHover: (si, ai, ev) => onInsertAnchor(target, parsed, si, ai, ev, true),
+                  onSegmentLeave: () => setInsertPreview(null),
                   onAnchorMouseDown: (subIdx, anchorIdx, ev) => {
                     onAnchorMouseDown(target, parsed, subIdx, anchorIdx, ev);
                   },
@@ -93107,6 +93293,8 @@ function WorkflowVectorEditorNode({
           </div>
         </div>
         <div className=${"workflow-vector-right" + (detached ? " workflow-node-float-panel" : "")}>
+          ${draftShape?._penAnchors?.length >= 2 && html`<button className="workflow-vector-outline-btn"
+            title="Finish path (Enter). Escape cancels the current draft." onClick=${() => finishPen()}>Finish path (Enter)</button>`}
           ${vectorImportSection}
           ${(() => {
             // Node-edit mode: surface the per-anchor panel above the
@@ -93883,7 +94071,7 @@ function _vecPrimitiveToPath(shape) {
 // always shown (even if the segments are straight on both sides) so
 // the user has a visible affordance to drag them out and add curvature.
 function _vecRenderNodeEditOverlay(opts) {
-  const { parsed, target, selectedAnchor, onAnchorMouseDown, onHandleMouseDown, onSegmentMouseDown } = opts;
+  const { parsed, target, selectedAnchor, onAnchorMouseDown, onHandleMouseDown, onSegmentMouseDown, onSegmentHover, onSegmentLeave, insertPreview, pointScale = 1 } = opts;
   const items = [];
   // Subtle outline of the path itself so anchors aren't floating in space.
   items.push(html`
@@ -93927,8 +94115,11 @@ function _vecRenderNodeEditOverlay(opts) {
                 stroke="rgba(0,0,0,0.001)"
                 strokeWidth="10"
                 vectorEffect="non-scaling-stroke"
-                style=${{ cursor: "copy" }}
-                onMouseDown=${(ev) => onSegmentMouseDown(subIdx, segIdx, ev)}/>
+                style=${{ cursor: "crosshair" }}
+                onPointerDown=${ev => { ev.stopPropagation(); ev.preventDefault(); }}
+                onPointerMove=${ev => onSegmentHover?.(subIdx, segIdx, ev)}
+                onPointerLeave=${onSegmentLeave}
+                onDoubleClick=${ev => onSegmentMouseDown(subIdx, segIdx, ev)}/>
         `);
       }
     });
@@ -93989,13 +94180,13 @@ function _vecRenderNodeEditOverlay(opts) {
                 vectorEffect="non-scaling-stroke"
                 pointerEvents="none"/>
           <circle key=${"ne-in-" + selKey}
-                  cx=${inX} cy=${inY} r=${phantom ? 4 : 4.5}
+                  cx=${inX} cy=${inY} r=${(phantom ? 4 : 4.5) / pointScale}
                   fill=${phantom ? "rgba(255,255,255,0.85)" : "#fff"}
                   stroke="#3b82f6" strokeWidth="1.5"
                   strokeDasharray=${phantom ? "2 2" : undefined}
                   vectorEffect="non-scaling-stroke"
                   style=${{ cursor: "grab" }}
-                  onMouseDown=${(ev) => onHandleMouseDown(subIdx, anchorIdx, "in", ev, phantom ? { phantomXY: { x: inX, y: inY } } : null)}/>
+                  onPointerDown=${(ev) => onHandleMouseDown(subIdx, anchorIdx, "in", ev, phantom ? { phantomXY: { x: inX, y: inY } } : null)}/>
         `);
       }
       if (showOut) {
@@ -94018,17 +94209,17 @@ function _vecRenderNodeEditOverlay(opts) {
                 vectorEffect="non-scaling-stroke"
                 pointerEvents="none"/>
           <circle key=${"ne-out-" + selKey}
-                  cx=${outX} cy=${outY} r=${phantom ? 4 : 4.5}
+                  cx=${outX} cy=${outY} r=${(phantom ? 4 : 4.5) / pointScale}
                   fill=${phantom ? "rgba(255,255,255,0.85)" : "#fff"}
                   stroke="#3b82f6" strokeWidth="1.5"
                   strokeDasharray=${phantom ? "2 2" : undefined}
                   vectorEffect="non-scaling-stroke"
                   style=${{ cursor: "grab" }}
-                  onMouseDown=${(ev) => onHandleMouseDown(subIdx, anchorIdx, "out", ev, phantom ? { phantomXY: { x: outX, y: outY } } : null)}/>
+                  onPointerDown=${(ev) => onHandleMouseDown(subIdx, anchorIdx, "out", ev, phantom ? { phantomXY: { x: outX, y: outY } } : null)}/>
         `);
       }
       // The anchor itself - square dot, larger when selected.
-      const r = isSel ? 5 : 4;
+      const r = (isSel ? 5 : 4) / pointScale;
       items.push(html`
         <rect key=${"ne-a-" + selKey}
               x=${a.x - r} y=${a.y - r} width=${r * 2} height=${r * 2}
@@ -94036,11 +94227,14 @@ function _vecRenderNodeEditOverlay(opts) {
               stroke="#3b82f6" strokeWidth="1.5"
               vectorEffect="non-scaling-stroke"
               style=${{ cursor: "grab" }}
-              onMouseDown=${(ev) => onAnchorMouseDown(subIdx, anchorIdx, ev)}/>
+              onPointerDown=${(ev) => onAnchorMouseDown(subIdx, anchorIdx, ev)}/>
       `);
     });
   });
-  return html`<g key="node-edit-overlay" className="workflow-vector-nodeedit">${items}</g>`;
+  if (insertPreview) items.push(html`<circle key="insert-preview" cx=${insertPreview.x} cy=${insertPreview.y}
+    r=${4 / pointScale} fill="white" stroke="#3b82f6" vectorEffect="non-scaling-stroke" pointerEvents="none"/>`);
+  return html`<g key="node-edit-overlay" className="workflow-vector-nodeedit"
+    transform=${target.rotation ? `rotate(${target.rotation} ${_vecCenterX(target)} ${_vecCenterY(target)})` : undefined}>${items}</g>`;
 }
 
 // Build the geometry-only SVG element for a shape (no fill/stroke
@@ -94192,7 +94386,7 @@ function _vecCenterY(s) {
 function _vecSerializeSvg(node) {
   const canvasW = node.canvasW || 1200;
   const canvasH = node.canvasH || 800;
-  const shapes  = Array.isArray(node.shapes) ? node.shapes : [];
+  const shapes = Array.isArray(node.shapes) ? node.shapes : [];
   const groupsArr = Array.isArray(node.groups) ? node.groups : [];
   const gById = {};
   for (const g of groupsArr) if (g && g.id) gById[g.id] = g;
@@ -95614,13 +95808,13 @@ const APP_NODE_TOOLS = {
     outTitle: "Render an MP4, then wire it into Video generation.",
   },
   "hyperframes": {
-    glyph: "Hf", label: "Hyperframes", tool: "/editor/tools/hyperframes/index.html",
+    glyph: "Hf", label: "Motion editor", tool: "/editor/tools/hyperframes/index.html",
     prefix: "hyperframes", stateField: "doc",
     canonical: (b, id) => `source/${b}/hyperframes-${id}.json`,
     baked:     (b, id) => `source/${b}/hyperframes-${id}.html`,
     canonicalIsBaked: false, imports: false,
     inTitle: "Wire image / video / SVG / HTML assets as motion clips, a Timeline to drive timing, or an Agent to edit.",
-    outTitle: "Pipe the baked Hyperframes .html into a prototype or renderer.",
+    outTitle: "Pipe the baked Motion .html into a prototype or renderer.",
   },
   "gaussian-splat-3d": {
     glyph: "✦", label: "Splat Lab", tool: "/editor/tools/gaussiansplat3d/index.html",
