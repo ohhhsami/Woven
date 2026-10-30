@@ -6473,6 +6473,29 @@ body:has(.workflow-body[data-view="proto"]) .canvas-ctxmenu {
   display: none;
 }
 .workflow-proto-frame[data-active="true"] { display: block; }
+/* App-node tab slot - the node portals its own iframe in here. The "not on
+   the canvas" fallback shows only while no node claims the slot. */
+.workflow-proto-apphost {
+  position: absolute;
+  inset: 0;
+  display: none;
+  background: var(--surface);
+}
+.workflow-proto-apphost[data-active="true"] { display: block; }
+.workflow-proto-apphost:has(> iframe) > .workflow-proto-empty { display: none; }
+/* The node body while its iframe is in a Preview tab. */
+.workflow-apptool-intab {
+  height: calc(100% - 30px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.workflow-apptool-intab-actions { display: flex; gap: 6px; }
 .workflow-proto-empty {
   position: absolute;
   inset: 0;

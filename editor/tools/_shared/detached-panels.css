@@ -123,6 +123,47 @@ body.detached-panels [data-float-panel="bottom"] { animation: wvPanelInB 0.18s c
   body.detached-panels [data-float-panel] { animation: none; }
 }
 
+/* Preview-tab docking. An app node opened as a Preview tab keeps the tool
+   selected (floating mode) and the host adds body.wv-tab-panels, measuring the
+   visible panels into --tab-l/-r/-t/-b. The panels then dock as app chrome:
+   the top bar is a full-width row, the left and right panels are full-height
+   columns under it, and #coreCanvas fills the middle with no gaps. The tools'
+   own --panel-* vars are not used here: they carry node-canvas gaps and the
+   node title-bar offset. Compact icon rails (3D / voxel toolbars) dock as a
+   column too, so their centring transform is reset. */
+body.detached-panels.wv-tab-panels { background: var(--wv-bg, #fff) !important; }
+html:has(body.detached-panels.wv-tab-panels) { background: var(--wv-bg, #fff) !important; }
+body.detached-panels.wv-tab-panels #coreCanvas {
+  left:   var(--tab-l, 0px) !important;
+  top:    var(--tab-t, 0px) !important;
+  right:  var(--tab-r, 0px) !important;
+  bottom: var(--tab-b, 0px) !important;
+}
+/* Docked panels draw only their inner edge: card outlines (3D / voxel rails)
+   would double up against the tab strip and the stage edges. */
+body.detached-panels.wv-tab-panels [data-float-panel] {
+  box-shadow: none !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  animation: none;
+}
+body.detached-panels.wv-tab-panels [data-float-panel="top"] {
+  left: 0 !important; right: 0 !important; top: 0 !important;
+  border-bottom: 1px solid var(--wv-border, #e5e5e5) !important;
+}
+body.detached-panels.wv-tab-panels [data-float-panel="left"],
+body.detached-panels.wv-tab-panels [data-float-panel="right"] {
+  top: var(--tab-t, 0px) !important; bottom: 0 !important;
+  height: auto !important; max-height: none !important;
+  transform: none !important;
+}
+body.detached-panels.wv-tab-panels [data-float-panel="left"] { border-right: 1px solid var(--wv-border, #e5e5e5) !important; }
+body.detached-panels.wv-tab-panels [data-float-panel="right"] { border-left: 1px solid var(--wv-border, #e5e5e5) !important; }
+body.detached-panels.wv-tab-panels [data-float-panel="bottom"] {
+  left: var(--tab-l, 0px) !important; right: var(--tab-r, 0px) !important; bottom: 0 !important;
+  border-top: 1px solid var(--wv-border, #e5e5e5) !important;
+}
+
 /* Layer rows expose connector hit-targets to the host (which peeks into the
    same-origin contentDocument during an edge drag). Give a wired/hovered row a
    subtle accent edge so the drop is discoverable. */

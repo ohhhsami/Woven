@@ -21303,8 +21303,8 @@ async function mdPageRef(text) {
 // covers a viewer that mounts only now (first switch to Preview); from
 // another surface it moves to the workflow surface first. th:preview-open
 // closes what would cover Preview (the wide chat reader).
-function openInPreview(path, focus, kind) {
-  const detail = { path, label: null, focus: focus || null, kind: kind || null };
+function openInPreview(path, focus, kind, label) {
+  const detail = { path, label: label || null, focus: focus || null, kind: kind || null };
   try { window.__thProtoPendingTab = detail; } catch {}
   window.dispatchEvent(new CustomEvent("th:preview-open"));
   setWorkflowMainView("proto");
@@ -70432,6 +70432,136 @@ function PreviewFilesPanel({ activePath, onClose, tab = "files", onTab }) {
    mounted afterwards - `active` only toggles CSS visibility - so tab
    iframes keep their state when the user hops back to the canvas.
    Open tabs persist to localStorage per project. */
+/* App node opened as a Preview tab. The tab runs no second copy of the tool:
+   it registers an empty host element and the node portals its OWN iframe
+   into it, so there is still one iframe and one writer. The move reloads the
+   iframe once and the node re-inits it from node state. While hosted, the
+   tool stays in floating-panel mode with body.wv-tab-panels added, which
+   docks the panels as app chrome: the top bar becomes a full-width row, the
+   left and right panels become columns (tools/_shared/detached-panels.css). */
+const _appTabHosts = new Map();       // nodeId -> host element in the viewer
+const _appTabListeners = new Set();
+const APP_TAB_PREFIX = "app:";
+function setAppTabHost(nodeId, el) {
+  if (el) { if (_appTabHosts.get(nodeId) === el) return; _appTabHosts.set(nodeId, el); }
+  else if (!_appTabHosts.delete(nodeId)) return;
+  _appTabListeners.forEach(fn => fn());
+}
+function useAppTabHost(nodeId) {
+  const [el, setEl] = useState(() => _appTabHosts.get(nodeId) || null);
+  useEffect(() => {
+    const sync = () => setEl(_appTabHosts.get(nodeId) || null);
+    sync();
+    _appTabListeners.add(sync);
+    return () => { _appTabListeners.delete(sync); };
+  }, [nodeId]);
+  return el;
+}
+function openAppNodeTab(nodeId, label) {
+  openInPreview(APP_TAB_PREFIX + nodeId, null, "app", label);
+}
+function closeAppNodeTab(nodeId) {
+  window.dispatchEvent(new CustomEvent("th:proto-close-tab", { detail: { path: APP_TAB_PREFIX + nodeId, kind: "app" } }));
+}
+// Dock a tab-hosted tool: tag its body, measure the visible floating panels
+// and publish them as --tab-l/-r/-t/-b (the tools' own --panel-* vars carry
+// node-canvas gaps and title-bar offsets, so they cannot be reused). Same-
+// origin, like the layer-port peek in startEdgeDrag.
+function useAppTabDock(iframeRef, host) {
+  useEffect(() => {
+    const frame = iframeRef.current;
+    if (!host || !frame) return;
+    let ro = null, timer = 0, last = "";
+    const measure = () => {
+      timer = 0;
+      const doc = frame.contentDocument, win = frame.contentWindow;
+      if (!doc || !doc.body || !win) return;
+      const ext = { l: 0, r: 0, t: 0, b: 0 };
+      const side = { left: "l", right: "r", top: "t", bottom: "b" };
+      doc.querySelectorAll("[data-float-panel]").forEach(el => {
+        const k = side[el.getAttribute("data-float-panel")];
+        if (!k || win.getComputedStyle(el).display === "none") return;
+        ext[k] = Math.max(ext[k], k === "l" || k === "r" ? el.offsetWidth : el.offsetHeight);
+      });
+      const sig = [ext.l, ext.r, ext.t, ext.b].join(",");
+      if (sig === last) return;
+      last = sig;
+      for (const k of Object.keys(ext)) doc.body.style.setProperty("--tab-" + k, ext[k] + "px");
+      // Tools re-fit their canvas on resize (the nudge node-controls.js uses).
+      win.dispatchEvent(new Event("resize"));
+    };
+    const schedule = () => { if (!timer) timer = setTimeout(measure, 0); };
+    const attach = () => {
+      const doc = frame.contentDocument, win = frame.contentWindow;
+      if (!doc || !doc.body || !win || doc.URL === "about:blank") return;
+      doc.body.classList.add("wv-tab-panels");
+      if (ro) ro.disconnect();
+      ro = new win.ResizeObserver(schedule);
+      ro.observe(doc.body);
+      doc.querySelectorAll("[data-float-panel]").forEach(el => ro.observe(el));
+      last = "";
+      schedule();
+    };
+    frame.addEventListener("load", attach);
+    attach();
+    return () => { frame.removeEventListener("load", attach); if (ro) ro.disconnect(); clearTimeout(timer); };
+  }, [host]);   // a new host (tab Reload) remounts the iframe
+}
+// Node side of an app tab: where the iframe lives, the dock, and the canvas
+// anchors to drop while the tool is away (panel extents, layer rows).
+function useAppNodeTab(nodeId, iframeRef, reportAppNodeLayout, reportLayerGeom) {
+  const host = useAppTabHost(nodeId);
+  const inTab = !!host;
+  const inTabRef = useRef(inTab); inTabRef.current = inTab;
+  useAppTabDock(iframeRef, host);
+  useEffect(() => {
+    if (!inTab) return;
+    reportAppNodeLayout && reportAppNodeLayout(nodeId, { panelL: 0, panelR: 0, panelT: 0, panelB: 0 });
+    reportLayerGeom && reportLayerGeom(nodeId, null);
+  }, [inTab, nodeId]);
+  return { host, inTab, inTabRef };
+}
+const APP_TAB_FRAME_STYLE = { position: "absolute", inset: 0, width: "100%", height: "100%", border: 0, display: "block" };
+function AppTabBarButton({ nodeId, label, inTab }) {
+  return html`<button
+    className="workflow-node-action"
+    title=${inTab ? "Preview tab - open" : "Open in Preview tab"}
+    aria-label=${inTab ? "Show the Preview tab" : "Open in a Preview tab"}
+    onMouseDown=${(e) => e.stopPropagation()}
+    onClick=${(e) => { e.stopPropagation(); openAppNodeTab(nodeId, label); }}
+  ><${Icon.Expand}/></button>`;
+}
+// Fills the node body while its iframe is in a Preview tab.
+function AppTabPlaceholder({ nodeId, label }) {
+  return html`
+    <div className="workflow-apptool-intab" onMouseDown=${(e) => e.stopPropagation()}>
+      <span className="workflow-apptool-intab-label">Open in a Preview tab</span>
+      <div className="workflow-apptool-intab-actions">
+        <button type="button" className="workflow-proto-empty-btn" onClick=${() => openAppNodeTab(nodeId, label)}>Show tab</button>
+        <button type="button" className="workflow-proto-empty-btn" onClick=${() => closeAppNodeTab(nodeId)}>Back to node</button>
+      </div>
+    </div>
+  `;
+}
+// The tab's stage slot. The fallback shows only while no node claims it (the
+// node was removed, or the canvas has not mounted it yet).
+function ProtoViewerAppHost({ tab, isActive }) {
+  const ref = useRef(null);
+  const nodeId = tab.path.slice(APP_TAB_PREFIX.length);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    setAppTabHost(nodeId, el);
+    return () => { if (_appTabHosts.get(nodeId) === el) setAppTabHost(nodeId, null); };
+  }, [nodeId]);
+  return html`
+    <div ref=${ref} className="workflow-proto-apphost" data-active=${isActive ? "true" : "false"}>
+      <div className="workflow-proto-empty">
+        <div>This app node is not on the canvas.</div>
+      </div>
+    </div>
+  `;
+}
+
 function WorkflowProtoViewer({ active, onEditTab, onActivePathChange, awaitingFirstProto }) {
   const lsKey = "th-proto-viewer:" + (activeProjectId() || "default");
   const [state, setState] = useState(() => {
@@ -70453,7 +70583,8 @@ function WorkflowProtoViewer({ active, onEditTab, onActivePathChange, awaitingFi
   // report the active tab's path up so the chat target bar can scope
   // the chat to the prototype/html file open in Preview mode. Null when there
   // is no active tab (empty stage) - the caller resolves that to "general".
-  const activeTabPath = (tabs.find(t => t.id === activeId) || {}).path || null;
+  // App-node tabs name a node, not a file - they scope nothing.
+  const activeTabPath = (tabs.find(t => t.id === activeId && t.kind !== "app") || {}).path || null;
   useEffect(() => {
     if (onActivePathChange) onActivePathChange(activeTabPath);
   }, [activeTabPath, onActivePathChange]);
@@ -70577,8 +70708,9 @@ function WorkflowProtoViewer({ active, onEditTab, onActivePathChange, awaitingFi
       const hit = [];
       for (const t of tabs) {
         // Code tabs hold the user's unsaved draft - a remount would drop it.
-        // They refresh via the toolbar Reload button instead.
-        if (t.kind === "code") continue;
+        // They refresh via the toolbar Reload button instead. App tabs are
+        // driven live by their node.
+        if (t.kind === "code" || t.kind === "app") continue;
         const dir = t.path.includes("/") ? t.path.slice(0, t.path.lastIndexOf("/") + 1) : "";
         if (paths.some(p => typeof p === "string" && (p === t.path || (dir && p.startsWith(dir))))) hit.push(t.id);
       }
@@ -70593,7 +70725,8 @@ function WorkflowProtoViewer({ active, onEditTab, onActivePathChange, awaitingFi
     window.addEventListener("th:asset-refresh", onAsset);
     return () => window.removeEventListener("th:asset-refresh", onAsset);
   }, [tabs]);
-  // kind: undefined/"page" = rendered iframe; "code" = source editor pane.
+  // kind: undefined/"page" = rendered iframe; "code" = source editor pane;
+  // "app" = an app node's own iframe, path "app:<nodeId>" (ProtoViewerAppHost).
   // The same path can be open once per kind (page tab + code tab side by side).
   // The element a page tab was last opened FOR (a chat chip's DS class), by
   // page path: its frame scrolls to it and flashes it. Kept out of `state`,
@@ -70606,7 +70739,7 @@ function WorkflowProtoViewer({ active, onEditTab, onActivePathChange, awaitingFi
       const id = "pt" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
       const fallback = path.split("/").filter(Boolean).slice(-2).join("/");
       const tab = { id, path, label: label || fallback };
-      if (kind === "code") tab.kind = "code";
+      if (kind === "code" || kind === "app") tab.kind = kind;
       return { tabs: [...s.tabs, tab], activeId: id };
     });
     if (focus && (focus.el || focus.find)) setFocusReq(m => ({ ...m, [path]: { el: focus.el || null, anchor: focus.anchor || null, find: focus.find || null, n: Date.now() } }));
@@ -70631,6 +70764,7 @@ function WorkflowProtoViewer({ active, onEditTab, onActivePathChange, awaitingFi
       return next;
     });
   }, []);
+  const stateRef = useRef(state); stateRef.current = state;
   // zoom-mode integration. Every zoom entry point (node 🔍 buttons,
   // viewer Edit button) routes through WorkflowSurface.openZoomAt, which
   // dispatches this event so the target file is open + active as a viewer
@@ -70644,6 +70778,14 @@ function WorkflowProtoViewer({ active, onEditTab, onActivePathChange, awaitingFi
       addTab(d.path, d.label || null, d.kind || null, d.focus || null);
     };
     window.addEventListener("th:proto-open-tab", onOpenTab);
+    // Close by path + kind from outside the viewer (an app node's
+    // "Back to node" sends its iframe home).
+    const onCloseTab = (e) => {
+      const d = (e && e.detail) || {};
+      const t = stateRef.current.tabs.find(x => x.path === d.path && (x.kind || "page") === (d.kind || "page"));
+      if (t) closeTab(t.id);
+    };
+    window.addEventListener("th:proto-close-tab", onCloseTab);
     // Drain a pending open that fired before this viewer mounted (first
     // activation via a node 🔍 button - openZoomAt stashes it).
     try {
@@ -70653,11 +70795,13 @@ function WorkflowProtoViewer({ active, onEditTab, onActivePathChange, awaitingFi
         addTab(pending.path, pending.label || null, pending.kind || null, pending.focus || null);
       }
     } catch {}
-    return () => window.removeEventListener("th:proto-open-tab", onOpenTab);
-  }, [addTab]);
+    return () => {
+      window.removeEventListener("th:proto-open-tab", onOpenTab);
+      window.removeEventListener("th:proto-close-tab", onCloseTab);
+    };
+  }, [addTab, closeTab]);
   // Rail Files icon, empty-stage first click: reopen the last-viewed file
   // (remembered across closed tabs), falling back to the main prototype.
-  const stateRef = useRef(state); stateRef.current = state;
   useEffect(() => {
     const onOpenLast = () => {
       const s = stateRef.current;
@@ -70740,8 +70884,10 @@ function WorkflowProtoViewer({ active, onEditTab, onActivePathChange, awaitingFi
   const activeTab = tabs.find(t => t.id === activeId) || null;
   const activeNav = (activeId && navControls[activeId]) || null;
   // Code tabs are a text editor, not a rendered page - device/zoom/nav/edit
-  // tools don't apply; Reload (refetch) and Open-in-browser stay.
+  // tools don't apply; Reload (refetch) and Open-in-browser stay. App tabs
+  // keep only Reload (it remounts the host, so the node reloads its tool).
   const isCodeTab = !!(activeTab && activeTab.kind === "code");
+  const isAppTab = !!(activeTab && activeTab.kind === "app");
   const srcFor = (t) => apiUrl("/" + t.path);
   return html`
     <div className="workflow-proto-viewer" data-active=${active ? "true" : "false"}>
@@ -70752,11 +70898,12 @@ function WorkflowProtoViewer({ active, onEditTab, onActivePathChange, awaitingFi
             role="tab"
             aria-selected=${t.id === activeId ? "true" : "false"}
             className=${"workflow-proto-tab" + (t.id === activeId ? " is-active" : "")}
-            title=${t.path}
+            title=${t.kind === "app" ? t.label : t.path}
             onClick=${() => setState(s => ({ ...s, activeId: t.id }))}
             onAuxClick=${(e) => { if (e.button === 1) { e.preventDefault(); closeTab(t.id); } }}
           >
             ${t.kind === "code" && html`<span className="workflow-proto-tab-glyph"><${Icon.Code}/></span>`}
+            ${t.kind === "app" && html`<span className="workflow-proto-tab-glyph"><${Icon.Controls}/></span>`}
             <span className="workflow-proto-tab-label">${t.label}</span>
             <button
               type="button"
@@ -70775,7 +70922,7 @@ function WorkflowProtoViewer({ active, onEditTab, onActivePathChange, awaitingFi
           onClick=${openPicker}
         ><${Icon.Plus}/></button>
         <div className="workflow-proto-tabstrip-spacer"/>
-        ${activeTab && !isCodeTab && html`
+        ${activeTab && !isCodeTab && !isAppTab && html`
           <div className="workflow-proto-device" role="group" aria-label="Device preview">
             ${PROTO_DEVICE_PRESETS.map(d => {
               const isActive = device === d.id;
@@ -70840,7 +70987,7 @@ function WorkflowProtoViewer({ active, onEditTab, onActivePathChange, awaitingFi
             onClick=${() => activeNav && activeNav.canGoForward && activeNav.goForward()}
           ><${Icon.Forward}/><//>
         `}
-        ${activeTab && onEditTab && !isCodeTab && html`
+        ${activeTab && onEditTab && !isCodeTab && !isAppTab && html`
           <${HoverTip}
             className="workflow-proto-tool workflow-proto-tool-edit"
             tip="Edit this page"
@@ -70858,6 +71005,8 @@ function WorkflowProtoViewer({ active, onEditTab, onActivePathChange, awaitingFi
             ariaLabel="Reload current page"
             onClick=${() => { if (!(activeNav && activeNav.reload && activeNav.reload())) bumpNonce(activeTab.id); }}
           ><${Icon.Refresh}/><//>
+        `}
+        ${activeTab && !isAppTab && html`
           <${HoverTip}
             className="workflow-proto-tool"
             tip="Open in browser"
@@ -70881,6 +71030,12 @@ function WorkflowProtoViewer({ active, onEditTab, onActivePathChange, awaitingFi
         `)}
         ${tabs.map(t => t.kind === "code" ? html`
           <${ProtoViewerCodePane}
+            key=${t.id + ":" + (nonces[t.id] || 0)}
+            tab=${t}
+            isActive=${t.id === activeId}
+          />
+        ` : t.kind === "app" ? html`
+          <${ProtoViewerAppHost}
             key=${t.id + ":" + (nonces[t.id] || 0)}
             tab=${t}
             isActive=${t.id === activeId}
@@ -95606,6 +95761,9 @@ function WorkflowSpline3DNode({ node, zoom, selected, onSelect, onDeselect, onMo
   const onResizeDown = useCallback(resizeHandler(zoom, onResize, onDragStart, onDragEnd), [zoom, onResize, onDragStart, onDragEnd]);
   const iframeRef = useRef(null);
   const [panelExtents, setPanelExtents] = useState(null);
+  // Preview tab hosting - same contract as WorkflowDrivenToolNode.
+  const { host: tabHost, inTab, inTabRef } = useAppNodeTab(node.id, iframeRef, reportAppNodeLayout, null);
+  const tabLabel = node.title || "3D editor";
 
   const branch = useMemo(() => {
     for (const e of (allEdges || [])) {
@@ -95719,9 +95877,9 @@ function WorkflowSpline3DNode({ node, zoom, selected, onSelect, onDeselect, onMo
       } else if (d.type === "spline:panels") {
         const lay = { panelL: d.panelL || 0, panelR: d.panelR || 0, panelT: d.panelT || 0, panelB: d.panelB || 0 };
         setPanelExtents(lay);
-        reportAppNodeLayout && reportAppNodeLayout(node.id, lay);
+        if (!inTabRef.current) reportAppNodeLayout && reportAppNodeLayout(node.id, lay);
       } else if (d.type === "spline:deselect") {
-        onDeselect && onDeselect();
+        if (!inTabRef.current) onDeselect && onDeselect();
       }
     };
     window.addEventListener("message", onMsg);
@@ -95729,10 +95887,12 @@ function WorkflowSpline3DNode({ node, zoom, selected, onSelect, onDeselect, onMo
   }, [node.id, postToIframe, persistScene, reportAppNodeLayout, onDeselect]);
 
   // Notify the 3D tool of selection so it can float / hide its panels.
-  const selectedRef = useRef(selected); selectedRef.current = selected;
+  // A tab-hosted tool keeps its panels whatever the canvas selection.
+  const toolSelected = inTab || !!selected;
+  const selectedRef = useRef(toolSelected); selectedRef.current = toolSelected;
   useEffect(() => {
-    if (readyRef.current) postToIframe({ type: "spline:select", selected: !!selected });
-  }, [selected, postToIframe]);
+    if (readyRef.current) postToIframe({ type: "spline:select", selected: toolSelected });
+  }, [toolSelected, postToIframe]);
 
   // Reactive imports: push the current wired-model list whenever it changes.
   useEffect(() => {
@@ -95782,13 +95942,21 @@ function WorkflowSpline3DNode({ node, zoom, selected, onSelect, onDeselect, onMo
     if (readyRef.current && node.scene) postToIframe({ type: "spline:set-scene", scene: node.scene });
   }, [node.scene, postToIframe]);
 
-  const detached = !!(selected && panelExtents && (panelExtents.panelL || panelExtents.panelR || panelExtents.panelT || panelExtents.panelB));
+  const detached = !inTab && !!(selected && panelExtents && (panelExtents.panelL || panelExtents.panelR || panelExtents.panelT || panelExtents.panelB));
   const lay = panelExtents || { panelL: 0, panelR: 0, panelT: 0, panelB: 0 };
-  const frameStyle = detached
+  const frameStyle = inTab ? APP_TAB_FRAME_STYLE : detached
     ? { position: "absolute", left: (-lay.panelL) + "px", top: (30 - lay.panelT) + "px",
         width: (w + lay.panelL + lay.panelR) + "px", height: (h - 30 + lay.panelT + lay.panelB) + "px",
         border: 0, display: "block", background: "transparent", pointerEvents: "auto", zIndex: 1 }
     : { width: "100%", height: "calc(100% - 30px)", border: 0, display: "block", background: "#0b0b0f" };
+  const frame = html`<iframe
+        ref=${iframeRef}
+        src=${iframeSrc}
+        className="workflow-spline3d-frame workflow-driven-frame"
+        title="3D editor"
+        style=${frameStyle}
+        onMouseDown=${(e) => e.stopPropagation()}
+      />`;
   return html`
     <div
       className="workflow-node workflow-node-spline3d"
@@ -95806,16 +95974,11 @@ function WorkflowSpline3DNode({ node, zoom, selected, onSelect, onDeselect, onMo
         <span className="workflow-node-bar-spacer"/>
         ${importUrls.length > 0 && html`<span className="workflow-node-fmttext-tag" title=${importUrls.length + " linked 3D model(s)"}>${importUrls.length} model${importUrls.length === 1 ? "" : "s"}</span>`}
         ${node.bakedAt && html`<span className="workflow-node-composer-baked-tag" title=${"Autosaved scene → " + sidecarPath}>saved</span>`}
+        <${AppTabBarButton} nodeId=${node.id} label=${tabLabel} inTab=${inTab}/>
         <button title="Remove" className="workflow-node-close" onClick=${(e) => { e.stopPropagation(); onRemove(); }}><${Icon.Close}/></button>
       </div>
-      <iframe
-        ref=${iframeRef}
-        src=${iframeSrc}
-        className="workflow-spline3d-frame workflow-driven-frame"
-        title="3D editor"
-        style=${frameStyle}
-        onMouseDown=${(e) => e.stopPropagation()}
-      />
+      ${inTab ? createPortal(frame, tabHost) : frame}
+      ${inTab && html`<${AppTabPlaceholder} nodeId=${node.id} label=${tabLabel}/>`}
       <div
         className="workflow-port-zone workflow-port-zone-in"
         data-port-node=${node.id}
@@ -96356,13 +96519,17 @@ function _bindingIsDynamic(binding) {
 
 function WorkflowDrivenToolNode({ node, zoom, selected, onSelect, onDeselect, onMove, onResize, onRemove, onChange, onDragStart, onDragEnd, onStartEdge, onBakeAutoCreateOutput, reportAppNodeLayout, reportLayerGeom, allNodes, allEdges, lodVisible }) {
   const cfg = APP_NODE_TOOLS[node.kind];
-  const chromeZoom = ['font','image','hyperframes','c3d'].includes(cfg.prefix) ? Math.max(.1,zoom || 1) : 1;
+  const iframeRef = useRef(null);
+  // Opened as a Preview tab: the iframe portals into the tab (see
+  // ProtoViewerAppHost) and the node body shows a placeholder.
+  const { host: tabHost, inTab, inTabRef } = useAppNodeTab(node.id, iframeRef, reportAppNodeLayout, reportLayerGeom);
+  const tabLabel = node.title || cfg.label;
+  const chromeZoom = !inTab && ['font','image','hyperframes','c3d'].includes(cfg.prefix) ? Math.max(.1,zoom || 1) : 1;
   const chromeZoomRef=useRef(chromeZoom);chromeZoomRef.current=chromeZoom;
   const w = node.w || 720;
   const h = node.h || 540;
   const onHandleDown = useCallback(dragHandler(zoom, onMove, onDragStart, onDragEnd), [zoom, onMove, onDragStart, onDragEnd]);
   const onResizeDown = useCallback(resizeHandler(zoom, onResize, onDragStart, onDragEnd), [zoom, onResize, onDragStart, onDragEnd]);
-  const iframeRef = useRef(null);
   // Tool-reported floating-panel extents (kept locally so this node can size its
   // own iframe break-out; also reported up to the surface for layer-port coords).
   const [panelExtents, setPanelExtents] = useState(null);
@@ -96665,14 +96832,16 @@ function WorkflowDrivenToolNode({ node, zoom, selected, onSelect, onDeselect, on
         // Tool reports its floating-panel extents (CSS px). Drives iframe break-out.
         const lay = { panelL: d.panelL || 0, panelR: d.panelR || 0, panelT: d.panelT || 0, panelB: d.panelB || 0 };
         setPanelExtents(lay);
-        reportAppNodeLayout && reportAppNodeLayout(node.id, Object.fromEntries(Object.entries(lay).map(([k,v])=>[k,v/chromeZoomRef.current])));
+        if (!inTabRef.current) reportAppNodeLayout && reportAppNodeLayout(node.id, Object.fromEntries(Object.entries(lay).map(([k,v])=>[k,v/chromeZoomRef.current])));
       } else if (d.type === cfg.prefix + ":layers-geometry") {
         // Tool reports per-layer-row geometry (iframe-local px) for layer ports.
+        // Rows in a Preview tab are not on the canvas: layer wires fall back to `in`.
+        if (inTabRef.current) return;
         const normalize=rect=>rect && Object.fromEntries(Object.entries(rect).map(([k,v])=>[k,['left','right','top','bottom','height','width'].includes(k) && typeof v==='number'?v/chromeZoomRef.current:v]));
         reportLayerGeom && reportLayerGeom(node.id, { panel: normalize(d.panel) || null, rows: Array.isArray(d.rows) ? d.rows.map(normalize) : [] });
       } else if (d.type === cfg.prefix + ":deselect") {
         // Click on the floating-iframe backdrop (outside panels/canvas) → collapse.
-        onDeselect && onDeselect();
+        if (!inTabRef.current) onDeselect && onDeselect();
       } else if (d.type === cfg.prefix + ":logic-ports") {
         // W3E live value preview: the tool reports its resolved out-ports (throttled
         // ~10Hz, only while Live is on). Cache + broadcast so wired logic nodes can
@@ -96700,10 +96869,12 @@ function WorkflowDrivenToolNode({ node, zoom, selected, onSelect, onDeselect, on
   }, [live, supportsLive, cfg.prefix, postToIframe, node.id]);
 
   // Notify the tool when selection changes so it can float / hide its panels.
-  const selectedRef = useRef(selected); selectedRef.current = selected;
+  // A tab-hosted tool keeps its panels whatever the canvas selection.
+  const toolSelected = inTab || !!selected;
+  const selectedRef = useRef(toolSelected); selectedRef.current = toolSelected;
   useEffect(() => {
-    if (readyRef.current) postToIframe({ type: cfg.prefix + ":select", selected: !!selected });
-  }, [selected, cfg.prefix, postToIframe]);
+    if (readyRef.current) postToIframe({ type: cfg.prefix + ":select", selected: toolSelected });
+  }, [toolSelected, cfg.prefix, postToIframe]);
 
   // Clear reported geometry on unmount so a removed node leaves no stale anchors.
   useEffect(() => () => { reportLayerGeom && reportLayerGeom(node.id, null); }, [node.id, reportLayerGeom]);
@@ -96753,16 +96924,25 @@ function WorkflowDrivenToolNode({ node, zoom, selected, onSelect, onDeselect, on
   // panel extents, grow the iframe beyond the node's core rect onto a transparent
   // backdrop. The core canvas (inset by the same extents inside the tool) lands
   // back on the node rect; node chrome + in/out ports stay put.
-  const detached = !!(selected && panelExtents && (panelExtents.panelL || panelExtents.panelR || panelExtents.panelT || panelExtents.panelB));
+  const detached = !inTab && !!(selected && panelExtents && (panelExtents.panelL || panelExtents.panelR || panelExtents.panelT || panelExtents.panelB));
   const rawLay = panelExtents || { panelL: 0, panelR: 0, panelT: 0, panelB: 0 };
   const lay=Object.fromEntries(Object.entries(rawLay).map(([k,v])=>[k,v/chromeZoom]));
   useEffect(()=>{if(detached && reportAppNodeLayout)reportAppNodeLayout(node.id,lay);},[detached,chromeZoom,rawLay.panelL,rawLay.panelR,rawLay.panelT,rawLay.panelB,node.id,reportAppNodeLayout]);
-  const frameStyle = detached
+  const frameStyle = inTab ? APP_TAB_FRAME_STYLE : detached
     ? { position: "absolute", left: (-lay.panelL) + "px", top: (30 - lay.panelT) + "px",
         width: (w*chromeZoom + rawLay.panelL + rawLay.panelR) + "px", height: ((h - 30)*chromeZoom + rawLay.panelT + rawLay.panelB) + "px",
         transform:'scale('+(1/chromeZoom)+')',transformOrigin:'left top',
         border: 0, display: "block", background: "transparent", pointerEvents: "auto", zIndex: 1 }
     : { width: "100%", height: "calc(100% - 30px)", border: 0, display: "block", background: "#0b0b0f" };
+  const frame = html`<iframe
+        ref=${iframeRef}
+        src=${iframeSrc}
+        className="workflow-apptool-frame workflow-driven-frame"
+        title=${cfg.label}
+        style=${frameStyle}
+        onLoad=${() => sendInit()}
+        onMouseDown=${(e) => e.stopPropagation()}
+      />`;
   return html`
     <div
       className=${"workflow-node workflow-node-apptool workflow-node-apptool-" + node.kind}
@@ -96802,17 +96982,11 @@ function WorkflowDrivenToolNode({ node, zoom, selected, onSelect, onDeselect, on
             sendBack === "working" ? "Sending…" : sendBack === "done" ? "Sent" : sendBack === "error" ? "Failed" : "Send back"
           }</span>
         </button>`}
+        <${AppTabBarButton} nodeId=${node.id} label=${tabLabel} inTab=${inTab}/>
         <button title="Remove" className="workflow-node-close" onClick=${(e) => { e.stopPropagation(); onRemove(); }}><${Icon.Close}/></button>
       </div>
-      <iframe
-        ref=${iframeRef}
-        src=${iframeSrc}
-        className="workflow-apptool-frame workflow-driven-frame"
-        title=${cfg.label}
-        style=${frameStyle}
-        onLoad=${() => sendInit()}
-        onMouseDown=${(e) => e.stopPropagation()}
-      />
+      ${inTab ? createPortal(frame, tabHost) : frame}
+      ${inTab && html`<${AppTabPlaceholder} nodeId=${node.id} label=${tabLabel}/>`}
       ${hasIn && html`<div
         className="workflow-port-zone workflow-port-zone-in"
         data-port-node=${node.id}
