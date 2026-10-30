@@ -22545,17 +22545,20 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
 
   // Ramble (the wave icon left of Send) opens its popup at the app root
   // (RambleHost). Its Send to chat lands here: the prompt joins whatever is
-  // typed, the board picture joins the attachments, and the message goes out
+  // typed, the board picture joins the attachments, the diagrams' source
+  // file joins the file chips, and the message goes out
   // through send() once it is in state (queued while the agent works). With
   // this composer gone, onSend answers false and the popup stays open.
   const rambleMountedRef = useRef(true);
   useEffect(() => { rambleMountedRef.current = true; return () => { rambleMountedRef.current = false; }; }, []);
   const rambleSendRef = useRef(false);
   const openRamble = () => {
-    window.dispatchEvent(new CustomEvent("th:ramble-open", { detail: { onSend: ({ text: t, attachments: atts }) => {
+    window.dispatchEvent(new CustomEvent("th:ramble-open", { detail: { onSend: ({ text: t, attachments: atts, files }) => {
       if (!rambleMountedRef.current) return false;
       setText((prev) => (prev.trim() ? prev.replace(/\s+$/, "") + "\n\n" : "") + t);
       if (atts && atts.length) setAttachments((prev) => [...prev, ...atts]);
+      // Files (the diagrams' source) ride as project file chips the agent reads.
+      if (files && files.length) setFileRefs((prev) => [...prev, ...files.filter((f) => !prev.some((r) => r.path === f.path))]);
       rambleSendRef.current = true;
       return true;
     } } }));
@@ -116010,6 +116013,31 @@ function rambleBoardToDoc(arr, dx, dy, sec, dropWbIds) {
   return { nodes, wb };
 }
 
+// The board's diagrams as Markdown for Send to chat: each one's Mermaid
+// source in a fence, numbered in reading order (top to bottom, then left to
+// right) so the agent can match them to the picture. "" with no diagrams.
+function rambleDiagramsMarkdown(items) {
+  const dias = items
+    .filter((it) => it.kind !== "wb" && it.node && it.node.kind === "mermaid" && String(it.node.code || "").trim())
+    .sort((a, b) => (Math.abs(a.node.y - b.node.y) > 40 ? a.node.y - b.node.y : a.node.x - b.node.x));
+  if (!dias.length) return "";
+  const out = ["# Ramble board diagrams", "",
+    "The Mermaid source of " + (dias.length === 1 ? "the diagram" : "the " + dias.length + " diagrams")
+      + " in the board picture (ramble-board.jpg)" + (dias.length === 1 ? "." : ", in reading order: top to bottom, then left to right.")];
+  dias.forEach((it, i) => {
+    if (dias.length > 1) out.push("", "## Diagram " + (i + 1));
+    out.push("", "```mermaid", String(it.node.code).trim(), "```");
+  });
+  return out.join("\n") + "\n";
+}
+// A UTF-8 string as a base64 data: URI (what /__attachment takes).
+function rambleTextDataUri(text, mime) {
+  const bytes = new TextEncoder().encode(text);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return "data:" + mime + ";base64," + btoa(bin);
+}
+
 // The prompt as a text box beside the board it describes, so a board saved
 // to the canvas or a scratchpad says what it is for.
 function rambleNoteItem(text, x, y) {
@@ -116019,8 +116047,9 @@ function rambleNoteItem(text, x, y) {
 }
 
 // Ramble opens from the chat composer as a popup over everything (the icon
-// left of Send). onSendToChat({ text, attachments }) hands the prompt and a
-// picture of the board to that composer, which sends them.
+// left of Send). onSendToChat({ text, attachments, files }) hands the prompt,
+// a picture of the board and the diagrams' source to that composer, which
+// sends them.
 function RambleView({ onClose, onSendToChat, minimised = false, onMinimise }) {
   const [camState, setCamState] = useState("idle"); // idle | starting | on | error
   const [camError, setCamError] = useState("");
@@ -118046,7 +118075,8 @@ function RambleView({ onClose, onSendToChat, minimised = false, onMinimise }) {
   }, [saving, packBoard, resetBoard, stopLive, flashMsg, onClose]);
 
   // Send to chat: the prompt as written in the column, with a picture of
-  // the board (no #n tags) as an image attachment.
+  // the board (no #n tags) as an image attachment and, when the board has
+  // diagrams, their Mermaid source as a file the agent reads.
   const sendToChat = useCallback(async () => {
     const text = promptRef.current.trim();
     if (!text || saving) return;
@@ -118063,7 +118093,13 @@ function RambleView({ onClose, onSendToChat, minimised = false, onMinimise }) {
         const up = await uploadDataUriAttachment(snap.url, "ramble-board.jpg");
         attachments.push({ path: up.path, mime: up.mime, size: up.size, name: "ramble-board.jpg" });
       }
-      if (onSendToChat({ text, attachments }) === false) throw new Error("the chat it was opened from has closed");
+      const files = [];
+      const md = rambleDiagramsMarkdown(arr);
+      if (md) {
+        const up = await uploadDataUriAttachment(rambleTextDataUri(md, "text/markdown"), "ramble-diagrams.md");
+        files.push({ scope: "project", path: up.path, name: "ramble-diagrams.md", label: "Mermaid source of the diagrams in the board picture" });
+      }
+      if (onSendToChat({ text, attachments, files }) === false) throw new Error("the chat it was opened from has closed");
       stopLive();
       onClose();
     } catch (e) {

@@ -7,7 +7,8 @@
    (a vision call with a picture of the board, the board as numbered lines),
    stops once edited, and Update brings it back. Esc closes it; the board,
    talk and prompt come back on the next open without a new call. Send to
-   chat sends the prompt with a picture of the board through the composer;
+   chat sends the prompt with a picture of the board through the composer,
+   plus the diagrams' Mermaid source as a file chip when the board has any;
    Scratchpad and Add to canvas keep the board with the prompt as a text box
    beside it and start the next ramble clean. ⌥/Alt+R opens it while the
    composer is on screen and minimises it from inside: hidden, with the board
@@ -46,7 +47,7 @@ const server = http.createServer((req, res) => {
           : 'Build a three-step sign-up flow.\n- Steps as in the sign-up note: email, then plan, then payment.';
         return setTimeout(() => res.end(JSON.stringify({ ok: true, text })), 150);
       }
-      if (u.pathname === '/__attachment') return res.end(JSON.stringify({ path: 'attachments/ramble-board.jpg', mime: 'image/jpeg', size: 1234 }));
+      if (u.pathname === '/__attachment') { const n = JSON.parse(body).name; return res.end(JSON.stringify({ path: 'attachments/' + n, mime: n.endsWith('.md') ? 'text/markdown' : 'image/jpeg', size: 1234 })); }
       if (u.pathname === '/__scratch') return res.end(JSON.stringify({ pad: { id: 's1', name: JSON.parse(body).name } }));
       res.end('{"ok":true}');
     });
@@ -193,6 +194,7 @@ const wait = (ms) => new Promise(r => setTimeout(r, ms));
     assert.ok(sent, 'the composer sent it');
     assert.ok(sent.body.includes('My own words, now with the payment step.'), 'prompt sent');
     assert.ok(sent.body.includes('attachments/ramble-board.jpg'), 'board picture attached');
+    assert.ok(!posts.some(p => p.path === '/__attachment' && JSON.parse(p.body).name === 'ramble-diagrams.md'), 'no diagram file without diagrams');
 
     // 8. The board stays after a send. Scratchpad keeps it, with the prompt.
     await btn.click();
@@ -305,6 +307,14 @@ const wait = (ms) => new Promise(r => setTimeout(r, ms));
     await pop.waitFor({ state: 'detached' });
     const pic = JSON.parse(posts.filter(p => p.path === '/__attachment')[nAtt].body).data_uri;
     assert.match(pic, /^data:image\/jpeg;base64,/);
+    // The diagram's source rides along as a Markdown file the agent reads.
+    const mdPost = posts.filter(p => p.path === '/__attachment').slice(nAtt).find(p => JSON.parse(p.body).name === 'ramble-diagrams.md');
+    assert.ok(mdPost, 'diagram source uploaded');
+    const md = Buffer.from(JSON.parse(mdPost.body).data_uri.replace(/^data:text\/markdown;base64,/, ''), 'base64').toString('utf8');
+    assert.match(md, /```mermaid\nflowchart LR\n  A\[Recommended\] -->\|Consolidate\| B\{More info needed\?\}/);
+    const sent2 = posts.filter(p => /^\/__run\/run1\/(user-message|resume)$/.test(p.path)).pop();
+    assert.ok(sent2.body.includes('Build the review flow.'), 'prompt sent');
+    assert.ok(sent2.body.includes('ramble-diagrams.md \u2192 attachments/ramble-diagrams.md (Mermaid source of the diagrams in the board picture)'), 'diagram source named with its path');
     if (shots) fs.writeFileSync(path.join(shots, 'board-picture.jpg'), Buffer.from(pic.split(',')[1], 'base64'));
 
     assert.deepEqual(errors, []);
