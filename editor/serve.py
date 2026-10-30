@@ -14566,7 +14566,9 @@ _CTX_PREAMBLE_CHARS_PER_TOKEN = 2.68
 _CTX_PART_TOP = 8
 _CTX_HEADING = re.compile(r"^## +(\S.*)$")
 _CTX_SUBHEADING = re.compile(r"^### +(\S.*)$")
-_CTX_LEADIN = re.compile(r"^\*\*([^*\n]{2,80}?)\*\*")
+# Lead-ins run past 100 characters ("Runtime voice (...) - distinct from ...");
+# a lower cap folds every long one into the part above it.
+_CTX_LEADIN = re.compile(r"^\*\*([^*\n]{2,200}?)\*\*")
 
 
 # Claude Code's own system prompt as the CLI counts it, keyed by CLI build
@@ -14648,9 +14650,16 @@ def _ctx_appended_prompt(proc) -> str:
 
 
 def _ctx_heading_name(heading: str) -> str:
-    """'Exa web search - available, but PAID (hard rule)' -> 'Exa web search'."""
-    name = re.sub(r"\s*\([^()]*\)\s*$", "", heading.strip())
-    name = name.split(" - ", 1)[0]
+    """'Exa web search - available, but PAID (hard rule)' -> 'Exa web search'.
+    A ' - ' inside parentheses is not the cut: 'Raster 9-slice game chrome
+    (`slice9` - framed panels ...).' -> 'Raster 9-slice game chrome'."""
+    name, depth = heading.strip().rstrip(".:").rstrip(), 0
+    for i, ch in enumerate(name):
+        depth += (ch == "(") - (ch == ")" and depth > 0)
+        if depth == 0 and name.startswith(" - ", i):
+            name = name[:i]
+            break
+    name = re.sub(r"\s*\([^()]*\)\s*$", "", name.rstrip(".:").rstrip())
     return name.strip(" \t*#✶:").strip() or heading.strip()
 
 
