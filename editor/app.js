@@ -1029,6 +1029,9 @@ const Icon = {
   Mic:      () => html`<svg viewBox="0 0 16 16" width="14" height="14" ...${stroke}><rect x="5.8" y="1.8" width="4.4" height="7.6" rx="2.2"/><path d="M3.4 7.6a4.6 4.6 0 009.2 0M8 12.2v2.2M5.8 14.4h4.4"/></svg>`,
   MicOff:   () => html`<svg viewBox="0 0 16 16" width="14" height="14" ...${stroke}><path d="M10.2 6.6V4a2.2 2.2 0 00-4.3-.7M5.8 6.4v1a2.2 2.2 0 003.6 1.7M3.4 7.6a4.6 4.6 0 007.6 3.5M12.6 7.6a4.6 4.6 0 01-.4 1.9M8 12.2v2.2M5.8 14.4h4.4M2.5 2.5l11 11"/></svg>`,
   Star:     () => html`<svg viewBox="0 0 16 16" width="14" height="14" ...${stroke}><path d="M8 2l1.7 3.9 4.3.4-3.2 2.8 1 4.2L8 11.6 4.2 13.3l1-4.2L2 6.3l4.3-.4z"/></svg>`,
+  // Catalog board taste marks: like / not my taste.
+  ThumbUp:  () => html`<svg viewBox="0 0 16 16" width="14" height="14" ...${stroke}><path d="M5 7.2V13.5H2.5V7.2zM5 7.2l2.6-4.7c.9 0 1.6.8 1.4 1.7L8.6 6.6h3.7a1.2 1.2 0 011.2 1.4l-.8 4.4a1.3 1.3 0 01-1.3 1.1H5"/></svg>`,
+  ThumbDown: () => html`<svg viewBox="0 0 16 16" width="14" height="14" ...${stroke}><g transform="rotate(180 8 8)"><path d="M5 7.2V13.5H2.5V7.2zM5 7.2l2.6-4.7c.9 0 1.6.8 1.4 1.7L8.6 6.6h3.7a1.2 1.2 0 011.2 1.4l-.8 4.4a1.3 1.3 0 01-1.3 1.1H5"/></g></svg>`,
   // ── Drawing-tool icons (vector editor palette) ────────────────────
   // Arrow cursor with a short tail on the move tool -
   // reads as "select" where the bare Cursor arrow reads as "pointer".
@@ -32972,35 +32975,6 @@ const ORCH_TRIGGER_OPTIONS = [
   { id: "manual",    hook: null,       label: "Manual / by name only",
     desc: "no automatic hook; only when the user or another agent invokes it explicitly" },
 ];
-const LIBRARY_GROUPS = [
-  { id: "shell",     label: "Shells" },
-  { id: "style",     label: "Styles" },
-  { id: "aesthetic", label: "Aesthetics" },
-  { id: "recipe",    label: "Recipes" },
-  { id: "photo",     label: "Photography" },
-  { id: "illust",    label: "Illustration" },
-  { id: "shader",    label: "Shaders" },
-  { id: "material",  label: "Materials" },
-  { id: "motion",    label: "Motion" },
-];
-
-// Each library GROUP (prefix) is read by exactly one consumer: the four build
-// genres by the /prototype skill, the asset families by their orchestrator.
-// This is the coupling that makes "what reads this entry" answerable from the
-// group alone, and "new group = new structure" the orchestrator's concern.
-const LIBRARY_GROUP_CONSUMER = {
-  shell: "the /prototype skill", style: "the /prototype skill",
-  aesthetic: "the /prototype skill", recipe: "the /prototype skill",
-  photo: "photography-orchestrator", illust: "illustration-orchestrator",
-  shader: "shader-orchestrator",
-  material: "material-orchestrator", motion: "motion-studio-orchestrator",
-};
-function libraryConsumersFor(groupIds) {
-  const out = [];
-  for (const g of groupIds) { const c = LIBRARY_GROUP_CONSUMER[g]; if (c && !out.includes(c)) out.push(c); }
-  return out;
-}
-
 function slugifyOrchestratorId(name) {
   let s = (name || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
   if (!s) return "";
@@ -33193,122 +33167,13 @@ Restate your file plan in one short message; if anything is genuinely ambiguous,
   `, document.body);
 }
 
-// ── Add / update catalog entry intake modal (lighter) ──
-function AddLibraryModal({ onClose, onSubmit }) {
-  const [desc, setDesc]     = useState("");
-  const [groups, setGroups] = useState(() => new Set());
-  const [busy, setBusy]     = useState(false);
-  const [err, setErr]       = useState(null);
-
-  const canSubmit = desc.trim() && !busy;
-  const toggleGroup = (id) => {
-    const next = new Set(groups);
-    next.has(id) ? next.delete(id) : next.add(id);
-    setGroups(next);
-  };
-
-  const compose = () => {
-    const grpLine = [...groups].map(g => (LIBRARY_GROUPS.find(x => x.id === g) || {}).label || g).join(", ") || "(decide which group fits)";
-    const consumers = libraryConsumersFor([...groups]);
-    const readBy = consumers.length ? consumers.join(", ") : "the group's consumer (an orchestrator family, or the /prototype skill for shell / style / aesthetic / recipe)";
-    return `Add or update catalog ENTRIES inside an existing group.
-
-**Target group(s):** ${grpLine}
-**Read by:** ${readBy}
-
-**What to add / change:**
-${desc.trim()}
-
-This is an ENTRY change inside an existing group - NOT a new group (a new group is new structure, which is a new-orchestrator task). The group's consumer already reads the whole group, so:
-1. Create or edit \`catalog/<prefix>-<slug>.md\` (YAML frontmatter + prose + any sample-image references), using the existing entries in that group as the shape template.
-2. If the group has a discovery index (e.g. \`docs/research/<group>-library.index.json\` / \`.md\` for photo / illust / shader / material / motion), add or update your entry there too so the consumer can find it. Grep \`.claude/agents/\` and \`prototype/\` for references to any slug you rename or remove and fix them in the SAME change.
-3. Verify with \`curl $TH_DAEMON_URL/__catalog\` and report what changed.
-
-Restate your plan briefly; if anything is ambiguous, ask - otherwise proceed and report.`;
-  };
-
-  const submit = async () => {
-    if (!canSubmit) return;
-    setBusy(true); setErr(null);
-    try {
-      const title = `Catalog update: ${desc.trim().slice(0, 44)}`;
-      await onSubmit({ section: "catalog", prompt: compose(), title });
-      onClose();
-    } catch (e) {
-      setErr(e.message || String(e));
-      setBusy(false);
-    }
-  };
-
-  return createPortal(html`
-    <div className="sysadd-overlay" onMouseDown=${(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="sysadd-card" role="dialog" aria-modal="true" aria-label="Add catalog entry">
-        <div className="sysadd-head">
-          <h2>Add / update a library entry</h2>
-          <button title="Close" className="sysadd-close" onClick=${onClose} aria-label="Close"><${Icon.X}/></button>
-        </div>
-        <div className="sysadd-body">
-          ${SYSTEM_THREAD_WARNING}
-          <div className="sysadd-field">
-            <span className="sysadd-label">Which group?</span>
-            <${ChipToggleRow} options=${LIBRARY_GROUPS} selected=${groups} onToggle=${toggleGroup}/>
-          </div>
-          <label className="sysadd-field">
-            <span className="sysadd-label">What to add or change?</span>
-            <textarea className="sysadd-textarea" rows="4" value=${desc} onInput=${e => setDesc(e.target.value)}
-              placeholder="Describe the entry (or the edit). The agent reads existing entries in that group as the template."></textarea>
-          </label>
-          <div className="sysadd-field">
-            <span className="sysadd-label">Read by</span>
-            ${groups.size === 0
-              ? html`<span className="sysadd-hint">Pick a group above - its consumer (the orchestrator or /prototype skill that reads it) shows here. Need a brand-new category instead? That's a new library group - start it from "Add orchestrator".</span>`
-              : html`<div className="sysadd-readby">${libraryConsumersFor([...groups]).map(c => html`<span key=${c} className="sysadd-readby-chip">${c}</span>`)}</div>`}
-          </div>
-          ${err && html`<div className="sysadd-error">${err}</div>`}
-        </div>
-        <div className="sysadd-foot">
-          <span className="sysadd-foot-note">Handed to a system agent thread - review + steer there.</span>
-          <div className="sysadd-foot-actions">
-            <button className="sysadd-btn-cancel" onClick=${onClose} disabled=${busy}>Cancel</button>
-            <button className="sysadd-btn-go" onClick=${submit} disabled=${!canSubmit}>${busy ? "Starting…" : "Update in a thread"}</button>
-          </div>
-        </div>
-      </div>
-    </div>
-  `, document.body);
-}
-
-// ── Standardized System-tab section header ──
-// One shape for every System content pane: section name + count chip on the
-// left, an optional primary action on the right, a one-line description below,
-// and optional `extra` (filter-relevant prose / category list) beneath that.
-function SystemSectionHead({ name, count, desc, action, extra }) {
-  // desc/extra arrive as htm template results - a multi-child template (text +
-  // <code> + …) is a bare array, which preact flags for missing keys when
-  // rendered directly. Key array children so the console stays clean.
-  const keyed = (x) => Array.isArray(x)
-    ? x.map((c, i) => (c && typeof c === "object" && c.key == null) ? { ...c, key: "k" + i } : c)
-    : x;
-  return html`
-    <header className="sys-shead">
-      <div className="sys-shead-row">
-        <div className="sys-shead-titles">
-          <span className="sys-shead-title">${name}</span>
-          ${count != null && html`<span className="sys-shead-count">${count}</span>`}
-        </div>
-        ${action ? html`<div className="sys-shead-action">${action}</div>` : null}
-      </div>
-      ${desc && html`<div className="sys-shead-desc">${keyed(desc)}</div>`}
-      ${keyed(extra) || null}
-    </header>
-  `;
-}
-
 // ── Per-section action bar - the normal "+ Add" button that opens intake ──
 function SystemAddBar({ kind, onSpawn }) {
   const [open, setOpen] = useState(false);
-  const label = kind === "orchestrators" ? "Add orchestrator" : "Add / update library entry";
-  const Modal = kind === "orchestrators" ? AddOrchestratorModal : AddLibraryModal;
+  // Catalog entries are added from the catalog board now (own pins, then
+  // "Add to catalog"), so orchestrators are the only intake left here.
+  const label = "Add orchestrator";
+  const Modal = AddOrchestratorModal;
   return html`
     <${React.Fragment}>
       <button className="sysadd-bar-btn" onClick=${() => setOpen(true)}>
@@ -33389,31 +33254,24 @@ function ConnectionsLanding() {
 }
 
 function SystemLanding({ onSpawnSystemThread, onOpenSystemThread }) {
-  const [activeSection, setActiveSection] = useState("default-library");
+  const [activeSection, setActiveSection] = useState(() => {
+    const s = window.__sysSection; window.__sysSection = null; return s || "default-library";
+  });
+  useEffect(() => {
+    const on = (e) => { if (e && e.detail) setActiveSection(e.detail); };
+    window.addEventListener("th:system-section", on);
+    return () => window.removeEventListener("th:system-section", on);
+  }, []);
+  const ckPending = typeof useCaretakerPending === "function" ? useCaretakerPending() : 0;
 
   // Live counts for the sidebar - hydrate from /__capabilities (cheap GET).
   const [caps, setCaps]         = useState(null);
   const [orchestratorsData, setOrchestratorsData] = useState(null);
-  // Catalog. Cheap GET; the daemon walks
-  // INSTALL_ROOT/catalog/ each call so newly-dropped sample images
-  // and edited frontmatter show up without restarting the server. (The old
-  // endpoint name `/__prototype_catalog` still answers. It reads catalog/,
-  // not the prototype/ skill-detail folder.)
-  const [protoCatalog, setProtoCatalog] = useState(null);
   const [mcpCatalog, setMcpCatalog] = useState(null);
-  const [globalFonts, setGlobalFonts] = useState(null);
   useEffect(() => {
     fetch(apiUrl("/__capabilities")).then(r => r.ok ? r.json() : null).then(setCaps).catch(() => {});
     fetch(apiUrl("/__orchestrators")).then(r => r.ok ? r.json() : null).then(setOrchestratorsData).catch(() => {});
-    fetch(apiUrl("/__catalog")).then(r => r.ok ? r.json() : null).then(setProtoCatalog).catch(() => {});
     fetch(apiUrl("/__mcp_catalog")).then(r => r.ok ? r.json() : null).then(setMcpCatalog).catch(() => {});
-    fetch(apiUrl("/__fonts?scope=global")).then(r => r.ok ? r.json() : null).then(setGlobalFonts).catch(() => {});
-  }, []);
-  // Keep the "Custom fonts" sidebar count live while the panel uploads/removes.
-  useEffect(() => {
-    const refetch = () => fetch(apiUrl("/__fonts?scope=global")).then(r => r.ok ? r.json() : null).then(setGlobalFonts).catch(() => {});
-    window.addEventListener("th:fonts-changed", refetch);
-    return () => window.removeEventListener("th:fonts-changed", refetch);
   }, []);
   // a system agent thread modified the harness (orchestrators /
   // library / skills / MCP). Re-pull every registry this tab renders.
@@ -33421,7 +33279,6 @@ function SystemLanding({ onSpawnSystemThread, onOpenSystemThread }) {
     const refetch = () => {
       fetch(apiUrl("/__capabilities")).then(r => r.ok ? r.json() : null).then(setCaps).catch(() => {});
       fetch(apiUrl("/__orchestrators")).then(r => r.ok ? r.json() : null).then(setOrchestratorsData).catch(() => {});
-      fetch(apiUrl("/__catalog")).then(r => r.ok ? r.json() : null).then(setProtoCatalog).catch(() => {});
       fetch(apiUrl("/__mcp_catalog")).then(r => r.ok ? r.json() : null).then(setMcpCatalog).catch(() => {});
     };
     window.addEventListener("th:system-changed", refetch);
@@ -33432,12 +33289,10 @@ function SystemLanding({ onSpawnSystemThread, onOpenSystemThread }) {
   const sections = [
     { id: "default-library", label: "Template Design System", count: null,
       hint: "The bundled template design system - curated retunes previewed on two surfaces + try customisation live" },
-    { id: "prototype",  label: "Catalog", count: protoCatalog ? protoCatalog.total : 548,
-      hint: "Shells · styles · aesthetics · recipes · photography · illustration · materials · motion scenes · shaders - vibes and patterns in catalog/" },
     { id: "orchestrators",   label: "Orchestrators",   count: orchestratorsData ? orchestratorsData.count : 3,
       hint: "Orchestrators that dispatch families of subagents" },
-    { id: "fonts",      label: "Custom fonts",   count: globalFonts ? globalFonts.count : 0,
-      hint: "Your uploaded font collection - shared across every project; agents check these first when proposing typography" },
+    { id: "caretaker",  label: "Caretaker",  count: ckPending || null,
+      hint: "Your background agents - what runs now, jobs and schedules, recent runs, settings" },
     { id: "skills",     label: "Skills",     count: skills.length,
       hint: "Generators - Pathway A (vendor API) or B (Claude writes file)" },
     { id: "subagents",  label: "Subagents",  count: caps ? caps.subagents.length : 63,
@@ -33476,11 +33331,8 @@ function SystemLanding({ onSpawnSystemThread, onOpenSystemThread }) {
         ${activeSection === "default-library" && html`<${DefaultLibraryLanding}/>`}
         ${activeSection === "orchestrators"   && html`<${OrchestratorsLanding} scopeLabel="workspace" withHead=${true} onSpawnSystemThread=${onSpawnSystemThread}/>`}
         ${activeSection === "connections"     && html`<${ConnectionsLanding}/>`}
+        ${activeSection === "caretaker"       && typeof CaretakerLanding === "function" && html`<${CaretakerLanding} onOpenThread=${onOpenSystemThread}/>`}
         ${activeSection === "skills"     && html`<${SkillsLanding}/>`}
-        ${activeSection === "fonts"      && html`<div className="system-fonts">
-          ${typeof CaretakerProposed === "function" && html`<${CaretakerProposed} kinds=${["font"]} onOpenThread=${onOpenSystemThread}/>`}
-          <${DSFontsPanel} scope="global"/></div>`}
-        ${activeSection === "prototype"  && html`<${PrototypeCatalogLanding} data=${protoCatalog} onSpawnSystemThread=${onSpawnSystemThread} onOpenSystemThread=${onOpenSystemThread}/>`}
         ${activeSection === "subagents"  && html`<${SubagentsLanding} caps=${caps}/>`}
         ${activeSection === "node-kinds" && html`<${NodeKindsLanding} caps=${caps}/>`}
         ${activeSection === "mcp"        && html`<${McpLanding}/>`}
@@ -33803,291 +33655,6 @@ function CcSkillCard({ skill: sk, reload }) {
   `;
 }
 
-
-// ─── PrototypeCatalogLanding ─────────────────────────────────────────────
-// The PROTOTYPE.md-backed catalog, rendered as a browsable page.
-//
-// What this surface is. Woven prototypes commit a "genre" - a shell + style +
-// aesthetic + voice tuple - before any drawing happens (see PROTOTYPE.md
-// §Step zero). The detail vocabulary for every choice lives one file per
-// option under INSTALL_ROOT/catalog/. Until now those files were only
-// readable when an agent loaded them mid-build; the user couldn't browse
-// the menu. This component fixes that: the user opens the System tab,
-// switches to "Catalog", and scans every shell / style / aesthetic /
-// recipe / photography / illustration / material the workspace ships with.
-// (Skill-detail files - step-*, scene-addendum-details, gallery-html,
-// demo-dock, raster-requirements, preflight-checklist, woven-repo-conventions,
-// slot-annotations - live in INSTALL_ROOT/prototype/ NOT in catalog/;
-// they describe HOW to draw, not WHAT, and are excluded from this catalog.)
-//
-// Sample images. Each genre can attach 0..N sample images via optional
-// YAML frontmatter (`images: [{src, reason}, ...]`). The reason is the
-// load-bearing field - it explains *what about the image* the genre is
-// referencing (a hero composition, a palette, a type pairing, a motion
-// register). When the user commits a direction the catalog images become
-// the design references the project builds toward, since most Woven
-// projects have no separate design system to point at.
-//
-// Non-determinism callout. The component renders an explicit reminder
-// that picks aren't deterministic - a finished design often gradients
-// between recipes or borrows one aesthetic's palette while wearing
-// another shell. The note comes back from the daemon so chat-side
-// agents and this UI agree on the wording.
-function PrototypeCatalogLanding({ data, onSpawnSystemThread, onOpenSystemThread, initialFilter }) {
-  // The active filter - "all" lists every group sequentially; selecting
-  // one category shows only that group. Same chip pattern as
-  // SubagentsLanding so the System tab stays consistent.
-  const [filterKey, setFilterKey] = useState(initialFilter || "all");
-  const [query, setQuery] = useState("");
-  // "proposed" is not a library group: it shows what Caretaker's workers
-  // found for the library (entries and images; fonts wait in Custom fonts).
-  const ckPending = useCaretakerPending(["entry", "image"]);
-  // Per-card image overlay (lightbox). Holds {src, reason, title} when open.
-  const [zoom, setZoom] = useState(null);
-  // Progressive (infinite-scroll) render window. The catalog is ~500 cards
-  // each carrying a full-res sample PNG; mounting them all at once is what made
-  // this page heavy. Instead we mount the first BATCH and append the next BATCH
-  // whenever the bottom sentinel scrolls into view, so the first screen paints
-  // its images immediately and the rest stream in as the user scrolls.
-  const BATCH = 24;
-  const [renderLimit, setRenderLimit] = useState(BATCH);
-  const sentinelRef = useRef(null);
-
-  // NB: the `!data` early return lives below the hooks (after the effects), so
-  // hook order stays stable across the loading → loaded transition. Everything
-  // here is null-safe so it can compute before data lands.
-  const groups = data && Array.isArray(data.groups) ? data.groups : [];
-  const total  = (data && data.total) || 0;
-
-  // Apply the text filter to every group's items (case-insensitive match
-  // against title / slug / summary). Empty filter passes everything.
-  const q = query.trim().toLowerCase();
-  const filterItem = (it) => {
-    if (!q) return true;
-    return (it.title || "").toLowerCase().includes(q)
-        || (it.slug  || "").toLowerCase().includes(q)
-        || (it.summary || "").toLowerCase().includes(q);
-  };
-  const visibleGroups = (filterKey === "all" ? groups : groups.filter(g => g.key === filterKey))
-    .map(g => ({ ...g, items: g.items.filter(filterItem) }))
-    .filter(g => g.items.length > 0);
-  const filteredTotal = visibleGroups.reduce((sum, g) => sum + g.items.length, 0);
-
-  // Walk groups in order and only mount cards up to renderLimit. Each capped
-  // group keeps its FULL count for the header badge while rendering a slice.
-  let budget = renderLimit;
-  const cappedGroups = [];
-  for (const g of visibleGroups) {
-    if (budget <= 0) break;
-    const slice = g.items.slice(0, budget);
-    budget -= slice.length;
-    cappedGroups.push({ ...g, items: slice, fullCount: g.items.length });
-  }
-  const renderedCount = cappedGroups.reduce((sum, g) => sum + g.items.length, 0);
-  const hasMore = renderedCount < filteredTotal;
-
-  // Reset the window to the top whenever the filter or query changes, so a
-  // narrowed result set doesn't inherit a deep scroll offset.
-  useEffect(() => { setRenderLimit(BATCH); }, [filterKey, q]);
-
-  // Append the next batch when the sentinel nears the viewport. rootMargin
-  // pre-loads ~600px early so scrolling feels continuous, not stop-start. The
-  // effect re-runs on renderedCount so the observer re-arms after each append.
-  useEffect(() => {
-    if (!hasMore) return;
-    const el = sentinelRef.current;
-    if (!el || typeof IntersectionObserver === "undefined") return;
-    const io = new IntersectionObserver((entries) => {
-      if (entries.some(e => e.isIntersecting)) setRenderLimit(l => l + BATCH);
-    }, { rootMargin: "600px 0px" });
-    io.observe(el);
-    return () => io.disconnect();
-  }, [hasMore, renderedCount]);
-
-  if (!data) {
-    return html`<div className="ref-loading">Loading catalog…</div>`;
-  }
-
-  return html`
-    <div className="ref-root">
-      <${SystemSectionHead}
-        name="Catalog"
-        count=${total}
-        desc="The vocabulary every Woven prototype inherits from. Each category feeds a specific consumer:"
-        action=${onSpawnSystemThread && html`<${SystemAddBar} kind="catalog" onSpawn=${onSpawnSystemThread}/>`}
-        extra=${html`<ul className="ref-header-categories">
-          <li><strong>Shells · Styles · Aesthetics · Recipes</strong> - read by the <code>/prototype</code> skill when a project commits a direction.</li>
-          <li><strong>Photography</strong> - read by <code>photography-orchestrator</code> to art-direct raster-photo slots.</li>
-          <li><strong>Illustration</strong> - read by <code>illustration-orchestrator</code> to art-direct raster-foreground slots.</li>
-          <li><strong>Materials</strong> - read by <code>material-orchestrator</code> for the post-pass fidelity layer (glass, clay, chrome, holographic, paper grain, film grain, etc.).</li>
-          <li><strong>Motion scenes</strong> - read by <code>motion-studio-orchestrator</code> for full-bleed video / motion-raster scene techniques (scroll-driven, pointer-driven, ambient, scene choreography).</li>
-          <li><strong>Illustrative shaders</strong> - read by <code>shader-orchestrator</code> to pick stackable animated shader stacks (source → filter) for procedural / generative slots.</li>
-        </ul>`}
-      />
-
-      <div className="ref-filter-row">
-        <button
-          className=${"ref-filter-chip" + (filterKey === "all" ? " is-active" : "")}
-          onClick=${() => setFilterKey("all")}
-        >All <span className="ref-filter-count">${total}</span></button>
-        ${(ckPending > 0 || filterKey === "proposed") && html`
-          <button
-            className=${"ref-filter-chip" + (filterKey === "proposed" ? " is-active" : "")}
-            onClick=${() => setFilterKey("proposed")}
-            title="Made by the caretaker jobs, waiting for your Accept or Reject"
-          >Proposed <span className="ref-filter-count">${ckPending}</span></button>
-        `}
-        ${groups.map(g => html`
-          <button
-            key=${g.key}
-            className=${"ref-filter-chip" + (filterKey === g.key ? " is-active" : "")}
-            onClick=${() => setFilterKey(g.key)}
-            title=${g.description}
-          >${g.label} <span className="ref-filter-count">${g.items.length}</span></button>
-        `)}
-        <input
-          className="proto-catalog-search"
-          placeholder="Filter by name or text…"
-          value=${query}
-          onInput=${e => setQuery(e.target.value)}
-        />
-      </div>
-
-      ${filterKey === "proposed" && html`<${CaretakerProposals} onOpenThread=${onOpenSystemThread} query=${query} kinds=${["entry", "image"]}/>`}
-
-      ${q && filterKey !== "proposed" && html`<div className="proto-catalog-filter-result">Showing ${filteredTotal} of ${total} matching “${query}”.</div>`}
-
-      ${visibleGroups.length === 0 && filterKey !== "proposed" && html`
-        <div className="ref-empty">No detail files match the current filter.</div>
-      `}
-
-      ${cappedGroups.map(g => html`
-        <div key=${g.key} className="ref-group proto-catalog-group" data-cat=${g.key}>
-          <div className="ref-group-head">
-            <div className="ref-group-title">${g.label} <span className="ref-group-count">${g.fullCount}</span></div>
-            <div className="ref-group-desc">${g.description}</div>
-          </div>
-          <div className="proto-catalog-grid">
-            ${g.items.map(it => html`<${PrototypeGenreCard}
-              key=${it.slug}
-              item=${it}
-              category=${g.key}
-              onZoom=${(img) => setZoom({ ...img, title: it.title })}
-            />`)}
-          </div>
-        </div>
-      `)}
-
-      ${hasMore && html`
-        <div ref=${sentinelRef} className="proto-catalog-sentinel" aria-hidden="true">
-          <span className="proto-catalog-sentinel-spinner"></span>
-          Loading more… ${renderedCount} of ${filteredTotal}
-        </div>
-      `}
-
-      ${zoom && createPortal(html`
-        <div className="proto-catalog-zoom" onClick=${() => setZoom(null)} role="dialog" aria-label="Image preview">
-          <button title="Close preview"
-            className="proto-catalog-zoom-close"
-            onClick=${(e) => { e.stopPropagation(); setZoom(null); }}
-            aria-label="Close preview"
-          ><${Icon.Close}/></button>
-          <figure className="proto-catalog-zoom-figure" onClick=${(e) => e.stopPropagation()}>
-            <img className="proto-catalog-zoom-img" src=${apiUrl(zoom.src)} alt=${zoom.reason || zoom.title}/>
-            <figcaption className="proto-catalog-zoom-caption">
-              <strong>${zoom.title}</strong>
-              ${zoom.reason && html`<span> - ${zoom.reason}</span>`}
-            </figcaption>
-          </figure>
-        </div>
-      `, document.body)}
-    </div>
-  `;
-}
-
-// One card per detail .md. Title + slug + short summary + image strip.
-// Images are clickable to enlarge; reasons display under each image so
-// the user understands *why* that reference belongs to this genre.
-function PrototypeGenreCard({ item, category, onZoom }) {
-  const [open, setOpen] = useState(false);
-  const hasImages = item.images && item.images.length > 0;
-  return html`
-    <article className=${"proto-catalog-card" + (open ? " is-open" : "")} data-cat=${category}>
-      <header
-        className="proto-catalog-card-head"
-        onClick=${() => setOpen(x => !x)}
-        title=${open ? "Click to collapse" : "Click to expand"}
-      >
-        <span className="proto-catalog-card-disclosure" aria-hidden="true">${open ? "▼" : "▶"}</span>
-        <div className="proto-catalog-card-titles">
-          <div className="proto-catalog-card-title">${item.title}</div>
-          <code className="proto-catalog-card-slug">${item.slug}</code>
-        </div>
-        <span className="proto-catalog-card-imgcount" title=${hasImages
-          ? `${item.images.length} reference image${item.images.length === 1 ? "" : "s"} attached`
-          : "No reference images yet - add via the file's frontmatter"}>
-          ${hasImages ? `${item.images.length} ref${item.images.length === 1 ? "" : "s"}` : "no refs yet"}
-        </span>
-      </header>
-
-      ${item.summary && html`
-        <div className="proto-catalog-card-summary">${item.summary}</div>
-      `}
-
-      <div className="proto-catalog-card-imgstrip" data-empty=${!hasImages}>
-        ${hasImages
-          ? item.images.map((img, i) => html`
-              <figure key=${i} className=${"proto-catalog-thumb" + (img.exists ? "" : " is-missing")}>
-                <button
-                  type="button"
-                  className="proto-catalog-thumb-btn"
-                  onClick=${() => img.exists && onZoom && onZoom(img)}
-                  title=${img.exists
-                    ? (img.reason || "Open full size")
-                    : "Image file not on disk yet - add it to prototype/ to populate this reference"}
-                  disabled=${!img.exists}
-                >
-                  ${img.exists
-                    ? html`<img src=${apiUrl(img.src)} alt=${img.reason || item.title} loading="lazy" decoding="async"/>`
-                    : html`<span className="proto-catalog-thumb-placeholder">placeholder</span>`}
-                </button>
-                ${img.reason && html`<figcaption className="proto-catalog-thumb-caption">${img.reason}</figcaption>`}
-              </figure>
-            `)
-          : html`
-              <div className="proto-catalog-thumb-empty">
-                <span className="proto-catalog-thumb-empty-glyph" aria-hidden="true">▦</span>
-                <span>No sample images yet. Drop a <code>${item.slug}-1.png</code> into
-                <code>prototype/</code> and reference it in this file's frontmatter to use it as a
-                project design reference.</span>
-              </div>
-            `}
-      </div>
-
-      ${open && html`
-        <div className="proto-catalog-card-meta">
-          <div className="proto-catalog-card-meta-row">
-            <span className="proto-catalog-card-meta-label">File</span>
-            <code className="ref-chip ref-chip-path">${item.path}</code>
-          </div>
-          <div className="proto-catalog-card-meta-row">
-            <span className="proto-catalog-card-meta-label">Used by</span>
-            <span className="proto-catalog-card-meta-value">
-              The prototype skill - the agent reads <code>${item.path}</code> when this slug is the
-              committed pick for the ${category} axis.
-            </span>
-          </div>
-          <div className="proto-catalog-card-meta-row">
-            <span className="proto-catalog-card-meta-label">Open file</span>
-            <a className="proto-catalog-card-meta-link" href=${apiUrl("/" + item.path)} target="_blank" rel="noopener">
-              View raw markdown ↗
-            </a>
-          </div>
-        </div>
-      `}
-    </article>
-  `;
-}
 
 
 // ─── SubagentsLanding ─────────────────────────────────────────────────────
@@ -36140,9 +35707,17 @@ function ProjectsLanding({ info, projects, onReload }) {
   const [filter, setFilter] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [housekeepingOpen, setHousekeepingOpen] = useState(false);
-  // Top-level landing tabs. "projects" is the legacy default; "orchestrators"
-  // surfaces the orchestrator registry (per .claude/agents/*.manifest.json).
-  const [activeTab, setActiveTab] = useState("projects");
+  // Top-level landing tabs. The catalog board opens first; a first run (setup
+  // still to do, or no project yet with the tour pending) opens on Projects,
+  // where the setup card and the tour live, until the user picks a tab.
+  const [activeTab, setActiveTabRaw] = useState("catalog");
+  const tabPickedRef = useRef(false);
+  const setActiveTab = useCallback((id) => { tabPickedRef.current = true; setActiveTabRaw(id); }, []);
+  useEffect(() => {
+    const on = (e) => { if (e && e.detail) setActiveTab(e.detail); };
+    window.addEventListener("th:landing-tab", on);
+    return () => window.removeEventListener("th:landing-tab", on);
+  }, [setActiveTab]);
   // Share mode - count for the Shares tab chip. Seeded once on mount;
   // SharesLanding keeps it fresh while that tab is open (onCountChange).
   const [shareCount, setShareCount] = useState(null);
@@ -36215,14 +35790,20 @@ function ProjectsLanding({ info, projects, onReload }) {
     fetchSystemThreads();
     return body;
   }, [systemPermMode, fetchSystemThreads]);
-  const openSystemThread = useCallback((run) => {
-    // The Caretaker's chat lives in its own tab, always open: go there instead of a drawer.
-    if (run && run.section === "caretaker" && typeof caretakerFocusChat === "function") {
-      setSystemRun(null); setActiveTab("caretaker"); caretakerFocusChat({ composer: true });
-      return;
-    }
-    setSystemRun(run);
-  }, []);
+  const openSystemThread = useCallback((run) => { setSystemRun(run); }, []);
+  // The Caretaker works in the background; its chat slides in on request
+  // (caretakerFocusChat from the board, a run row, a review card).
+  const systemRunRef = useRef(null);
+  systemRunRef.current = systemRun;
+  useEffect(() => {
+    const on = () => {
+      const cur = systemRunRef.current;
+      if (cur && cur.section === "caretaker") return;
+      caretakerOpenThread(openSystemThread).catch(e => uiAlert(e.message || String(e), { title: "Could not open the Caretaker" }));
+    };
+    window.addEventListener("th:caretaker-open-chat", on);
+    return () => window.removeEventListener("th:caretaker-open-chat", on);
+  }, [openSystemThread]);
   const onSystemRunComplete = useCallback(() => {
     fetchSystemThreads();
     // always re-pull the System registries when a system thread
@@ -36288,6 +35869,19 @@ function ProjectsLanding({ info, projects, onReload }) {
       setGuideTourStage("landing");
   }, [tourStage, activeTab, onboardingReady, setupNeeded, wizardOpen, projects.length]);
   const tourOpen = tourStage === "landing" && activeTab === "projects" && !setupNeeded && !wizardOpen;
+  useEffect(() => {
+    if (tabPickedRef.current || !onboardingReady) return;
+    if (wizardOpen || (projects.length === 0 && tourStage == null)) setActiveTabRaw("projects");
+  }, [onboardingReady, wizardOpen, projects.length, tourStage]);
+  const boardFileRef = useRef(null);
+  const [boardAddOpen, setBoardAddOpen] = useState(false);
+  const boardAddRef = useRef(null);
+  useEffect(() => {
+    if (!boardAddOpen) return;
+    const off = (e) => { if (boardAddRef.current && !boardAddRef.current.contains(e.target)) setBoardAddOpen(false); };
+    document.addEventListener("mousedown", off);
+    return () => document.removeEventListener("mousedown", off);
+  }, [boardAddOpen]);
   const tourIdx = (creating || cloningGithub) ? 1 : 0;
   const tourSteps = [
     { targets: [".landing-empty .landing-new-btn", ".landing-new-split", ".landing-new-btn"], pickFirst: true,
@@ -36594,12 +36188,12 @@ function ProjectsLanding({ info, projects, onReload }) {
             <div className="landing-tabs">
               ${[
                 // Icon-only tabs: the label lives in the tooltip and for screen readers.
+                ["catalog", "Catalog", "Catalog - vibes, patterns, fonts and your own pins", Icon.Image, typeof CatalogBoard === "function"],
                 ["projects", "Projects", "Projects - your projects in this workspace", Icon.Folder, true],
                 ["shares", "Shares", "Shares - shared prototypes, links and review comments", Icon.Share, true],
                 ["designsystems", "Design systems", "Design systems - global design systems, shared across projects", Icon.Palette,
                  !!(info && info.workspaceDir)],
                 ["system", "Capabilities", "Capabilities - orchestrators, skills, subagents and node kinds the app ships", Icon.Layers, true],
-                ["caretaker", "Caretaker", "Caretaker - your background agents and what they have waiting for your review", Icon.Spark, true],
               ].filter(t => t[4]).map(([id, label, tip, Ico]) => html`
                 <button key=${id}
                   className=${"landing-tab is-icon" + (activeTab === id ? " is-active" : "")}
@@ -36612,6 +36206,28 @@ function ProjectsLanding({ info, projects, onReload }) {
             </div>
             <div className="landing-titlebar-right">
               ${systemThreads.length > 0 && html`<${SystemAgentThreadButton} threads=${systemThreads} onOpen=${openSystemThread}/>`}
+              ${activeTab === "catalog" && html`
+              <div className="landing-actions">
+                <button className="landing-tab is-icon" title="Caretaker - chat with the agent that looks after your catalog"
+                  aria-label="Caretaker" data-tip-above="" onClick=${() => boardOpenCaretaker()}><${Icon.Spark}/></button>
+                <div className="landing-new-split" ref=${boardAddRef}>
+                  <button className="landing-new-btn" onClick=${() => { setBoardAddOpen(false); boardFileRef.current && boardFileRef.current.click(); }}>
+                    <${Icon.Plus}/><span>Add</span>
+                  </button>
+                  <button className="landing-new-caret" aria-label="More ways to add" title="More ways to add"
+                    onClick=${() => setBoardAddOpen(o => !o)}><${Icon.Chev}/></button>
+                  ${boardAddOpen && html`
+                    <div className="popover landing-new-menu">
+                      <button className="popover-item" onClick=${() => { setBoardAddOpen(false); boardFileRef.current && boardFileRef.current.click(); }}>
+                        <span className="popover-item-icon"><${Icon.Image}/></span><span>Images or fonts…</span></button>
+                      <button className="popover-item" onClick=${() => { setBoardAddOpen(false); window.dispatchEvent(new CustomEvent("th:board-add", { detail: { link: true } })); }}>
+                        <span className="popover-item-icon"><${Icon.Link}/></span><span>From a link…</span></button>
+                    </div>`}
+                  <input ref=${boardFileRef} type="file" multiple hidden accept="image/*,.woff,.woff2,.ttf,.otf"
+                    onChange=${(e) => { const files = [...(e.target.files || [])]; e.target.value = "";
+                      if (files.length) window.dispatchEvent(new CustomEvent("th:board-add", { detail: { files } })); }}/>
+                </div>
+              </div>`}
               ${activeTab === "projects" && html`
               <div className="landing-actions">
                 ${projects.length > 0 && html`
@@ -36671,7 +36287,9 @@ function ProjectsLanding({ info, projects, onReload }) {
         run=${systemRun}
         variant="system"
         targetBar=${systemRun.section === "caretaker" && typeof CaretakerChatBar === "function"
-          ? html`<${CaretakerChatBar} onShow=${() => { setSystemRun(null); setActiveTab("caretaker"); caretakerShowReview(); }}/>`
+          ? html`<${CaretakerChatBar} onShow=${() => { setSystemRun(null); caretakerShowReview(); }}
+              onJobs=${() => { setSystemRun(null); window.__sysSection = "caretaker"; setActiveTab("system");
+                window.dispatchEvent(new CustomEvent("th:system-section", { detail: "caretaker" })); }}/>`
           : null}
         onClose=${() => { setSystemRun(null); fetchSystemThreads(); }}
         onStop=${() => {}}
@@ -36690,22 +36308,13 @@ function ProjectsLanding({ info, projects, onReload }) {
       <main className="landing-main">
         <div className="landing-main-inner">
 
+        ${activeTab === "catalog" && html`<${CatalogBoard}
+          setupNeeded=${onboardingReady && setupNeeded}
+          onFinishSetup=${() => setActiveTab("projects")}
+          onOpenCaretaker=${(item) => boardOpenCaretaker(item)}/>`}
         ${activeTab === "shares" && html`<${SharesLanding} onCountChange=${setShareCount}/>`}
         ${activeTab === "designsystems" && html`<${GlobalDsLanding} onCountChange=${setGdsCount}/>`}
         ${activeTab === "system" && html`<${SystemLanding} onSpawnSystemThread=${spawnSystemThread} onOpenSystemThread=${openSystemThread}/>`}
-        ${activeTab === "caretaker" && html`<${CaretakerTab} onOpenThread=${openSystemThread}
-          chat=${(run) => html`<${ChatDrawer}
-            run=${run}
-            variant="system"
-            embedded=${true}
-            targetBar=${html`<${CaretakerChatBar} onShow=${() => caretakerShowReview()}/>`}
-            onClose=${() => {}}
-            onStop=${() => {}}
-            onRunComplete=${onSystemRunComplete}
-            onStatusChange=${() => {}}
-            permissionMode=${systemPermMode}
-            onStartNewChat=${(text) => spawnSystemThread({ section: "caretaker", prompt: text, title: text.slice(0, 60) })}
-          />`}/>`}
 
         ${activeTab === "projects" && creating && html`<${NewProjectWizard}
           workspaceProjects=${projects}

@@ -1,8 +1,10 @@
 Find typefaces worth adding to the user's custom font collection: families newly released, newly made free, or newly open-licensed in the last three months. Bring the free ones with you, so the user can add them from the card in one click.
 
-Where to look: independent foundry release pages and newsletters (for example Future Fonts, Velvetyne, Collletttivo, Pangram Pangram, Displaay, Dinamo, Commercial Type, Production Type, Klim, OH no Type, Fontshare, Open Foundry, Google Fonts new additions) and type news (Fonts In Use, Typewolf, I Love Typography). Verify every claim on the foundry's own page.
+Where to look: independent foundry release pages and newsletters (for example Future Fonts, Velvetyne, Collletttivo, Pangram Pangram, Displaay, Dinamo, Commercial Type, Production Type, Klim, OH no Type, Fontshare, Open Foundry) and type news (Fonts In Use, Typewolf, I Love Typography). Verify every claim on the foundry's own page.
 
-What the user already has: GET $TH_DAEMON_URL/__fonts?scope=global lists the collection (family, cat, roles, note). Skip anything already in it. Count the families per class (cat) first: classes with few or none are the gaps, and finds that fill them count for more. If the collection is empty, aim for a balanced start: a text sans, a text serif, a mono and a display face.
+What the user already has: GET $TH_DAEMON_URL/__fonts?scope=global lists the collection (family, cat, roles, note, and `taste`: whether they like a family and their tags for it). Skip anything already in it, and lean toward the kind of faces they like.
+
+Google Fonts is already on the user's board (Fonts, then Google Fonts) and adds in one click, so do not bring its files. GET $TH_DAEMON_URL/__gfonts/meta?sort=newest&limit=40 lists its newest families with category, designers and date; bring one only when it clearly fills a gap, as a finding with links and no files. Count the families per class (cat) first: classes with few or none are the gaps, and finds that fill them count for more. If the collection is empty, aim for a balanced start: a text sans, a text serif, a mono and a display face.
 
 A finding is ONE typeface and gives:
 - family and foundry;

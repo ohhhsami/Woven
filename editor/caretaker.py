@@ -642,6 +642,9 @@ def _spawn_worker(key: str, why: str = "start") -> str:
         args += ["--add-dir", extra]
     run_id = uuid.uuid4().hex[:16]
     env = S._build_child_env("claude", run_id, project_root=root, project_id="__system")
+    # A worker is one short turn in its own context and cannot start the image
+    # checker (Task is denied): looking at pictures is part of its job.
+    env["TH_VISUAL_GUARD"] = "0"
     proc = S._spawn_runtime_process("claude", [bin_path, *args], cwd=root, stdin=subprocess.PIPE,
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, bufsize=1,
                                     start_new_session=True)
@@ -1566,6 +1569,100 @@ def ask_again(pid: str, note: str) -> dict:
     return {"ok": True, "id": pid, "runKey": prop.get("runKey")}
 
 
+# ── the user's own pins ────────────────────────────────────────────────────
+# A picture the user pins to the catalog board gets a first look from the pin
+# assessor (a shipped worker): a family, tags, the closest entries, a line.
+# Pins wait a little so a burst of drops is one run.
+
+PIN_ASSESSOR = "pin-assessor"
+PIN_SETTLE_S = 120
+PIN_BATCH = 12
+
+
+def pins_added(ids: list) -> None:
+    with _LOCK:
+        d = load()
+        q = [x for x in (d["state"].get("pinQueue") or []) if x not in ids] + list(ids)
+        d["state"]["pinQueue"] = q[-60:]
+        d["state"]["pinQueueAt"] = time.time()
+        save(d)
+
+
+def _try_pin_assess() -> None:
+    d = load()
+    q = d["state"].get("pinQueue") or []
+    if not q or time.time() - float(d["state"].get("pinQueueAt") or 0) < PIN_SETTLE_S:
+        return
+    if not _member(PIN_ASSESSOR) or not availability()["muse"]["ok"]:
+        return
+    batch = q[:PIN_BATCH]
+    focus = ("Look at these pins the user just added to their catalog board and assess each one:\n"
+             + S._taste.pin_brief(batch))
+    res = start_job(PIN_ASSESSOR, "pins", focus)
+    if res.get("ok") or not res.get("busy"):
+        with _LOCK:
+            d = load()
+            d["state"]["pinQueue"] = [x for x in (d["state"].get("pinQueue") or []) if x not in batch]
+            save(d)
+
+
+def save_assessment(run_key: str, body: dict) -> dict:
+    r = load()["state"]["runs"].get(run_key)
+    if not r or r.get("job") != PIN_ASSESSOR or r.get("status") != "running":
+        raise ValueError("unknown or finished pin assessor run %r" % run_key)
+    pin = str(body.get("pin") or "")
+    if ("`%s`" % pin) not in (r.get("focus") or ""):
+        raise ValueError("pin %r is not part of this run" % pin)
+    return {"ok": True, "suggested": S._taste.set_suggested(pin, body)}
+
+
+def promote_pin(card_id: str) -> dict:
+    """The user wants one of their pins in the catalog: Muse drafts the entry
+    from it (checked as a draft like any other), and it comes back as a New
+    card the user adds."""
+    if not card_id.startswith("o:"):
+        return {"ok": False, "error": "only your own pins are turned into entries this way"}
+    brief = S._taste.pin_brief([card_id])
+    if not brief:
+        return {"ok": False, "error": "no such pin"}
+    focus = ("Draft ONE catalog entry from this pin the user saved. Their tags and notes say what they "
+             "like about it; the pictures are references to describe, not sample images to reuse (draw "
+             "fresh samples). Pick the family that fits, find the closest existing entries so the new one "
+             "is genuinely different, and say in `why` what this pin adds.\n" + brief)
+    res = start_job("muse", "pin", focus)
+    if res.get("ok"):
+        S._taste.set_proposal(card_id, res["runKey"])
+    return res
+
+
+def dismiss(pid: str) -> dict:
+    """The user removed a waiting find from the board. Not a taste signal:
+    it never reaches the rejection feed, it is only kept out of the next
+    runs so it is not brought back."""
+    with _LOCK:
+        prop = _load_prop(pid)
+        if not prop or prop.get("status") != "pending":
+            raise ValueError("no pending proposal %r" % pid)
+        prop["status"] = "dismissed"
+        prop["decidedAt"] = time.time()
+        _save_prop(prop)
+    _append_jsonl(_p("dismissed.jsonl"), {
+        "at": time.time(), "id": pid, "kind": prop.get("kind"), "family": prop.get("family"),
+        "slug": prop.get("slug") or prop.get("target"), "title": prop.get("title")})
+    return {"ok": True, "id": pid}
+
+
+def undismiss(pid: str) -> dict:
+    with _LOCK:
+        prop = _load_prop(pid)
+        if not prop or prop.get("status") != "dismissed":
+            raise ValueError("no removed proposal %r" % pid)
+        prop["status"] = "pending"
+        prop.pop("decidedAt", None)
+        _save_prop(prop)
+    return {"ok": True, "id": pid}
+
+
 def reject(pid: str, reason: str) -> dict:
     with _LOCK:
         prop = _load_prop(pid)
@@ -1769,7 +1866,23 @@ def _memory_blocks(for_worker: bool = False) -> list:
                              (r.get("summary") or "").replace("\n", " ")[:500]) for r in runs) or "(none yet)"))
     out.append("## Waiting for the user (approved, do not repeat)\n%s\n" % ("\n".join(
         "- %s: %s" % (p.get("slug") or p.get("target"), p.get("title") or "") for p in waiting) or "(none)"))
+    dismissed = _read_jsonl(_p("dismissed.jsonl"))[-20:]
+    if dismissed:
+        out.append("## The user removed these from the board (not a dislike, just not wanted: do not bring "
+                   "them back)\n%s\n" % "\n".join("- %s (%s)" % (r.get("slug") or r.get("title") or "?",
+                                                                r.get("family") or r.get("kind") or "")
+                                                   for r in dismissed))
+    out.append(_taste_block())
     return out
+
+
+def _taste_block() -> str:
+    """The user's taste board, as the digest agents read (scoped marks)."""
+    try:
+        text = S._taste.digest()
+    except Exception:
+        return ""
+    return "#" + text.strip() + "\n"
 
 
 _MANAGER_ROLE = (
@@ -1778,8 +1891,8 @@ _MANAGER_ROLE = (
     "the background as its own agent. You decide which worker a request belongs to and start it, check what "
     "it brings back, and present only what passes. The user never talks to a worker. A worker's results "
     "reach you as DRAFTS the user cannot see: you check every one, send weak ones back once, drop bad ones, "
-    "and only what passes reaches the user as cards they accept or reject (Waiting for review in the "
-    "Caretaker tab).\n\n"
+    "and only what passes reaches the user as cards on the catalog board (under New), where they add or "
+    "turn them down.\n\n"
     "Never do a worker's job yourself. You have no web search and cannot edit files, on purpose: material "
     "you wrote into the chat could not be checked, kept or accepted.\n\n"
     "Why the bar is high: what passes goes into use. Library entries are the vocabulary every Woven build "
@@ -1795,7 +1908,11 @@ _MANAGER_RULES = (
     "returns text.\n"
     "- A run can be sent back once. After that: approve or drop.\n"
     "- Never use em or en dashes. Hyphen, comma or colon instead.\n"
-    "- The user reads your card and a few lines, not your transcript. Keep messages short.\n")
+    "- The user reads your card and a few lines, not your transcript. Keep messages short.\n"
+    "- The user's taste board (in your context: liked and disliked tags, cards and notes) is the strongest "
+    "signal of what to look for. Steer workers toward what is liked, keep one exploratory find per run just "
+    "outside it, and never bring back what is disliked, removed or dismissed. A mark scoped to one family "
+    "holds for that family only.\n")
 
 # What a worker can deliver. Each kind has what Accept does with it (accept(),
 # named by `button` on the user's card) and how the Caretaker checks it. A run is checked by the kinds its worker
@@ -1825,6 +1942,9 @@ DELIVERABLES = {
         "with what must be true of each: it shows this typeface (describe its look from the finding) in real "
         "use, as its caption says, legible, not a different font and not an unrelated image. A finding whose "
         "pictures fail goes back to the worker for better ones; with none it cannot pass.")},
+    "assessment": {"label": "pin assessments", "button": "", "done": "", "check": (
+        "Pin assessments go straight to the user's board as suggestions the user may take one by one; "
+        "you do not check them.")},
     "note": {"label": "notes", "button": "Got it", "done": "Seen", "check": (
         "Notes: true (check the evidence it names; open the file or page when unsure), useful to the user, "
         "specific (where, what, why it matters), and not a repeat of anything delivered before or marked "
@@ -2183,7 +2303,7 @@ def _is_worker(job: str) -> bool:
     return bool(job) and job not in RESERVED_JOBS and load_worker(job) is not None
 
 
-WORKER_DELIVERS = ("note", "font")   # what a worker made on request may deliver
+WORKER_DELIVERS = ("note", "font", "assessment")   # what a worker made on request may deliver
 
 
 def _delivers(w: dict) -> list:
@@ -2669,6 +2789,12 @@ def custom_worker_text(run_key: str, run: dict) -> str:
         out.append("## Not useful before\n" + "\n".join(
             "- %s: %s" % (r.get("title") or r.get("slug") or "?", r.get("reason") or "no reason given")
             for r in past + drops) + "\n")
+    out.append(_taste_block())
+    if "assessment" in _delivers(w):
+        out[1] = out[1].replace("FINDINGS: read-only notes the user reads.",
+                                "ASSESSMENTS of the pictures the user pinned: suggestions on their board.")
+        out.append(_ASSESS_CONTRACT % {"url": URL, "run": run_key})
+        return "\n".join(out)
     out.append(
         "## Delivering a finding\n`title` names it in a few words (a name, not a sentence; a font is its family "
         "name); the pitch goes in `summary`. Write the body (markdown: what you found, where, why it matters, evidence) to "
@@ -2685,6 +2811,19 @@ def custom_worker_text(run_key: str, run: dict) -> str:
         % (_scratch(run_key), _scratch(run_key), URL, run_key, _scratch(run_key), SAMPLE_MAX,
            _FONT_CONTRACT % (_scratch(run_key), FONT_MAX_FILES) if "font" in _delivers(w) else ""))
     return "\n".join(out)
+
+
+_ASSESS_CONTRACT = (
+    "## Delivering an assessment (one per pin listed in this run)\n"
+    "Look at the pin's pictures (Read the files), then POST `{\"pin\": \"<pin id>\", \"family\": "
+    "\"<one of: %s>\", \"tags\": [\"3 to 8 short lowercase words a designer would file it under\"], "
+    "\"closest\": [\"<slugs of the 1 to 3 nearest catalog entries>\"], \"note\": \"one line: what it is and "
+    "what makes it distinct\", \"title\": \"a short name for it\"}` to `%%(url)s/__caretaker/assessment?run=%%(run)s`. "
+    "Find the closest entries with `curl -s $TH_DAEMON_URL/__catalog` (titles and summaries per family). "
+    "Tags describe what is visible (palette, texture, era, layout, type), never praise. These are "
+    "suggestions the user takes one by one, so prefer fewer, sharper tags.\n\n"
+    "## Finish\nReport to the Caretaker (your final message): one line per pin (id, family, tags).\n"
+    % ", ".join(f["prefix"] for f in _catalog.FAMILIES))
 
 
 _FONT_CONTRACT = (
@@ -3200,6 +3339,7 @@ def _tick() -> None:
     _check_workers()
     _try_resumes()
     _try_reviews()
+    _try_pin_assess()
     for m in team():
         jstate = (d["state"]["jobs"].get(m["id"]) or {}) if m.get("core") else {"lastRunAt": m.get("lastRunAt")}
         if not _due(m, jstate, now):
@@ -3379,6 +3519,13 @@ def handle_post(h, path: str, qs):
             return h._reply(200, decide_worker(m.group(1), m.group(2)))
         if path == "/__caretaker/findings":
             return h._reply(200, create_finding(_q(qs, "run"), body))
+        if path == "/__caretaker/assessment":
+            return h._reply(200, save_assessment(_q(qs, "run"), body))
+        if path == "/__caretaker/promote":
+            if not _from_page(h):
+                return h._reply(403, {"error": "only the page can ask for this"})
+            res = promote_pin(str(body.get("id") or ""))
+            return h._reply(200 if res.get("ok") else 409, res)
         if path == "/__caretaker/report":
             key = _q(qs, "run")
             if not load()["state"]["runs"].get(key):

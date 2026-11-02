@@ -1,0 +1,1211 @@
+"""Taste: the catalog board and what the user thinks of each card.
+
+The board (GET /__catalog/board) is every reference in one list: catalog
+entries, the Caretaker's waiting finds, installed fonts and the user's own
+pins (images they dropped, pasted or linked). Each card can carry the user's
+taste: a like or dislike for the card, tags that are liked, disliked or
+neutral, boxes on parts of an image, and free notes with #tags and [[links]].
+
+Taste lives in the workspace as plain notes the user can open in any Markdown editor:
+
+  taste/pins/<card>.md        one note per card the user marked, saved or wrote
+                              about; frontmatter values are JSON (valid YAML)
+  taste/pins/<card>/          images of an own pin
+  taste/.trash/               own pins the user removed (restorable)
+  taste/specimens/            font specimen pictures drawn by the page
+  .catalog-removed/<slug>/    catalog entries the user removed, with the
+                              roster line they had (restorable; applied again
+                              after an app update)
+
+Every mark has a scope: "global", a kind ("vibe" / "pattern") or one family
+prefix ("photo", "material", "font", ...). A no that holds for materials
+only never leaks into photography.
+
+Writes are page-only (the same Origin / Referer check as the Caretaker):
+agents read taste through the digest, never change it.
+
+Bound to serve.py at import (first binder wins, like caretaker.bind).
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import os
+import re
+import shutil
+import struct
+import subprocess
+import threading
+import time
+import urllib.parse
+import urllib.request
+import uuid
+
+import catalog as _catalog
+
+S = None  # the serve module
+
+
+def bind(serve_module) -> None:
+    """First binder wins (see caretaker.bind for why serve.py binds twice)."""
+    global S
+    if S is None:
+        S = serve_module
+    return ""
+
+
+_LOCK = threading.RLock()
+
+FIELDS = ("id", "ref", "family", "title", "pol", "tags", "regions", "suggested", "source",
+          "images", "proposal", "createdAt", "updatedAt")
+IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+               ".webp": "image/webp", ".gif": "image/gif"}
+MAX_IMAGE = 20 * 1024 * 1024
+MAX_BODY = 30 * 1024 * 1024
+THUMB_WIDTHS = (240, 480, 960)
+ID_RE = re.compile(r"^(e|p|f|g|o):[A-Za-z0-9._ +-]{1,120}$")
+TAG_RE = re.compile(r"(?<![\w&/#])#([A-Za-z][\w/-]{0,39})")
+LINK_RE = re.compile(r"\[\[([^\]|#\n]{1,120})(?:\|[^\]\n]*)?\]\]")
+
+
+# ── paths ──────────────────────────────────────────────────────────────────
+
+def _workspace() -> str:
+    return S.WORKSPACE_DIR or S.INSTALL_ROOT
+
+
+def _root() -> str:
+    return os.path.join(_workspace(), "taste")
+
+
+def _p(*parts) -> str:
+    return os.path.join(_root(), *parts)
+
+
+def _removed_root() -> str:
+    return os.path.join(_workspace(), ".catalog-removed")
+
+
+def _lib() -> str:
+    return os.path.join(S.INSTALL_ROOT, "catalog")
+
+
+def fname(card_id: str) -> str:
+    """The note's file stem for a card id ("e:aesthetic-zine" -> "e--aesthetic-zine")."""
+    kind, _, rest = card_id.partition(":")
+    return kind + "--" + re.sub(r"[^A-Za-z0-9._-]+", "-", rest).strip("-")
+
+
+def _check_id(card_id: str) -> str:
+    card_id = str(card_id or "").strip()
+    if not ID_RE.match(card_id):
+        raise ValueError("bad card id %r" % card_id)
+    return card_id
+
+
+# ── notes ──────────────────────────────────────────────────────────────────
+
+def _dump(note: dict) -> str:
+    lines = ["---"]
+    for k in FIELDS:
+        v = note.get(k)
+        if v in (None, "", [], {}):
+            continue
+        lines.append("%s: %s" % (k, json.dumps(v, ensure_ascii=False)))
+    lines.append("---")
+    body = (note.get("notes") or "").strip()
+    return "\n".join(lines) + "\n" + (body + "\n" if body else "")
+
+
+def _parse(text: str) -> dict:
+    note = {}
+    body = text
+    if text.startswith("---"):
+        end = text.find("\n---", 3)
+        if end > 0:
+            for line in text[3:end].splitlines():
+                k, sep, v = line.partition(":")
+                k, v = k.strip(), v.strip()
+                if not sep or not k:
+                    continue
+                try:
+                    note[k] = json.loads(v)
+                except ValueError:
+                    note[k] = v.strip('"').strip("'")
+            body = text[end + 4:].lstrip("\n")
+    note["notes"] = body.rstrip("\n")
+    return note
+
+
+def _note_path(card_id: str) -> str:
+    return _p("pins", fname(card_id) + ".md")
+
+
+def load_note(card_id: str) -> dict:
+    try:
+        with open(_note_path(card_id), encoding="utf-8") as f:
+            note = _parse(f.read())
+    except FileNotFoundError:
+        return {}
+    note.setdefault("id", card_id)
+    return note
+
+
+def _save_note(note: dict) -> None:
+    path = _note_path(note["id"])
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(_dump(note))
+    os.replace(tmp, path)
+
+
+def all_notes() -> dict:
+    """{card id: note} for every note in taste/pins/."""
+    out = {}
+    d = _p("pins")
+    try:
+        names = os.listdir(d)
+    except FileNotFoundError:
+        return out
+    for n in names:
+        if not n.endswith(".md"):
+            continue
+        try:
+            with open(os.path.join(d, n), encoding="utf-8") as f:
+                note = _parse(f.read())
+        except Exception:
+            continue
+        if note.get("id"):
+            out[note["id"]] = note
+    return out
+
+
+def norm_tag(t) -> str:
+    t = str(t or "").strip().lstrip("#").lower()
+    t = re.sub(r"\s+", "-", t)
+    t = re.sub(r"[^a-z0-9/_-]+", "", t)
+    return t[:40].strip("-")
+
+
+def norm_scope(scope, family: str = "") -> str:
+    s = str(scope or "").strip().lower()
+    if s in ("global", "vibe", "pattern") or s in _catalog.BY_PREFIX:
+        return s
+    return family if family in _catalog.BY_PREFIX else "global"
+
+
+def body_tags(notes: str) -> list:
+    seen, out = set(), []
+    for m in TAG_RE.finditer(notes or ""):
+        t = norm_tag(m.group(1))
+        if t and t not in seen:
+            seen.add(t)
+            out.append(t)
+    return out
+
+
+def body_links(notes: str) -> list:
+    return [m.group(1).strip() for m in LINK_RE.finditer(notes or "")]
+
+
+def _clean_tags(tags, family: str) -> list:
+    out, seen = [], set()
+    for t in tags or []:
+        if isinstance(t, str):
+            t = {"tag": t}
+        tag = norm_tag(t.get("tag"))
+        if not tag:
+            continue
+        pol = _pol(t.get("pol"))
+        scope = norm_scope(t.get("scope"), family)
+        key = (tag, scope)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"tag": tag, "pol": pol, "scope": scope})
+    return out
+
+
+def _clean_regions(regions, family: str) -> list:
+    out = []
+    for r in regions or []:
+        try:
+            box = [round(min(1.0, max(0.0, float(v))), 4) for v in (r.get("box") or [])][:4]
+        except (TypeError, ValueError):
+            continue
+        if len(box) != 4 or box[2] <= 0 or box[3] <= 0:
+            continue
+        out.append({"img": str(r.get("img") or "")[:300], "box": box, "tag": norm_tag(r.get("tag")),
+                    "pol": _pol(r.get("pol")), "scope": norm_scope(r.get("scope"), family),
+                    "note": str(r.get("note") or "")[:500]})
+    return out[:40]
+
+
+def _pol(v) -> int:
+    try:
+        v = int(v)
+    except (TypeError, ValueError):
+        return 0
+    return 1 if v > 0 else (-1 if v < 0 else 0)
+
+
+def _is_empty(note: dict) -> bool:
+    return (not note.get("pol") and not note.get("tags") and not note.get("regions")
+            and not (note.get("notes") or "").strip() and not note["id"].startswith("o:"))
+
+
+def save_marks(body: dict) -> dict:
+    """Create or update a card's note from the page. Only the fields sent change."""
+    card_id = _check_id(body.get("id"))
+    with _LOCK:
+        note = load_note(card_id) or {"id": card_id, "ref": card_id, "createdAt": time.time()}
+        family = str(body.get("family") or note.get("family") or "")
+        if family:
+            note["family"] = family if family in _catalog.BY_PREFIX or card_id.startswith("o:") else note.get("family", "")
+        if body.get("title") and (card_id.startswith("o:") or not note.get("title")):
+            note["title"] = str(body["title"])[:200]
+        if "pol" in body:
+            note["pol"] = _pol(body.get("pol"))
+        if "tags" in body:
+            note["tags"] = _clean_tags(body.get("tags"), note.get("family") or "")
+        if "regions" in body:
+            note["regions"] = _clean_regions(body.get("regions"), note.get("family") or "")
+        if "notes" in body:
+            note["notes"] = str(body.get("notes") or "")[:20000]
+        if "suggested" in body and isinstance(body["suggested"], dict):
+            note["suggested"] = body["suggested"]
+        note["updatedAt"] = time.time()
+        if _is_empty(note):
+            try:
+                os.remove(_note_path(card_id))
+            except FileNotFoundError:
+                pass
+            return {"ok": True, "note": {"id": card_id}, "deleted": True}
+        _save_note(note)
+    return {"ok": True, "note": note_view(note)}
+
+
+def note_view(note: dict) -> dict:
+    """A note as the page reads it: tags from the body join as neutral, plus links."""
+    note = dict(note)
+    have = {t["tag"] for t in note.get("tags") or []}
+    fam = note.get("family") or ""
+    extra = [{"tag": t, "pol": 0, "scope": norm_scope("", fam), "fromNotes": True}
+             for t in body_tags(note.get("notes")) if t not in have]
+    note["tagsAll"] = list(note.get("tags") or []) + extra
+    note["links"] = body_links(note.get("notes"))
+    return note
+
+
+def backlinks(card_id: str, title: str = "", notes: dict = None) -> list:
+    """Cards whose notes link to this one by id, slug or title."""
+    names = {card_id.lower(), card_id.split(":", 1)[-1].lower()}
+    if title:
+        names.add(title.lower())
+    out = []
+    for nid, n in (notes if notes is not None else all_notes()).items():
+        if nid == card_id:
+            continue
+        if any(l.lower() in names for l in body_links(n.get("notes"))):
+            out.append({"id": nid, "title": n.get("title") or nid.split(":", 1)[-1]})
+    return out
+
+
+# ── own pins ───────────────────────────────────────────────────────────────
+
+def _image_ext(data: bytes) -> str:
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return ".png"
+    if data[:3] == b"\xff\xd8\xff":
+        return ".jpg"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return ".webp"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return ".gif"
+    return ""
+
+
+def _fetch(url: str, limit: int = MAX_IMAGE):
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (Woven taste board)"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        ctype = (r.headers.get("Content-Type") or "").lower()
+        data = r.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("that file is too large (over %d MB)" % (limit // (1024 * 1024)))
+    return data, ctype
+
+
+def _page_image(html_text: str, base: str) -> str:
+    for pat in (r'<meta[^>]+property=["\']og:image(?::url)?["\'][^>]+content=["\']([^"\']+)',
+                r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:image',
+                r'<meta[^>]+name=["\']twitter:image["\'][^>]+content=["\']([^"\']+)',
+                r'<link[^>]+rel=["\']image_src["\'][^>]+href=["\']([^"\']+)'):
+        m = re.search(pat, html_text, re.I)
+        if m:
+            return urllib.parse.urljoin(base, m.group(1).strip())
+    return ""
+
+
+def _page_title(html_text: str) -> str:
+    m = re.search(r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']+)', html_text, re.I) \
+        or re.search(r"<title[^>]*>([^<]{1,200})</title>", html_text, re.I)
+    return re.sub(r"\s+", " ", m.group(1)).strip()[:120] if m else ""
+
+
+def create_own(body: dict) -> dict:
+    """A pin the user saved: an image (data URL) or a link (an image URL, or a
+    page whose preview image is used)."""
+    url = str(body.get("url") or "").strip()
+    data_url = str(body.get("image") or "")
+    title = str(body.get("title") or "").strip()[:200]
+    source = ""
+    if data_url:
+        m = re.match(r"^data:image/[a-z+.-]+;base64,(.+)$", data_url, re.S)
+        if not m:
+            raise ValueError("send the image as a data URL")
+        data = base64.b64decode(m.group(1))
+    elif url:
+        if not re.match(r"^https?://", url, re.I):
+            raise ValueError("a link must start with http:// or https://")
+        data, ctype = _fetch(url)
+        source = url
+        if not _image_ext(data):
+            if "html" not in ctype and not data[:200].lstrip().lower().startswith((b"<!doctype", b"<html")):
+                raise ValueError("that link is not an image or a web page")
+            page = data.decode("utf-8", "replace")
+            title = title or _page_title(page)
+            img = _page_image(page, url)
+            if not img:
+                raise ValueError("that page has no preview image; drop a screenshot instead")
+            data, _ = _fetch(img)
+    else:
+        raise ValueError("send an image or a link")
+    ext = _image_ext(data)
+    if not ext:
+        raise ValueError("only PNG, JPEG, WebP or GIF images can be pinned")
+    if len(data) > MAX_IMAGE:
+        raise ValueError("that image is too large (over 20 MB)")
+    card_id = "o:" + uuid.uuid4().hex[:10]
+    with _LOCK:
+        d = _p("pins", fname(card_id))
+        os.makedirs(d, exist_ok=True)
+        name = "image-1" + ext
+        with open(os.path.join(d, name), "wb") as f:
+            f.write(data)
+        now = time.time()
+        note = {"id": card_id, "ref": "own", "title": title or "Untitled pin", "source": source,
+                "images": [name], "createdAt": now, "updatedAt": now,
+                "notes": str(body.get("notes") or "")[:20000]}
+        _save_note(note)
+    try:
+        if S is not None and getattr(S, "_caretaker", None) and hasattr(S._caretaker, "pins_added"):
+            S._caretaker.pins_added([card_id])
+    except Exception:
+        pass
+    return {"ok": True, "item": _own_item(note)}
+
+
+def _own_item(note: dict) -> dict:
+    f = fname(note["id"])
+    imgs = [_image(_own_url(f, n), "") for n in note.get("images") or []]
+    fam = note.get("family") or (note.get("suggested") or {}).get("family") or ""
+    return {"id": note["id"], "source": "own", "family": fam if fam in _catalog.BY_PREFIX else "",
+            "kind": _catalog.kind_of(fam) if fam in _catalog.BY_PREFIX else "",
+            "title": note.get("title") or "Untitled pin", "summary": "", "sourceUrl": note.get("source") or "",
+            "images": imgs, "createdAt": note.get("createdAt") or 0, "proposal": note.get("proposal") or ""}
+
+
+def _own_url(f: str, name: str) -> str:
+    return "/__taste/file/%s/%s" % (urllib.parse.quote(f), urllib.parse.quote(name))
+
+
+def set_suggested(card_id: str, data: dict) -> dict:
+    """The Caretaker's first look at a pin: a family, tags, the closest catalog
+    entries and a line about it. Kept apart from the user's own marks; the
+    page shows each as a suggestion the user may take."""
+    card_id = _check_id(card_id)
+    fam = str(data.get("family") or "")
+    sug = {"family": fam if fam in _catalog.BY_PREFIX else "",
+           "tags": [t for t in (norm_tag(x) for x in (data.get("tags") or [])[:12]) if t],
+           "closest": [str(x)[:120] for x in (data.get("closest") or [])[:5]],
+           "note": str(data.get("note") or "")[:400],
+           "title": str(data.get("title") or "")[:120], "at": time.time()}
+    with _LOCK:
+        note = load_note(card_id)
+        if not note:
+            raise ValueError("no pin %s" % card_id)
+        note["suggested"] = sug
+        if card_id.startswith("o:") and sug["title"] and note.get("title") in ("", None, "Untitled pin"):
+            note["title"] = sug["title"]
+        _save_note(note)
+    return sug
+
+
+def rename_card(old: str, new: str) -> None:
+    """Marks follow a card that changes id (a Google Fonts family once installed)."""
+    old, new = _check_id(old), _check_id(new)
+    with _LOCK:
+        note = load_note(old)
+        if not note or load_note(new):
+            return
+        note["id"], note["ref"] = new, new
+        _save_note(note)
+        os.remove(_note_path(old))
+
+
+def font_taste(slug: str) -> dict:
+    """The user's marks on an installed font family, for GET /__fonts."""
+    note = load_note("f:" + slug)
+    if not note:
+        return {}
+    return {"pol": note.get("pol") or 0, "tags": [{"tag": t["tag"], "pol": t.get("pol") or 0}
+                                                  for t in note_view(note)["tagsAll"]]}
+
+
+def set_proposal(card_id: str, run_key: str) -> None:
+    """An own pin the Caretaker is turning into a catalog entry."""
+    with _LOCK:
+        note = load_note(card_id)
+        if note:
+            note["proposal"] = run_key
+            _save_note(note)
+
+
+def pin_brief(card_ids: list) -> str:
+    """What a worker needs to look at the user's pins: files on disk, the
+    user's own words, where each came from."""
+    out = []
+    for cid in card_ids:
+        note = load_note(cid)
+        if not note:
+            continue
+        d = _p("pins", fname(cid))
+        imgs = [os.path.join(d, n) for n in note.get("images") or [] if os.path.isfile(os.path.join(d, n))]
+        tags = ", ".join("%s%s" % ({1: "+", -1: "-"}.get(t.get("pol"), ""), t["tag"]) for t in note.get("tags") or [])
+        out.append("- pin `%s` %s\n  pictures: %s\n  source: %s\n  the user's tags: %s\n  the user's notes: %s" % (
+            cid, json.dumps(note.get("title") or ""), ", ".join("`%s`" % p for p in imgs) or "(none)",
+            note.get("source") or "(dropped or pasted)", tags or "(none)",
+            re.sub(r"\s+", " ", (note.get("notes") or "").strip())[:400] or "(none)"))
+    return "\n".join(out)
+
+
+# ── remove / restore ───────────────────────────────────────────────────────
+
+def _log(name: str, row: dict) -> None:
+    os.makedirs(_root(), exist_ok=True)
+    with open(_p(name), "a", encoding="utf-8") as f:
+        f.write(json.dumps(dict(row, at=time.time()), ensure_ascii=False) + "\n")
+
+
+def _trash_own(card_id: str) -> None:
+    f = fname(card_id)
+    src_md, src_dir = _p("pins", f + ".md"), _p("pins", f)
+    if not os.path.exists(src_md):
+        raise ValueError("no such pin")
+    dest = _p(".trash", "%s-%d" % (f, int(time.time() * 1000)))
+    os.makedirs(dest, exist_ok=True)
+    shutil.move(src_md, os.path.join(dest, f + ".md"))
+    if os.path.isdir(src_dir):
+        shutil.move(src_dir, os.path.join(dest, f))
+
+
+def _restore_own(card_id: str) -> None:
+    f = fname(card_id)
+    tdir = _p(".trash")
+    cands = sorted([n for n in os.listdir(tdir) if n.startswith(f + "-")]) if os.path.isdir(tdir) else []
+    if not cands:
+        raise ValueError("nothing to restore for %s" % card_id)
+    src = os.path.join(tdir, cands[-1])
+    os.makedirs(_p("pins"), exist_ok=True)
+    if os.path.exists(os.path.join(src, f + ".md")):
+        shutil.move(os.path.join(src, f + ".md"), _p("pins", f + ".md"))
+    if os.path.isdir(os.path.join(src, f)):
+        shutil.move(os.path.join(src, f), _p("pins", f))
+    shutil.rmtree(src, ignore_errors=True)
+
+
+def _entry_files(slug: str) -> list:
+    lib = _lib()
+    md = os.path.join(lib, slug + ".md")
+    names = [slug + ".md"]
+    try:
+        parsed = S.H._parse_prototype_md(md)
+    except Exception:
+        parsed = {"images": []}
+    for img in parsed.get("images") or []:
+        src = (img.get("src") or "").strip()
+        if src and "/" not in src:
+            names.append(src)
+    for suffix in (".png", "-ui.png", "-isolated.png"):
+        names.append(slug + suffix)
+    seen, out = set(), []
+    for n in names:
+        if n not in seen and os.path.isfile(os.path.join(lib, n)):
+            seen.add(n)
+            out.append(n)
+    return out
+
+
+def _roster_remove(file: str) -> dict:
+    path = os.path.join(S.INSTALL_ROOT, "PROTOTYPE.md")
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().split("\n")
+    except Exception:
+        return {}
+    link = "./catalog/%s" % file
+    for i, l in enumerate(lines):
+        if l.startswith("- ") and link in l:
+            prev = lines[i - 1] if i > 0 else ""
+            del lines[i]
+            with open(path + ".tmp", "w", encoding="utf-8") as f:
+                f.write("\n".join(lines))
+            os.replace(path + ".tmp", path)
+            return {"line": l, "after": prev}
+    return {}
+
+
+def _roster_restore(file: str, roster: dict) -> None:
+    if not roster or not roster.get("line"):
+        return
+    path = os.path.join(S.INSTALL_ROOT, "PROTOTYPE.md")
+    with open(path, encoding="utf-8") as f:
+        lines = f.read().split("\n")
+    if any("./catalog/%s" % file in l for l in lines):
+        return
+    at = None
+    if roster.get("after") in lines:
+        at = lines.index(roster["after"]) + 1
+    else:
+        prefix = file.split("-", 1)[0]
+        hits = [i for i, l in enumerate(lines) if l.startswith("- ") and ("./catalog/%s-" % prefix) in l]
+        at = hits[-1] + 1 if hits else None
+    if at is None:
+        return
+    lines.insert(at, roster["line"])
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
+    os.replace(path + ".tmp", path)
+
+
+def _rebuild_if_indexed(prefix: str) -> None:
+    if _catalog.indexed(prefix):
+        try:
+            S._caretaker._rebuild_indexes()
+        except Exception:
+            pass
+
+
+def _remove_entry(slug: str) -> dict:
+    files = _entry_files(slug)
+    if not files or files[0] != slug + ".md":
+        raise ValueError("no catalog entry %s" % slug)
+    dest = os.path.join(_removed_root(), slug)
+    os.makedirs(dest, exist_ok=True)
+    for n in files:
+        shutil.move(os.path.join(_lib(), n), os.path.join(dest, n))
+    # An entry the Caretaker added would come back after an app update.
+    kept = os.path.join(_workspace(), ".caretaker", "accepted", "catalog")
+    accepted = []
+    for n in files:
+        if os.path.isfile(os.path.join(kept, n)):
+            os.makedirs(os.path.join(dest, "_accepted"), exist_ok=True)
+            shutil.move(os.path.join(kept, n), os.path.join(dest, "_accepted", n))
+            accepted.append(n)
+    rec = {"slug": slug, "files": files, "accepted": accepted, "roster": _roster_remove(slug + ".md"),
+           "at": time.time()}
+    with open(os.path.join(dest, "removed.json"), "w", encoding="utf-8") as f:
+        json.dump(rec, f, indent=2, ensure_ascii=False)
+    _rebuild_if_indexed(slug.split("-", 1)[0])
+    _log("removed.jsonl", {"id": "e:" + slug, "act": "remove"})
+    return rec
+
+
+def _restore_entry(slug: str) -> None:
+    src = os.path.join(_removed_root(), slug)
+    try:
+        with open(os.path.join(src, "removed.json"), encoding="utf-8") as f:
+            rec = json.load(f)
+    except Exception:
+        raise ValueError("nothing to restore for %s" % slug)
+    for n in rec.get("files") or []:
+        if os.path.isfile(os.path.join(src, n)) and not os.path.exists(os.path.join(_lib(), n)):
+            shutil.move(os.path.join(src, n), os.path.join(_lib(), n))
+    kept = os.path.join(_workspace(), ".caretaker", "accepted", "catalog")
+    for n in rec.get("accepted") or []:
+        if os.path.isfile(os.path.join(src, "_accepted", n)):
+            os.makedirs(kept, exist_ok=True)
+            shutil.move(os.path.join(src, "_accepted", n), os.path.join(kept, n))
+    _roster_restore(slug + ".md", rec.get("roster") or {})
+    shutil.rmtree(src, ignore_errors=True)
+    _rebuild_if_indexed(slug.split("-", 1)[0])
+    _log("removed.jsonl", {"id": "e:" + slug, "act": "restore"})
+
+
+def removed_entries() -> list:
+    out = []
+    root = _removed_root()
+    if not os.path.isdir(root):
+        return out
+    for slug in sorted(os.listdir(root)):
+        try:
+            with open(os.path.join(root, slug, "removed.json"), encoding="utf-8") as f:
+                rec = json.load(f)
+        except Exception:
+            continue
+        out.append(rec)
+    return out
+
+
+def trashed_own() -> list:
+    out = []
+    tdir = _p(".trash")
+    if not os.path.isdir(tdir):
+        return out
+    for n in sorted(os.listdir(tdir)):
+        d = os.path.join(tdir, n)
+        for m in os.listdir(d) if os.path.isdir(d) else []:
+            if m.endswith(".md"):
+                try:
+                    with open(os.path.join(d, m), encoding="utf-8") as f:
+                        note = _parse(f.read())
+                except Exception:
+                    continue
+                out.append({"id": note.get("id"), "title": note.get("title") or "Untitled pin",
+                            "at": os.path.getmtime(d)})
+    return out
+
+
+def reapply_removed() -> None:
+    """After an app update the install folder comes back whole: take the
+    entries the user removed out of catalog/ again."""
+    changed = set()
+    for rec in removed_entries():
+        slug = rec.get("slug") or ""
+        if not slug or not os.path.isfile(os.path.join(_lib(), slug + ".md")):
+            continue
+        for n in rec.get("files") or []:
+            try:
+                os.remove(os.path.join(_lib(), n))
+            except FileNotFoundError:
+                pass
+        _roster_remove(slug + ".md")
+        changed.add(slug.split("-", 1)[0])
+    for prefix in changed:
+        _rebuild_if_indexed(prefix)
+    if changed:
+        print("[taste] took removed entries out of the catalog again after an update", flush=True)
+
+
+def remove_cards(ids: list) -> dict:
+    """Remove cards from the board. Never a taste signal."""
+    done, errors = [], []
+    with _LOCK:
+        for card_id in ids or []:
+            try:
+                card_id = _check_id(card_id)
+                kind, _, rest = card_id.partition(":")
+                if kind == "o":
+                    _trash_own(card_id)
+                elif kind == "e":
+                    _remove_entry(rest)
+                elif kind == "p":
+                    S._caretaker.dismiss(rest)
+                elif kind == "f":
+                    _remove_font(rest)
+                elif kind == "g":
+                    _hide_gfont(rest, True)
+                else:
+                    raise ValueError("cannot remove %s" % card_id)
+                done.append(card_id)
+            except Exception as e:
+                errors.append({"id": card_id, "error": str(e)})
+    return {"ok": not errors, "removed": done, "errors": errors}
+
+
+def restore_cards(ids: list) -> dict:
+    done, errors = [], []
+    with _LOCK:
+        for card_id in ids or []:
+            try:
+                card_id = _check_id(card_id)
+                kind, _, rest = card_id.partition(":")
+                if kind == "o":
+                    _restore_own(card_id)
+                elif kind == "e":
+                    _restore_entry(rest)
+                elif kind == "p":
+                    S._caretaker.undismiss(rest)
+                elif kind == "f":
+                    _restore_font(rest)
+                elif kind == "g":
+                    _hide_gfont(rest, False)
+                else:
+                    raise ValueError("cannot restore %s" % card_id)
+                done.append(card_id)
+            except Exception as e:
+                errors.append({"id": card_id, "error": str(e)})
+    return {"ok": not errors, "restored": done, "errors": errors}
+
+
+# Fonts: an installed family is moved to taste/.trash/fonts/ (restorable);
+# a Google Fonts family is only hidden from discovery.
+
+def _remove_font(slug: str) -> None:
+    fonts_dir = S._global_fonts_dir()
+    manifest = os.path.join(fonts_dir, "fonts.json")
+    try:
+        with open(manifest, encoding="utf-8") as f:
+            rows = json.load(f)
+    except Exception:
+        rows = {}
+    row = rows.get(slug) if isinstance(rows, dict) else None
+    files = [x.get("file") for x in (row or {}).get("faces") or [] if x.get("file")] + [(row or {}).get("file")]
+    files += [n for n in os.listdir(fonts_dir) if n.split(".", 1)[0] == slug or n.startswith(slug + "--")] \
+        if os.path.isdir(fonts_dir) else []
+    files = [n for n in dict.fromkeys(files) if n and os.path.isfile(os.path.join(fonts_dir, n))]
+    if not files:
+        raise ValueError("no installed font %s" % slug)
+    dest = _p(".trash", "fonts", slug)
+    os.makedirs(dest, exist_ok=True)
+    for n in files:
+        shutil.move(os.path.join(fonts_dir, n), os.path.join(dest, n))
+    with open(os.path.join(dest, "row.json"), "w", encoding="utf-8") as f:
+        json.dump({"slug": slug, "row": row, "files": files}, f, indent=2, ensure_ascii=False)
+    if isinstance(rows, dict) and slug in rows:
+        rows.pop(slug)
+        with open(manifest + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(rows, f, indent=2, ensure_ascii=False)
+        os.replace(manifest + ".tmp", manifest)
+    S._rebuild_fontface_css(fonts_dir, rows if isinstance(rows, dict) else {})
+
+
+def _restore_font(slug: str) -> None:
+    src = _p(".trash", "fonts", slug)
+    try:
+        with open(os.path.join(src, "row.json"), encoding="utf-8") as f:
+            rec = json.load(f)
+    except Exception:
+        raise ValueError("nothing to restore for font %s" % slug)
+    fonts_dir = S._global_fonts_dir()
+    os.makedirs(fonts_dir, exist_ok=True)
+    for n in rec.get("files") or []:
+        if os.path.isfile(os.path.join(src, n)):
+            shutil.move(os.path.join(src, n), os.path.join(fonts_dir, n))
+    manifest = os.path.join(fonts_dir, "fonts.json")
+    try:
+        with open(manifest, encoding="utf-8") as f:
+            rows = json.load(f)
+    except Exception:
+        rows = {}
+    if rec.get("row"):
+        rows[slug] = rec["row"]
+        with open(manifest + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(rows, f, indent=2, ensure_ascii=False)
+        os.replace(manifest + ".tmp", manifest)
+    shutil.rmtree(src, ignore_errors=True)
+    S._rebuild_fontface_css(fonts_dir, rows)
+
+
+def hidden_gfonts() -> list:
+    try:
+        with open(_p("_hidden.md"), encoding="utf-8") as f:
+            return [l[2:].strip() for l in f.read().splitlines() if l.startswith("- ")]
+    except FileNotFoundError:
+        return []
+
+
+def _hide_gfont(family: str, hide: bool) -> None:
+    fams = [f for f in hidden_gfonts() if f != family]
+    if hide:
+        fams.append(family)
+    os.makedirs(_root(), exist_ok=True)
+    with open(_p("_hidden.md"), "w", encoding="utf-8") as f:
+        f.write("Google Fonts families hidden from the board.\n\n" + "".join("- %s\n" % x for x in fams))
+
+
+# ── images ─────────────────────────────────────────────────────────────────
+
+_SIZE_CACHE = {}
+
+
+def image_size(path: str):
+    """(width, height) from the file header, or (0, 0)."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return (0, 0)
+    key = (path, st.st_mtime, st.st_size)
+    if key in _SIZE_CACHE:
+        return _SIZE_CACHE[key]
+    wh = (0, 0)
+    try:
+        with open(path, "rb") as f:
+            head = f.read(64 * 1024)
+        if head[:8] == b"\x89PNG\r\n\x1a\n":
+            wh = struct.unpack(">II", head[16:24])
+        elif head[:6] in (b"GIF87a", b"GIF89a"):
+            wh = struct.unpack("<HH", head[6:10])
+        elif head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+            chunk = head[12:16]
+            if chunk == b"VP8X":
+                wh = (1 + int.from_bytes(head[24:27], "little"), 1 + int.from_bytes(head[27:30], "little"))
+            elif chunk == b"VP8 ":
+                wh = (struct.unpack("<H", head[26:28])[0] & 0x3FFF, struct.unpack("<H", head[28:30])[0] & 0x3FFF)
+            elif chunk == b"VP8L":
+                b = head[21:25]
+                wh = (1 + (((b[1] & 0x3F) << 8) | b[0]), 1 + (((b[3] & 0xF) << 10) | (b[2] << 2) | ((b[1] & 0xC0) >> 6)))
+        elif head[:3] == b"\xff\xd8\xff":
+            i = 2
+            while i + 9 < len(head):
+                if head[i] != 0xFF:
+                    i += 1
+                    continue
+                marker = head[i + 1]
+                if marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+                    h, w = struct.unpack(">HH", head[i + 5:i + 9])
+                    wh = (w, h)
+                    break
+                seg = struct.unpack(">H", head[i + 2:i + 4])[0]
+                i += 2 + seg
+    except Exception:
+        wh = (0, 0)
+    _SIZE_CACHE[key] = (int(wh[0]), int(wh[1]))
+    return _SIZE_CACHE[key]
+
+
+def resolve_src(src: str) -> str:
+    """The file on disk behind an image URL the board shows, or ""."""
+    src = urllib.parse.unquote(str(src or "").split("?", 1)[0])
+    if ".." in src:
+        return ""
+    if src.startswith("/catalog/"):
+        p = os.path.join(_lib(), src[len("/catalog/"):])
+    elif src.startswith("/__taste/file/"):
+        parts = src[len("/__taste/file/"):].split("/")
+        if len(parts) != 2:
+            return ""
+        p = _p("pins", parts[0], parts[1])
+    elif src.startswith("/__taste/specimen/"):
+        p = _p("specimens", src[len("/__taste/specimen/"):])
+    elif src.startswith("/__caretaker/file/"):
+        parts = src[len("/__caretaker/file/"):].split("/")
+        if len(parts) != 2:
+            return ""
+        try:
+            p = os.path.join(S._caretaker._prop_dir(parts[0]), parts[1])
+        except Exception:
+            return ""
+    else:
+        return ""
+    return p if os.path.splitext(p)[1].lower() in IMAGE_TYPES and os.path.isfile(p) else ""
+
+
+def _image(src: str, reason: str) -> dict:
+    path = resolve_src(src)
+    w, h = image_size(path) if path else (0, 0)
+    return {"src": src, "reason": reason or "", "w": w, "h": h, "exists": bool(path),
+            "thumb": "/__thumb?src=%s&v=%d" % (urllib.parse.quote(src, safe=""), int(os.path.getmtime(path)))
+            if path else ""}
+
+
+def thumb(src: str, width: int) -> str:
+    """A cached downscaled copy of the image (macOS sips), or the original."""
+    path = resolve_src(src)
+    if not path:
+        return ""
+    width = min(THUMB_WIDTHS, key=lambda w: abs(w - width))
+    w, _ = image_size(path)
+    ext = os.path.splitext(path)[1].lower()
+    if (w and w <= width) or ext == ".gif" or not shutil.which("sips"):
+        return path
+    st = os.stat(path)
+    key = hashlib.sha1(("%s|%s|%s|%d" % (path, st.st_mtime, st.st_size, width)).encode()).hexdigest()
+    out_dir = os.path.join(_workspace(), ".cache", "thumbs")
+    out = os.path.join(out_dir, key + (".jpg" if ext in (".jpg", ".jpeg") else ".png"))
+    if os.path.isfile(out):
+        return out
+    os.makedirs(out_dir, exist_ok=True)
+    tmp = out + ".%d.tmp%s" % (os.getpid(), os.path.splitext(out)[1])
+    try:
+        r = subprocess.run(["sips", "-Z", str(width), path, "--out", tmp],
+                           capture_output=True, timeout=30)
+        if r.returncode == 0 and os.path.isfile(tmp):
+            os.replace(tmp, out)
+            return out
+    except Exception:
+        pass
+    try:
+        os.remove(tmp)
+    except OSError:
+        pass
+    return path
+
+
+# ── the board ──────────────────────────────────────────────────────────────
+
+def _roster_labels() -> dict:
+    """{file: [mood words]} from the bracketed tags on PROTOTYPE.md roster lines."""
+    out = {}
+    try:
+        with open(os.path.join(S.INSTALL_ROOT, "PROTOTYPE.md"), encoding="utf-8") as f:
+            text = f.read()
+    except Exception:
+        return out
+    for m in re.finditer(r"^- \*\*[^*]+\*\* `\[([^\]]+)\]`.*?\(\./catalog/([\w.-]+\.md)\)", text, re.M):
+        words = [norm_tag(w) for w in re.split(r"\s*[·/+,]\s*", m.group(1))]
+        out[m.group(2)] = [w for w in words if w and len(w) > 1][:6]
+    return out
+
+
+def _index_labels() -> dict:
+    """{file: [category, subCategory, era]} from the generated indexes."""
+    out = {}
+    for spec in _catalog.index_specs():
+        try:
+            with open(os.path.join(S.INSTALL_ROOT, spec["out"]), encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception:
+            continue
+        for e in (data.get("entries") or {}).values():
+            src = (e.get("sourceFile") or "").split("/")[-1]
+            words = [norm_tag(e.get(k)) for k in ("category", "subCategory", "era") if isinstance(e.get(k), str)]
+            out[src] = [w for w in words if w][:4]
+    return out
+
+
+def _taste_view(note: dict) -> dict:
+    if not note:
+        return {}
+    v = note_view(note)
+    return {"pol": note.get("pol") or 0, "tags": v["tagsAll"], "regions": len(note.get("regions") or []),
+            "notes": bool((note.get("notes") or "").strip()), "updatedAt": note.get("updatedAt") or 0,
+            "suggested": note.get("suggested") or None}
+
+
+def board() -> dict:
+    payload = S.H.catalog_payload()
+    notes = all_notes()
+    roster, index = _roster_labels(), _index_labels()
+    items = []
+    for g in payload.get("groups") or []:
+        fam = g["key"]
+        for it in g["items"]:
+            imgs = [_image(i["src"], i.get("reason")) for i in it.get("images") or [] if i.get("exists")]
+            items.append({"id": "e:" + it["slug"], "source": "entry", "family": fam, "kind": g.get("kind") or "vibe",
+                          "title": it["title"], "summary": it["summary"], "file": it["file"], "images": imgs,
+                          "labels": roster.get(it["file"]) or index.get(it["file"]) or []})
+    try:
+        props = S._caretaker.list_proposals("pending")
+    except Exception:
+        props = []
+    for p in props:
+        fam = "font" if p.get("font") else (p.get("family") or "")
+        if fam not in _catalog.BY_PREFIX:
+            fam = ""
+        imgs = [_image(i.get("url") or "", i.get("reason")) for i in p.get("images") or [] if i.get("exists")]
+        items.append({"id": "p:" + p["id"], "source": "proposal", "family": fam,
+                      "kind": _catalog.kind_of(fam) if fam else "vibe",
+                      "title": ("New image: " if p.get("kind") == "image" else "")
+                               + (p.get("title") or (p.get("font") or {}).get("family") or "Untitled"),
+                      "summary": p.get("why") or p.get("summary") or p.get("about") or "",
+                      "images": imgs, "status": p.get("status"), "runKey": p.get("runKey") or "",
+                      "jobLabel": p.get("jobLabel") or "", "button": p.get("button") or "",
+                      "deliverable": p.get("deliverable") or "", "createdAt": p.get("createdAt") or 0,
+                      "font": p.get("font") or None, "labels": []})
+    try:
+        fonts = S._list_global_fonts()
+    except Exception:
+        fonts = []
+    for ft in fonts:
+        items.append({"id": "f:" + ft["slug"], "source": "font", "family": "font", "kind": "vibe",
+                      "title": ft["family"], "summary": ft.get("note") or "", "images": [],
+                      "font": {"family": ft["family"], "cssUrl": ft.get("cssUrl"), "cat": ft.get("cat"),
+                               "roles": ft.get("roles") or [], "weights": ft.get("weights") or [],
+                               "hasItalic": bool(ft.get("hasItalic")), "faceCount": ft.get("faceCount") or 1},
+                      "labels": [x for x in [norm_tag(ft.get("cat"))] + [norm_tag(r) for r in ft.get("roles") or []] if x]})
+    for nid, note in notes.items():
+        if nid.startswith("o:"):
+            items.append(_own_item(note))
+    for it in items:
+        it["taste"] = _taste_view(notes.get(it["id"]) or {})
+    tags = {}
+    for it in items:
+        for t in (it["taste"] or {}).get("tags") or []:
+            row = tags.setdefault(t["tag"], {"tag": t["tag"], "count": 0, "liked": 0, "disliked": 0, "scopes": []})
+            row["count"] += 1
+            row["liked"] += 1 if t["pol"] > 0 else 0
+            row["disliked"] += 1 if t["pol"] < 0 else 0
+            if t["scope"] not in row["scopes"]:
+                row["scopes"].append(t["scope"])
+    removed = [{"id": "e:" + r["slug"], "title": r["slug"], "at": r.get("at") or 0} for r in removed_entries()]
+    removed += [dict(r, id=r["id"]) for r in trashed_own() if r.get("id")]
+    removed += [{"id": "g:" + f, "title": f, "at": 0} for f in hidden_gfonts()]
+    # Marks on Google Fonts cards (those cards are listed by the page, not here).
+    gtaste = {nid: _taste_view(n) for nid, n in notes.items() if nid.startswith("g:")}
+    return {"ok": True, "kinds": list(_catalog.KINDS), "gtaste": gtaste,
+            "families": [{"key": f["prefix"], "label": f["label"], "kind": f["kind"]} for f in _catalog.FAMILIES],
+            "items": items, "tags": sorted(tags.values(), key=lambda r: -r["count"]), "removed": removed}
+
+
+# ── digest (what agents read) ──────────────────────────────────────────────
+
+def _covers(scope: str, family: str) -> bool:
+    if not family or scope == "global":
+        return True
+    return scope == family or scope == _catalog.kind_of(family)
+
+
+def digest(family: str = "") -> str:
+    """A short plain-text summary of the user's taste for agents. With a
+    family, only marks whose scope covers it (global, its kind, itself)."""
+    family = family if family in _catalog.BY_PREFIX else ""
+    notes = all_notes()
+    tag_score = {}
+    liked, disliked, recent = [], [], []
+    for nid, n in notes.items():
+        fam = n.get("family") or (nid.split(":", 1)[1].split("-", 1)[0] if nid.startswith("e:") else "")
+        if n.get("pol") and (not family or fam == family):
+            (liked if n["pol"] > 0 else disliked).append(nid.split(":", 1)[1] if nid[0] == "e" else
+                                                          "%s (%s)" % (n.get("title") or nid, nid))
+        for t in n.get("tags") or []:
+            if t.get("pol") and _covers(t.get("scope") or "global", family):
+                key = (t["tag"], t.get("scope") or "global")
+                tag_score[key] = tag_score.get(key, 0) + t["pol"]
+        for r in n.get("regions") or []:
+            if r.get("pol") and r.get("tag") and _covers(r.get("scope") or "global", family):
+                key = (r["tag"], r.get("scope") or "global")
+                tag_score[key] = tag_score.get(key, 0) + r["pol"]
+        if (n.get("notes") or "").strip() and (not family or fam == family):
+            recent.append((n.get("updatedAt") or 0, n.get("title") or nid, n["notes"].strip()))
+    def fmt(pairs):
+        return ", ".join("%s%s" % (t, "" if s == "global" else " (%s)" % s) for (t, s), _ in pairs)
+    likes = sorted([kv for kv in tag_score.items() if kv[1] > 0], key=lambda kv: -kv[1])[:20]
+    dislikes = sorted([kv for kv in tag_score.items() if kv[1] < 0], key=lambda kv: kv[1])[:20]
+    lines = ["# The user's taste%s" % (" for %s" % _catalog.BY_PREFIX[family]["label"] if family else ""),
+             "Marks are scoped: (photo) means it holds for that family only; no scope means everywhere."]
+    if likes:
+        lines.append("Liked tags: " + fmt(likes))
+    if dislikes:
+        lines.append("Disliked tags: " + fmt(dislikes))
+    if liked:
+        lines.append("Liked cards: " + ", ".join(sorted(liked)[:30]))
+    if disliked:
+        lines.append("Disliked cards: " + ", ".join(sorted(disliked)[:30]))
+    for _, title, text in sorted(recent, reverse=True)[:5]:
+        lines.append("Note on %s: %s" % (title, re.sub(r"\s+", " ", text)[:200]))
+    gone = [r["slug"] for r in removed_entries()]
+    if gone:
+        lines.append("Removed from the catalog (not a dislike, just not wanted): " + ", ".join(gone[:30]))
+    if len(lines) == 2:
+        lines.append("Nothing marked yet.")
+    out = "\n".join(lines)
+    return out[:1500] + ("\n" if len(out) <= 1500 else "...\n")
+
+
+# ── HTTP ───────────────────────────────────────────────────────────────────
+
+def _q(qs, k):
+    v = (qs or {}).get(k)
+    return (v[0] if isinstance(v, list) else v) or ""
+
+
+def _body(h) -> dict:
+    try:
+        n = int(h.headers.get("Content-Length", "0") or 0)
+    except Exception:
+        n = 0
+    if n <= 0:
+        return {}
+    if n > MAX_BODY:
+        raise ValueError("body too large")
+    return json.loads(h.rfile.read(n).decode("utf-8") or "{}")
+
+
+def _send_file(h, path: str) -> None:
+    with open(path, "rb") as f:
+        data = f.read()
+    h.send_response(200)
+    h.send_header("Content-Type", IMAGE_TYPES.get(os.path.splitext(path)[1].lower(), "application/octet-stream"))
+    h.send_header("Content-Length", str(len(data)))
+    h.end_headers()
+    h.wfile.write(data)
+
+
+def _from_page(h) -> bool:
+    return bool(h.headers.get("Origin") or "/editor" in (h.headers.get("Referer") or ""))
+
+
+def handle_get(h, path: str, qs):
+    try:
+        if path == "/__catalog/board":
+            return h._reply(200, board())
+        if path == "/__thumb":
+            p = thumb(_q(qs, "src"), int(_q(qs, "w") or 480))
+            if not p:
+                return h._reply(404, {"error": "no such image"})
+            return _send_file(h, p)
+        if path == "/__taste/pin":
+            card_id = _check_id(_q(qs, "id"))
+            note = load_note(card_id)
+            view = note_view(note) if note else {"id": card_id, "tagsAll": [], "links": []}
+            view["backlinks"] = backlinks(card_id, note.get("title") or "")
+            return h._reply(200, {"ok": True, "note": view})
+        if path == "/__taste/digest":
+            data = digest(_q(qs, "family")).encode("utf-8")
+            h.send_response(200)
+            h.send_header("Content-Type", "text/plain; charset=utf-8")
+            h.send_header("Content-Length", str(len(data)))
+            h.end_headers()
+            h.wfile.write(data)
+            return
+        m = re.match(r"^/__taste/(file|specimen)/(.+)$", path)
+        if m:
+            p = resolve_src(path)
+            if not p:
+                return h._reply(404, {"error": "not found"})
+            return _send_file(h, p)
+        return h._reply(404, {"error": "unknown taste endpoint"})
+    except ValueError as e:
+        return h._reply(400, {"error": str(e)})
+    except Exception as e:
+        return h._reply(500, {"error": "%s: %s" % (type(e).__name__, e)})
+
+
+def handle_post(h, path: str, qs):
+    try:
+        if not _from_page(h):
+            return h._reply(403, {"error": "taste is changed from the editor page only"})
+        body = _body(h)
+        if path == "/__taste/pin":
+            return h._reply(200, save_marks(body))
+        if path == "/__taste/own":
+            return h._reply(200, create_own(body))
+        if path == "/__taste/remove":
+            return h._reply(200, remove_cards(body.get("ids") or []))
+        if path == "/__taste/restore":
+            return h._reply(200, restore_cards(body.get("ids") or []))
+        if path == "/__taste/specimen":
+            return h._reply(200, save_specimen(body))
+        return h._reply(404, {"error": "unknown taste endpoint"})
+    except ValueError as e:
+        return h._reply(400, {"error": str(e)})
+    except Exception as e:
+        return h._reply(500, {"error": "%s: %s" % (type(e).__name__, e)})
+
+
+def save_specimen(body: dict) -> dict:
+    """A font specimen picture the page drew on a canvas (for the map and checks)."""
+    slug = re.sub(r"[^a-z0-9-]+", "-", str(body.get("slug") or "").lower()).strip("-")[:80]
+    m = re.match(r"^data:image/png;base64,(.+)$", str(body.get("image") or ""), re.S)
+    if not slug or not m:
+        raise ValueError("send slug and a PNG data URL")
+    data = base64.b64decode(m.group(1))
+    if _image_ext(data) != ".png" or len(data) > 4 * 1024 * 1024:
+        raise ValueError("not a PNG, or too large")
+    os.makedirs(_p("specimens"), exist_ok=True)
+    with open(_p("specimens", slug + ".png"), "wb") as f:
+        f.write(data)
+    return {"ok": True, "src": "/__taste/specimen/%s.png" % slug}

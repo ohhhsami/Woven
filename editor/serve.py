@@ -59,7 +59,11 @@ import plan_split
 import side_chat as _side
 import caretaker as _caretaker
 import catalog as _catalog
+import taste as _taste
+import gfonts as _gfonts
 _caretaker.bind(_sys.modules[__name__])   # reads serve's globals lazily, at call time
+_taste.bind(_sys.modules[__name__])
+_gfonts.bind(_sys.modules[__name__])
 import datetime as _dt
 import difflib
 import glob
@@ -17982,6 +17986,10 @@ class H(http.server.SimpleHTTPRequestHandler):
         path = (self.path or "").split("?", 1)[0].split("#", 1)[0].lower()
         if path in ("/favicon.ico", "/favicon.svg"):
             return True
+        # Board thumbnails and own-pin images: keyed by the source file, so
+        # a changed image gets a new thumbnail and these never go stale.
+        if path == "/__thumb" or path.startswith("/__taste/file/"):
+            return True
         if not path.endswith((".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".avif")):
             return False
         return (
@@ -18118,6 +18126,10 @@ class H(http.server.SimpleHTTPRequestHandler):
                 return self._asset_generate(qs)
             if parsed.path.startswith("/__caretaker"):
                 return _caretaker.handle_post(self, parsed.path, qs)
+            if parsed.path.startswith("/__taste/"):
+                return _taste.handle_post(self, parsed.path, qs)
+            if parsed.path.startswith("/__gfonts/"):
+                return _gfonts.handle_post(self, parsed.path, qs)
             if parsed.path == "/__llm_run":
                 return self._llm_run(qs)
             if parsed.path == "/__exa/search":
@@ -18577,6 +18589,10 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self._prototype_catalog()
         if url_path.startswith("/__caretaker"):
             return _caretaker.handle_get(self, url_path, urllib.parse.parse_qs(parsed.query))
+        if url_path in ("/__catalog/board", "/__thumb") or url_path.startswith("/__taste/"):
+            return _taste.handle_get(self, url_path, urllib.parse.parse_qs(parsed.query))
+        if url_path.startswith("/__gfonts/"):
+            return _gfonts.handle_get(self, url_path, urllib.parse.parse_qs(parsed.query))
         if url_path == "/__mcp_catalog":
             return self._mcp_catalog(urllib.parse.parse_qs(parsed.query))
         if url_path == "/__workspace":
@@ -24593,6 +24609,22 @@ class H(http.server.SimpleHTTPRequestHandler):
             except ValueError as e:
                 return self._reply(400, {"error": str(e)})
             items = _list_local_fonts(project_root)
+        # The user's taste on each family (marks made on its catalog board card).
+        for it in items:
+            if it.get("ds") == "global":
+                try:
+                    t = _taste.font_taste(it.get("slug") or "")
+                except Exception:
+                    t = {}
+                if t:
+                    it["taste"] = t
+        want_tag = (qs.get("tag") or [""])[0].strip().lower().lstrip("#")
+        want_pol = (qs.get("pol") or [""])[0].strip().lower()
+        if want_tag:
+            items = [it for it in items if any(t["tag"] == want_tag for t in (it.get("taste") or {}).get("tags") or [])]
+        if want_pol in ("liked", "disliked"):
+            sign = 1 if want_pol == "liked" else -1
+            items = [it for it in items if (it.get("taste") or {}).get("pol") == sign]
         return self._reply(200, {
             "items": items,
             "count": len(items),
@@ -24630,6 +24662,10 @@ class H(http.server.SimpleHTTPRequestHandler):
                 "A face with NO role recorded is unclassified, not safe-for-anything: "
                 "judge it from its note, and if the note is missing too treat it as "
                 "unknown rather than defaulting it into body copy.",
+                "A family may carry the user's taste: taste.pol 1 = they like it, -1 = not "
+                "their taste, and taste.tags (their words for it, each liked, disliked or "
+                "neutral). Prefer liked families when they fit; never pick a disliked one "
+                "unless the brief names it. Filter with &pol=liked or &tag=<word>.",
             ],
         })
 
@@ -35224,7 +35260,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                                   for f in _catalog.folder_families())
     _PROTOTYPE_HIDDEN_PREFIXES = ("step-", "scene-")
 
-    def _parse_prototype_md(self, path):
+    @staticmethod
+    def _parse_prototype_md(path):
         """Read one prototype detail file. Returns
             {title, summary, images: [{src, reason}]}
         Tolerant of every file shape the repo currently uses - missing
@@ -35348,9 +35385,14 @@ class H(http.server.SimpleHTTPRequestHandler):
         The UI surfaces this in the System tab so the user can browse
         what shells / aesthetics / recipes / styles / scenes / steps are
         available, and add sample images per detail file over time."""
+        return self._reply(200, self.catalog_payload())
+
+    @classmethod
+    def catalog_payload(cls):
+        """The /__catalog payload as a dict (the board builder in taste.py reuses it)."""
         proto_dir = os.path.join(INSTALL_ROOT, "catalog")
         groups_by_key = {}
-        for key, label, desc in self._PROTOTYPE_CATEGORIES:
+        for key, label, desc in cls._PROTOTYPE_CATEGORIES:
             groups_by_key[key] = {"key": key, "label": label, "description": desc,
                                   "kind": _catalog.kind_of(key), "items": []}
         unknown = {"key": "other", "label": "Other", "description": "Detail files that don't match a known category prefix.", "items": []}
@@ -35374,17 +35416,17 @@ class H(http.server.SimpleHTTPRequestHandler):
                 slug = name[:-3]
                 # Skip workflow-phase and scene-addendum docs - they aren't
                 # visual picks and don't belong in the catalog.
-                if any(slug.startswith(p) for p in self._PROTOTYPE_HIDDEN_PREFIXES):
+                if any(slug.startswith(p) for p in cls._PROTOTYPE_HIDDEN_PREFIXES):
                     continue
                 # Category from the filename prefix. Known prefixes get their
                 # curated group; an unknown prefix (with a hyphen) gets a
                 # derived group; truly prefix-less strays fall to "other".
                 cat = None
-                for k, _, _ in self._PROTOTYPE_CATEGORIES:
+                for k, _, _ in cls._PROTOTYPE_CATEGORIES:
                     if slug == k or slug.startswith(k + "-"):
                         cat = k
                         break
-                parsed = self._parse_prototype_md(full)
+                parsed = cls._parse_prototype_md(full)
                 images = []
                 for img in parsed["images"]:
                     src = (img.get("src") or "").strip()
@@ -35433,10 +35475,10 @@ class H(http.server.SimpleHTTPRequestHandler):
             groups.append(unknown)
         total = sum(len(g["items"]) for g in groups)
         categories = [{"key": k, "label": l, "kind": _catalog.kind_of(k)}
-                      for k, l, _ in self._PROTOTYPE_CATEGORIES]
+                      for k, l, _ in cls._PROTOTYPE_CATEGORIES]
         categories += [{"key": g["key"], "label": g["label"], "kind": g["kind"]}
                        for _, g in sorted(dynamic_groups.items()) if g["items"]]
-        return self._reply(200, {
+        return {
             "kinds":      list(_catalog.KINDS),
             "groups":     groups,
             "total":      total,
@@ -35444,7 +35486,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             "note":       ("Picks are not deterministic - a finished prototype can blend two recipes or "
                            "borrow one aesthetic's palette while wearing another shell. Treat sample "
                            "images as references, not destinations."),
-        })
+        }
 
     # ── Harness-local skills routes ──────────────────────────────────────
     #
@@ -41476,6 +41518,11 @@ if __name__ == "__main__":
                      name="idle-watch").start()
     # Before the Caretaker restores accepted entries into catalog/.
     _migrate_design_library_dir()
+    # Entries the user removed from the catalog stay out after an app update.
+    try:
+        _taste.reapply_removed()
+    except Exception as e:
+        print(f"[taste] reapply removed failed: {e}", flush=True)
     # Caretaker: scheduled catalog jobs (off until the user turns them on).
     _caretaker.start()
     # auto-replace any stale serve.py holding our port. Without this,

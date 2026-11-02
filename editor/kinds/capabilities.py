@@ -2614,7 +2614,8 @@ the workspace collection (`ds=global`) and per-project faces under `design-syste
 **At the moment you pick type - and only then - call `GET $TH_DAEMON_URL/__fonts?project=$TH_PROJECT_ID`.**
 It returns every face with its role, weights, letterform class and a note on what it is for, plus a
 `guidance` array carrying the picking rules (local-first, and the role-fitness rules that override it -
-never set body copy in a `display` face). Prefer a local face that fits the brief over a CDN default;
+never set body copy in a `display` face). A face may also carry `taste`, the user's own like or "not my
+taste" and their tags for it (filter with `&pol=liked` or `&tag=<word>`). Prefer a local face that fits the brief over a CDN default;
 fall back to Google/Bunny/Fontsource only when nothing local fits, and say so.
 
 Using one: link the face's `cssUrl` stylesheet in your `source/` page, then `font-family: '<family>'`

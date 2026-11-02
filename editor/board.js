@@ -1,0 +1,1129 @@
+/* Catalog board: the home screen's first tab. Every reference in one masonry
+   board (catalog entries, the Caretaker's waiting finds, installed fonts and
+   the user's own pins), filtered by chips, with the user's taste on each card:
+   a like or "not my taste", tags that are liked / disliked / neutral and
+   scoped (everywhere, one kind, or one family), boxes on parts of an image,
+   and notes with #tags and [[links]].
+
+   Loaded BEFORE app.js as a plain script, like caretaker.js. Everything it
+   borrows from app.js (html, the React hooks, createPortal, Icon, apiUrl,
+   uiAlert, uiConfirm, uiPrompt, dsFontFamilyFromFilename) is looked up when a
+   component renders, never at load. Top-level names are Board* / BD_*.
+
+   Daemon side: editor/taste.py (/__catalog/board, /__taste/*, /__thumb). */
+
+const BD_SCOPES = [
+  { id: "all", label: "All" },
+  { id: "new", label: "New" },
+  { id: "mine", label: "Mine" },
+  { id: "liked", label: "Liked" },
+  { id: "disliked", label: "Not my taste" },
+  { id: "untagged", label: "Untagged" },
+  { id: "removed", label: "Removed" },
+];
+const BD_SORTS = [["foryou", "For you"], ["newest", "Newest"], ["az", "A to Z"]];
+const BD_COL_W = 236;
+const BD_GAP = 12;
+const BD_BATCH = 48;
+const BD_STARTER_KEY = "th.board.starter.v1";
+const BD_IMAGE_RE = /\.(png|jpe?g|webp|gif)$/i;
+const BD_FONT_RE = /\.(woff2?|ttf|otf)$/i;
+
+function boardChanged() {
+  try { window.dispatchEvent(new Event("th:catalog-changed")); } catch {}
+}
+
+async function boardPost(path, body) {
+  const r = await fetch(apiUrl(path), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body || {}),
+  });
+  let j = {};
+  try { j = await r.json(); } catch {}
+  if (!r.ok || j.ok === false) throw new Error(j.error || (j.errors && j.errors[0] && j.errors[0].error) || `HTTP ${r.status}`);
+  return j;
+}
+
+/* Open the board with a preset filter from anywhere (Capabilities links, the
+   Caretaker chat): parked on window so the board picks it up when it mounts. */
+function boardFocus(detail) {
+  window.__bdFocus = detail || {};
+  try { window.dispatchEvent(new Event("th:catalog-focus")); } catch {}
+}
+
+function bdFamilyLabel(data, key) {
+  const f = ((data && data.families) || []).find(x => x.key === key);
+  return f ? f.label : (key || "Unsorted");
+}
+
+function bdThumb(img, w) {
+  if (!img) return "";
+  return apiUrl(img.thumb ? `${img.thumb}&w=${w}` : img.src);
+}
+
+/* Entry summaries are markdown; cards show plain text. */
+function bdPlain(s) {
+  return String(s || "").replace(/\*\*([^*]+)\*\*/g, "$1").replace(/(^|[^*])\*([^*\n]+)\*/g, "$1$2")
+    .replace(/`([^`]+)`/g, "$1").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1");
+}
+
+function bdTags(item) {
+  return ((item.taste && item.taste.tags) || []);
+}
+
+function bdMatches(item, q) {
+  if (!q) return true;
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const tags = bdTags(item).map(t => t.tag);
+  const hay = [item.title, item.summary, item.family, (item.labels || []).join(" "), tags.join(" ")]
+    .join(" ").toLowerCase();
+  return words.every(w => (w.startsWith("#") ? tags.includes(w.slice(1)) || (item.labels || []).includes(w.slice(1))
+                                               : hay.includes(w)));
+}
+
+/* "For you": liked families and tags float up, disliked sink; with no taste
+   yet, a round-robin across families so the first screen shows the range. */
+function bdForYou(items) {
+  const famScore = {}, tagScore = {};
+  let marks = 0;
+  for (const it of items) {
+    const t = it.taste || {};
+    if (t.pol) { famScore[it.family] = (famScore[it.family] || 0) + t.pol; marks++; }
+    for (const g of t.tags || []) if (g.pol) { tagScore[g.tag] = (tagScore[g.tag] || 0) + g.pol; marks++; }
+  }
+  if (!marks) {
+    const byFam = {};
+    for (const it of items) (byFam[it.family || ""] = byFam[it.family || ""] || []).push(it);
+    for (const k in byFam) byFam[k].sort((a, b) => (b.images.length > 0) - (a.images.length > 0));
+    const fams = Object.keys(byFam);
+    const out = [];
+    for (let i = 0; out.length < items.length; i++)
+      for (const f of fams) if (byFam[f][i]) out.push(byFam[f][i]);
+    return out;
+  }
+  const score = (it) => {
+    const t = it.taste || {};
+    if (t.pol < 0) return -1000;
+    let s = (it.source === "proposal" || it.source === "own") && !t.pol ? 50 : 0;
+    s += (famScore[it.family] || 0) * 3 + (t.pol > 0 ? 5 : 0);
+    for (const w of [...(it.labels || []), ...(t.tags || []).map(g => g.tag)]) s += (tagScore[w] || 0) * 2;
+    return s + (it.images.length ? 1 : 0);
+  };
+  return items.map((it, i) => [score(it), i, it]).sort((a, b) => b[0] - a[0] || a[1] - b[1]).map(x => x[2]);
+}
+
+function useBoardData() {
+  const [data, setData] = useState(null);
+  const [err, setErr] = useState("");
+  const load = useCallback(() => {
+    fetch(apiUrl("/__catalog/board"))
+      .then(r => (r.ok ? r.json() : r.json().then(j => Promise.reject(new Error(j.error || `HTTP ${r.status}`)))))
+      .then(j => { setData(j); setErr(""); })
+      .catch(e => setErr(e.message || String(e)));
+  }, []);
+  useEffect(() => {
+    load();
+    const evs = ["th:catalog-changed", "th:caretaker-changed", "th:fonts-changed", "th:system-changed"];
+    evs.forEach(e => window.addEventListener(e, load));
+    return () => evs.forEach(e => window.removeEventListener(e, load));
+  }, [load]);
+  // Patch one card's taste in place after a save, without a refetch.
+  const patchTaste = useCallback((id, note) => {
+    setData(d => d && (id.startsWith("g:")
+      ? { ...d, gtaste: { ...(d.gtaste || {}), [id]: bdTasteFromNote(note) } }
+      : { ...d, items: d.items.map(it => it.id !== id ? it : { ...it, taste: bdTasteFromNote(note) }) }));
+  }, []);
+  return { data, err, load, patchTaste };
+}
+
+function bdTasteFromNote(note) {
+  if (!note || note.deleted) return {};
+  return { pol: note.pol || 0, tags: note.tagsAll || note.tags || [], regions: (note.regions || []).length,
+           notes: !!(note.notes || "").trim(), updatedAt: note.updatedAt || 0, suggested: note.suggested || null };
+}
+
+/* Load a font family's @font-face stylesheet once. */
+function bdUseFontCss(url) {
+  useEffect(() => {
+    if (!url || document.querySelector(`link[data-bd-font="${CSS.escape(url)}"]`)) return;
+    const l = document.createElement("link");
+    l.rel = "stylesheet"; l.href = /^https?:/.test(url) ? url : apiUrl(url); l.dataset.bdFont = url;
+    document.head.appendChild(l);
+  }, [url]);
+}
+
+async function bdSaveMarks(item, patch) {
+  const j = await boardPost("/__taste/pin", { id: item.id, family: item.family, title: item.title, ...patch });
+  return j.note;
+}
+
+async function bdUploadFiles(files) {
+  const added = [];
+  for (const file of files) {
+    if (BD_FONT_RE.test(file.name) || /^font\//.test(file.type || "")) {
+      const family = dsFontFamilyFromFilename(file.name);
+      const r = await fetch(apiUrl(`/__upload_font?name=${encodeURIComponent(family)}&scope=global`), {
+        method: "POST", headers: { "Content-Type": file.type || "application/octet-stream" }, body: file,
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(`${file.name}: ${j.error || `HTTP ${r.status}`}`);
+      try { window.dispatchEvent(new CustomEvent("th:fonts-changed")); } catch {}
+      added.push(family);
+    } else if (BD_IMAGE_RE.test(file.name) || /^image\//.test(file.type || "")) {
+      const dataUrl = await new Promise((res, rej) => {
+        const fr = new FileReader();
+        fr.onload = () => res(fr.result); fr.onerror = () => rej(fr.error); fr.readAsDataURL(file);
+      });
+      const j = await boardPost("/__taste/own", { image: dataUrl, title: file.name.replace(/\.[^.]+$/, "") });
+      added.push(j.item);
+    }
+  }
+  return added;
+}
+
+/* ── the board ─────────────────────────────────────────────────────────── */
+
+function CatalogBoard({ onOpenCaretaker, setupNeeded, onFinishSetup }) {
+  const { data, err, load, patchTaste } = useBoardData();
+  const [scope, setScope] = useState("all");
+  const [kind, setKind] = useState("");
+  const [fams, setFams] = useState(() => new Set());
+  const [tagSel, setTagSel] = useState(() => new Set());
+  const [query, setQuery] = useState("");
+  const [sort, setSort] = useState("foryou");
+  const [open, setOpen] = useState(null);           // card id in the detail view
+  const [selected, setSelected] = useState(() => new Set());
+  const [limit, setLimit] = useState(BD_BATCH);
+  const [cols, setCols] = useState(4);
+  const [toast, setToast] = useState(null);         // {text, undo}
+  const [dropping, setDropping] = useState(false);
+  const [busy, setBusy] = useState("");
+  const [starterOff, setStarterOff] = useState(() => { try { return localStorage.getItem(BD_STARTER_KEY) === "off"; } catch { return false; } });
+  const [gfOn, setGfOn] = useState(false);          // Google Fonts cards under Fonts
+  const [gfRows, setGfRows] = useState(null);
+  const [gfErr, setGfErr] = useState("");
+  const rootRef = useRef(null);
+  const sentinelRef = useRef(null);
+  const toastTimer = useRef(null);
+
+  const showToast = useCallback((text, undo) => {
+    setToast({ text, undo });
+    clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(null), undo ? 7000 : 3000);
+  }, []);
+
+  // A preset filter from elsewhere (Capabilities, the Caretaker chat).
+  useEffect(() => {
+    const apply = () => {
+      const f = window.__bdFocus; window.__bdFocus = null;
+      if (!f) return;
+      if (f.scope) setScope(f.scope);
+      if (f.kind !== undefined) setKind(f.kind);
+      if (f.family) setFams(new Set([f.family]));
+      if (f.query !== undefined) setQuery(f.query);
+      if (f.open) setOpen(f.open);
+    };
+    apply();
+    window.addEventListener("th:catalog-focus", apply);
+    return () => window.removeEventListener("th:catalog-focus", apply);
+  }, []);
+
+  // Columns follow the width.
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(([e]) => {
+      const w = e.contentRect.width;
+      setCols(Math.max(1, Math.floor((w + BD_GAP) / (BD_COL_W + BD_GAP))));
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [!!data]);
+
+  const showGf = gfOn && fams.has("font");
+  useEffect(() => {
+    if (!showGf) return;
+    const q = query.trim().startsWith("#") ? "" : query.trim();
+    const t = setTimeout(() => {
+      fetch(apiUrl(`/__gfonts/meta?sort=${sort === "newest" ? "newest" : "trending"}&limit=60${q ? "&q=" + encodeURIComponent(q) : ""}`))
+        .then(r => r.json().then(j => (r.ok ? j : Promise.reject(new Error(j.error || `HTTP ${r.status}`)))))
+        .then(j => { setGfRows(j.families || []); setGfErr(""); })
+        .catch(e => setGfErr(e.message || String(e)));
+    }, q ? 250 : 0);
+    return () => clearTimeout(t);
+  }, [showGf, sort, query]);
+  const gfItems = useMemo(() => {
+    if (!showGf || !gfRows || !data) return [];
+    const have = new Set(data.items.filter(i => i.source === "font").map(i => i.title.toLowerCase()));
+    const hidden = new Set((data.removed || []).map(r => r.id));
+    return gfRows.filter(f => !have.has(f.family.toLowerCase()) && !hidden.has("g:" + f.family)).map(f => {
+      const spec = (f.weights || []).length ? (f.weights.includes(400) ? "400" : String(f.weights[0])) : "400";
+      return {
+        id: "g:" + f.family, source: "gfont", family: "font", kind: "vibe", title: f.family,
+        summary: [f.category, (f.designers || []).join(", ")].filter(Boolean).join(" · "),
+        images: [], createdAt: f.dateAdded ? Date.parse(f.dateAdded) / 1000 : 0, gf: f,
+        font: { family: f.family, cssUrl: `https://fonts.googleapis.com/css2?family=${encodeURIComponent(f.family).replace(/%20/g, "+")}:wght@${spec}&display=swap`,
+                weights: f.weights, hasItalic: f.hasItalic },
+        labels: [String(f.category || "").toLowerCase().replace(/\s+/g, "-"), ...(f.classifications || []).map(c => c.toLowerCase())].filter(Boolean),
+        taste: ((data.gtaste || {})["g:" + f.family]) || {},
+      };
+    });
+  }, [showGf, gfRows, data]);
+  const items = useMemo(() => (data ? (gfItems.length ? [...data.items, ...gfItems] : data.items) : []), [data, gfItems]);
+  // The tag vocabulary, live: your tags first (by use), then the catalog's
+  // own words, so a tag added a moment ago completes right away.
+  const vocab = useMemo(() => {
+    const m = new Map();
+    for (const it of items) for (const g of bdTags(it)) { const r = m.get(g.tag) || { tag: g.tag, count: 0, mine: true }; r.count++; m.set(g.tag, r); }
+    const mine = [...m.values()].sort((a, b) => b.count - a.count);
+    const words = new Map();
+    for (const it of items) for (const w of it.labels || []) if (!m.has(w)) words.set(w, (words.get(w) || 0) + 1);
+    return mine.concat([...words.entries()].sort((a, b) => b[1] - a[1]).map(([tag, count]) => ({ tag, count, mine: false })));
+  }, [items]);
+  const familiesOfKind = ((data && data.families) || []).filter(f => !kind || f.kind === kind);
+  const filtered = useMemo(() => {
+    let list = items.filter(it => {
+      const t = it.taste || {};
+      if (scope === "new" && it.source !== "proposal") return false;
+      if (scope === "mine" && it.source !== "own") return false;
+      if (scope === "liked" && !(t.pol > 0)) return false;
+      if (scope === "disliked" && !(t.pol < 0)) return false;
+      if (scope === "untagged" && (t.pol || (t.tags || []).length)) return false;
+      if (kind && it.kind !== kind) return false;
+      if (fams.size && !fams.has(it.family)) return false;
+      if (tagSel.size) { const have = new Set(bdTags(it).map(g => g.tag)); for (const g of tagSel) if (!have.has(g)) return false; }
+      return bdMatches(it, query.trim());
+    });
+    if (sort === "az") list = list.slice().sort((a, b) => a.title.localeCompare(b.title));
+    else if (sort === "newest") list = list.slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)
+      || ((b.taste || {}).updatedAt || 0) - ((a.taste || {}).updatedAt || 0));
+    else list = bdForYou(list);
+    return list;
+  }, [items, scope, kind, fams, tagSel, query, sort]);
+
+  useEffect(() => { setLimit(BD_BATCH); }, [scope, kind, fams, tagSel, query, sort]);
+  const shown = filtered.slice(0, limit);
+  const hasMore = shown.length < filtered.length;
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!hasMore || !el || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) setLimit(l => l + BD_BATCH); },
+                                        { rootMargin: "800px 0px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [hasMore, shown.length]);
+
+  // Masonry: each card goes into the shortest column by its known height,
+  // in order, so appending a batch never moves the cards above.
+  const columns = useMemo(() => {
+    const out = Array.from({ length: cols }, () => []);
+    const h = Array(cols).fill(0);
+    for (const it of shown) {
+      const img = it.images[0];
+      const ratio = img && img.w && img.h ? Math.min(1.8, Math.max(0.5, img.h / img.w)) : (it.font ? 0.5 : 0.42);
+      let c = 0;
+      for (let i = 1; i < cols; i++) if (h[i] < h[c] - 1) c = i;
+      out[c].push(it);
+      h[c] += ratio * BD_COL_W + 58;
+    }
+    return out;
+  }, [shown, cols]);
+
+  // ── taste writes ──
+  const mark = useCallback(async (item, patch) => {
+    try {
+      const note = await bdSaveMarks(item, patch);
+      patchTaste(item.id, note);
+      return note;
+    } catch (e) { await uiAlert(e.message || String(e), { title: "Could not save" }); return null; }
+  }, [patchTaste]);
+
+  const setPol = useCallback(async (item, pol) => {
+    const cur = (item.taste || {}).pol || 0;
+    const next = cur === pol ? 0 : pol;
+    if (item.source === "proposal" && next < 0) return notMyTaste(item);
+    await mark(item, { pol: next });
+  }, [mark]);
+
+  // A waiting find marked "not my taste" is turned down at the Caretaker too,
+  // with the dislike tags and note as the reason (that steers its next run).
+  const notMyTaste = useCallback(async (item, reason) => {
+    const note = await mark(item, { pol: -1 });
+    const why = reason || [...bdTags({ taste: bdTasteFromNote(note) }).filter(t => t.pol < 0).map(t => "#" + t.tag)].join(" ");
+    try {
+      await boardPost(`/__caretaker/proposals/${item.id.slice(2)}/reject`, { reason: why });
+      try { window.dispatchEvent(new Event("th:caretaker-changed")); } catch {}
+    } catch (e) { await uiAlert(e.message || String(e), { title: "Could not turn it down" }); }
+  }, [mark]);
+
+  const remove = useCallback(async (ids) => {
+    if (!ids.length) return;
+    const entries = ids.filter(id => id.startsWith("e:"));
+    if (entries.length && !(await uiConfirm(
+      `Take ${entries.length === 1 ? "this entry" : entries.length + " entries"} out of the catalog? Builds stop seeing ${entries.length === 1 ? "it" : "them"}. You can restore from Removed.`,
+      { title: "Remove from catalog", okLabel: "Remove", danger: true }))) return;
+    try {
+      const j = await boardPost("/__taste/remove", { ids });
+      setSelected(new Set());
+      load();
+      showToast(`Removed ${j.removed.length}`, async () => {
+        try { await boardPost("/__taste/restore", { ids: j.removed }); load(); } catch (e) { uiAlert(e.message || String(e), { title: "Could not restore" }); }
+      });
+      if (ids.some(id => id.startsWith("f:"))) try { window.dispatchEvent(new CustomEvent("th:fonts-changed")); } catch {}
+      if (ids.some(id => id.startsWith("p:"))) try { window.dispatchEvent(new Event("th:caretaker-changed")); } catch {}
+    } catch (e) { await uiAlert(e.message || String(e), { title: "Could not remove" }); }
+  }, [load, showToast]);
+
+  const restore = useCallback(async (ids) => {
+    try { await boardPost("/__taste/restore", { ids }); load(); } catch (e) { uiAlert(e.message || String(e), { title: "Could not restore" }); }
+  }, [load]);
+
+  // ── adding own pins ──
+  const addFiles = useCallback(async (files) => {
+    const list = [...files].filter(f => BD_IMAGE_RE.test(f.name) || BD_FONT_RE.test(f.name) || /^(image|font)\//.test(f.type || ""));
+    if (!list.length) return;
+    setBusy(`Adding ${list.length}…`);
+    try {
+      const added = await bdUploadFiles(list);
+      load();
+      showToast(`Added ${added.length} to your board`);
+    } catch (e) { await uiAlert(e.message || String(e), { title: "Could not add it" }); }
+    finally { setBusy(""); }
+  }, [load, showToast]);
+
+  const addLink = useCallback(async (url) => {
+    setBusy("Fetching the link…");
+    try { await boardPost("/__taste/own", { url }); load(); showToast("Added to your board"); }
+    catch (e) { await uiAlert(e.message || String(e), { title: "Could not add the link" }); }
+    finally { setBusy(""); }
+  }, [load, showToast]);
+
+  useEffect(() => {
+    const onAdd = async (e) => {
+      const d = e.detail || {};
+      if (d.files) return addFiles(d.files);
+      if (d.link) {
+        const url = await uiPrompt("Paste a link to an image, or to a page with a preview image.", "",
+          { title: "Add from a link", okLabel: "Add", placeholder: "https://" });
+        if (url && url.trim()) addLink(url.trim());
+      }
+    };
+    window.addEventListener("th:board-add", onAdd);
+    return () => window.removeEventListener("th:board-add", onAdd);
+  }, [addFiles, addLink]);
+
+  // Paste an image or a link anywhere on the board (not while typing).
+  useEffect(() => {
+    const onPaste = (e) => {
+      const t = e.target;
+      if (open || (t && (t.closest && t.closest("input, textarea, [contenteditable=true]")))) return;
+      const files = [...((e.clipboardData && e.clipboardData.files) || [])];
+      if (files.length) { e.preventDefault(); addFiles(files); return; }
+      const text = ((e.clipboardData && e.clipboardData.getData("text")) || "").trim();
+      if (/^https?:\/\/\S+$/i.test(text)) { e.preventDefault(); addLink(text); }
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [open, addFiles, addLink]);
+
+  const onDrop = (e) => {
+    e.preventDefault(); setDropping(false);
+    const files = [...((e.dataTransfer && e.dataTransfer.files) || [])];
+    if (files.length) return addFiles(files);
+    const url = ((e.dataTransfer && (e.dataTransfer.getData("text/uri-list") || e.dataTransfer.getData("text"))) || "").trim().split("\n")[0];
+    if (/^https?:\/\//i.test(url)) addLink(url);
+  };
+
+  const toggleSel = (id) => setSelected(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
+  const openCard = (it, e) => {
+    if (e && (e.shiftKey || e.metaKey) ) { toggleSel(it.id); return; }
+    if (selected.size) { toggleSel(it.id); return; }
+    setOpen(it.id);
+  };
+
+  const bulk = async (act) => {
+    const list = items.filter(it => selected.has(it.id));
+    if (act === "remove") return remove(list.map(it => it.id));
+    if (act === "like" || act === "dislike") {
+      for (const it of list) {
+        if (act === "dislike" && it.source === "proposal") await notMyTaste(it);
+        else await mark(it, { pol: act === "like" ? 1 : -1 });
+      }
+      setSelected(new Set());
+      return;
+    }
+    if (act === "tag") {
+      const tag = await uiPrompt("Tag every selected card. Start with - for a dislike, + for a like.", "",
+        { title: "Add a tag", okLabel: "Add", placeholder: "warm-grain" });
+      if (!tag || !tag.trim()) return;
+      const raw = tag.trim();
+      const pol = raw.startsWith("-") ? -1 : raw.startsWith("+") ? 1 : 0;
+      const name = raw.replace(/^[+-]?#?/, "");
+      for (const it of list) {
+        const cur = ((it.taste || {}).tags || []).filter(t => !t.fromNotes);
+        await mark(it, { tags: [...cur, { tag: name, pol, scope: it.family || "global" }] });
+      }
+      setSelected(new Set());
+    }
+  };
+
+  if (err && !data) return html`<div className="ref-empty">Could not load the catalog: ${err}</div>`;
+  if (!data) return html`<div className="ref-loading">Loading the catalog…</div>`;
+
+  const openItem = open && items.find(it => it.id === open);
+  const order = filtered.map(it => it.id);
+  const counts = {
+    new: items.filter(i => i.source === "proposal").length,
+    mine: items.filter(i => i.source === "own").length,
+    liked: items.filter(i => (i.taste || {}).pol > 0).length,
+    disliked: items.filter(i => (i.taste || {}).pol < 0).length,
+    removed: (data.removed || []).length,
+  };
+  const anyTaste = items.some(i => (i.taste || {}).pol || ((i.taste || {}).tags || []).length);
+  const showStarter = !starterOff && !anyTaste && scope === "all" && !query && !kind && !fams.size;
+  const topTags = vocab.filter(t => t.mine).slice(0, 12);
+
+  return html`
+    <div className=${"bd-root" + (dropping ? " is-dropping" : "")} ref=${rootRef}
+      onDragOver=${(e) => { if (e.dataTransfer && [...e.dataTransfer.types].some(t => t === "Files" || t === "text/uri-list")) { e.preventDefault(); setDropping(true); } }}
+      onDragLeave=${(e) => { if (e.currentTarget === e.target) setDropping(false); }}
+      onDrop=${onDrop}>
+      ${setupNeeded && html`
+        <div className="bd-setup">
+          <span>Finish setting up a model before you build. Your board works meanwhile.</span>
+          <button className="bd-btn" onClick=${onFinishSetup}>Finish setup</button>
+        </div>`}
+
+      <div className="ref-filter-row bd-filters">
+        ${BD_SCOPES.filter(s => s.id === "all" || s.id === "untagged" || counts[s.id] || scope === s.id).map(s => html`
+          <button key=${s.id} className=${"ref-filter-chip" + (scope === s.id ? " is-active" : "")} onClick=${() => setScope(s.id)}>
+            ${s.label}${counts[s.id] ? html` <span className="ref-filter-count">${counts[s.id]}</span>` : null}
+          </button>`)}
+        <span className="bd-filter-sep" aria-hidden="true"></span>
+        ${(data.kinds || []).map(k => html`
+          <button key=${k.key} className=${"ref-filter-chip" + (kind === k.key ? " is-active" : "")} title=${k.description}
+            onClick=${() => { setKind(kind === k.key ? "" : k.key); setFams(new Set()); }}>${k.label}</button>`)}
+        <select className="bd-sort" value=${sort} onChange=${(e) => setSort(e.target.value)} aria-label="Sort">
+          ${BD_SORTS.map(([v, l]) => html`<option key=${v} value=${v}>${l}</option>`)}
+        </select>
+      </div>
+      <div className="ref-filter-row bd-filters bd-filters-sub">
+        ${familiesOfKind.map(f => html`
+          <button key=${f.key} className=${"ref-filter-chip" + (fams.has(f.key) ? " is-active" : "")}
+            onClick=${() => setFams(s => { const n = new Set(s); n.has(f.key) ? n.delete(f.key) : n.add(f.key); return n; })}>${f.label}</button>`)}
+        ${fams.has("font") && html`
+          <button className=${"ref-filter-chip" + (gfOn ? " is-active" : "")} onClick=${() => setGfOn(o => !o)}
+            title="Google Fonts - trending or newest families you do not have yet">Google Fonts</button>`}
+        ${showGf && gfErr && html`<span className="bd-muted">${gfErr}</span>`}
+        ${showGf && !gfRows && !gfErr && html`<span className="bd-muted">Loading Google Fonts…</span>`}
+        ${topTags.length > 0 && html`<span className="bd-filter-sep" aria-hidden="true"></span>`}
+        ${topTags.map(t => html`
+          <button key=${t.tag} className=${"bd-tag-filter" + (tagSel.has(t.tag) ? " is-active" : "")}
+            onClick=${() => setTagSel(s => { const n = new Set(s); n.has(t.tag) ? n.delete(t.tag) : n.add(t.tag); return n; })}
+          >#${t.tag}</button>`)}
+        <input className="proto-catalog-search bd-search" placeholder="Search, or #tag" value=${query}
+          onInput=${(e) => setQuery(e.target.value)} name="th-board-search" autoComplete="off" spellCheck=${false}/>
+      </div>
+
+      ${selected.size > 0 && html`
+        <div className="bd-selbar">
+          <span>${selected.size} selected</span>
+          <button className="bd-btn" onClick=${() => bulk("like")}><${Icon.ThumbUp}/> Like</button>
+          <button className="bd-btn" onClick=${() => bulk("dislike")}><${Icon.ThumbDown}/> Not my taste</button>
+          <button className="bd-btn" onClick=${() => bulk("tag")}>Add tag</button>
+          <button className="bd-btn" onClick=${() => bulk("remove")}><${Icon.Trash}/> Remove</button>
+          <button className="bd-btn" onClick=${() => setSelected(new Set())}>Clear</button>
+        </div>`}
+
+      ${showStarter && html`<${BoardStarter} items=${items} onMark=${(it, pol) => mark(it, { pol })}
+        onDone=${() => { setStarterOff(true); try { localStorage.setItem(BD_STARTER_KEY, "off"); } catch {} }}/>`}
+
+      ${busy && html`<div className="bd-busy">${busy}</div>`}
+
+      ${scope === "removed" ? html`<${BoardRemoved} rows=${data.removed || []} onRestore=${restore}/>` : html`
+        ${filtered.length === 0 && html`<div className="ref-empty">${
+          scope === "mine" ? "Drop or paste an image here, or add one from a link, to pin your own references."
+          : "Nothing matches these filters."}</div>`}
+        <div className="bd-masonry" style=${{ gap: BD_GAP + "px" }}>
+          ${columns.map((col, ci) => html`
+            <div key=${ci} className="bd-col" style=${{ gap: BD_GAP + "px" }}>
+              ${col.map(it => html`<${BoardCard} key=${it.id} item=${it} data=${data}
+                selected=${selected.has(it.id)}
+                onOpen=${(e) => openCard(it, e)}
+                onPol=${(pol) => setPol(it, pol)}
+                onRemove=${() => remove([it.id])}/>`)}
+            </div>`)}
+        </div>
+        ${hasMore && html`<div ref=${sentinelRef} className="proto-catalog-sentinel" aria-hidden="true">
+          <span className="proto-catalog-sentinel-spinner"></span>Loading more… ${shown.length} of ${filtered.length}</div>`}
+      `}
+
+      ${dropping && html`<div className="bd-dropzone">Drop images, fonts or a link to pin them</div>`}
+      ${toast && html`<div className="bd-toast" role="status">
+        <span>${toast.text}</span>
+        ${toast.undo && html`<button onClick=${() => { const u = toast.undo; setToast(null); u(); }}>Undo</button>`}
+      </div>`}
+      ${openItem && html`<${BoardPinDetail} item=${openItem} data=${data} order=${order} vocab=${vocab}
+        onNavigate=${setOpen}
+        onClose=${() => setOpen(null)}
+        onSaved=${(note) => patchTaste(openItem.id, note)}
+        onNotMyTaste=${(reason) => notMyTaste(openItem, reason)}
+        onRemove=${() => { setOpen(null); remove([openItem.id]); }}
+        onAccept=${async () => {
+          try {
+            const j = await boardPost(`/__caretaker/proposals/${openItem.id.slice(2)}/accept`, {});
+            try { window.dispatchEvent(new Event("th:system-changed")); window.dispatchEvent(new Event("th:caretaker-changed")); } catch {}
+            if (j.installed) try { window.dispatchEvent(new CustomEvent("th:fonts-changed")); } catch {}
+            if (j.notes && j.notes.length) await uiAlert(j.notes.join("\n"), { title: "Done, with a note" });
+            setOpen(null);
+          } catch (e) { await uiAlert(e.message || String(e), { title: "Could not add it" }); }
+        }}
+        onPromote=${async () => {
+          try {
+            await boardPost("/__caretaker/promote", { id: openItem.id });
+            showToast("Caretaker is drafting a catalog entry from this pin");
+            load();
+          } catch (e) { await uiAlert(e.message || String(e), { title: "Could not start it" }); }
+        }}
+        onCaretaker=${onOpenCaretaker}
+        onFontsChanged=${(msg) => { load(); try { window.dispatchEvent(new CustomEvent("th:fonts-changed")); } catch {} if (msg) { setOpen(null); showToast(msg); } }}/>`}
+    </div>`;
+}
+
+function BoardCard({ item, data, selected, onOpen, onPol, onRemove }) {
+  const t = item.taste || {};
+  const img = item.images[0];
+  bdUseFontCss(item.font && item.font.cssUrl);
+  const tags = (t.tags || []).slice(0, 3);
+  const ratio = img && img.w && img.h ? Math.min(1.8, Math.max(0.5, img.h / img.w)) : null;
+  return html`
+    <div className=${"bd-card" + (selected ? " is-selected" : "") + (t.pol < 0 ? " is-disliked" : "")}
+      data-card-id=${item.id} onClick=${onOpen} role="button" tabIndex="0"
+      onKeyDown=${(e) => { if (e.key === "Enter") onOpen(e); }}>
+      ${img ? html`
+        <div className="bd-card-media" style=${ratio ? { aspectRatio: `${img.w} / ${img.h}` } : null}>
+          <img src=${bdThumb(img, 480)} alt=${item.title} loading="lazy" decoding="async" draggable=${false}/>
+        </div>`
+      : item.font ? html`
+        <div className="bd-card-font" style=${{ fontFamily: `"${item.font.family}", var(--font-sans)` }}>
+          <span className="bd-card-font-aa">Aa</span><span className="bd-card-font-name">${item.title}</span>
+        </div>`
+      : html`<div className="bd-card-text">${bdPlain(item.summary) || item.title}</div>`}
+      <div className="bd-card-foot">
+        <div className="bd-card-titles">
+          <span className="bd-card-title">${item.title}</span>
+          <span className="bd-card-fam">
+            ${item.source === "proposal" && html`<span className="bd-card-new" title="New from Caretaker"><${Icon.Spark}/></span>`}
+            ${item.source === "own" && html`<span className="bd-card-own" title="Your pin"><${Icon.Pin}/></span>`}
+            ${bdFamilyLabel(data, item.family)}
+          </span>
+        </div>
+        ${t.pol > 0 && html`<span className="bd-pol is-like" title="Liked"><${Icon.ThumbUp}/></span>`}
+        ${t.pol < 0 && html`<span className="bd-pol is-dislike" title="Not my taste"><${Icon.ThumbDown}/></span>`}
+      </div>
+      ${item.source === "proposal" && item.summary && html`<div className="bd-card-why">${bdPlain(item.summary)}</div>`}
+      ${tags.length > 0 && html`<div className="bd-card-tags">
+        ${tags.map(g => html`<span key=${g.tag + g.scope} className=${"bd-tag pol-" + g.pol}>#${g.tag}</span>`)}
+      </div>`}
+      <div className="bd-card-actions" onClick=${(e) => e.stopPropagation()}>
+        <button className=${"bd-act" + (t.pol > 0 ? " is-on" : "")} title="Like" aria-label="Like" onClick=${() => onPol(1)}><${Icon.ThumbUp}/></button>
+        <button className=${"bd-act" + (t.pol < 0 ? " is-on" : "")} title="Not my taste" aria-label="Not my taste" onClick=${() => onPol(-1)}><${Icon.ThumbDown}/></button>
+        <button className="bd-act" title="Remove - takes it off the board, not a dislike" aria-label="Remove" onClick=${onRemove}><${Icon.Trash}/></button>
+      </div>
+    </div>`;
+}
+
+/* First visit, nothing marked yet: twelve varied cards to say yes or no to. */
+function BoardStarter({ items, onMark, onDone }) {
+  const pick = useMemo(() => {
+    const withImg = items.filter(it => it.images.length && it.source === "entry");
+    const byFam = {};
+    for (const it of withImg) (byFam[it.family] = byFam[it.family] || []).push(it);
+    const out = [];
+    const fams = Object.keys(byFam);
+    for (let i = 0; out.length < 12 && i < 20; i++)
+      for (const f of fams) { const it = byFam[f][(i * 7) % byFam[f].length]; if (it && out.length < 12 && !out.includes(it)) out.push(it); }
+    return out;
+  }, [items.length]);
+  const [done, setDone] = useState(() => new Set());
+  if (done.size >= pick.length) { setTimeout(onDone, 0); return null; }
+  return html`
+    <div className="bd-starter">
+      <div className="bd-starter-head">
+        <strong>Teach Woven your taste</strong>
+        <span>Say yes or no to a few. The board, the Caretaker and later your builds lean on it.</span>
+        <button className="newproj-close" title="Hide" aria-label="Hide" onClick=${onDone}><${Icon.Close}/></button>
+      </div>
+      <div className="bd-starter-row">
+        ${pick.filter(it => !done.has(it.id)).map(it => html`
+          <div key=${it.id} className="bd-starter-card">
+            <img src=${bdThumb(it.images[0], 240)} alt=${it.title} loading="lazy"/>
+            <span className="bd-starter-title">${it.title}</span>
+            <div className="bd-starter-acts">
+              <button className="bd-act" title="Like" aria-label="Like" onClick=${() => { onMark(it, 1); setDone(s => new Set(s).add(it.id)); }}><${Icon.ThumbUp}/></button>
+              <button className="bd-act" title="Not my taste" aria-label="Not my taste" onClick=${() => { onMark(it, -1); setDone(s => new Set(s).add(it.id)); }}><${Icon.ThumbDown}/></button>
+            </div>
+          </div>`)}
+      </div>
+    </div>`;
+}
+
+function BoardRemoved({ rows, onRestore }) {
+  if (!rows.length) return html`<div className="ref-empty">Nothing removed.</div>`;
+  return html`
+    <div className="bd-removed">
+      ${rows.map(r => html`
+        <div key=${r.id} className="bd-removed-row">
+          <span className="bd-removed-title">${r.title}</span>
+          <span className="bd-removed-kind">${r.id.startsWith("e:") ? "Catalog entry" : r.id.startsWith("o:") ? "Your pin" : r.id.startsWith("g:") ? "Google Fonts" : "Card"}</span>
+          <button className="bd-btn" onClick=${() => onRestore([r.id])}>Restore</button>
+        </div>`)}
+    </div>`;
+}
+
+/* ── pin detail ────────────────────────────────────────────────────────── */
+
+const BD_POL_CYCLE = { "0": 1, "1": -1, "-1": 0 };
+
+function bdScopeOptions(data, family) {
+  const fam = ((data && data.families) || []).find(f => f.key === family);
+  const out = [];
+  if (fam) out.push([fam.key, fam.label + " only"]);
+  if (fam) out.push([fam.kind, fam.kind === "pattern" ? "All patterns" : "All vibes"]);
+  out.push(["global", "Everywhere"]);
+  return out;
+}
+
+function BoardPinDetail({ item, data, order, vocab, onNavigate, onClose, onSaved, onNotMyTaste, onRemove, onAccept, onPromote, onCaretaker, onFontsChanged }) {
+  const [note, setNote] = useState(null);
+  const [imgIdx, setImgIdx] = useState(0);
+  const [drawing, setDrawing] = useState(false);
+  const [selRegion, setSelRegion] = useState(-1);
+  const [tagInput, setTagInput] = useState("");
+  const [notes, setNotes] = useState("");
+  const [saving, setSaving] = useState(false);
+  const notesTimer = useRef(null);
+  bdUseFontCss(item.font && item.font.cssUrl);
+
+  useEffect(() => {
+    let alive = true;
+    setNote(null); setImgIdx(0); setSelRegion(-1); setDrawing(false); setTagInput("");
+    fetch(apiUrl(`/__taste/pin?id=${encodeURIComponent(item.id)}`)).then(r => r.json()).then(j => {
+      if (!alive) return;
+      setNote(j.note || { id: item.id }); setNotes((j.note && j.note.notes) || "");
+    }).catch(() => { if (alive) { setNote({ id: item.id }); setNotes(""); } });
+    return () => { alive = false; };
+  }, [item.id]);
+
+  const save = useCallback(async (patch) => {
+    setSaving(true);
+    try {
+      const n = await bdSaveMarks(item, patch);
+      setNote(prev => ({ ...(prev || {}), ...n, backlinks: (prev && prev.backlinks) || [] }));
+      onSaved(n);
+      return n;
+    } catch (e) { await uiAlert(e.message || String(e), { title: "Could not save" }); return null; }
+    finally { setSaving(false); }
+  }, [item.id]);
+
+  // Keys: Esc closes, arrows step through the filtered board.
+  useEffect(() => {
+    const onKey = (e) => {
+      const typing = e.target && e.target.closest && e.target.closest("input, textarea, select");
+      if (e.key === "Escape" && !typing) { e.preventDefault(); onClose(); }
+      if (typing) return;
+      const i = order.indexOf(item.id);
+      if (e.key === "ArrowRight" && i >= 0 && i < order.length - 1) onNavigate(order[i + 1]);
+      if (e.key === "ArrowLeft" && i > 0) onNavigate(order[i - 1]);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [item.id, order]);
+
+  const flushNotes = () => {
+    clearTimeout(notesTimer.current);
+    if (note && notes !== (note.notes || "")) save({ notes });
+  };
+  useEffect(() => () => clearTimeout(notesTimer.current), []);
+
+  const ownTags = ((note && note.tags) || []);
+  const allTags = (note && note.tagsAll) || ownTags;
+  const regions = (note && note.regions) || [];
+  const pol = (note && note.pol) || 0;
+  const scopes = bdScopeOptions(data, item.family);
+  const defScope = item.family || "global";
+  const img = item.images[imgIdx];
+  const suggested = (note && note.suggested) || (item.taste && item.taste.suggested) || null;
+  const haveTag = new Set(allTags.map(t => t.tag));
+  const sugTags = [...new Set([...(item.labels || []), ...((suggested && suggested.tags) || [])])].filter(t => t && !haveTag.has(t)).slice(0, 10);
+
+  const setTags = (tags) => save({ tags: tags.filter(t => !t.fromNotes) });
+  const addTag = (raw) => {
+    const s = String(raw || "").trim();
+    if (!s) return;
+    const p = s.startsWith("-") ? -1 : s.startsWith("+") ? 1 : 0;
+    const name = s.replace(/^[+-]?#?/, "").trim().toLowerCase().replace(/\s+/g, "-");
+    if (!name) return;
+    const existing = ownTags.find(t => t.tag === name);
+    if (existing) return setTags(ownTags.map(t => t.tag === name ? { ...t, pol: p || t.pol } : t));
+    setTags([...ownTags, { tag: name, pol: p, scope: defScope }]);
+    setTagInput("");
+  };
+  const fromNotesToOwn = (t, patch) => setTags([...ownTags, { tag: t.tag, pol: t.pol, scope: t.scope, ...patch }]);
+  const cycleTag = (t) => t.fromNotes ? fromNotesToOwn(t, { pol: 1 })
+    : setTags(ownTags.map(x => x.tag === t.tag && x.scope === t.scope ? { ...x, pol: BD_POL_CYCLE[String(x.pol || 0)] } : x));
+  const scopeTag = (t, scope) => t.fromNotes ? fromNotesToOwn(t, { scope })
+    : setTags(ownTags.map(x => x.tag === t.tag && x.scope === t.scope ? { ...x, scope } : x));
+  const dropTag = (t) => setTags(ownTags.filter(x => !(x.tag === t.tag && x.scope === t.scope)));
+
+  const setRegions = (rs) => save({ regions: rs });
+  const famLabel = bdFamilyLabel(data, item.family);
+  const isProposal = item.source === "proposal", isOwn = item.source === "own";
+
+  return createPortal(html`
+    <div className="fontprev-overlay" onClick=${(e) => { if (e.target === e.currentTarget) { flushNotes(); onClose(); } }}>
+      <div className="fontprev-card bd-detail">
+        <header className="fontprev-head">
+          <div className="fontprev-titles">
+            <h2>${item.title}</h2>
+            <p>${famLabel}${isProposal ? " · new from Caretaker" : isOwn ? " · your pin" : item.file ? " · catalog/" + item.file : ""}</p>
+          </div>
+          <div className="fontprev-tools">
+            <button className=${"bd-act bd-act-lg" + (pol > 0 ? " is-on" : "")} title="Like" aria-label="Like"
+              onClick=${() => save({ pol: pol > 0 ? 0 : 1 })}><${Icon.ThumbUp}/></button>
+            <button className=${"bd-act bd-act-lg" + (pol < 0 ? " is-on" : "")} title="Not my taste" aria-label="Not my taste"
+              onClick=${async () => {
+                if (isProposal && pol >= 0) { flushNotes(); await onNotMyTaste(); onClose(); return; }
+                save({ pol: pol < 0 ? 0 : -1 });
+              }}><${Icon.ThumbDown}/></button>
+            <button className="bd-act bd-act-lg" title="Remove - takes it off the board, not a dislike" aria-label="Remove"
+              onClick=${() => { flushNotes(); onRemove(); }}><${Icon.Trash}/></button>
+            <button title="Close" type="button" className="newproj-close" onClick=${() => { flushNotes(); onClose(); }} aria-label="Close"><${Icon.Close}/></button>
+          </div>
+        </header>
+        <div className="bd-detail-body">
+          <div className="bd-detail-stage">
+            ${img ? html`
+              <${BoardRegionStage} img=${img} regions=${regions.filter(r => !r.img || r.img === img.src)}
+                allRegions=${regions} drawing=${drawing} selected=${selRegion}
+                onSelect=${setSelRegion}
+                onChange=${(rs) => setRegions(rs)}
+                onDrawn=${(box) => {
+                  const r = { img: img.src, box, tag: "", pol: 0, scope: defScope, note: "" };
+                  const next = [...regions, r];
+                  setRegions(next); setSelRegion(next.length - 1); setDrawing(false);
+                }}/>`
+            : item.font ? html`<div className="bd-detail-font" style=${{ fontFamily: `"${item.font.family}", var(--font-sans)` }}>
+                <div className="bd-detail-font-big">Aa Gg Rr</div>
+                <div>The quick brown fox jumps over the lazy dog</div>
+                <div className="bd-detail-font-small">0123456789 · ${(item.font.weights || []).join(" ") || "one weight"}${item.font.hasItalic ? " · italics" : ""}</div>
+              </div>`
+            : html`<div className="bd-detail-text">${bdPlain(item.summary)}</div>`}
+            ${img && html`<div className="bd-stage-tools">
+              <button className=${"bd-btn" + (drawing ? " is-active" : "")} onClick=${() => { setDrawing(d => !d); setSelRegion(-1); }}>
+                <${Icon.SquareTool}/> ${drawing ? "Drag on the image" : "Mark a part"}</button>
+              ${item.images.length > 1 && item.images.map((im, i) => html`
+                <button key=${im.src} className=${"bd-stage-thumb" + (i === imgIdx ? " is-active" : "")} onClick=${() => { setImgIdx(i); setSelRegion(-1); }}
+                  title=${im.reason || "Image " + (i + 1)} aria-label=${"Image " + (i + 1)}>
+                  <img src=${bdThumb(im, 240)} alt=""/></button>`)}
+            </div>`}
+            ${selRegion >= 0 && regions[selRegion] && html`<${BoardRegionEditor} region=${regions[selRegion]} scopes=${scopes}
+              onChange=${(r) => setRegions(regions.map((x, i) => i === selRegion ? r : x))}
+              onDelete=${() => { setRegions(regions.filter((_, i) => i !== selRegion)); setSelRegion(-1); }}/>`}
+          </div>
+          <aside className="bd-detail-side">
+            ${item.summary && (img || item.font) && html`<p className="bd-detail-summary">${bdPlain(item.summary)}</p>`}
+            ${(item.source === "font" || item.source === "gfont") && html`<${BoardFontPanel} item=${item} onChanged=${onFontsChanged}/>`}
+            ${(isProposal || isOwn) && html`<div className="bd-detail-actions">
+              ${isProposal && html`<button className="bd-btn bd-primary" onClick=${onAccept}>${item.button || "Add to catalog"}</button>`}
+              ${isOwn && !item.proposal && html`<button className="bd-btn bd-primary" onClick=${onPromote}
+                title="Caretaker drafts a catalog entry from this pin, its tags and notes">Add to catalog</button>`}
+              ${isOwn && item.proposal && html`<span className="bd-muted">Caretaker is drafting an entry from this pin</span>`}
+              ${item.sourceUrl && html`<a className="bd-link" href=${item.sourceUrl} target="_blank" rel="noopener">Source <${Icon.External}/></a>`}
+            </div>`}
+
+            <div className="bd-side-sec">
+              <div className="bd-side-head">Tags ${saving && html`<span className="bd-muted">saving…</span>`}</div>
+              ${allTags.length === 0 && html`<div className="bd-muted">No tags yet. Click a tag to cycle like, not my taste, neutral.</div>`}
+              ${allTags.map(t => html`
+                <div key=${t.tag + "|" + t.scope} className="bd-tagrow">
+                  <button className=${"bd-tagpol pol-" + (t.pol || 0)} onClick=${() => cycleTag(t)}
+                    title=${t.pol > 0 ? "Liked - click for not my taste" : t.pol < 0 ? "Not my taste - click for neutral" : "Neutral - click to like"}>
+                    ${t.pol > 0 ? html`<${Icon.ThumbUp}/>` : t.pol < 0 ? html`<${Icon.ThumbDown}/>` : html`<span className="bd-dot"></span>`}
+                    <span>#${t.tag}</span>
+                  </button>
+                  <select className="bd-scope" value=${t.scope} onChange=${(e) => scopeTag(t, e.target.value)} aria-label="Where this holds">
+                    ${scopes.concat(scopes.some(s => s[0] === t.scope) ? [] : [[t.scope, t.scope]]).map(([v, l]) => html`<option key=${v} value=${v}>${l}</option>`)}
+                  </select>
+                  ${!t.fromNotes && html`<button className="bd-act" title="Remove tag" aria-label="Remove tag" onClick=${() => dropTag(t)}><${Icon.X}/></button>`}
+                </div>`)}
+              <input className="bd-taginput" placeholder="Add a tag (start with - for a no)" value=${tagInput}
+                onInput=${(e) => setTagInput(e.target.value)} name="th-board-tag" autoComplete="off" spellCheck=${false}
+                onKeyDown=${(e) => { if (e.key === "Enter") { e.preventDefault(); addTag(tagInput); } }}/>
+              ${sugTags.length > 0 && html`<div className="bd-sugs">
+                <span className="bd-muted">${suggested ? "Caretaker suggests" : "From the catalog"}</span>
+                ${sugTags.map(s => html`<button key=${s} className="bd-sug" onClick=${() => addTag(s)}>+ #${s}</button>`)}
+              </div>`}
+              ${suggested && suggested.note && html`<div className="bd-muted bd-sug-note">${suggested.note}</div>`}
+            </div>
+
+            <div className="bd-side-sec">
+              <div className="bd-side-head">Notes</div>
+              <${BoardNotes} value=${notes} items=${data.items} tags=${vocab}
+                onChange=${(v) => { setNotes(v); clearTimeout(notesTimer.current); notesTimer.current = setTimeout(() => save({ notes: v }), 900); }}
+                onBlur=${flushNotes}/>
+              ${note && (note.links || []).length > 0 && html`<div className="bd-links"><span className="bd-muted">Links</span>
+                ${note.links.map(l => { const t = data.items.find(x => x.id === l || x.id.slice(2) === l || x.title.toLowerCase() === l.toLowerCase());
+                  return html`<button key=${l} className="bd-linkbtn" disabled=${!t} onClick=${() => t && onNavigate(t.id)}>${t ? t.title : l}</button>`; })}
+              </div>`}
+              ${note && (note.backlinks || []).length > 0 && html`<div className="bd-links"><span className="bd-muted">Linked from</span>
+                ${note.backlinks.map(b => html`<button key=${b.id} className="bd-linkbtn" onClick=${() => onNavigate(b.id)}>${b.title}</button>`)}
+              </div>`}
+            </div>
+
+            <div className="bd-side-sec bd-side-foot">
+              <button className="bd-btn" onClick=${() => { flushNotes(); onCaretaker && onCaretaker(item); }}>
+                <${Icon.Spark}/> Ask Caretaker about this</button>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </div>`, document.body);
+}
+
+const BD_FONT_ROLES = ["display", "text", "mono"];
+const BD_FONT_CATS = ["sans", "serif", "mono", "condensed", "serif-condensed", "script"];
+
+/* A font card's own facts and controls: a Google Fonts family can be added;
+   an installed one keeps its library fields (roles, class, note) and opens
+   the design-system preview. */
+function BoardFontPanel({ item, onChanged }) {
+  const [about, setAbout] = useState(null);
+  const [lib, setLib] = useState(null);          // /__fonts rows, for the installed family and preview
+  const [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState(false);
+  const [noteText, setNoteText] = useState("");
+  const slug = item.source === "font" ? item.id.slice(2) : "";
+  useEffect(() => {
+    let alive = true;
+    setAbout(null);
+    if (item.source === "gfont") {
+      fetch(apiUrl(`/__gfonts/about?family=${encodeURIComponent(item.title)}`)).then(r => r.json())
+        .then(j => { if (alive) setAbout(j); }).catch(() => { if (alive) setAbout({ text: "" }); });
+    } else {
+      fetch(apiUrl("/__fonts?scope=global")).then(r => r.json())
+        .then(j => { if (!alive) return; setLib(j.items || []); const me = (j.items || []).find(x => x.slug === slug); setNoteText((me && me.note) || ""); })
+        .catch(() => {});
+    }
+    return () => { alive = false; };
+  }, [item.id]);
+  const me = lib && lib.find(x => x.slug === slug);
+  const saveFont = async (patch) => {
+    try {
+      const r = await fetch(apiUrl(`/__font_note?scope=global&slug=${encodeURIComponent(slug)}`), {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      setLib(l => l && l.map(x => x.slug === slug ? { ...x, ...patch } : x));
+      onChanged && onChanged();
+    } catch (e) { uiAlert(e.message || String(e), { title: "Could not save the font" }); }
+  };
+  const install = async () => {
+    setBusy(true);
+    try {
+      const r = await fetch(apiUrl("/__gfonts/install"), { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ family: item.title }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      onChanged && onChanged(j.already ? `${item.title} is already in your fonts` : `Added ${item.title} to your fonts`);
+    } catch (e) { uiAlert(e.message || String(e), { title: "Could not add the font" }); }
+    finally { setBusy(false); }
+  };
+  const gf = item.gf;
+  const roles = (me && me.roles) || [];
+  return html`
+    <div className="bd-side-sec bd-font-panel">
+      ${gf && html`
+        <div className="bd-font-facts">${[gf.category, (gf.designers || []).join(", "), gf.dateAdded && "added " + gf.dateAdded,
+          (gf.axes || []).length ? (gf.axes.map(a => a.tag).join(" ") + " axes") : `${(gf.weights || []).length} weights`].filter(Boolean).join(" · ")}</div>
+        <div className="bd-detail-actions bd-font-actions">
+          <button className="bd-btn bd-primary" disabled=${busy} onClick=${install}>${busy ? "Adding…" : "Add to my fonts"}</button>
+          <a className="bd-link" href=${"https://fonts.google.com/specimen/" + encodeURIComponent(item.title).replace(/%20/g, "+")} target="_blank" rel="noopener">Google Fonts <${Icon.External}/></a>
+        </div>
+        ${about === null ? html`<div className="bd-muted">Loading the description…</div>`
+          : about.text ? html`<p className="bd-font-about">${about.text}</p>` : null}
+        ${about && about.licence && html`<div className="bd-muted">${about.licence}</div>`}`}
+      ${item.source === "font" && html`
+        <div className="bd-side-head">In your fonts</div>
+        <div className="bd-font-row">
+          <span className="bd-muted">Use for</span>
+          ${BD_FONT_ROLES.map(r => html`<button key=${r} className=${"bd-btn" + (roles.includes(r) ? " is-active" : "")}
+            onClick=${() => saveFont({ roles: roles.includes(r) ? roles.filter(x => x !== r) : [...roles, r] })}>${r}</button>`)}
+        </div>
+        <div className="bd-font-row">
+          <span className="bd-muted">Class</span>
+          <select className="bd-scope" value=${(me && me.cat) || ""} onChange=${(e) => saveFont({ cat: e.target.value })} aria-label="Letterform class">
+            <option value="">Not set</option>
+            ${BD_FONT_CATS.map(c => html`<option key=${c} value=${c}>${c}</option>`)}
+          </select>
+        </div>
+        <textarea className="bd-notes-text" rows="3" value=${noteText} placeholder="How it reads (agents read this when they pick type)"
+          onInput=${(e) => setNoteText(e.target.value)} onBlur=${() => { if (me && noteText !== (me.note || "")) saveFont({ note: noteText }); }}></textarea>
+        <div><button className="bd-btn" disabled=${!me} onClick=${() => setPreview(true)}>Preview in a design system</button></div>
+        ${preview && me && html`<${DsFontPreviewModal} font=${me} library=${lib} onClose=${() => setPreview(false)}/>`}`}
+    </div>`;
+}
+
+/* Boxes on parts of an image: draw, move, resize. Positions are fractions of
+   the image (x, y, w, h), so they survive any display size. */
+function BoardRegionStage({ img, regions, allRegions, drawing, selected, onSelect, onChange, onDrawn }) {
+  const frameRef = useRef(null);
+  const [temp, setTemp] = useState(null);
+  const [live, setLive] = useState(null);   // {i, box} while moving or resizing
+  const norm = (e, rect) => [Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width)),
+                             Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height))];
+
+  const startDraw = (e) => {
+    if (!drawing) { onSelect(-1); return; }
+    e.preventDefault();
+    const rect = frameRef.current.getBoundingClientRect();
+    const [x0, y0] = norm(e, rect);
+    let box = [x0, y0, 0, 0];
+    const move = (ev) => {
+      const [x1, y1] = norm(ev, rect);
+      box = [Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0)];
+      setTemp(box);
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up);
+      setTemp(null);
+      if (box[2] > 0.01 && box[3] > 0.01) onDrawn(box.map(v => Math.round(v * 10000) / 10000));
+    };
+    window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
+  };
+
+  const startEdit = (e, i, mode) => {
+    e.preventDefault(); e.stopPropagation();
+    onSelect(allRegions.indexOf(regions[i]));
+    const rect = frameRef.current.getBoundingClientRect();
+    const [sx, sy] = norm(e, rect);
+    const b0 = regions[i].box;
+    let box = b0;
+    const move = (ev) => {
+      const [x, y] = norm(ev, rect);
+      const dx = x - sx, dy = y - sy;
+      box = mode === "move"
+        ? [Math.min(1 - b0[2], Math.max(0, b0[0] + dx)), Math.min(1 - b0[3], Math.max(0, b0[1] + dy)), b0[2], b0[3]]
+        : [b0[0], b0[1], Math.max(0.02, Math.min(1 - b0[0], b0[2] + dx)), Math.max(0.02, Math.min(1 - b0[1], b0[3] + dy))];
+      setLive({ i, box });
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up);
+      setLive(null);
+      if (box !== b0) {
+        const gi = allRegions.indexOf(regions[i]);
+        onChange(allRegions.map((r, k) => k === gi ? { ...r, box: box.map(v => Math.round(v * 10000) / 10000) } : r));
+      }
+    };
+    window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
+  };
+
+  const pct = (b) => ({ left: b[0] * 100 + "%", top: b[1] * 100 + "%", width: b[2] * 100 + "%", height: b[3] * 100 + "%" });
+  return html`
+    <div className=${"bd-stage" + (drawing ? " is-drawing" : "")}>
+      <div className="bd-stage-frame" ref=${frameRef} onPointerDown=${startDraw}>
+        <img src=${apiUrl(img.src)} alt="" draggable=${false}/>
+        ${regions.map((r, i) => {
+          const box = live && live.i === i ? live.box : r.box;
+          const gi = allRegions.indexOf(r);
+          return html`
+            <div key=${i} className=${"bd-region pol-" + (r.pol || 0) + (gi === selected ? " is-selected" : "")} style=${pct(box)}
+              onPointerDown=${(e) => startEdit(e, i, "move")}>
+              ${(r.tag || r.pol !== 0) && html`<span className="bd-region-tag">${r.pol > 0 ? "+" : r.pol < 0 ? "-" : ""}${r.tag ? "#" + r.tag : ""}</span>`}
+              <span className="bd-region-handle" onPointerDown=${(e) => startEdit(e, i, "resize")}></span>
+            </div>`;
+        })}
+        ${temp && html`<div className="bd-region is-temp" style=${pct(temp)}></div>`}
+      </div>
+    </div>`;
+}
+
+function BoardRegionEditor({ region, scopes, onChange, onDelete }) {
+  const [tag, setTag] = useState(region.tag || "");
+  const [noteText, setNoteText] = useState(region.note || "");
+  useEffect(() => { setTag(region.tag || ""); setNoteText(region.note || ""); }, [region.box.join(",")]);
+  const commit = (patch) => onChange({ ...region, tag, note: noteText, ...patch });
+  return html`
+    <div className="bd-region-editor">
+      <button className=${"bd-act" + (region.pol > 0 ? " is-on" : "")} title="Like this part" aria-label="Like this part"
+        onClick=${() => commit({ pol: region.pol > 0 ? 0 : 1 })}><${Icon.ThumbUp}/></button>
+      <button className=${"bd-act" + (region.pol < 0 ? " is-on" : "")} title="Not my taste - this part" aria-label="Not my taste - this part"
+        onClick=${() => commit({ pol: region.pol < 0 ? 0 : -1 })}><${Icon.ThumbDown}/></button>
+      <input className="bd-taginput" placeholder="Tag this part" value=${tag} name="th-board-region-tag" autoComplete="off"
+        onInput=${(e) => setTag(e.target.value)} onBlur=${() => commit({})}
+        onKeyDown=${(e) => { if (e.key === "Enter") { e.preventDefault(); commit({}); } }}/>
+      <input className="bd-taginput" placeholder="Why (optional)" value=${noteText} name="th-board-region-note" autoComplete="off"
+        onInput=${(e) => setNoteText(e.target.value)} onBlur=${() => commit({})}/>
+      <select className="bd-scope" value=${region.scope} onChange=${(e) => commit({ scope: e.target.value })} aria-label="Where this holds">
+        ${scopes.map(([v, l]) => html`<option key=${v} value=${v}>${l}</option>`)}
+      </select>
+      <button className="bd-act" title="Delete this mark" aria-label="Delete this mark" onClick=${onDelete}><${Icon.Trash}/></button>
+    </div>`;
+}
+
+/* Notes with #tag and [[link]] completion, as in a linked notebook. */
+function BoardNotes({ value, items, tags, onChange, onBlur }) {
+  const ref = useRef(null);
+  const caretRef = useRef(null);          // where the caret goes once a completion is in
+  const [sug, setSug] = useState(null);   // {kind, start, list}
+  // Before the next key lands, so fast typing continues after the completion.
+  useLayoutEffect(() => {
+    if (caretRef.current == null || !ref.current) return;
+    const pos = caretRef.current; caretRef.current = null;
+    ref.current.focus(); ref.current.setSelectionRange(pos, pos);
+  }, [value]);
+  const look = (text, caret) => {
+    const before = text.slice(0, caret);
+    let m = before.match(/\[\[([^\]\n]{0,40})$/);
+    if (m) {
+      const q = m[1].toLowerCase();
+      const list = items.filter(it => it.title.toLowerCase().includes(q) || it.id.slice(2).includes(q)).slice(0, 8)
+        .map(it => ({ label: it.title, insert: it.source === "entry" ? it.id.slice(2) : it.title }));
+      return list.length ? { kind: "link", start: caret - m[1].length, list } : null;
+    }
+    m = before.match(/(^|\s)#([\w/-]{0,30})$/);
+    if (m) {
+      const q = m[2].toLowerCase();
+      const list = tags.map(t => t.tag).filter(t => t.startsWith(q) && t !== q).slice(0, 8).map(t => ({ label: "#" + t, insert: t }));
+      return list.length ? { kind: "tag", start: caret - m[2].length, list } : null;
+    }
+    return null;
+  };
+  const pickSug = (s) => {
+    const el = ref.current;
+    const caret = el.selectionStart;
+    const tail = sug.kind === "link" ? "]] " : " ";
+    const next = value.slice(0, sug.start) + s.insert + tail + value.slice(caret);
+    caretRef.current = sug.start + s.insert.length + tail.length;
+    onChange(next);
+    setSug(null);
+  };
+  return html`
+    <div className="bd-notes">
+      <textarea ref=${ref} className="bd-notes-text" value=${value} rows="6" name="th-board-notes"
+        placeholder="What you like or not about it. #tags and [[links]] work here."
+        onInput=${(e) => { onChange(e.target.value); setSug(look(e.target.value, e.target.selectionStart)); }}
+        onKeyDown=${(e) => { if (sug && (e.key === "Tab" || e.key === "Enter")) { e.preventDefault(); pickSug(sug.list[0]); } else if (e.key === "Escape" && sug) { e.stopPropagation(); setSug(null); } }}
+        onBlur=${() => { setTimeout(() => setSug(null), 150); onBlur(); }}></textarea>
+      ${sug && html`<div className="bd-notes-sug">
+        ${sug.list.map(s => html`<button key=${s.insert} onMouseDown=${(e) => { e.preventDefault(); pickSug(s); }}>${s.label}</button>`)}
+      </div>`}
+    </div>`;
+}
+
+/* Slide the Caretaker's chat in, optionally about one card (its title and id
+   are typed into the message box). */
+function boardOpenCaretaker(item) {
+  caretakerFocusChat({ composer: true, draft: item ? `About "${item.title}" (${item.id}): ` : "" });
+}

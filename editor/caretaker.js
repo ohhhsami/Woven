@@ -1,7 +1,8 @@
-/* Caretaker UI: the Caretaker tab on the home screen (its chat, Now, Jobs,
-   Recent runs), the review card and waiting bar in its chat, and the
-   Proposed lists in the places finds would live (Capabilities > Design
-   library, Custom fonts). Waiting items show only there and in the chat.
+/* Caretaker UI. The Caretaker works in the background: its finds show on the
+   catalog board (editor/board.js, "New"), its chat slides in from the side
+   when asked for (the landing's system chat drawer), and its technical page
+   (Now, Jobs, Recent runs, settings) lives in Capabilities > Caretaker. This
+   file holds that page and the review card and bar in its chat.
 
    Loaded BEFORE app.js as a plain script. Everything it borrows from app.js
    (html, the React hooks, Icon, apiUrl, SystemSectionHead, ChipToggleRow,
@@ -66,37 +67,110 @@ function caretakerAgo(t) {
   return `${Math.round(s / 86400)}d ago`;
 }
 
-/* Bring up the Caretaker chat in its tab: jump to a message (`query`, e.g. a
-   run key) or put the cursor in the message box. Parked on window so the tab
-   picks it up when it mounts after a tab switch. */
+/* Slide the Caretaker chat in: jump to a message (`query`, e.g. a run key),
+   or put the cursor in the message box (`composer`), optionally with a
+   `draft` typed in. The landing opens the drawer on the event; the request is
+   parked on window until the chat is on screen. */
 function caretakerFocusChat(detail) {
   window.__ckFocus = detail || {};
+  try { window.dispatchEvent(new Event("th:caretaker-open-chat")); } catch {}
   try { window.dispatchEvent(new Event("th:caretaker-focus-chat")); } catch {}
 }
 
-/* "Show me what is waiting": waiting items live in the thread, on the card
-   Caretaker posted for their run, so this jumps the chat to the newest one. */
-async function caretakerShowReview() {
-  let key = "";
-  try {
-    const j = await fetch(apiUrl("/__caretaker/proposals?status=pending")).then(r => r.json());
-    const newest = (j.proposals || []).slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))[0];
-    key = (newest && newest.runKey) || "";
-  } catch {}
-  caretakerFocusChat(key ? { query: key } : { composer: true });
+/* Waiting finds live on the catalog board, under New. */
+function caretakerShowReview() {
+  try { window.dispatchEvent(new CustomEvent("th:landing-tab", { detail: "catalog" })); } catch {}
+  if (typeof boardFocus === "function") boardFocus({ scope: "new", kind: "", query: "" });
 }
 
-/* The strip above the message box in the Caretaker chat: what is waiting for
-   your review, one click away (it jumps to the card in the thread). Hidden
-   when nothing is waiting. */
-function CaretakerChatBar({ onShow }) {
+/* The open Caretaker chat in the slide-in drawer (never the read-only copies
+   in the run popup, which are embedded). */
+function caretakerChatRoot() {
+  return document.querySelector(".chat-drawer-system:not(.chat-drawer-embed)");
+}
+
+function caretakerTypeDraft(text) {
+  const ta = caretakerChatRoot() && caretakerChatRoot().querySelector("textarea");
+  if (!ta) return false;
+  if (text) {
+    const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set;
+    set.call(ta, text);
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  ta.focus();
+  try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch {}
+  return true;
+}
+
+/* Apply a parked focus request to the drawer's chat. Returns false while the
+   chat is not on screen yet (the caller retries). */
+function caretakerApplyFocus() {
+  const f = window.__ckFocus;
+  if (!f) return true;
+  const root = caretakerChatRoot();
+  const body = root && root.querySelector(".chat-body");
+  if (!body) return false;
+  if (!f.query) {
+    if (!caretakerTypeDraft(f.draft || "")) return false;
+    window.__ckFocus = null;
+    return true;
+  }
+  window.__ckFocus = null;
+  // A run shows best as its review card; a run started from chat names its
+  // key nowhere else. Then the newest message naming the key (the daemon's
+  // "finished run" notes are user bubbles, not .chat-row).
+  const hit = body.querySelector(`[data-caretaker-review="${String(f.query).replace(/["\\]/g, "")}"]`)
+    || [...body.querySelectorAll(".chat-row, .chat-bubble")].reverse().find(r => (r.textContent || "").includes(f.query));
+  if (!hit) {   // most often a run still going: its latest messages are at the bottom
+    body.scrollTo({ top: body.scrollHeight, behavior: "smooth" });
+    return true;
+  }
+  hit.scrollIntoView({ block: "center", behavior: "smooth" });
+  hit.classList.remove("chat-row-hit"); void hit.offsetWidth; hit.classList.add("chat-row-hit");
+  setTimeout(() => hit.classList.remove("chat-row-hit"), 2600);
+  return true;
+}
+
+/* The strip above the message box in the Caretaker chat: new finds on the
+   board and the technical page, each one click away. While the chat is open
+   it also follows turns the daemon starts (a schedule, Run now, a review) and
+   applies parked focus requests. */
+function CaretakerChatBar({ onShow, onJobs }) {
   const n = useCaretakerPending();
-  if (!n) return null;
+  const doneRef = useRef(null);
+  useEffect(() => {
+    let alive = true;
+    const poll = async () => {
+      try {
+        const st = await fetch(apiUrl("/__caretaker?lite=1")).then(r => r.json());
+        const tid = st.threadRunId;
+        if (!tid || !alive) return;
+        const j = await fetch(apiUrl("/__system_runs?section=caretaker")).then(r => (r.ok ? r.json() : null)).catch(() => null);
+        const r = ((j && j.runs) || []).find(x => x.runId === tid);
+        if (r && doneRef.current && r.done === false) {
+          try { window.dispatchEvent(new CustomEvent("th:run-replied", { detail: { runId: tid } })); } catch {}
+        }
+        doneRef.current = !r || r.done !== false;
+      } catch {}
+    };
+    poll();
+    const t = setInterval(poll, 5000);
+    return () => { alive = false; clearInterval(t); };
+  }, []);
+  useEffect(() => {
+    let tries = 0, timer = null;
+    const attempt = () => { if (!caretakerApplyFocus() && tries++ < 40) timer = setTimeout(attempt, 150); };
+    attempt();
+    const on = () => { tries = 0; clearTimeout(timer); attempt(); };
+    window.addEventListener("th:caretaker-focus-chat", on);
+    return () => { clearTimeout(timer); window.removeEventListener("th:caretaker-focus-chat", on); };
+  }, []);
   return html`
-    <div className="chat-target">
-      <button className="sysadd-bar-btn" style=${{ ...ckBtn, padding: "3px 10px", fontSize: "12px" }} onClick=${onShow}>
-        <span>${n} waiting for review</span>
-      </button>
+    <div className="chat-target ck-chatbar">
+      ${n > 0 && html`<button className="sysadd-bar-btn" style=${{ ...ckBtn, padding: "3px 10px", fontSize: "12px" }} onClick=${onShow}>
+        <span>${n} new on the board</span>
+      </button>`}
+      ${onJobs && html`<button className="ck-chatbar-link" onClick=${onJobs}>Jobs and runs</button>`}
     </div>`;
 }
 
@@ -437,100 +511,7 @@ function CaretakerRunRow({ r, first: isFirst, label }) {
 
 /* The Caretaker tab: its chat, always open, beside what it is doing. `chat`
    renders the chat panel for the thread (app.js owns the chat). */
-function CaretakerTab({ onOpenThread, chat }) {
-  const [row, setRow] = useState(null);          // null: loading; false: no thread yet
-  const [avail, setAvail] = useState(null);
-  const [starting, setStarting] = useState(false);
-  const doneRef = useRef(null);
-  const rowRef = useRef(null);
-  rowRef.current = row;
-  const load = useCallback(async () => {
-    try {
-      const st = await fetch(apiUrl("/__caretaker")).then(r => r.json());
-      setAvail((st.availability || {}).caretaker || null);
-      const tid = st.threadRunId;
-      if (!tid) { setRow(false); return; }
-      const j = await fetch(apiUrl("/__system_runs?section=caretaker")).then(r => (r.ok ? r.json() : null)).catch(() => null);
-      const r = ((j && j.runs) || []).find(x => x.runId === tid) || { runId: tid, scope: "system", section: "caretaker", title: "Caretaker" };
-      // A turn the daemon started (a schedule, Run now, a review) reopens the live tail.
-      if (doneRef.current && r.done === false) {
-        try { window.dispatchEvent(new CustomEvent("th:run-replied", { detail: { runId: tid } })); } catch {}
-      }
-      doneRef.current = r.done !== false;
-      setRow(prev => (prev && prev.runId === r.runId
-        ? { ...r, focusQuery: prev.focusQuery, focusRole: prev.focusRole, focusTick: prev.focusTick } : r));
-    } catch {}
-  }, []);
-  const embedded = typeof chat === "function";   // `chat` is a new function every render: key on this
-  useEffect(() => {
-    if (!embedded) return;
-    load();
-    const t = setInterval(load, 5000);
-    window.addEventListener("th:caretaker-changed", load);
-    window.addEventListener("th:system-changed", load);
-    return () => { clearInterval(t); window.removeEventListener("th:caretaker-changed", load); window.removeEventListener("th:system-changed", load); };
-  }, [load, embedded]);
-  const focus = useCallback(() => {
-    const f = window.__ckFocus;
-    if (!f || !rowRef.current) return;              // kept until the chat is there
-    window.__ckFocus = null;
-    if (!f.query) {
-      setTimeout(() => { const t = document.querySelector(".caretaker-tab-chat textarea"); t && t.focus(); }, 50);
-      return;
-    }
-    // A run shows best as its review card; a run started from chat names its
-    // key nowhere else. Then the newest message naming the key (the daemon's
-    // "finished run" notes are user bubbles, not .chat-row); else the chat's
-    // own search, which also says when the message is older than it loaded.
-    const body = document.querySelector(".caretaker-tab-chat .chat-body");
-    const hit = body && (body.querySelector(`[data-caretaker-review="${String(f.query).replace(/["\\]/g, "")}"]`)
-      || [...body.querySelectorAll(".chat-row, .chat-bubble")].reverse().find(r => (r.textContent || "").includes(f.query)));
-    if (!hit) {   // most often a run still going: its latest messages are at the bottom
-      if (body) body.scrollTo({ top: body.scrollHeight, behavior: "smooth" });
-      setRow(prev => (prev ? { ...prev, focusQuery: f.query, focusRole: "", focusTick: Date.now() } : prev));
-      return;
-    }
-    hit.scrollIntoView({ block: "center", behavior: "smooth" });
-    hit.classList.remove("chat-row-hit"); void hit.offsetWidth; hit.classList.add("chat-row-hit");
-    setTimeout(() => hit.classList.remove("chat-row-hit"), 2600);
-  }, []);
-  useEffect(() => {
-    window.addEventListener("th:caretaker-focus-chat", focus);
-    return () => window.removeEventListener("th:caretaker-focus-chat", focus);
-  }, [focus]);
-  useEffect(() => { if (row) focus(); }, [!!row, focus]);
-  const start = async () => {
-    setStarting(true);
-    try { await caretakerPost("/__caretaker/chat", {}); await load(); }
-    catch (e) { await uiAlert(e.message || String(e), { title: "Could not start the Caretaker chat" }); }
-    finally { setStarting(false); }
-  };
-
-  if (!embedded) return html`
-    <div className="caretaker-tab-page"><${CaretakerLanding} onOpenThread=${onOpenThread}/></div>`;
-  const off = avail && !avail.ok;
-  return html`
-    <div className="caretaker-tab">
-      <div className="caretaker-tab-chat">
-        ${row ? chat(row) : html`
-          <div className="caretaker-tab-chat-empty">
-            ${row === null ? html`<span style=${ckMeta}>Loading the chat…</span>` : html`
-              <div style=${{ fontSize: "14px", fontWeight: 600 }}>Talk to Caretaker</div>
-              <div style=${{ ...ckMeta, whiteSpace: "normal", maxWidth: "340px", textAlign: "center" }}>
-                ${off ? avail.reason : "Ask what it found, steer what its workers look for, or tell it what to look after."}
-              </div>
-              <button className="sysadd-bar-btn" style=${off ? { ...ckBtn, ...ckOff } : ckBtn} disabled=${starting || off} onClick=${start}>
-                <${Icon.Bot}/><span>${starting ? "Starting…" : "Start the chat"}</span>
-              </button>`}
-          </div>`}
-      </div>
-      <div className="caretaker-tab-page">
-        <${CaretakerLanding} onOpenThread=${onOpenThread} embedded=${true}/>
-      </div>
-    </div>`;
-}
-
-function CaretakerLanding({ onOpenThread, embedded }) {
+function CaretakerLanding({ onOpenThread }) {
   const [st, setSt] = useState(null);
   const [err, setErr] = useState(null);
   const [busy, setBusy] = useState(null);
@@ -565,9 +546,7 @@ function CaretakerLanding({ onOpenThread, embedded }) {
     catch (e) { await uiAlert(e.message || String(e), { title: "Could not start" }); }
     finally { setBusy(null); }
   };
-  // Beside the chat (the Caretaker tab), "show" jumps to the run's message in it.
-  const chat = async (key) => {
-    if (embedded) return caretakerFocusChat(typeof key === "string" ? { query: key } : { composer: true });
+  const chat = async () => {
     setBusy("chat");
     try { await caretakerOpenThread(onOpenThread, st && st.threadRunId); await load(); }
     catch (e) { await uiAlert(e.message || String(e), { title: "Could not open the Caretaker chat" }); }
@@ -611,15 +590,14 @@ function CaretakerLanding({ onOpenThread, embedded }) {
     <div className="ref-root">
       <${SystemSectionHead}
         name="Caretaker"
-        desc="Your background agents. You talk to Caretaker: it runs its workers on their schedules, checks what they bring back, and only shows you what passes."
+        desc="Your background agents. You talk to Caretaker: it runs its workers on their schedules, checks what they bring back, and only what passes shows on the catalog board, under New."
         action=${html`
           <span style=${{ display: "inline-flex", gap: "6px" }}>
-            ${!embedded && html`
-              <button className="sysadd-bar-btn" style=${av.caretaker && !av.caretaker.ok ? { ...ckBtn, ...ckOff } : ckBtn}
-                disabled=${busy === "chat" || (av.caretaker && !av.caretaker.ok)} onClick=${() => chat()}
-                title=${av.caretaker && !av.caretaker.ok ? `Chat - ${av.caretaker.reason}` : "Chat - talk to Caretaker"}>
-                <${Icon.Bot}/><span>Chat with Caretaker</span>
-              </button>`}
+            <button className="sysadd-bar-btn" style=${av.caretaker && !av.caretaker.ok ? { ...ckBtn, ...ckOff } : ckBtn}
+              disabled=${busy === "chat" || (av.caretaker && !av.caretaker.ok)} onClick=${() => chat()}
+              title=${av.caretaker && !av.caretaker.ok ? `Chat - ${av.caretaker.reason}` : "Chat - talk to Caretaker"}>
+              <${Icon.Bot}/><span>Chat with Caretaker</span>
+            </button>
             <button className="sysadd-bar-btn" style=${ckBtn} onClick=${() => setSettings(true)}
               title="Settings - schedules, families, limits, taste brief" aria-label="Caretaker settings">
               <${Icon.Gear}/>
@@ -698,136 +676,6 @@ function caretakerFrom(p) {
   return p.jobLabel || ({ muse: "Muse", backfill: "Image backfill" })[p.job] || p.job;
 }
 
-function CaretakerProposalCard({ p, busy, onAccept, onReject, onOpenThread, onZoom }) {
-  const [open, setOpen] = useState(false);
-  const L = caretakerLabels(p);
-  const body = (p.body || "").trim();
-  const imgs = p.images || [];
-  const fileUrl = L.kind === "entry" ? apiUrl(`/__caretaker/file/${p.id}/${encodeURIComponent(p.file || "")}`) : "";
-  const row = (label, value) => html`
-    <div className="proto-catalog-card-meta-row">
-      <span className="proto-catalog-card-meta-label">${label}</span>
-      <span className="proto-catalog-card-meta-value">${value}</span>
-    </div>`;
-  return html`
-    <article className="proto-catalog-card is-open" data-cat=${p.family || L.kind} data-kind=${L.kind}>
-      <header className="proto-catalog-card-head" style=${{ cursor: "default", gridTemplateColumns: "minmax(0, 1fr) auto" }}>
-        <div className="proto-catalog-card-titles">
-          <div className="proto-catalog-card-title">${caretakerTitle(p)}</div>
-          <code className="proto-catalog-card-slug">${caretakerChip(p)}</code>
-        </div>
-        <span style=${{ marginLeft: "auto", display: "inline-flex", gap: "6px", flex: "0 0 auto", alignSelf: "start" }}>
-          <button className="sysadd-btn-go" style=${{ padding: "4px 10px", borderRadius: "6px", border: 0, fontWeight: 600, cursor: "pointer", whiteSpace: "nowrap" }}
-            disabled=${busy} onClick=${onAccept}><${Icon.Check}/> ${L.button}</button>
-          <button className="sysadd-btn-cancel" style=${{ padding: "4px 10px", borderRadius: "6px", cursor: "pointer", whiteSpace: "nowrap" }}
-            disabled=${busy} onClick=${onReject}>Reject</button>
-        </span>
-      </header>
-      ${p.summary && html`<div className="proto-catalog-card-summary">${caretakerSentence(p.summary)}</div>`}
-      ${(L.kind === "entry" || L.kind === "image" || imgs.length > 0) && html`
-        <div className="proto-catalog-card-imgstrip" data-empty=${!imgs.length}>
-          ${imgs.map(img => html`
-            <figure key=${img.src} className=${"proto-catalog-thumb" + (img.exists ? "" : " is-missing")}>
-              <button type="button" className="proto-catalog-thumb-btn" disabled=${!img.exists}
-                onClick=${() => img.exists && onZoom && onZoom({ src: img.url, reason: img.reason, title: caretakerTitle(p) })}>
-                ${img.exists
-                  ? html`<img src=${apiUrl(img.url)} alt=${img.reason || p.title} loading="lazy" decoding="async"/>`
-                  : html`<span className="proto-catalog-thumb-placeholder">not generated yet</span>`}
-              </button>
-              ${img.reason && html`<figcaption className="proto-catalog-thumb-caption">${img.reason}${img.source && html`
-                ${" "}<a className="proto-catalog-card-meta-link" href=${img.source} target="_blank" rel="noopener">Source</a>`}</figcaption>`}
-            </figure>`)}
-        </div>`}
-      ${p.font && html`<${CaretakerFontSpecimen} p=${p}/>`}
-      ${open && body && html`
-        <div data-ck-finding-body="" style=${{ fontSize: "12.5px", lineHeight: 1.5, minWidth: 0, overflowWrap: "anywhere" }}>
-          ${typeof Markdown === "function" ? html`<${Markdown} text=${body}/>` : html`<div style=${{ whiteSpace: "pre-wrap" }}>${body}</div>`}
-        </div>`}
-      <div className="proto-catalog-card-meta">
-        ${p.review && p.review.note && row("Caretaker", p.review.note)}
-        ${p.why && row("Why now", p.why)}
-        ${p.font && row("Font", html`
-          <span style=${{ display: "flex", flexWrap: "wrap", columnGap: "10px", rowGap: "2px", minWidth: 0 }}>
-            <span style=${{ whiteSpace: "nowrap" }}>${(p.font.faces || []).length} file${(p.font.faces || []).length === 1 ? "" : "s"}${p.font.cat ? `, ${p.font.cat}` : ""}</span>
-            <a className="proto-catalog-card-meta-link" href=${p.font.licenceUrl} target="_blank" rel="noopener">${p.font.licence}</a>
-            ${p.font.installed && L.kind !== "font" && html`<span style=${{ whiteSpace: "nowrap" }}>Already in your fonts</span>`}
-          </span>`)}
-        ${(p.sources || []).length > 0 && row("Sources", html`
-          <span style=${{ display: "grid", gap: "2px" }}>
-            ${p.sources.map(src => html`<a key=${src.url} className="proto-catalog-card-meta-link" href=${src.url} target="_blank" rel="noopener">${src.title}</a>`)}
-          </span>`)}
-        ${p.closest && html`
-          <div className="proto-catalog-card-meta-row">
-            <span className="proto-catalog-card-meta-label">Closest</span>
-            <code className="ref-chip ref-chip-path">${p.closest}</code>
-          </div>`}
-        ${p.roster && p.roster.group && row("Roster group", p.roster.group)}
-        ${row("From", html`
-          <span style=${{ display: "flex", flexWrap: "wrap", columnGap: "10px", rowGap: "2px", alignItems: "center", minWidth: 0 }}>
-            <span style=${{ whiteSpace: "nowrap" }}>${caretakerFrom(p)}, checked by Caretaker</span>
-            <span style=${{ whiteSpace: "nowrap" }}>${fmtSystemThreadWhen(p.createdAt)}</span>
-            ${fileUrl
-              ? html`<a className="proto-catalog-card-meta-link" style=${{ whiteSpace: "nowrap" }} href=${fileUrl} target="_blank" rel="noopener">Read the entry</a>`
-              : body && html`<button className="th-git-link" style=${{ whiteSpace: "nowrap", marginLeft: 0 }}
-                  onClick=${() => setOpen(o => !o)}>${open ? "Hide the note" : "Read the full note"}</button>`}
-            ${onOpenThread && html`
-              <button className="th-git-link" style=${{ whiteSpace: "nowrap", marginLeft: 0 }}
-                onClick=${() => caretakerOpenThread(onOpenThread).catch(e => uiAlert(e.message || String(e)))}>Ask Caretaker about it</button>`}
-          </span>`)}
-      </div>
-    </article>`;
-}
-
-function CaretakerProposals({ onOpenThread, query, bare, kinds }) {
-  const [rows, setRows] = useState(null);
-  const [busy, setBusy] = useState(null);
-  const [zoom, setZoom] = useState(null);
-  const load = useCallback(async () => {
-    try {
-      const r = await fetch(apiUrl("/__caretaker/proposals?status=pending"));
-      const j = await r.json();
-      setRows(r.ok ? (j.proposals || []) : []);
-    } catch { setRows([]); }
-  }, []);
-  useEffect(() => {
-    load();
-    window.addEventListener("th:caretaker-changed", load);
-    return () => window.removeEventListener("th:caretaker-changed", load);
-  }, [load]);
-
-  const decide = async (p, act) => {
-    setBusy(p.id);
-    try { if (await caretakerDecide(p, act)) await load(); }
-    finally { setBusy(null); }
-  };
-
-  if (!rows) return html`<div className="ref-loading">Loading proposals…</div>`;
-  const mine = kinds ? rows.filter(p => kinds.includes(caretakerKind(p))) : rows;
-  const q = (query || "").trim().toLowerCase();
-  const shown = q ? mine.filter(p => `${caretakerTitle(p)} ${p.slug || p.target || ""} ${p.summary}`.toLowerCase().includes(q)) : mine;
-  return html`
-    <div className="ref-group proto-catalog-group" data-cat="proposed" style=${{ minWidth: 0 }}>
-      ${!bare && html`
-        <div className="ref-group-head">
-          <div className="ref-group-title">Proposed <span className="ref-group-count">${mine.length}</span></div>
-          <div className="ref-group-desc">Found by Caretaker's workers and checked by Caretaker. Reject drops it and tells Caretaker why.</div>
-        </div>`}
-      ${shown.length === 0 && html`<div className="ref-empty">${mine.length ? "No proposals match the filter." : "Nothing waiting. Ask Caretaker in its chat, or turn on a job in the Caretaker tab."}</div>`}
-      <div className="proto-catalog-grid" style=${{ gridTemplateColumns: "repeat(auto-fit, minmax(min(480px, 100%), 1fr))" }}>
-        ${shown.map(p => html`<${CaretakerProposalCard} key=${p.id} p=${p} busy=${busy === p.id}
-          onAccept=${() => decide(p, "accept")} onReject=${() => decide(p, "reject")}
-          onOpenThread=${onOpenThread} onZoom=${setZoom}/>`)}
-      </div>
-      ${zoom && createPortal(html`
-        <div className="proto-catalog-zoom" onClick=${() => setZoom(null)} role="dialog" aria-label="Image preview">
-          <button title="Close preview" className="proto-catalog-zoom-close" onClick=${(e) => { e.stopPropagation(); setZoom(null); }} aria-label="Close preview"><${Icon.X}/></button>
-          <figure className="proto-catalog-zoom-figure" onClick=${(e) => e.stopPropagation()}>
-            <img className="proto-catalog-zoom-img" src=${apiUrl(zoom.src)} alt=${zoom.reason || zoom.title}/>
-            <figcaption className="proto-catalog-zoom-caption"><strong>${zoom.title}</strong>${zoom.reason ? ` · ${zoom.reason}` : ""}</figcaption>
-          </figure>
-        </div>`, document.body)}
-    </div>`;
-}
 
 
 /* A run's own work, for the user to judge both sides: the worker's chat
@@ -1012,18 +860,6 @@ function CaretakerWorkPopup() {
 }
 
 
-/* Proposed items of some kinds, at the top of the place they would live
-   (Custom fonts). Nothing when nothing of those kinds waits. */
-function CaretakerProposed({ kinds, onOpenThread }) {
-  const n = useCaretakerPending(kinds);
-  if (!n) return null;
-  return html`
-    <div style=${{ display: "grid", gap: "8px", marginBottom: "36px", minWidth: 0 }}>
-      <div className="ref-group-title">Proposed <span className="ref-group-count">${n}</span></div>
-      <div style=${ckMeta}>Found by Caretaker's workers and checked by Caretaker. Reject drops it and tells Caretaker why.</div>
-      <${CaretakerProposals} kinds=${kinds} onOpenThread=${onOpenThread} bare=${true}/>
-    </div>`;
-}
 
 
 /* A card Caretaker puts in its chat: <caretaker-review run="..."> at the end

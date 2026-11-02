@@ -1,0 +1,12 @@
+{
+  "name": "Pin assessor",
+  "area": "Catalog",
+  "purpose": "Takes a first look at the pictures you pin to the catalog board and suggests a family, tags, the closest catalog entries and a short name",
+  "delivers": [
+    "assessment"
+  ],
+  "cadence": "none",
+  "weekday": 0,
+  "hour": 9,
+  "maxFindings": 12
+}

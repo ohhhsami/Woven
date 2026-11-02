@@ -1,0 +1,338 @@
+/* Catalog board, against an isolated fixture: the board payload is built by
+   taste.board() from the repo's own catalog (a temp workspace, so no user
+   data), plus a waiting Caretaker find, a font and an own pin with neutral
+   names. A stub serves it and keeps taste notes in memory; every POST is
+   captured. Checks: masonry in several columns that does not move when more
+   cards load; Vibes / Patterns and family chips; #tag search; like from the
+   card; the pin detail (tag added, cycled and scoped; notes with #tag and
+   [[link]] completion; a box drawn on the image); remove with undo (never a
+   dislike); an image added from a file; the first-visit taste strip; no
+   overflow at 1280 and 760 wide; dark mode renders. Set SHOTS=<dir> to save
+   screenshots, BOARD_FIXTURE=<file> to use another payload. */
+const fs = require('node:fs');
+const path = require('node:path');
+const http = require('node:http');
+const { execFileSync } = require('node:child_process');
+const assert = require('node:assert/strict');
+const { chromium } = require('../tools/node_modules/playwright');
+const root = path.join(__dirname, '..');
+const repo = path.join(root, '..');
+const shots = process.env.SHOTS || '';
+
+function buildFixture() {
+  if (process.env.BOARD_FIXTURE) return JSON.parse(fs.readFileSync(process.env.BOARD_FIXTURE, 'utf8'));
+  const py = `
+import json, sys, tempfile
+sys.path.insert(0, ${JSON.stringify(root)})
+import serve, taste
+serve.WORKSPACE_DIR = tempfile.mkdtemp()
+print(json.dumps(taste.board()))`;
+  const data = JSON.parse(execFileSync('python3', ['-c', py], { maxBuffer: 64 << 20 }).toString());
+  const img = data.items.find(i => i.images.length).images[0];
+  data.items.unshift(
+    { id: 'p:aesthetic-sample-signal', source: 'proposal', family: 'aesthetic', kind: 'vibe', title: 'Sample signal noise',
+      summary: 'Found on three recent studio sites: hairline grids broken by one loud scanned texture per page.',
+      images: [img], status: 'pending', runKey: 'muse-1', button: 'Add to catalog', createdAt: Date.now() / 1000, labels: [] },
+    { id: 'f:sample-sans', source: 'font', family: 'font', kind: 'vibe', title: 'Sample Sans', summary: 'A test family.',
+      images: [], font: { family: 'Georgia', cssUrl: '', cat: 'serif', roles: ['display'], weights: [400, 700], hasItalic: true },
+      labels: ['serif', 'display'] },
+    { id: 'o:sample000001', source: 'own', family: '', kind: '', title: 'Sample reference shot', summary: '',
+      images: [{ ...img, src: '/__taste/file/o--sample000001/image-1.png' }], createdAt: Date.now() / 1000 });
+  for (const it of data.items) it.taste = {};
+  return data;
+}
+
+const board = buildFixture();
+const notes = {};
+const posts = [];
+const fileFor = (src) => {
+  const p = decodeURIComponent(src.split('?')[0]);
+  if (p.startsWith('/catalog/')) return path.join(repo, p);
+  if (p.startsWith('/__taste/file/')) return path.join(repo, 'catalog', board.items.find(i => i.images.length && i.source === 'entry').images[0].src.slice('/catalog/'.length));
+  if (p.startsWith('/__caretaker/file/') && process.env.CARETAKER_DIR) return path.join(process.env.CARETAKER_DIR, 'proposals', ...p.split('/').slice(3));
+  return '';
+};
+const tagsAll = (n) => {
+  const have = new Set((n.tags || []).map(t => t.tag));
+  const extra = [...((n.notes || '').matchAll(/(?<![\w&/#])#([A-Za-z][\w/-]{0,39})/g))].map(m => m[1].toLowerCase())
+    .filter(t => !have.has(t)).map(t => ({ tag: t, pol: 0, scope: n.family || 'global', fromNotes: true }));
+  return [...(n.tags || []), ...extra];
+};
+const server = http.createServer((req, res) => {
+  const u = new URL(req.url, 'http://fixture');
+  const json = (o, code = 200) => { res.statusCode = code; res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(o)); };
+  if (req.method !== 'GET') {
+    let body = '';
+    req.on('data', c => { body += c; });
+    req.on('end', () => {
+      const b = body ? JSON.parse(body) : {};
+      posts.push({ path: u.pathname, body: b });
+      if (u.pathname === '/__taste/pin') {
+        const n = notes[b.id] || { id: b.id, family: b.family, title: b.title };
+        for (const k of ['pol', 'tags', 'regions', 'notes']) if (k in b) n[k] = b[k];
+        if (b.tags) n.tags = b.tags.map(t => ({ tag: String(t.tag).toLowerCase(), pol: t.pol || 0, scope: t.scope || n.family || 'global' }));
+        notes[b.id] = n;
+        const view = { ...n, tagsAll: tagsAll(n), links: [...((n.notes || '').matchAll(/\[\[([^\]]+)\]\]/g))].map(m => m[1]) };
+        const it = board.items.find(i => i.id === b.id);
+        if (it) it.taste = { pol: n.pol || 0, tags: view.tagsAll, regions: (n.regions || []).length };
+        return json({ ok: true, note: view });
+      }
+      if (u.pathname === '/__taste/remove') {
+        const gone = board.items.filter(i => b.ids.includes(i.id));
+        board.items = board.items.filter(i => !b.ids.includes(i.id));
+        board.removed = [...(board.removed || []), ...gone.map(i => ({ id: i.id, title: i.title }))];
+        board.__trash = [...(board.__trash || []), ...gone];
+        return json({ ok: true, removed: b.ids, errors: [] });
+      }
+      if (u.pathname === '/__taste/restore') {
+        const back = (board.__trash || []).filter(i => b.ids.includes(i.id));
+        board.items = [...back, ...board.items];
+        board.removed = (board.removed || []).filter(r => !b.ids.includes(r.id));
+        return json({ ok: true, restored: b.ids, errors: [] });
+      }
+      if (u.pathname === '/__taste/own') {
+        const src = board.items.find(i => i.images.length && i.source === 'entry').images[0];
+        const item = { id: 'o:new' + posts.length, source: 'own', family: '', kind: '', title: b.title || 'Untitled pin',
+                       summary: '', images: [src], createdAt: Date.now() / 1000, taste: {} };
+        board.items.unshift(item);
+        return json({ ok: true, item });
+      }
+      return json({ ok: true });
+    });
+    return;
+  }
+  if (u.pathname === '/__catalog/board') {
+    const { __trash, ...out } = board;
+    return json(out);
+  }
+  if (u.pathname === '/__taste/pin') {
+    const id = u.searchParams.get('id');
+    const n = notes[id] || { id };
+    return json({ ok: true, note: { ...n, tagsAll: tagsAll(n), links: [], backlinks: [] } });
+  }
+  if (u.pathname.startsWith('/__global_fonts/') && process.env.FONTS_DIR) {
+    const f = path.join(process.env.FONTS_DIR, path.basename(u.pathname));
+    if (fs.existsSync(f)) { res.setHeader('content-type', f.endsWith('.css') ? 'text/css' : 'font/' + path.extname(f).slice(1)); return res.end(fs.readFileSync(f)); }
+  }
+  if (u.pathname === '/__thumb' || u.pathname.startsWith('/catalog/') || u.pathname.startsWith('/__taste/file/') || u.pathname.startsWith('/__caretaker/file/')) {
+    const f = fileFor(u.pathname === '/__thumb' ? u.searchParams.get('src') : u.pathname);
+    if (f && fs.existsSync(f)) { res.setHeader('content-type', 'image/png'); return res.end(fs.readFileSync(f)); }
+    res.statusCode = 404; return res.end();
+  }
+  if (u.pathname === '/__gfonts/meta') return json({ ok: true, families: [
+    { family: 'Sample Display', category: 'Display', designers: ['A. Type'], dateAdded: '2026-10-01', weights: [400, 700], hasItalic: false, axes: [], classifications: ['display'] },
+    { family: 'Georgia', category: 'Serif', designers: [], dateAdded: '2020-01-01', weights: [400], axes: [] }] });
+  if (u.pathname === '/__gfonts/about') return json({ ok: true, text: 'Sample Display is a loud poster face.', licence: 'SIL Open Font License 1.1' });
+  if (u.pathname === '/__fonts') return json({ items: [{ family: 'Georgia', slug: 'sample-sans', ds: 'global', cat: 'serif', roles: ['display'], note: 'A test family.', faces: [], cssUrl: '' }] });
+  if (u.pathname.startsWith('/__')) return json({});
+  res.setHeader('content-type', 'text/html');
+  res.end('<!doctype html><html><head></head><body><div id="root"></div></body></html>');
+});
+
+const HARNESS = `
+function BoardHarness() {
+  return html\`<div className="landing-main-inner" style=\${{ padding: '16px 20px' }}><\${CatalogBoard} onOpenCaretaker=\${(it) => { window.__caretakerAsked = it ? it.id : 'open'; }}/></div>\`;
+}`;
+
+(async () => {
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', e => { errors.push(e.message); console.error(e.message); });
+    await page.route('https://fonts.googleapis.com/**', route => route.fulfill({ status: 200, contentType: 'text/css', body: '' }));
+    await page.goto('http://127.0.0.1:' + server.address().port + '/');
+    for (const url of ['https://unpkg.com/react@18.3.1/umd/react.development.js', 'https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js', 'https://unpkg.com/htm@3.1.1/dist/htm.umd.js']) await page.addScriptTag({ url });
+    await page.addStyleTag({ content: fs.readFileSync(path.join(root, 'styles.css'), 'utf8') });
+    await page.evaluate(() => { window.EDITOR_DATA = { meta: { project: 'Fixture', prototype: 'demo' }, frames: [], entities: [], tokens: [], primitives: [], library: [] }; });
+    for (const name of ['edit-engine.js', 'edit-components.js', 'edit-controls.js', 'context-policy.js', 'kinds/logic_nodes.js', 'points.js', 'caretaker.js', 'board.js']) await page.addScriptTag({ path: path.join(root, name) });
+    let app = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
+    const boot = 'createRoot(document.getElementById("root")).render(html`<${React.Fragment}><${Root}/><${DialogHost}/><//>`);';
+    assert.ok(app.includes(boot), 'app.js boot line found');
+    app = app.replace(boot, 'createRoot(document.getElementById("root")).render(html`<${React.Fragment}><${BoardHarness}/><${DialogHost}/><//>`);') + HARNESS;
+    await page.addScriptTag({ content: app });
+    await page.locator('.bd-card').first().waitFor();
+    const shot = async (name) => { if (shots) { await page.waitForTimeout(300); await page.screenshot({ path: path.join(shots, name + '.png') }); } };
+    const lastPin = () => posts.filter(p => p.path === '/__taste/pin').slice(-1)[0];
+
+    // 0. First visit: the taste strip and a several-column masonry.
+    assert.equal(await page.locator('.bd-starter').count(), 1, 'first visit shows the taste strip');
+    const cols = await page.locator('.bd-col').count();
+    assert.ok(cols >= 4, `several columns at 1280 wide (got ${cols})`);
+    await shot('board-first-visit');
+    if (process.env.SHOTS_ONLY) {
+      // Another payload (BOARD_FIXTURE): screenshots and the overflow audit only.
+      for (const w of [1440, 1100, 760]) {
+        await page.setViewportSize({ width: w, height: 1000 });
+        await page.waitForTimeout(400);
+        const over = await page.evaluate(() => {
+          const rootR = document.querySelector('.bd-root').getBoundingClientRect();
+          return [...document.querySelectorAll('.bd-root *')].filter(e => { const r = e.getBoundingClientRect();
+            return r.width && (r.right > rootR.right + 1 || r.left < rootR.left - 1) && !e.closest('.bd-starter-row'); })
+            .slice(0, 5).map(e => e.className);
+        });
+        console.log(w, 'overflow:', JSON.stringify(over));
+        await shot('real-' + w);
+      }
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      for (const scope of ['New', 'Vibes']) {
+        const chip = page.locator('.bd-filters .ref-filter-chip', { hasText: scope });
+        if (await chip.count()) { await chip.first().click(); await shot('real-' + scope.toLowerCase()); await chip.first().click(); }
+      }
+      const fontCard = page.locator('.bd-card[data-card-id^="f:"]').first();
+      if (await fontCard.count()) { await page.locator('.bd-filters-sub .ref-filter-chip').filter({ hasText: /^Fonts$/ }).click(); await shot('real-fonts'); await page.locator('.bd-filters-sub .ref-filter-chip').filter({ hasText: /^Fonts$/ }).click(); }
+      const p = page.locator('.bd-card[data-card-id^="p:"]').first();
+      if (await p.count()) { await p.click(); await page.locator('.bd-detail').waitFor(); await shot('real-detail-find'); await page.keyboard.press('Escape'); }
+      assert.deepEqual(errors, [], 'no page errors');
+      console.log('ok - shots only');
+      return;
+    }
+
+    // 1. Masonry does not move when the next batch loads.
+    const where = (ids) => page.evaluate((ids) => {
+      const cards = ids ? ids.map(id => document.querySelector(`.bd-card[data-card-id="${CSS.escape(id)}"]`))
+                        : [...document.querySelectorAll('.bd-card')];
+      return cards.map(c => [c.dataset.cardId, [...c.parentElement.parentElement.children].indexOf(c.parentElement),
+                             Math.round(c.getBoundingClientRect().top + window.scrollY)]);
+    }, ids);
+    const before = await where();
+    assert.deepEqual(await where(before.map(b => b[0])), before, 'cards already shown stay put after more load');
+
+    // 2. Kind and family chips.
+    await page.locator('.bd-filters .ref-filter-chip', { hasText: 'Patterns' }).click();
+    const fams = await page.evaluate(() => [...new Set([...document.querySelectorAll('.bd-card .bd-card-fam')].map(e => e.textContent.trim()))]);
+    for (const f of fams) assert.ok(['Shells', 'Recipes', 'Motion scenes'].includes(f), 'patterns only: ' + f);
+    await page.locator('.bd-filters-sub .ref-filter-chip', { hasText: 'Shells' }).click();
+    const shellFams = await page.evaluate(() => [...new Set([...document.querySelectorAll('.bd-card .bd-card-fam')].map(e => e.textContent.trim()))]);
+    assert.deepEqual(shellFams, ['Shells'], 'family chip narrows to shells');
+    await page.locator('.bd-filters .ref-filter-chip', { hasText: 'Patterns' }).click();
+
+    // 3. Like from the card (hover actions), the strip goes away once taste exists.
+    const firstEntry = page.locator('.bd-card[data-card-id^="e:"]').first();
+    const firstId = await firstEntry.getAttribute('data-card-id');
+    await firstEntry.hover();
+    await firstEntry.locator('.bd-act[aria-label="Like"]').click();
+    await page.waitForFunction((id) => document.querySelector(`.bd-card[data-card-id="${id}"] .bd-pol.is-like`), firstId);
+    assert.equal(lastPin().body.pol, 1, 'like saved');
+    assert.equal(await page.locator('.bd-starter').count(), 0, 'strip hides once something is marked');
+
+    // 4. Pin detail: tags, scope, notes completion, a box on the image.
+    await page.locator(`.bd-card[data-card-id="${firstId}"]`).click();
+    await page.locator('.bd-detail').waitFor();
+    const tagIn = page.locator('.bd-detail .bd-taginput').first();
+    await tagIn.fill('warm-grain');
+    await tagIn.press('Enter');
+    await page.waitForFunction(() => [...document.querySelectorAll('.bd-tagrow')].some(r => r.textContent.includes('#warm-grain')));
+    assert.deepEqual(lastPin().body.tags.map(t => [t.tag, t.pol]), [['warm-grain', 0]], 'tag added neutral');
+    await page.locator('.bd-tagrow', { hasText: '#warm-grain' }).locator('.bd-tagpol').click();
+    await page.waitForTimeout(150);
+    assert.equal(lastPin().body.tags[0].pol, 1, 'click cycles to liked');
+    await page.locator('.bd-tagrow', { hasText: '#warm-grain' }).locator('select.bd-scope').selectOption('global');
+    await page.waitForTimeout(150);
+    assert.equal(lastPin().body.tags[0].scope, 'global', 'scope widened to everywhere');
+    const notesBox = page.locator('.bd-notes-text');
+    await notesBox.click();
+    await page.keyboard.type('Ink sits nicely #war');
+    await page.locator('.bd-notes-sug button', { hasText: '#warm-grain' }).waitFor();
+    await page.keyboard.press('Tab');
+    await page.keyboard.type('next to [[bau');
+    await page.locator('.bd-notes-sug button').first().waitFor();
+    await page.keyboard.press('Enter');
+    assert.match(await notesBox.inputValue(), /#warm-grain .*\[\[[a-z0-9-]+\]\]/, 'tag and link completed');
+    await page.locator('.bd-detail-side .bd-side-head', { hasText: 'Tags' }).click();   // blur saves the notes
+    await page.waitForTimeout(200);
+    assert.match(lastPin().body.notes || '', /\[\[/, 'notes saved');
+    await page.locator('.bd-stage-tools .bd-btn', { hasText: 'Mark a part' }).click();
+    const frame = await page.locator('.bd-stage-frame').boundingBox();
+    await page.mouse.move(frame.x + frame.width * 0.2, frame.y + frame.height * 0.2);
+    await page.mouse.down();
+    await page.mouse.move(frame.x + frame.width * 0.6, frame.y + frame.height * 0.5, { steps: 6 });
+    await page.mouse.up();
+    await page.locator('.bd-region-editor').waitFor();
+    const reg = lastPin().body.regions[0];
+    assert.ok(Math.abs(reg.box[0] - 0.2) < 0.03 && Math.abs(reg.box[2] - 0.4) < 0.03, 'box saved as fractions: ' + reg.box);
+    await page.locator('.bd-region-editor .bd-taginput').first().fill('ink-overlap');
+    await page.locator('.bd-region-editor .bd-act[aria-label="Like this part"]').click();
+    await page.waitForTimeout(150);
+    assert.deepEqual([lastPin().body.regions[0].tag, lastPin().body.regions[0].pol], ['ink-overlap', 1], 'region tagged and liked');
+    await shot('board-detail');
+    await page.keyboard.press('Escape');
+    await page.locator('.bd-detail').waitFor({ state: 'detached' });
+
+    // 5. Remove is not a dislike, and Undo brings it back.
+    const victim = page.locator('.bd-card[data-card-id^="e:"]').nth(1);
+    const vid = await victim.getAttribute('data-card-id');
+    await victim.hover();
+    await victim.locator('.bd-act[aria-label="Remove"]').click();
+    await page.locator('.modal button', { hasText: 'Remove' }).click();
+    await page.locator('.bd-toast').waitFor();
+    assert.deepEqual(posts.filter(p => p.path === '/__taste/remove').slice(-1)[0].body.ids, [vid]);
+    assert.ok(!posts.some(p => p.path === '/__taste/pin' && p.body.id === vid), 'remove wrote no taste');
+    await page.locator('.bd-toast button', { hasText: 'Undo' }).click();
+    await page.waitForFunction((id) => document.querySelector(`.bd-card[data-card-id="${id}"]`), vid);
+
+    // 6. An image added from a file becomes an own pin.
+    await page.evaluate(async () => {
+      const b64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+      const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+      const file = new File([bytes], 'sample-moodboard.png', { type: 'image/png' });
+      window.dispatchEvent(new CustomEvent('th:board-add', { detail: { files: [file] } }));
+    });
+    await page.waitForFunction(() => document.querySelector('.bd-toast') && /Added 1/.test(document.querySelector('.bd-toast').textContent));
+    const own = posts.filter(p => p.path === '/__taste/own').slice(-1)[0].body;
+    assert.match(own.image, /^data:image\/png;base64,/);
+    assert.equal(own.title, 'sample-moodboard');
+
+    // 7. A waiting find: "Not my taste" turns it down at the Caretaker with the reason.
+    await page.locator('.bd-filters .ref-filter-chip', { hasText: 'New' }).click();
+    const find = page.locator('.bd-card[data-card-id="p:aesthetic-sample-signal"]');
+    await find.hover();
+    await find.locator('.bd-act[aria-label="Not my taste"]').click();
+    await page.waitForTimeout(200);
+    assert.ok(posts.some(p => p.path === '/__caretaker/proposals/aesthetic-sample-signal/reject'), 'find rejected at the Caretaker');
+    await page.locator('.bd-filters .ref-filter-chip', { hasText: 'All' }).click();
+
+    // 8. Fonts: the Google Fonts chip lists families you do not have; one is added
+    //    from its card, and an installed family keeps its library fields.
+    await page.locator('.bd-filters-sub .ref-filter-chip').filter({ hasText: /^Fonts$/ }).click();
+    await page.locator('.bd-filters-sub .ref-filter-chip', { hasText: 'Google Fonts' }).click();
+    await page.locator('.bd-card[data-card-id="g:Sample Display"]').waitFor();
+    await page.locator('.bd-card[data-card-id="g:Sample Display"]').click();
+    await page.locator('.bd-font-about', { hasText: 'loud poster face' }).waitFor();
+    await page.locator('.bd-font-panel .bd-btn', { hasText: 'Add to my fonts' }).click();
+    await page.locator('.bd-toast', { hasText: 'Added Sample Display' }).waitFor();
+    assert.deepEqual(posts.filter(p => p.path === '/__gfonts/install').slice(-1)[0].body, { family: 'Sample Display' });
+    await page.locator('.bd-card[data-card-id="f:sample-sans"]').click();
+    await page.locator('.bd-font-panel .bd-btn', { hasText: 'text' }).click();
+    await page.waitForTimeout(150);
+    assert.deepEqual(posts.filter(p => p.path === '/__font_note').slice(-1)[0].body, { roles: ['display', 'text'] });
+    await shot('board-font');
+    await page.keyboard.press('Escape');
+    await page.locator('.bd-filters-sub .ref-filter-chip').filter({ hasText: /^Fonts$/ }).click();
+
+    // 9. No overflow at two widths; dark renders.
+    for (const w of [1280, 760]) {
+      await page.setViewportSize({ width: w, height: 1000 });
+      await page.waitForTimeout(250);
+      const over = await page.evaluate(() => {
+        const rootR = document.querySelector('.bd-root').getBoundingClientRect();
+        return [...document.querySelectorAll('.bd-root *')].filter(e => {
+          const r = e.getBoundingClientRect();
+          return r.width && (r.right > rootR.right + 1 || r.left < rootR.left - 1) && !e.closest('.bd-starter-row, .bd-toast, .bd-dropzone');
+        }).slice(0, 5).map(e => e.className + ' ' + Math.round(e.getBoundingClientRect().right));
+      });
+      assert.deepEqual(over, [], `nothing overflows at ${w}px`);
+      await shot('board-' + w);
+    }
+    await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
+    await shot('board-dark');
+
+    assert.deepEqual(errors, [], 'no page errors');
+    console.log('ok - catalog board');
+  } finally {
+    await browser.close();
+    server.close();
+  }
+})().catch(e => { console.error(e); process.exit(1); });
