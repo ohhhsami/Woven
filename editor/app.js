@@ -18346,12 +18346,14 @@ function toolGlyph(name) {
 // `send`, when given, is what the agent receives instead of `text`; the
 // thread still echoes `text` (serve.py takes `send` on /user-message and
 // /resume alike).
-async function postRunReply(runId, text, { isResuming = false, send = null } = {}) {
+async function postRunReply(runId, text, { isResuming = false, send = null, execution = null } = {}) {
   if (!runId) throw new Error("no runId");
+  // `execution` = a runtime/model switch for this message (UsageLimitCard);
+  // the daemon applies it before delivering (_switch_chat_execution).
   const postTo = (ep) => fetch(apiUrl(`/__run/${encodeURIComponent(runId)}/${ep}`), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(send ? { text, send } : { text }),
+    body: JSON.stringify({ text, ...(send ? { send } : {}), ...(execution ? { execution } : {}) }),
   });
   let ep = isResuming ? "resume" : "user-message";
   let r = await postTo(ep);
@@ -19293,6 +19295,8 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
     }
     return lastEnd > lastOther;
   }, [events]);
+  // The usage limit the latest turn stopped on (UsageLimitCard), or null.
+  const usageLimit = useMemo(() => turnUsageLimit(events), [events]);
 
   // Phase 2 block builder. Coalesces consecutive text/thinking deltas, pairs
   // tool_use ↔ tool_result by id, groups parallel-Agent dispatches.
@@ -20028,6 +20032,14 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
               out) until the balance is topped up. Nothing is wrong with the
               daemon or your project.
             </div>
+          `}
+          ${usageLimit && !isNew && !readOnly && status !== "streaming" && status !== "connecting" && html`
+            <${UsageLimitCard}
+              limit=${usageLimit}
+              runtime=${runExecution.runtime}
+              runId=${run?.runId}
+              processEnded=${processEnded}
+              canSwitch=${variant !== "system" && run?.kind === "freeform" && !run?.historical}/>
           `}
         </div>
       `}
@@ -27985,6 +27997,82 @@ function chatErrorReason(ev) {
   return null;
 }
 
+/* ── Agent CLI usage limits ────────────────────────────────────────────────
+   A subscription CLI that runs out of its session or weekly window (or a key
+   that runs out of quota) ends the turn with the limit as its last words, and
+   the thread just stops. claude closes the turn done/success with "You've hit
+   your session limit · resets 5:20pm"; codex prints "ERROR: You've hit your
+   usage limit ..." on stderr (a text_delta here); gemini and opencode raise an
+   error frame. The chat then offers the other signed-in CLIs (UsageLimitCard).
+   STRONG wording is the CLI's own and is trusted at the start of any line the
+   turn ends on; WEAK wording (rate limits) only counts inside an error frame. */
+const USAGE_LIMIT_STRONG = [
+  /\byou(?:'|’)?ve hit your (?:[\w-]+ )?limit\b|\byou have hit your (?:[\w-]+ )?limit\b/i,
+  /\b(?:usage|session|weekly|daily|monthly|5-hour|five[- ]hour) limit (?:reached|exceeded)\b/i,
+  /\bexhausted your (?:[\w-]+ )?(?:quota|capacity)\b|\bquota (?:exceeded|exhausted)\b|\bexceeded your current quota\b|\binsufficient[_ ]quota\b|\bresource[_ ]exhausted\b/i,
+  /\bcredit balance is too low\b/i,
+];
+const USAGE_LIMIT_WEAK = [
+  /\brate[_ ]limit[_ ]error\b|\brate limit (?:reached|exceeded)\b|\btoo many requests\b/i,
+];
+// The limit line in `text`, or null. `strict` = the text is something a model
+// could also have written (a reply, a stream chunk): only its first line
+// counts, the wording must open it (after an "ERROR:" / "Claude AI" lead-in),
+// and only STRONG wording.
+function usageLimitLine(text, strict) {
+  if (typeof text !== "string" || !text) return null;
+  const lines = text.slice(0, 2000).split("\n").map(l => l.trim()).filter(Boolean);
+  const signals = strict ? USAGE_LIMIT_STRONG : USAGE_LIMIT_STRONG.concat(USAGE_LIMIT_WEAK);
+  for (const line of strict ? lines.slice(0, 1) : lines) {
+    const lead = line.replace(/^(?:■\s*|error:\s*)?(?:claude ai\s+)?/i, "");
+    for (const re of signals) {
+      const m = re.exec(strict ? lead : line);
+      if (!m || (strict && m.index > 0)) continue;
+      // Older claude builds append the reset as "|<epoch seconds>".
+      return line.replace(/^(?:■\s*|error:\s*)/i, "")
+        .replace(/\|(\d{10})$/, (_, s) => " · resets " + new Date(Number(s) * 1000).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }))
+        .slice(0, 240);
+    }
+  }
+  return null;
+}
+function eventUsageLimit(ev) {
+  if (!ev) return null;
+  const d = ev.data || {};
+  if (d.sidechain || d.parentToolUseId) return null;
+  if (ev.event === "error")  return usageLimitLine(d.message, false);
+  if (ev.event === "stderr") return usageLimitLine(d.text, true);
+  if (ev.event === "status") return usageLimitLine(d.detail, true);
+  if (ev.event !== "agent")  return null;
+  if (d.type === "error")    return usageLimitLine(d.message, false);
+  if (d.type === "status") {
+    if (d.label === "error" || d.isError === true) return usageLimitLine(d.result, false);
+    return d.label === "done" ? usageLimitLine(d.result, true) : null;
+  }
+  if (d.type === "text_delta") return usageLimitLine(d.delta, true);
+  if (d.type === "raw")        return usageLimitLine(d.text, true);
+  return null;
+}
+// The limit the latest turn ended on, or null. Only the turn since the last
+// user message counts, and only when the agent did nothing after it: a CLI
+// that retried through a rate limit and kept working was not stopped by it.
+function turnUsageLimit(events) {
+  let start = 0;
+  for (let i = events.length - 1; i >= 0; i--) {
+    if (events[i].event === "user_message" || events[i].event === "tool_answer") { start = i + 1; break; }
+  }
+  let hit = null;
+  for (let i = start; i < events.length; i++) {
+    const ev = events[i];
+    const line = eventUsageLimit(ev);
+    if (line) { if (!hit) hit = line; continue; }
+    const d = ev.data || {};
+    if (ev.event === "agent" && !d.sidechain && !d.parentToolUseId
+        && (d.type === "tool_use" || (d.type === "text_delta" && (d.delta || "").trim()))) hit = null;
+  }
+  return hit;
+}
+
 /* Hide (do NOT remove) the mode-aware context paragraph that
    composeModeAwarePrompt() folds into the FIRST user message. The agent still
    receives the full envelope - it's sent at spawn - but the user shouldn't have
@@ -28449,6 +28537,64 @@ function HandoffCard({ handoff, runId }) {
       <div className="chat-phase-head">Continue in a working thread${proto ? html` · ${proto}` : null}</div>
       <div className="chat-phase-msg">${msg}</div>
       <button type="button" className="chat-phase-btn" disabled=${busy} onClick=${go}>${busy ? "Preparing handoff..." : "Continue in a working thread"}</button>
+    </div>
+  </div>`;
+}
+
+// Runtime -> agent-capability provider (the inverse of pickAgentIdForChat).
+const CHAT_RUNTIME_PROVIDER = { claude: "anthropic", codex: "openai", gemini: "gemini", opencode: "opencode" };
+const CHAT_RUNTIME_LABEL = { claude: "Claude", codex: "Codex", gemini: "Gemini", opencode: "opencode" };
+const USAGE_LIMIT_CONTINUE = "Continue where the last turn stopped. The previous model hit its usage limit before it finished.";
+
+/* Shown when the latest turn ended on a usage limit (turnUsageLimit). Offers
+   every other installed, signed-in CLI. A pick resends the thread on that CLI
+   (the daemon replays the conversation to it) and makes it the Chat/agent
+   default: project threads follow that default on every send, so leaving it
+   would switch the next message straight back to the CLI that is out. */
+function UsageLimitCard({ limit, runtime, runId, processEnded, canSwitch }) {
+  const { agents, loaded } = useAgents();
+  const usage = useUsage(canSwitch);
+  const [busy, setBusy] = useState(null);
+  const [err, setErr] = useState(null);
+  const spent = (id) => (usage.rows || []).some(r => r.runtime === id
+    && (r.windows || []).some(w => Number(w.usedPct) >= 100));
+  const others = Object.keys(CHAT_RUNTIME_PROVIDER).filter(id => id !== runtime);
+  const alts = others
+    .map(id => (agents || []).find(a => a.id === id))
+    .filter(a => a && a.available && a.loggedIn !== false)
+    .map(a => ({ id: a.id, label: CHAT_RUNTIME_LABEL[a.id], spent: spent(a.id) }))
+    .sort((a, b) => a.spent - b.spent);
+  const go = async (id) => {
+    if (busy) return;
+    setBusy(id); setErr(null);
+    try {
+      await postRunReply(runId, USAGE_LIMIT_CONTINUE, { isResuming: processEnded, execution: { runtime: id, model: null } });
+      saveDefaultProviders({ agent: { provider: CHAT_RUNTIME_PROVIDER[id], model: "" } });
+    } catch (e) {
+      setErr(e.message || String(e));
+      setBusy(null);
+    }
+  };
+  return html`<div className="chat-phase-card chat-phase-limit" role="status">
+    <span className="chat-phase-ico"><${Icon.Gauge}/></span>
+    <div className="chat-phase-body">
+      <div className="chat-phase-head">${CHAT_RUNTIME_LABEL[runtime] || "The model"} hit its usage limit</div>
+      <div className="chat-phase-msg">${limit}</div>
+      ${!canSwitch ? html`
+        <div className="chat-phase-msg">Pick another CLI in Settings, Default models, Chat/agent, then run this again.</div>
+      ` : !loaded ? null : alts.length ? html`
+        <div className="chat-phase-msg">Continue on another signed-in CLI. It picks up this conversation and becomes the default for new chats and builds.</div>
+        <div className="chat-phase-actions">
+          ${alts.map((a, i) => html`<button key=${a.id} type="button" className="chat-phase-btn"
+            data-variant=${i === 0 && !a.spent ? null : "secondary"}
+            disabled=${!!busy} onClick=${() => go(a.id)}>
+            ${busy === a.id ? "Switching..." : "Continue with " + a.label + (a.spent ? " (also at its limit)" : "")}
+          </button>`)}
+        </div>
+      ` : html`
+        <div className="chat-phase-msg">No other CLI is signed in (${others.map(id => CHAT_RUNTIME_LABEL[id]).join(", ")}). Sign in to one to continue when a limit hits.</div>
+      `}
+      ${err && html`<div className="chat-phase-err" role="alert">${err}</div>`}
     </div>
   </div>`;
 }

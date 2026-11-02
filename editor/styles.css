@@ -36570,6 +36570,24 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
   transition: opacity 0.12s ease;
 }
 .chat-phase-btn:hover { opacity: 0.9; }
+.chat-phase-btn:disabled { opacity: 0.6; cursor: default; }
+.chat-phase-btn[data-variant="secondary"] {
+  padding: 5px 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+}
+/* limit: the turn stopped on a CLI usage limit; one "Continue with <CLI>"
+   button per other signed-in CLI (UsageLimitCard). */
+.chat-phase-limit {
+  border-color: color-mix(in oklab, var(--warning) 45%, transparent);
+  background: var(--warning-soft);
+}
+.chat-phase-limit .chat-phase-ico { color: color-mix(in oklab, var(--warning) 78%, #000); }
+:root[data-theme="dark"] .chat-phase-limit .chat-phase-ico { color: var(--warning); }
+.chat-phase-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 3px; }
+.chat-phase-actions .chat-phase-btn { margin-top: 0; }
+.chat-phase-err { font-size: 11.5px; color: var(--danger); }
 
 /* v3.16 - thread-kind badge beside the chat title. "Setup" (heavy initialise
    chat) and "Subagent" (node-agent drawer). The scoped iteration chat is the

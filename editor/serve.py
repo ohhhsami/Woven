@@ -14119,6 +14119,17 @@ def _maybe_advance_build_chain(state):
 # "API Error", and the stall wording is unmistakable. A model that merely
 # TALKS about an API error in its final message says so mid-sentence, not at
 # offset 0, so this can't fire on prose.
+_USAGE_LIMIT_RX = re.compile(
+    # The CLI's own words when a subscription window or quota runs out
+    # ("You've hit your session limit · resets 5pm"). It closes the turn the
+    # same way a dead stream does, so this only picks the label. Twin of
+    # USAGE_LIMIT_STRONG in app.js.
+    r"\byou(?:'|’)?ve hit your (?:[\w-]+ )?limit\b|\byou have hit your (?:[\w-]+ )?limit\b"
+    r"|\b(?:usage|session|weekly|daily|monthly|5-hour|five[- ]hour) limit (?:reached|exceeded)\b"
+    r"|\bexhausted your (?:[\w-]+ )?(?:quota|capacity)\b|\bquota (?:exceeded|exhausted)\b",
+    re.IGNORECASE)
+
+
 def _turn_result_failure(ev):
     """Return a short reason string when a `done` status frame is really a
     FAILED turn, else None."""
@@ -15540,7 +15551,9 @@ def _drain_stdout_body(state: "RunState") -> None:
                             _turn_fail = _turn_result_failure(ev)
                             if _turn_fail:
                                 state.append("status", {
-                                    "label":  "turn failed - the model's stream died before it finished",
+                                    "label":  ("turn failed - usage limit reached"
+                                               if _USAGE_LIMIT_RX.search(_turn_fail) else
+                                               "turn failed - the model's stream died before it finished"),
                                     "detail": _turn_fail,
                                 })
                         else:
