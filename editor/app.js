@@ -37211,7 +37211,7 @@ const _AGENT_POSTED_FIELDS = {
 const _LEGACY_EDITABLE_FIELDS = {
   "assistant-interview": ["goal", "focus", "pushPast", "model"],
   "assistant-research":  ["goal", "criteria", "model", "searchVia", "numResults", "category"],
-  "assistant-testing":   ["task", "model", "personaTypes", "testersPerType", "maxTesters"],
+  "assistant-testing":   ["task", "model", "personaTypes", "testersPerType", "maxTesters", "personaIds"],
   "assistant-deepresearch": ["task", "model", "searchVia", "maxAgents", "rounds"],
   "assistant-strategy": ["task", "model", "searchVia", "maxAgents"],
   "assistant-strategy-orchestrator": ["task", "model", "searchVia"],
@@ -41759,6 +41759,7 @@ const WORKFLOW_NODE_FACTORY = {
     personaTypes:   p.personaTypes   || 3,  // distinct background archetypes
     testersPerType: p.testersPerType || 2,  // variant testers per type (vary personality)
     maxTesters: p.maxTesters || 12,         // hard cap on total rows
+    personaIds: Array.isArray(p.personaIds) ? p.personaIds : [],  // saved personas to play; [] = invent types
     tableId: p.tableId || null,
   }),
   // Deep research assistant: forms a structured statement, asks the user a few
@@ -60906,7 +60907,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
       // the feedback table.
       setRun({ status: "loading", phase: "dispatching the testing agent", error: null });
       updateNode(nodeId, { runStatus: "running" });
-      await dispatchAssistantRun(nodeId, {}, "testing agent");
+      await dispatchAssistantRun(nodeId, { personaIds: Array.isArray(node.personaIds) ? node.personaIds : [] }, "testing agent");
     } catch (e) {
       updateNode(nodeId, { runStatus: "error" });
       setRun({ status: "error", error: String(e?.message || e) });
@@ -101409,12 +101410,55 @@ function WorkflowResearchNode({ node, zoom, selected, onSelect, onMove, onResize
 }
 
 // ── Assistant 2: Testing assistant ────────────────────────────────────────
+/* Saved personas (Personas panel) the testers play as written. Optional:
+   nothing picked = the run invents persona types for the task. `picked` is
+   already filtered to personas that still exist. */
+function TestingPersonaPicker({ list, picked, onChange }) {
+  const [open, setOpen] = useState(false);
+  const { ref, menuRef, pos, style } = useFixedMenu(open, setOpen, { width: 300 });
+  const rows = list || [];
+  const names = rows.filter(p => picked.includes(p.id)).map(p => p.name);
+  const toggle = (id) => onChange(picked.includes(id) ? picked.filter(x => x !== id) : [...picked, id]);
+  const editPersonas = () => { setOpen(false); try { window.dispatchEvent(new CustomEvent("th:open-personas")); } catch {} };
+  return html`
+    <div className="workflow-node-iter-field">
+      <span className="workflow-node-iter-field-label">Personas</span>
+      <button type="button" ref=${ref} className="workflow-node-assistant-model workflow-node-persona-trigger"
+        data-open=${open} data-empty=${!names.length} aria-haspopup="menu" aria-expanded=${open}
+        onClick=${() => setOpen(o => !o)}>${names.length ? names.join(", ") : "Invented for the task"}</button>
+      ${open && pos && createPortal(html`
+        <div ref=${menuRef} className="perm-menu workflow-node-persona-menu" role="menu" style=${style}>
+          <div className="perm-menu-head">Testers play</div>
+          ${list === null && html`<div className="perm-menu-foot">Loading personas…</div>`}
+          ${list !== null && rows.length === 0 && html`
+            <div className="perm-menu-foot">No personas in this project yet.
+              ${" "}<button type="button" className="chat-guards-note-undo" onClick=${editPersonas}>Define personas</button></div>`}
+          ${rows.map(p => html`
+            <button key=${p.id} type="button" className="perm-item" role="menuitemcheckbox" aria-checked=${picked.includes(p.id)}
+              onClick=${() => toggle(p.id)}>
+              <span className="guard-check" data-on=${picked.includes(p.id)} aria-hidden="true">${picked.includes(p.id) ? html`<${Icon.Check}/>` : null}</span>
+              <span className="perm-item-body">
+                <span className="perm-item-label">${p.name}</span>
+                ${personaMeta(p) && html`<span className="perm-item-hint">${personaMeta(p)}</span>`}
+              </span>
+            </button>`)}
+          ${rows.length > 0 && html`
+            <div className="perm-menu-foot">Pick none and the run invents persona types for the task.
+              ${" "}<button type="button" className="chat-guards-note-undo" onClick=${editPersonas}>Edit personas</button></div>`}
+        </div>
+      `, document.body)}
+    </div>`;
+}
+
 function WorkflowTestingNode({ node, zoom, selected, onSelect, onMove, onResize, onRemove, onChange, onDragStart, onDragEnd, onStartEdge, onSetup, runState }) {
   const onHandleDown = useCallback(dragHandler(zoom, onMove, onDragStart, onDragEnd), [zoom, onMove, onDragStart, onDragEnd]);
   const onResizeDown = useCallback(resizeHandler(zoom, onResize, onDragStart, onDragEnd), [zoom, onResize, onDragStart, onDragEnd]);
   const { w, h } = workflowNodeDrawnSize(node);
   const busy = runState?.status === "loading";
   const running = node.runStatus === "running" && !!node.runId;
+  const [personaList] = usePersonas();
+  const pickedRaw = Array.isArray(node.personaIds) ? node.personaIds : [];
+  const pickedIds = personaList === null ? pickedRaw : pickedRaw.filter(id => personaList.some(p => p.id === id));
   // Agent-run tracking: the standard chat dialog attaches by runId.
   const [chatOpen, setChatOpen] = useState(false);
   useEffect(() => {
@@ -101425,7 +101469,7 @@ function WorkflowTestingNode({ node, zoom, selected, onSelect, onMove, onResize,
     window.addEventListener("th:chat-claim", onClaim);
     return () => window.removeEventListener("th:chat-claim", onClaim);
   }, [node.id]);
-  const total = Math.min(node.maxTesters || 12, (node.personaTypes || 3) * (node.testersPerType || 2));
+  const total = Math.min(node.maxTesters || 12, (pickedIds.length || node.personaTypes || 3) * (node.testersPerType || 2));
   const hasResult = !!(node.result && ((node.result.testers || []).length || node.result.total));
   const detached = selected && hasResult;
   // Micro-fx: keep the float panel mounted briefly after deselect so it can
@@ -101453,14 +101497,19 @@ function WorkflowTestingNode({ node, zoom, selected, onSelect, onMove, onResize,
           <textarea rows=${3} placeholder="e.g. Does the signup flow feel trustworthy? What stops you from finishing?"
             value=${node.task || ""} onInput=${(e) => onChange({ task: e.target.value })}/>
         </label>
+        <${TestingPersonaPicker} list=${personaList} picked=${pickedIds}
+          onChange=${(ids) => onChange(!pickedIds.length && ids.length
+            ? { personaIds: ids, testersPerType: 1 }   // first pick: each tester is exactly that person
+            : { personaIds: ids })}/>
         <div className="workflow-node-assistant-row">
+          ${!pickedIds.length && html`
           <label className="workflow-node-iter-field workflow-node-assistant-num">
             <span className="workflow-node-iter-field-label">Persona types</span>
             <${DraftNumberInput} min=${1} max=${8} value=${node.personaTypes} fallback=${3}
               onCommit=${(n) => onChange({ personaTypes: n })}/>
-          </label>
+          </label>`}
           <label className="workflow-node-iter-field workflow-node-assistant-num">
-            <span className="workflow-node-iter-field-label">Testers / type</span>
+            <span className="workflow-node-iter-field-label">${pickedIds.length ? "Testers / persona" : "Testers / type"}</span>
             <${DraftNumberInput} min=${1} max=${8} value=${node.testersPerType} fallback=${2}
               onCommit=${(n) => onChange({ testersPerType: n })}/>
           </label>

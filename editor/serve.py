@@ -21306,13 +21306,31 @@ class H(http.server.SimpleHTTPRequestHandler):
                     types_n = int(node.get("personaTypes") or 3)
                     per_n = int(node.get("testersPerType") or 2)
                     cap_n = int(node.get("maxTesters") or 12)
+                    # Saved personas picked on the node (Personas panel) are
+                    # played as written instead of invented types. The run
+                    # body carries the picks so a just-made pick is not lost
+                    # to a save that has not landed yet.
+                    pick_ids = body.get("personaIds") if isinstance(body.get("personaIds"), list) else node.get("personaIds")
+                    saved_block, saved_names = _personas.tester_profiles(project_root, pick_ids or [])
+                    if saved_names:
+                        step_one = (
+                            "1. Use EXACTLY the " + str(len(saved_names)) + " saved persona(s) in <personas> - never "
+                            "invent other types. Run " + str(per_n) + " tester(s) per persona, max " + str(cap_n) +
+                            " total: the first plays the profile exactly as written, any extra one keeps the "
+                            "profile and varies only mood or personality. Give each tester its WHOLE persona "
+                            "block (profile, what they know, pages, images, taste) and have it look at the "
+                            "listed images first. A tester whose device is a phone uses a phone-sized browser "
+                            "viewport (about 390x844). Each tester's \"type\" is its persona's name.\n")
+                    else:
+                        step_one = (
+                            "1. Generate " + str(types_n) + " DISTINCT persona TYPES for the task, then " + str(per_n) +
+                            " testers per type (shared background, varied personality), max " + str(cap_n) + " total.\n")
                     system_prompt = (
                         "You run ONE simulated-testing pass for the Woven canvas. The EDITOR renders the "
                         "feedback table; you never draw or edit files - the status endpoint below is your "
                         "ONLY write path.\n\n"
                         "PROCESS:\n"
-                        "1. Generate " + str(types_n) + " DISTINCT persona TYPES for the task, then " + str(per_n) +
-                        " testers per type (shared background, varied personality), max " + str(cap_n) + " total.\n"
+                        + step_one +
                         "2. RUN EVERY TESTER for real: one Task subagent per tester, fully in persona. "
                         "SCOPE STRICTLY to the wired material in <context>: if it references a served page "
                         "or prototype, testers open it in the browser and judge BY SIGHT (screenshot "
@@ -21329,6 +21347,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                         "if the POST fails retry once, then report." + _AGENT_TURN_DISCIPLINE)
                     kick = "Run the simulated test.\n\nTASK / GOAL:\n" + ttask
                     prompt_text = kick + (("\n\n<context>\n" + upstream_text + "\n</context>") if upstream_text else "")
+                    if saved_names:
+                        prompt_text += "\n\n<personas>\n" + saved_block + "\n</personas>"
                     project_id = (qs.get("project") or ["default"])[0] if hasattr(qs, "get") else "default"
                     branch2 = self._default_prototype_slug(project_root) or "main"
                     run_id, err_reply = self._spawn_node_agent(
@@ -22296,12 +22316,16 @@ class H(http.server.SimpleHTTPRequestHandler):
                     if cleaned_pp:
                         node["pushPast"] = cleaned_pp
                         changed["pushPast"] = len(cleaned_pp)
+                # Saved personas the testers play; [] goes back to invented types.
+                if akind == "assistant-testing" and isinstance(body.get("personaIds"), list):
+                    node["personaIds"] = [i for i in body["personaIds"] if isinstance(i, str) and _personas.ID_RE.match(i)][:_personas.MAX_PERSONAS]
+                    changed["personaIds"] = len(node["personaIds"])
             if not changed:
                 return self._reply(400, {"error": "no recognised fields in body",
                                           "accepted": ["runStatus", "text", "runError", "output", "spec", "variants",
                                                        "goal", "focus", "criteria", "task", "pushPast", "model",
                                                        "numResults", "personaTypes", "testersPerType", "maxTesters",
-                                                       "maxAgents", "rounds"]})
+                                                       "personaIds", "maxAgents", "rounds"]})
             try:
                 with _history_bracket(project_root, ["workflow/workflow.json"],
                                        kind="workflow-op",

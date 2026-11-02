@@ -26,6 +26,9 @@ Two halves:
      and is streamed to the chat thread as a `persona_critique` event the
      card renders; the agent gets a text digest to turn into suggestions.
 
+The store also feeds the canvas's Simulated testing assistant: personas
+picked on that node are played as written by its testers (tester_profiles).
+
 serve.py injects the model calls, the page resolver and the event sink
 (see run_critique's `deps`), so this module stays free of daemon state.
 """
@@ -606,11 +609,12 @@ def fetch_link(url, scratch):
     return {"text": body}
 
 
-def knowledge_bundle(root, entries, links=None, scratch=None):
+def knowledge_bundle(root, entries, links=None, scratch=None, open_links=True):
     """(text, image_paths, notes) for what a persona was granted: project
     files and folders, and references, whose links are opened fresh (`links`
-    holds the ones a critique run already opened). Documents only; code is
-    refused even inside a granted folder."""
+    holds the ones a critique run already opened; open_links=False leaves
+    links out for a caller that hands them over as addresses). Documents
+    only; code is refused even inside a granted folder."""
     root_real = os.path.realpath(root)
     files, linked, notes = [], [], []
     for ent in resolve_entries(root, entries):
@@ -618,7 +622,8 @@ def knowledge_bundle(root, entries, links=None, scratch=None):
             notes.append("%s, skipped" % ent["missing"])
             continue
         if "link" in ent:
-            linked.append(ent)
+            if open_links:
+                linked.append(ent)
             continue
         c = ent["path"]
         absolute = os.path.realpath(os.path.join(root, c))
@@ -846,6 +851,56 @@ def taste_images(root, p, links=None):
         else:
             notes.append("taste, %s: not found" % ent["name"])
     return out[:MAX_TASTE], notes
+
+
+# ── simulated testing ─────────────────────────────────────────────────────
+# The canvas's Simulated testing assistant can play saved personas instead of
+# inventing persona types. Its testers are agents with a browser and file
+# tools, so links go to them as addresses to open and images as files to
+# look at; nothing is fetched while the run is being dispatched.
+TESTER_BLOCK_CAP = 80000
+
+
+def tester_profiles(root, ids):
+    """(text, names): the saved personas a simulated-testing run plays, in
+    the order picked, as one block for its brief. Ids no longer in the store
+    are skipped; ("", []) when none is left."""
+    rows = {p["id"]: p for p in load(root)}
+    picked = []
+    for pid in ids or []:
+        p = rows.get(pid) if isinstance(pid, str) else None
+        if p and p not in picked:
+            picked.append(p)
+    if not picked:
+        return "", []
+    budget = max(4000, min(KNOW_TOTAL_CAP, TESTER_BLOCK_CAP // len(picked)))
+    blocks, names = [], []
+    for i, p in enumerate(picked, 1):
+        text = profile_clean(p.get("profile") or _legacy_profile(p))
+        name = p.get("name") or profile_name(text) or "Persona %d" % i
+        names.append(name)
+        device = p.get("device") or profile_device(text)
+        part = ["### Persona %d: %s" % (i, name),
+                "Device: " + ("a phone" if device == "mobile" else "a computer"), "", text]
+        know, know_images, _ = knowledge_bundle(root, p.get("knowledge"), open_links=False)
+        if know:
+            part += ["", "#### What they know",
+                     know[:budget] + ("\n[... cut short]" if len(know) > budget else "")]
+        links = [e for e in resolve_entries(root, p.get("knowledge")) if "link" in e]
+        if links:
+            part += ["", "#### Pages they know (open one only when the test calls for it)"]
+            part += ["- %s: %s" % (e["name"], e["link"]) for e in links]
+        if know_images:
+            part += ["", "#### Images they know (look at them before testing)"]
+            part += ["- " + path for path in know_images]
+        taste, _ = taste_images(root, p)
+        taste_links = [e for e in resolve_entries(root, p.get("taste")) if "link" in e]
+        if taste or taste_links:
+            part += ["", "#### Taste: products and styles they like (look at them before testing)"]
+            part += ["- " + path for path in taste]
+            part += ["- %s: %s" % (e["name"], e["link"]) for e in taste_links]
+        blocks.append("\n".join(part))
+    return "\n\n".join(blocks), names
 
 
 def strip_json(text):

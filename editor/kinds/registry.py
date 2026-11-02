@@ -1332,6 +1332,7 @@ KINDS = {
             "personaTypes":   {"type": "number",   "default": 3, "userEditable": True},
             "testersPerType": {"type": "number",   "default": 2, "userEditable": True},
             "maxTesters":     {"type": "number",   "default": 12, "userEditable": True},
+            "personaIds":     {"type": "array",    "default": [], "userEditable": True},
             "tableId":        {"type": "text",     "userEditable": False},
         },
         "outputs":      {},
@@ -1342,7 +1343,7 @@ KINDS = {
         "visibility":   {"transcript": False, "chatPanel": False, "perChildKill": False},
         "runStatusFlow": ["queued", "running", "done", "error"],
         "pauseAfter":   False,
-        "notes": "Generates persona TYPES then variant testers per type (shared background, varied personality), builds a feedback table, and runs ONE real 'simple agent' subagent per row via /__assistant/tester (bare preamble, per-node model). Non-text assets are opened + screenshotted + clicked by sight (chrome MCP). A clarification loop (max 3 passes) answers question-heavy testers and re-runs them.",
+        "notes": "Optional personaIds picks saved personas (personas/personas.json) the testers play as written, testersPerType variants each; empty = it generates persona TYPES then variant testers per type (shared background, varied personality). Builds a feedback table, and runs ONE real 'simple agent' subagent per row via /__assistant/tester (bare preamble, per-node model). Non-text assets are opened + screenshotted + clicked by sight (chrome MCP). A clarification loop (max 3 passes) answers question-heavy testers and re-runs them.",
     },
 
     # ── assistant-deepresearch (viewpoint agents debate a point matrix) ────

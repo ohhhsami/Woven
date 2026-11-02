@@ -17599,6 +17599,21 @@ a.ds-badge:hover, button.ds-badge:hover {
 .workflow-node-assistant-num input:focus,
 .workflow-node-assistant-cat select:focus { border-color: var(--accent); }
 .workflow-node-assistant-note { color: var(--text-faint); font-size: 10.5px; margin-top: 6px; }
+/* Simulated testing: saved-persona picker, a field-styled trigger whose menu
+   is portaled to <body> (useFixedMenu) so the canvas never clips it. */
+.workflow-node-persona-trigger {
+  position: relative; text-align: left; cursor: pointer;
+  padding-left: 10px; padding-right: 24px;   /* text and chevron sit where the native select's do */
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.workflow-node-persona-trigger::after {
+  content: ""; position: absolute; right: 4px; top: 50%; box-sizing: border-box;
+  width: 7px; height: 7px; border-right: 2px solid var(--text); border-bottom: 2px solid var(--text);
+  transform: translateY(-70%) rotate(45deg);
+}
+.workflow-node-persona-trigger[data-empty="true"] { color: var(--text-muted); }
+.workflow-node-persona-trigger[data-open="true"] { border-color: var(--accent); }
+.perm-menu.workflow-node-persona-menu { min-width: 0; max-width: calc(100vw - 16px); z-index: 9650; }
 
 /* Deep research assistant: directing-question step (replaces the config
    fields until answered). Option chips toggle; free input overrides. */
