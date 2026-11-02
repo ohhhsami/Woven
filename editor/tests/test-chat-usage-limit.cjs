@@ -109,18 +109,45 @@ function UsageLimitHarness() {
     assert.deepEqual(await page.evaluate(() => getDefaultForCapability('agent')), { provider: 'gemini', model: '' });
     await page.waitForFunction(() => document.querySelector('.chat-footer-model')?.textContent === 'gemini-3-pro');
 
-    // Prose about limits and a CLI that retried through one do not count.
-    const quiet = await page.evaluate(() => [
-      turnUsageLimit([{ event: 'user_message', data: {} },
-        { event: 'agent', data: { type: 'text_delta', delta: 'Back off when you have hit your rate limit.' } },
-        { event: 'agent', data: { type: 'status', label: 'done', result: 'The API says quota exceeded when you hit it too often.' } }]),
-      turnUsageLimit([{ event: 'user_message', data: {} },
-        { event: 'agent', data: { type: 'error', message: 'rate limit exceeded, retrying' } },
-        { event: 'agent', data: { type: 'tool_use', name: 'Edit' } },
-        { event: 'agent', data: { type: 'status', label: 'done', result: 'Done.' } }]),
-      turnUsageLimit([{ event: 'agent', data: { type: 'text_delta', delta: "ERROR: You've hit your usage limit. Try again at 3:05 PM.\n" } }]),
-    ]);
-    assert.deepEqual(quiet, [null, null, "You've hit your usage limit. Try again at 3:05 PM."]);
+    // Only an exhausted allowance the turn ended on counts. Warnings, retries,
+    // throttles, prose about limits and limits that have since reset do not.
+    const cases = await page.evaluate(() => {
+      const u = { event: 'user_message', data: {} };
+      const A = (data) => ({ event: 'agent', data });
+      const hour = 3600 * 1000, now = Date.now();
+      return {
+        warning: turnUsageLimit([u, A({ type: 'status', label: 'rate limit · five_hour allowed_warning · resets in ~25m' }),
+          A({ type: 'status', label: 'done', result: 'Header fixed.' })]),
+        prose: turnUsageLimit([u, A({ type: 'text_delta', delta: 'Back off when you have hit your rate limit.' }),
+          A({ type: 'status', label: 'done', result: 'The API says quota exceeded when you hit it too often.' })]),
+        retriedThrough: turnUsageLimit([u, A({ type: 'error', message: "You've hit your usage limit." }),
+          A({ type: 'tool_use', name: 'Edit' }), A({ type: 'status', label: 'done', result: 'Done.' })]),
+        codexRetry: turnUsageLimit([u, A({ type: 'status', label: 'warning: Reconnecting... 429 Too Many Requests' }),
+          A({ type: 'status', label: 'error', isError: true, result: { message: 'stream disconnected before completion' } })]),
+        claudeThrottle: turnUsageLimit([u, A({ type: 'status', label: 'done', subtype: 'success', isError: true,
+          result: 'API Error: Server is temporarily limiting requests (not your usage limit) · Rate limited' })]),
+        apiRateLimit: turnUsageLimit([u, A({ type: 'status', label: 'error', isError: true,
+          result: 'API Error: 429 {"type":"error","error":{"type":"rate_limit_error"}}' })]),
+        perMinute: turnUsageLimit([u, A({ type: 'error', message: "Quota exceeded for quota metric 'Generate Content API requests per minute'" })]),
+        staleSession: turnUsageLimit([u, { ...A({ type: 'status', label: 'done', isError: true, result: "You've hit your session limit · resets 5pm" }), ts: (now - 6 * hour) / 1000 }], now),
+        freshSession: turnUsageLimit([u, { ...A({ type: 'status', label: 'done', isError: true, result: "You've hit your session limit · resets 5pm" }), ts: (now - 2 * hour) / 1000 }], now),
+        weeklyNextDay: turnUsageLimit([u, { ...A({ type: 'status', label: 'done', isError: true, result: "You've hit your weekly limit · resets Sep 20 at 4am" }), ts: (now - 30 * hour) / 1000 }], now),
+        codexExec: turnUsageLimit([u, A({ type: 'text_delta', delta: "ERROR: You've hit your usage limit. Try again at 3:05 PM.\n" })]),
+        codexAppServer: turnUsageLimit([u, A({ type: 'status', label: 'error', isError: true,
+          result: { message: "You've hit your usage limit. Try again at 3:05 PM.", codexErrorInfo: 'usageLimitExceeded' } })]),
+        opencodeObject: turnUsageLimit([u, A({ type: 'status', label: 'error', isError: true,
+          result: { name: 'APIError', data: { message: 'Usage limit reached for 5 hour. Your limit will reset at 18:00' } } })]),
+      };
+    });
+    assert.deepEqual(cases, {
+      warning: null, prose: null, retriedThrough: null, codexRetry: null,
+      claudeThrottle: null, apiRateLimit: null, perMinute: null, staleSession: null,
+      freshSession: "You've hit your session limit · resets 5pm",
+      weeklyNextDay: "You've hit your weekly limit · resets Sep 20 at 4am",
+      codexExec: "You've hit your usage limit. Try again at 3:05 PM.",
+      codexAppServer: "You've hit your usage limit. Try again at 3:05 PM.",
+      opencodeObject: 'Usage limit reached for 5 hour. Your limit will reset at 18:00',
+    });
     assert.deepEqual(errors, []);
     console.log('PASS: a usage-limited turn offers the other signed-in CLIs and resends on the pick');
   } finally {

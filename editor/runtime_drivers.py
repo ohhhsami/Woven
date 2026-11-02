@@ -274,7 +274,14 @@ class CodexDriver(ProcessDriver):
         elif method and method.startswith("mcpServer/"):
             self.emit({"type": "mcp_status", "method": method, "status": params})
         elif method == "error":
-            self.emit({"type": "error", "message": str(params.get("error") or params)[:600]})
+            # A failure codex is about to retry (willRetry) is a warning, not a
+            # stop: the chat must not read it as the turn ending.
+            error = params.get("error")
+            message = str((error.get("message") if isinstance(error, dict) else None) or error or params)
+            if params.get("willRetry"):
+                self.emit({"type": "status", "label": "warning: " + message[:300]})
+            else:
+                self.emit({"type": "error", "message": message[:600]})
 
     def send_user(self, text):
         with self.send_lock:

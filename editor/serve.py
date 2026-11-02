@@ -14123,7 +14123,7 @@ _USAGE_LIMIT_RX = re.compile(
     # The CLI's own words when a subscription window or quota runs out
     # ("You've hit your session limit · resets 5pm"). It closes the turn the
     # same way a dead stream does, so this only picks the label. Twin of
-    # USAGE_LIMIT_STRONG in app.js.
+    # USAGE_LIMIT_SIGNALS in app.js.
     r"\byou(?:'|’)?ve hit your (?:[\w-]+ )?limit\b|\byou have hit your (?:[\w-]+ )?limit\b"
     r"|\b(?:usage|session|weekly|daily|monthly|5-hour|five[- ]hour) limit (?:reached|exceeded)\b"
     r"|\bexhausted your (?:[\w-]+ )?(?:quota|capacity)\b|\bquota (?:exceeded|exhausted)\b",

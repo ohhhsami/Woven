@@ -19013,7 +19013,8 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
           for (const row of rows) {
             if (!row?.type) continue;
             if (row.type === "__finish") { pushEndRow(evs, { id: null, event: "end", data: row.data || {} }); continue; }
-            evs.push({ id: row.seq, event: row.type, data: row.data });
+            // ts: when it happened, so a usage limit that has since reset stops counting (turnUsageLimit).
+            evs.push({ id: row.seq, event: row.type, data: row.data, ts: row.ts });
             if (typeof row.seq === "number" && row.seq > maxSeq) maxSeq = row.seq;
           }
           if (!cancelled && evs.length) {
@@ -28004,28 +28005,31 @@ function chatErrorReason(ev) {
    your session limit · resets 5:20pm"; codex prints "ERROR: You've hit your
    usage limit ..." on stderr (a text_delta here); gemini and opencode raise an
    error frame. The chat then offers the other signed-in CLIs (UsageLimitCard).
-   STRONG wording is the CLI's own and is trusted at the start of any line the
-   turn ends on; WEAK wording (rate limits) only counts inside an error frame. */
-const USAGE_LIMIT_STRONG = [
+   Only an EXHAUSTED allowance counts, never a warning or a throttle: claude's
+   "allowed_warning" rows, a retry the CLI is about to make, and per-minute
+   rate limits all clear on the same CLI, so none of them is offered a switch. */
+const USAGE_LIMIT_SIGNALS = [
   /\byou(?:'|’)?ve hit your (?:[\w-]+ )?limit\b|\byou have hit your (?:[\w-]+ )?limit\b/i,
   /\b(?:usage|session|weekly|daily|monthly|5-hour|five[- ]hour) limit (?:reached|exceeded)\b/i,
   /\bexhausted your (?:[\w-]+ )?(?:quota|capacity)\b|\bquota (?:exceeded|exhausted)\b|\bexceeded your current quota\b|\binsufficient[_ ]quota\b|\bresource[_ ]exhausted\b/i,
   /\bcredit balance is too low\b/i,
 ];
-const USAGE_LIMIT_WEAK = [
-  /\brate[_ ]limit[_ ]error\b|\brate limit (?:reached|exceeded)\b|\btoo many requests\b/i,
-];
-// The limit line in `text`, or null. `strict` = the text is something a model
-// could also have written (a reply, a stream chunk): only its first line
-// counts, the wording must open it (after an "ERROR:" / "Claude AI" lead-in),
-// and only STRONG wording.
+// Throttles the CLI itself calls temporary, e.g. claude's "Server is
+// temporarily limiting requests (not your usage limit)" or a per-minute quota.
+const USAGE_LIMIT_TRANSIENT = /not your usage limit|\btemporarily\b|\bper[ -]minute\b/i;
+// The limit line in `text` (or in an error object's message), or null.
+// `strict` = the text is something a model could also have written (a reply, a
+// stream chunk): only its first line counts, and the wording must open it
+// (after an "ERROR:" / "Claude AI" lead-in).
 function usageLimitLine(text, strict) {
+  if (text && typeof text === "object") text = text.message || (text.data && text.data.message) || JSON.stringify(text);
   if (typeof text !== "string" || !text) return null;
-  const lines = text.slice(0, 2000).split("\n").map(l => l.trim()).filter(Boolean);
-  const signals = strict ? USAGE_LIMIT_STRONG : USAGE_LIMIT_STRONG.concat(USAGE_LIMIT_WEAK);
+  const head = text.slice(0, 2000);
+  if (USAGE_LIMIT_TRANSIENT.test(head)) return null;
+  const lines = head.split("\n").map(l => l.trim()).filter(Boolean);
   for (const line of strict ? lines.slice(0, 1) : lines) {
     const lead = line.replace(/^(?:■\s*|error:\s*)?(?:claude ai\s+)?/i, "");
-    for (const re of signals) {
+    for (const re of USAGE_LIMIT_SIGNALS) {
       const m = re.exec(strict ? lead : line);
       if (!m || (strict && m.index > 0)) continue;
       // Older claude builds append the reset as "|<epoch seconds>".
@@ -28055,20 +28059,26 @@ function eventUsageLimit(ev) {
 }
 // The limit the latest turn ended on, or null. Only the turn since the last
 // user message counts, and only when the agent did nothing after it: a CLI
-// that retried through a rate limit and kept working was not stopped by it.
-function turnUsageLimit(events) {
+// that retried and kept working was not stopped. A limit also stops counting
+// once its window must have reset: 5 hours after a session (5-hour) limit,
+// 7 days after any other. History rows carry `ts` (seconds); live ones are now.
+function turnUsageLimit(events, now = Date.now()) {
   let start = 0;
   for (let i = events.length - 1; i >= 0; i--) {
     if (events[i].event === "user_message" || events[i].event === "tool_answer") { start = i + 1; break; }
   }
-  let hit = null;
+  let hit = null, hitTs = null;
   for (let i = start; i < events.length; i++) {
     const ev = events[i];
     const line = eventUsageLimit(ev);
-    if (line) { if (!hit) hit = line; continue; }
+    if (line) { if (!hit) { hit = line; hitTs = ev.ts; } continue; }
     const d = ev.data || {};
     if (ev.event === "agent" && !d.sidechain && !d.parentToolUseId
         && (d.type === "tool_use" || (d.type === "text_delta" && (d.delta || "").trim()))) hit = null;
+  }
+  if (hit && typeof hitTs === "number") {
+    const hours = /\b(?:session|5-hour|five[- ]hour)\b/i.test(hit) ? 5 : 24 * 7;
+    if (now - hitTs * 1000 > hours * 3600 * 1000) return null;
   }
   return hit;
 }
