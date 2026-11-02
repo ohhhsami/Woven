@@ -3930,4 +3930,12 @@ def orchestrator_routing_text(project_root: Optional[str] = None) -> str:
     region = full[start:end] if end > 0 else full[start:]
     header = ("# Orchestrator routing rules (setup routing, fetched on demand)\n"
               "# You hit a new-build / routing trigger. These are authoritative.\n\n")
-    return header + region.rstrip() + "\n"
+    # Rules of orchestrators added through a manifest `hardRule` sit at the END
+    # of the setup preamble, outside the sliced region, so append them here or
+    # a normal thread deciding a new build never sees how to dispatch them.
+    enabled = None
+    try:
+        enabled = _editor_import("orchestrators").enabled_orchestrator_ids(project_root)
+    except Exception:
+        pass
+    return header + region.rstrip() + _dynamic_hard_rule_sections(enabled) + "\n"

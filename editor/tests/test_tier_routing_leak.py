@@ -65,6 +65,22 @@ class TierRoutingLeakTests(unittest.TestCase):
             for where, text in (("polish section", polish), ("gate", gate), ("note", note)):
                 self.assertIn(slug, text, f"{slug} missing from {where}")
 
+    def test_added_orchestrator_rules_reach_the_fetched_routing(self):
+        # A manifest `hardRule` lands at the end of the setup preamble, outside
+        # the region the routing doc slices, so it must be appended on its own.
+        rule = "\n\n## Added rule: dispatch sample-orchestrator FIRST\n\nSAMPLE_RULE_BODY"
+        real = caps._dynamic_hard_rule_sections
+        caps._dynamic_hard_rule_sections = lambda ids: rule
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                setup = caps.capabilities_preamble(tmp, tier="setup")
+                routing = caps.orchestrator_routing_text(tmp)
+        finally:
+            caps._dynamic_hard_rule_sections = real
+        self.assertIn("SAMPLE_RULE_BODY", setup)
+        self.assertIn("SAMPLE_RULE_BODY", routing)
+        self.assertEqual(routing.count("SAMPLE_RULE_BODY"), 1)
+
     def test_no_long_dashes(self):
         for t, text in self.tiers.items():
             self.assertNotIn("—", text, t)
