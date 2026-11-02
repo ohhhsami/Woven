@@ -1404,6 +1404,57 @@ If ANY apply -> STOP and fetch them first (do not reconstruct them from memory):
 returns the authoritative `full`-tier routing blocks (mental-model + plan-gate + every enabled orchestrator hard-rule). Treat what it returns as binding."""
 
 
+# Genres where interactive polish would fight the committed restraint. One list
+# for every place the polish skip rule is stated (the setup polish section, the
+# END-OF-WORK gate, the normal / scoped note) so the copies cannot drift.
+POLISH_RESTRAINED_SLUGS = (
+    "recipe-ai-foundry-dark", "recipe-bento-marketing", "recipe-market-terminal-dashboard",
+    "recipe-devtools-marketing", "recipe-ios-system", "recipe-precision-product-ui",
+    "recipe-material-3", "recipe-neo-grotesque-portfolio", "recipe-newspaper-of-record",
+    "recipe-scientific-infra-marketing", "recipe-swiss-grid", "recipe-warm-restraint",
+    "aesthetic-anti-design", "aesthetic-bauhaus", "aesthetic-constructivism",
+    "aesthetic-de-stijl", "aesthetic-swiss-modernist", "aesthetic-coastal-grandmother",
+    "aesthetic-dark-academia",
+    "style-restrained-hairline", "style-flat-design", "style-dense-mono-dark",
+    "style-sf-pro-ios", "style-material-m3", "style-oversized-neo-grotesque",
+)
+
+# The END-OF-WORK gate is setup-path routing: it dispatches the polish
+# orchestrator and points at the polish section, which only the setup tier
+# carries. Leaf / scoped / normal strip it (a leaf was told to dispatch polish
+# while LEAF_ROUTER_STUB told it never to route, and a one-line CSS fix in a
+# working thread ran the polish checklist).
+_END_OF_WORK_HEADER = "## ✶ END-OF-WORK GATE"
+
+
+def _iteration_orchestrator_note(enabled_ids: Optional[set]) -> str:
+    """The two orchestrator rules a normal / scoped thread keeps once the
+    END-OF-WORK gate is stripped and the visual-orchestrator advice lives only in
+    the routing catalog. A locked plan's polish phase still runs (pipeline.json
+    carries it); polish just never fires on its own after an edit.
+    `enabled_ids` None = every orchestrator on (same fallback as the strip)."""
+    def _on(oid):
+        return enabled_ids is None or oid in enabled_ids
+    lines = []
+    if _on("visual-orchestrator"):
+        lines.append(
+            "- A new visual element you cannot hand-pick in the committed style: dispatch "
+            "`visual-orchestrator` for it. It picks the medium and carries the style cue into the asset it makes.")
+    if _on("interactive-polish-orchestrator"):
+        lines.append(
+            "- `interactive-polish-orchestrator` does not run on its own after an edit. It runs when the locked "
+            "plan has a polish phase, or when the user asks for it (\"polish this\", \"feels static\", \"make it "
+            "feel more alive\", \"add micro-interactions\", \"feels lifeless\", \"feels generic\", \"polish pass\"). "
+            "A user ask always runs it. Otherwise skip it when the prototype is bound to a design system "
+            "(`meta.dsRef` set) or its committed genre is restrained (" + " / ".join(POLISH_RESTRAINED_SLUGS)
+            + ", or a styleCue that clearly means the same register), and tell the user in one line that you "
+            "skipped it and that \"polish this\" turns it on. When it runs, apply its `integration-instructions.md` "
+            "edits to each host page, then run the checks.")
+    if not lines:
+        return ""
+    return "\n\n## Orchestrators from this thread\n\n" + "\n".join(lines)
+
+
 # The scoped-iteration framing that REPLACES the stripped routing in the
 # `scoped` tier. A scoped thread is the CHEAP follow-on chat: the
 # prototype already exists, its genre / design-system / aesthetic are already
@@ -2431,6 +2482,12 @@ See `GET /__kinds/registry` for full per-kind contracts + each authoring schema.
     # needs no tool call. See _orchestrator_roster_block for why.
     orchestrator_roster_block = _orchestrator_roster_block(project_root)
 
+    # The polish skip list in the two shapes the setup prose uses.
+    _polish_recipes, _polish_aesthetics, _polish_styles = (
+        ", ".join(f"`{s}`" for s in POLISH_RESTRAINED_SLUGS if s.startswith(k + "-"))
+        for k in ("recipe", "aesthetic", "style"))
+    _polish_slash_list = " / ".join(POLISH_RESTRAINED_SLUGS)
+
     _preamble = f"""## App capabilities - read this before saying "I don't have <X>"
 
 If the user asks for a feature, model, provider, subagent, or endpoint and you don't recognize the name, **check this catalog (or `GET $TH_DAEMON_URL/__capabilities`) before answering**. The app catalog is authoritative; your training-data knowledge is not.
@@ -2628,41 +2685,7 @@ If the user committed a genre / vibe / aesthetic to the project - "storybook wat
 
 - **The project's style cue is a constraint on every visual choice**, however small. Mascots, illustrations, icons, decorations, dividers, bullet markers, list glyphs, status indicators, navigation chrome - every one of them obeys the cue or you've broken the design.
 - **Emoji, vector icons, raster illustrations, SVG ornament - any medium is fine, as long as it matches the vibe.** A storybook watercolor project can use emoji if the emoji's color/affect/era fits (a soft 🍃 might work; a glossy iOS-rendered 🧙 won't because the rendering style fights the watercolor mood). A Memphis project can use bright geometric emoji because they sit inside the aesthetic. A Bauhaus project probably can't use any emoji because the OS-rendered glyphs don't read as Bauhaus. **You decide based on whether the result reads as the committed style.**
-- **When unsure → dispatch visual-orchestrator for that element**, not just for the hero. The orchestrator will pick the right medium (vector-mark, vector-icon, raster, shader) for the slot AND propagate the style cue so every drawer it dispatches inherits the same brief.
-- **Anti-pattern**: dispatch visual-orchestrator once for the hero, then hand-roll the rest with whatever fits structurally (a default Tabler icon, a hamburger SVG you've used in other projects, an iOS emoji because it was quick). Every one of those is a style-coherence break. If the hero went through the orchestrator so it could be in-vibe, the menu icon goes through the orchestrator for the same reason.
-
-### What this looks like in practice (for a "storybook watercolor" project):
-
-❌ Wrong:
-```html
-<!-- one in-vibe asset surrounded by mismatched defaults -->
-<header><span>☰</span> Wizard School</header>
-<div class="hero"><img src="source/wizard-app/hero-wizard.png"/></div>
-<aside><span>💡</span> Tip: cast carefully.</aside>
-<footer><svg viewBox="..."><!-- Tabler-style chevron --></svg></footer>
-```
-
-✅ Right (every visual element either passed through visual-orchestrator OR was hand-chosen to match the committed painted storybook vibe):
-```html
-<header>
-  <span data-slot="icon-menu" data-intent="hand-drawn watercolor menu lines"></span>
-  Wizard School
-</header>
-<div class="hero"><img src="source/wizard-app/hero-wizard.png"/></div>
-<aside>
-  <span data-slot="icon-tip" data-intent="watercolor lantern tip indicator"></span>
-  Tip: cast carefully.
-</aside>
-<footer>
-  <span data-slot="icon-chev" data-intent="ink-brush downward chevron, watercolor edges"></span>
-</footer>
-```
-
-…where every `data-slot` was scaffolded by a visual-orchestrator dispatch that received the project's style cue as part of the brief, so every drawer produced an asset that reads as "painted storybook" - not as a Tabler default, not as a glossy emoji.
-
-### Practical rule of thumb:
-
-When the user commits a style, dispatch `Task(subagent_type: "visual-orchestrator", …)` **one per visual concept on the page**, not just one for "the hero". The orchestrator is cheap (~10s); the alternative - one in-vibe asset surrounded by random defaults - is the bug the user is reporting.
+- **Anti-pattern**: one in-vibe hero, then the rest hand-rolled with whatever fits structurally (a default Tabler icon, a hamburger SVG you've used in other projects, an iOS emoji because it was quick). Every one of those is a style-coherence break.
 
 ## THE MENTAL MODEL FOR THE ORCHESTRATOR FAMILY - read this before any of the family rules below
 
@@ -3028,6 +3051,39 @@ Task(subagent_type: "visual-orchestrator",
      description: "Classify intent + scaffold image pipeline",
      prompt: "The user wants: <one-line description, e.g. 'wizard character in a painted storybook style'>. There is no HTML context - pick a medium from the classifier table, propose an asset id, and write the node trio (or quartet for raster-foreground with rembg) into workflow/workflow.json + a stub MANIFEST. Return {{assetId, medium, nodeIds}}.")
 ```
+
+### Every visual concept on the page, not just the hero
+
+When the project has a committed style (see "Every visual element matches the project's vibe"), dispatch `Task(subagent_type: "visual-orchestrator", …)` **one per visual concept on the page**, not just one for "the hero", and for any element you are unsure about. The orchestrator picks the right medium (vector-mark, vector-icon, raster, shader) for the slot AND propagates the style cue so every drawer it dispatches inherits the same brief. If the hero went through the orchestrator so it could be in-vibe, the menu icon goes through the orchestrator for the same reason. The orchestrator is cheap (~10s); the alternative - one in-vibe asset surrounded by random defaults - is the bug the user is reporting.
+
+What this looks like in practice (for a "storybook watercolor" project):
+
+❌ Wrong:
+```html
+<!-- one in-vibe asset surrounded by mismatched defaults -->
+<header><span>☰</span> Wizard School</header>
+<div class="hero"><img src="source/wizard-app/hero-wizard.png"/></div>
+<aside><span>💡</span> Tip: cast carefully.</aside>
+<footer><svg viewBox="..."><!-- Tabler-style chevron --></svg></footer>
+```
+
+✅ Right (every visual element either passed through visual-orchestrator OR was hand-chosen to match the committed painted storybook vibe):
+```html
+<header>
+  <span data-slot="icon-menu" data-intent="hand-drawn watercolor menu lines"></span>
+  Wizard School
+</header>
+<div class="hero"><img src="source/wizard-app/hero-wizard.png"/></div>
+<aside>
+  <span data-slot="icon-tip" data-intent="watercolor lantern tip indicator"></span>
+  Tip: cast carefully.
+</aside>
+<footer>
+  <span data-slot="icon-chev" data-intent="ink-brush downward chevron, watercolor edges"></span>
+</footer>
+```
+
+…where every `data-slot` was scaffolded by a visual-orchestrator dispatch that received the project's style cue as part of the brief, so every drawer produced an asset that reads as "painted storybook" - not as a Tabler default, not as a glossy emoji.
 
 ### Do NOT do any of these (every one is the bug a user just hit):
 
@@ -3672,9 +3728,9 @@ Before dispatching `interactive-polish-orchestrator`, run the gate. The first ro
 
 Polish does NOT auto-fire when the committed slug is one of these, OR when the committed styleCue clearly invokes the same register in plain English ("restrained product UI", "restrained product UI", "Swiss grid", "Bauhaus", "warm restraint", "newspaper of record", "ios system app", "dense mono dashboard", "anti-design", "flat material 3"):
 
-- **Recipes**: `recipe-ai-foundry-dark`, `recipe-bento-marketing`, `recipe-market-terminal-dashboard`, `recipe-devtools-marketing`, `recipe-ios-system`, `recipe-precision-product-ui`, `recipe-material-3`, `recipe-neo-grotesque-portfolio`, `recipe-newspaper-of-record`, `recipe-scientific-infra-marketing`, `recipe-swiss-grid`, `recipe-warm-restraint`
-- **Aesthetics**: `aesthetic-anti-design`, `aesthetic-bauhaus`, `aesthetic-constructivism`, `aesthetic-de-stijl`, `aesthetic-swiss-modernist`, `aesthetic-coastal-grandmother`, `aesthetic-dark-academia`
-- **Styles**: `style-restrained-hairline`, `style-flat-design`, `style-dense-mono-dark`, `style-sf-pro-ios`, `style-material-m3`, `style-oversized-neo-grotesque`
+- **Recipes**: {_polish_recipes}
+- **Aesthetics**: {_polish_aesthetics}
+- **Styles**: {_polish_styles}
 
 Any slug NOT in this list is treated as expressive - polish auto-fires (subject to the DS gate above). Common expressive examples that DO auto-polish: `recipe-aurora-marketing`, `recipe-brutalist-web`, `recipe-editorial-magazine`, `recipe-y2k-memphis-loud`, `recipe-terminal-on-web`, `aesthetic-vaporwave`, `aesthetic-y2k-*`, `aesthetic-cottagecore`, `aesthetic-dreamcore`, `aesthetic-cyberpunk`, `aesthetic-glitch-*`, `aesthetic-acid-*`, `aesthetic-frutiger-*`, `aesthetic-pixel-*`, `style-glassmorphism`, `style-liquid-glass`, `style-claymorphism`, `style-neumorphism`, `style-holographic`, `style-skeuomorphism`, `style-neubrutalism`, `style-doodle`, `style-aurorism`, `style-raster-cutout`.
 
@@ -3744,7 +3800,7 @@ Before you write your final summary message, before you say "done" or "complete"
      - If yes → **dispatch polish** with the user's wording threaded into the prompt (so the polish register honours whatever DS / register is committed instead of fighting it). Skip the next two sub-checks.
    - **Is `meta.dsRef` set** on the prototype? Check `editor/<prototype>.data.js` → `meta.dsRef`, or `editor/data.js` → `meta.dsRef`, or look for `design-systems/<id>/` on disk.
      - If yes → **skip polish** + surface to the user verbatim: `"Skipped interactive polish - this prototype is bound to design system <dsRef.id>. Polish on top of a DS tends to fight its motion + token vocabulary. Say 'polish this' if you want it anyway."` Continue to step 5.
-   - **Is the committed genre / styleCue in the RESTRAINED deny list?** (recipe-precision-product-ui / recipe-swiss-grid / recipe-market-terminal-dashboard / recipe-warm-restraint / recipe-newspaper-of-record / recipe-bento-marketing / recipe-material-3 / recipe-ios-system / recipe-neo-grotesque-portfolio / recipe-scientific-infra-marketing / recipe-devtools-marketing / recipe-ai-foundry-dark / aesthetic-anti-design / aesthetic-bauhaus / aesthetic-swiss-modernist / aesthetic-constructivism / aesthetic-de-stijl / aesthetic-coastal-grandmother / aesthetic-dark-academia / style-restrained-hairline / style-flat-design / style-dense-mono-dark / style-sf-pro-ios / style-material-m3 / style-oversized-neo-grotesque - OR a styleCue in plain English that clearly invokes the same register.)
+   - **Is the committed genre / styleCue in the RESTRAINED deny list?** ({_polish_slash_list} - OR a styleCue in plain English that clearly invokes the same register.)
      - If yes → **skip polish** + surface to the user verbatim: `"Skipped interactive polish - the committed genre <X> is in the restrained register where polish would work against the vibe. Say 'polish this' if you want it anyway."` Continue to step 5.
    - **Otherwise** (no DS + expressive genre + no explicit ask) → **dispatch polish** with the template in the §"Dispatch template" section. Wait for it to return. Apply the integration edits per the orchestrator's `integration-instructions.md`. Continue to step 4.
 
@@ -3830,7 +3886,7 @@ Rule of thumb: when in doubt, `curl $TH_DAEMON_URL/__capabilities` before saying
     # hard-rule append (that's routing too).
     if tier == "leaf":
         _preamble = _strip_disabled_orchestrator_blocks(_preamble, set())
-        _preamble = _strip_sections_by_header(_preamble, _ROUTING_FRAME_HEADERS)
+        _preamble = _strip_sections_by_header(_preamble, _ROUTING_FRAME_HEADERS + [_END_OF_WORK_HEADER])
         return _preamble + _catalog + LEAF_ROUTER_STUB + GATE_CARD_SYNTAX + DURABLE_WRITE_DISCIPLINE + CONTENT_FIDELITY_REFLECTION
     # SCOPED path: editing an existing prototype. Same routing strip as leaf
     # (the prototype is committed, routing is decided), but keeps the full
@@ -3838,16 +3894,16 @@ Rule of thumb: when in doubt, `curl $TH_DAEMON_URL/__capabilities` before saying
     # the committed prototype slug).
     if tier == "scoped":
         _preamble = _strip_disabled_orchestrator_blocks(_preamble, set())
-        _preamble = _strip_sections_by_header(_preamble, _ROUTING_FRAME_HEADERS)
-        return _preamble + _scoped_iteration_stub(prototype, project_root=project_root, embedded=_catalog_embedded) + _catalog + _ds_block + _req_block + _impact_block + _jev_block + GATE_CARD_SYNTAX + _visual_block + DURABLE_WRITE_DISCIPLINE + CONTENT_FIDELITY_REFLECTION + _plan_block
+        _preamble = _strip_sections_by_header(_preamble, _ROUTING_FRAME_HEADERS + [_END_OF_WORK_HEADER])
+        return _preamble + _scoped_iteration_stub(prototype, project_root=project_root, embedded=_catalog_embedded) + _iteration_orchestrator_note(enabled_orchestrators) + _catalog + _ds_block + _req_block + _impact_block + _jev_block + GATE_CARD_SYNTAX + _visual_block + DURABLE_WRITE_DISCIPLINE + CONTENT_FIDELITY_REFLECTION + _plan_block
     # NORMAL path: the project's everyday chat, the untargeted default. Same
     # routing strip as scoped (routing is fetched on demand only when the user
     # asks for a genuine new build), but NOT bound to one prototype - a general
     # project-wide stub with the escalation pointer into the setup path.
     if tier == "normal":
         _preamble = _strip_disabled_orchestrator_blocks(_preamble, set())
-        _preamble = _strip_sections_by_header(_preamble, _ROUTING_FRAME_HEADERS)
-        return _preamble + _normal_general_stub() + _catalog + _ds_block + _req_block + _impact_block + _jev_block + GATE_CARD_SYNTAX + _visual_block + DURABLE_WRITE_DISCIPLINE + CONTENT_FIDELITY_REFLECTION + _plan_block
+        _preamble = _strip_sections_by_header(_preamble, _ROUTING_FRAME_HEADERS + [_END_OF_WORK_HEADER])
+        return _preamble + _normal_general_stub() + _iteration_orchestrator_note(enabled_orchestrators) + _catalog + _ds_block + _req_block + _impact_block + _jev_block + GATE_CARD_SYNTAX + _visual_block + DURABLE_WRITE_DISCIPLINE + CONTENT_FIDELITY_REFLECTION + _plan_block
     # SETUP path (default): a new prototype build. Keeps the full routing
     # catalog. Append manifest-carried hard rules for orchestrators added
     # after ship time (not covered by the static prose above). Appended AFTER
