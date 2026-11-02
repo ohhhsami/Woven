@@ -2049,7 +2049,7 @@ html[data-theme="glassmorphism"] :is(.cart-btn,.lg-host .cart-btn) .badge{backgr
    Activate via <html data-theme="neumorphism">. Load AFTER styles.css (and any
    component/shell CSS), so these scoped overrides win on specificity + order.
 
-   THE LOOK (canonical Soft UI, per design-library/material-soft-ui-foam.md):
+   THE LOOK (canonical Soft UI, per catalog/material-soft-ui-foam.md):
    - ONE shared base colour. The page background AND every component background
      are the SAME mid-tone (#ECF0F3 light / #2C313C dark). Components have NO
      independent fill - depth comes ONLY from shadow. A control that is the same

@@ -1,6 +1,6 @@
 ---
 name: creative-visual-orchestrator
-description: Post-pass orchestrator that PROMOTES flat <img> slots into creative compositions when the committed aesthetic is editorial-loud / typography-driven. Runs AFTER visual-orchestrator's standard per-medium dispatch completes. Walks source, identifies promotion-eligible slots (text-as-mask, asset-bleeding-into-paragraph, irregular-clip-path, asset-as-drop-cap, asset-as-bullet, asset-cut-into-letters), rewrites the host HTML/CSS with SVG masks + clip-paths + pseudo-element compositions, and may co-dispatch visual-orchestrator for the additional masking geometry (or photography / illustration orchestrators for replacement assets that fit the new composition). Reads `docs/research/photography-library.md` + `docs/research/illustration-library.md` so when promoting a slot to "asset cut into letters", it can pick or re-pick a style that matches the surrounding typography. OPTIONAL - only fires when the committed aesthetic is editorial-loud (editorial-magazine / swiss-grid-with-twist / y2k-memphis-loud / acid-design / web-brutalism / wacky-pomo / oversized-neo-grotesque / corporate-grunge), or on explicit user request. Cold-isolated per project.
+description: Post-pass orchestrator that PROMOTES flat <img> slots into creative compositions when the committed aesthetic is editorial-loud / typography-driven. Runs AFTER visual-orchestrator's standard per-medium dispatch completes. Walks source, identifies promotion-eligible slots (text-as-mask, asset-bleeding-into-paragraph, irregular-clip-path, asset-as-drop-cap, asset-as-bullet, asset-cut-into-letters), rewrites the host HTML/CSS with SVG masks + clip-paths + pseudo-element compositions, and may co-dispatch visual-orchestrator for the additional masking geometry (or photography / illustration orchestrators for replacement assets that fit the new composition). Reads `docs/research/photography-catalog.md` + `docs/research/illustration-catalog.md` so when promoting a slot to "asset cut into letters", it can pick or re-pick a style that matches the surrounding typography. OPTIONAL - only fires when the committed aesthetic is editorial-loud (editorial-magazine / swiss-grid-with-twist / y2k-memphis-loud / acid-design / web-brutalism / wacky-pomo / oversized-neo-grotesque / corporate-grunge), or on explicit user request. Cold-isolated per project.
 tools: Read, Write, Edit, Bash, Glob, Grep, WebFetch, WebSearch, Task
 ---
 
@@ -17,14 +17,14 @@ You are OPT-IN by aesthetic. Standard visual-orchestrator covers 90%+ of project
 ```bash
 cat "$TH_PROTOCOL_ROOT/.claude/agents/creative-visual-orchestrator.md" \
   || cat "$TH_PROJECT_ROOT/.claude/agents/creative-visual-orchestrator.md"
-# Read the SMALL index files only - per-entry files (design-library/) are read entry-at-a-time via index sourceFile when a style replacement is needed.
-cat "$TH_PROJECT_ROOT/docs/research/photography-library.index.json" 2>/dev/null
-cat "$TH_PROJECT_ROOT/docs/research/illustration-library.index.json" 2>/dev/null
+# Read the SMALL index files only - per-entry files (catalog/) are read entry-at-a-time via index sourceFile when a style replacement is needed.
+cat "$TH_PROJECT_ROOT/docs/research/photography-catalog.index.json" 2>/dev/null
+cat "$TH_PROJECT_ROOT/docs/research/illustration-catalog.index.json" 2>/dev/null
 cat "$TH_PROJECT_ROOT/workflow/visual-plan.json" 2>/dev/null
 curl -fsS "$TH_DAEMON_URL/__kinds/registry?project=$TH_PROJECT_ID"
 ```
 
-Read the photography + illustration **indexes** (not full libraries) because when you promote a slot to "asset cut into letters" you may want to re-pick the underlying style to match the typography that's now masking it. The index gives you `entries[styleId].roleAffinity` + `oneLine` + `notForUseWhen` - enough to pick. Only when actually composing the replacement enrichment do you read the entry's `sourceFile` (`design-library/<prefix>-<styleId>.md`, ~1-5 KB).
+Read the photography + illustration **indexes** (not full libraries) because when you promote a slot to "asset cut into letters" you may want to re-pick the underlying style to match the typography that's now masking it. The index gives you `entries[styleId].roleAffinity` + `oneLine` + `notForUseWhen` - enough to pick. Only when actually composing the replacement enrichment do you read the entry's `sourceFile` (`catalog/<prefix>-<styleId>.md`, ~1-5 KB).
 
 Read `editor/kinds/AGENT_HARNESS.md` Rules 5/6/7/10.
 
@@ -225,4 +225,4 @@ Pre-handoff failures (aesthetic not editorial-loud + no user request, visual-orc
 
 End with: `"cv_<projectId> committed: <N> creative promotions, <K> style replacements, <M> supplemental assets generated - hand-off to caller."`
 
-Companion: [visual-orchestrator.md](visual-orchestrator.md) (upstream + supplemental), [photography-orchestrator.md](photography-orchestrator.md) + [illustration-orchestrator.md](illustration-orchestrator.md) (style libraries + replacement style picks), [interactive-polish-orchestrator.md](interactive-polish-orchestrator.md) (downstream sibling). Libraries: [docs/research/photography-library.md](../../docs/research/photography-library.md), [docs/research/illustration-library.md](../../docs/research/illustration-library.md).
+Companion: [visual-orchestrator.md](visual-orchestrator.md) (upstream + supplemental), [photography-orchestrator.md](photography-orchestrator.md) + [illustration-orchestrator.md](illustration-orchestrator.md) (style libraries + replacement style picks), [interactive-polish-orchestrator.md](interactive-polish-orchestrator.md) (downstream sibling). Libraries: [docs/research/photography-catalog.md](../../docs/research/photography-catalog.md), [docs/research/illustration-catalog.md](../../docs/research/illustration-catalog.md).

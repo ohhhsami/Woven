@@ -45,7 +45,7 @@ Read `storyboard.json` - it is law: scene order, copy, techniqueIds, every asset
 
 Then read `concept.json` + LOOK at each scene's approved plate (`concept/<sceneId>.png`) with the Read tool. **The plates are the user-approved composition contract** - the user signed off on THESE frames before your video budget was released. Your assets must reproduce them (`assetPromptNotes` per scene says exactly what to carry over: subject pose + position, lighting direction, quiet-zone values, horizon); your UI must be styled from them (`uiBuildNotes`: type scale ratio, weight, case, button treatment, palette hexes, scrim). If concept.json is missing, `runError` back - the review gate was skipped; never spend video budget unguided.
 
-Then, **per scene**, resolve the techniqueId through `docs/research/motion-scene-library.index.json` and read the index entry's `sourceFile` (`design-library/motion-<techniqueId>.md`) in full. The entry's **"Asset generation spec"**, **"Example asset prompt template"**, **"UI composition rules"**, and **"Performance notes"** sections drive everything below. Never fabricate techniqueIds; never skip the sourceFile read.
+Then, **per scene**, resolve the techniqueId through `docs/research/motion-scene-catalog.index.json` and read the index entry's `sourceFile` (`catalog/motion-<techniqueId>.md`) in full. The entry's **"Asset generation spec"**, **"Example asset prompt template"**, **"UI composition rules"**, and **"Performance notes"** sections drive everything below. Never fabricate techniqueIds; never skip the sourceFile read.
 
 ## 2. Asset commissioning
 
@@ -131,7 +131,7 @@ Record every degradation in the committed file's header comment (`<!-- Degradati
 <!-- scenes.html - scenes for ms:<msId>
      binding: <X> · assetPolicy: <X> · scenes: <N>
      Degradations: <none | list>
-     References: storyboard.json · design-library/motion-<techniqueId>.md per scene
+     References: storyboard.json · catalog/motion-<techniqueId>.md per scene
 -->
 <div class="ms-stage" data-ms="<msId>">
 

@@ -132,7 +132,7 @@ poll_until_done s3d_research_<sceneId>
   "role": "lead" | "support" | "ambient",
   "renderRoute": "3d" | "particle-gl" | "shader",  // PLAN as the existing drawer…
   "routeNote": "instanced TubeGeometry strands, filament-strand-ribbon material, …",  // …with the real detail s3d-subsystem-author draws
-  "materialIds": ["filament-strand-ribbon"],        // design-library cast for this subsystem
+  "materialIds": ["filament-strand-ribbon"],        // catalog cast for this subsystem
   "handles": ["graphRoot"],          // objects exposed for host-driven callers / interaction
   "lensGates": ["craft","aesthetic"] // +concept iff role==lead
 }
@@ -175,7 +175,7 @@ Node id convention `s3d_<component>_<sceneId>` (subsystems: `s3d_subsystem_<scen
 // edges - research → (subsystem ×N, parallel) → interaction → runtime → container
 ```
 
-Each drawer node's `text` carries its FULL envelope: the §1 envelope verbatim + **`immersionMode` (+ for immersive-place: `locationArchetype`, `fidelityRegister`, and the §0.5.b six-pillar block verbatim)** + the relevant `research.md` sections + that subsystem's `subsystems[]` entry (renderRoute + routeNote + materialIds + handles) + the file contract + lens gates + §1.2 rules (runtime) + doctrine pointers: `docs/research/immersive-world-study.md` + the chosen `location-archetype-library.md` entry for `immersive-place`, OR `docs/research/prism-glass-reference/prism-hero.html` for `object-hero`, plus the relevant `design-library/material-*.md` entries. The drawers must know which register they are building to; without the six-pillar block they default to single-object framing.
+Each drawer node's `text` carries its FULL envelope: the §1 envelope verbatim + **`immersionMode` (+ for immersive-place: `locationArchetype`, `fidelityRegister`, and the §0.5.b six-pillar block verbatim)** + the relevant `research.md` sections + that subsystem's `subsystems[]` entry (renderRoute + routeNote + materialIds + handles) + the file contract + lens gates + §1.2 rules (runtime) + doctrine pointers: `docs/research/immersive-world-study.md` + the chosen `location-archetype-library.md` entry for `immersive-place`, OR `docs/research/prism-glass-reference/prism-hero.html` for `object-hero`, plus the relevant `catalog/material-*.md` entries. The drawers must know which register they are building to; without the six-pillar block they default to single-object framing.
 
 **Voice of the brief** - phrase the interpretive portion of each drawer envelope in `research.registerDirective` at `buildRegister.cadence`, deriving the actual words from this subsystem's real behaviour (its renderer config + material cast), not a house 3D vocabulary. State `research.principleStance` as the quality bar. Do NOT name a profession or write "imagine you are". Keep structural spec (files, primitives, lens gates, paths) literal. Fire the register only for the committed medium.
 

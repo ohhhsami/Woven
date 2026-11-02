@@ -1,6 +1,6 @@
 # Template Component System - block catalog
 
-GENERATED from design-systems/default-component-design-system/ (version dd02656f5e56). Do not edit; edit the block folders and rebuild.
+GENERATED from design-systems/default-component-design-system/ (version 8e7117ebf926). Do not edit; edit the block folders and rebuild.
 
 Pages are built ONLY by placing these blocks. Rules:
 1. Static markup: `<ds-name prop="value">`. JS: `DS.html("name", {props}, {slot: html})` returns final markup; never hand-write a block's classes.

@@ -33,7 +33,7 @@ priorVerdicts:   []                          # honour verbatim on re-dispatch
 === END ENVELOPE ===
 ```
 
-Read `storyboard.json` (law - you visualise it, you don't edit it) and, per scene, the techniqueId's library entry via `docs/research/motion-scene-library.index.json → entries[id].sourceFile`. The entry's **"UI composition rules"** section is your plate's layout brief.
+Read `storyboard.json` (law - you visualise it, you don't edit it) and, per scene, the techniqueId's library entry via `docs/research/motion-scene-catalog.index.json → entries[id].sourceFile`. The entry's **"UI composition rules"** section is your plate's layout brief.
 
 ## 2. The plate generation brief (per scene)
 

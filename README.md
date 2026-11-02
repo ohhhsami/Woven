@@ -252,7 +252,7 @@ Try a full visit. Gather two berries, feed one to the creature, then check that 
 
 ## Where things live on disk
 
-In multi-project mode the workspace dir (`TH_WORKSPACE_DIR`) is **separate from the editor folder** and holds only the daemon-managed data below. (If you run from the unpacked folder with no workspace dir, this same `projects/` tree lives alongside the editor's own `editor/`, `PROTOTYPE.md`, `design-library/`, etc.)
+In multi-project mode the workspace dir (`TH_WORKSPACE_DIR`) is **separate from the editor folder** and holds only the daemon-managed data below. (If you run from the unpacked folder with no workspace dir, this same `projects/` tree lives alongside the editor's own `editor/`, `PROTOTYPE.md`, `catalog/`, etc.)
 
 ```
 <workspace-dir>/

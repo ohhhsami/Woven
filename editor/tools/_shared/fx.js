@@ -772,7 +772,7 @@ vec4 fxMain() {
   // SOURCES generate their own field (ignore uTex); FILTERS sample uTex.
   // Colours are driven by scalar hue/sat/value uniforms (the chain is
   // scalar-uniform); stack a `gradient-map` / `color` / `lookup` pass on top
-  // to rebrand. See docs/research/shader-library.md + design-library/shader-*.md.
+  // to rebrand. See docs/research/shader-catalog.md + catalog/shader-*.md.
   // ====================================================================
 
   // ---- sources ----------------------------------------------------------

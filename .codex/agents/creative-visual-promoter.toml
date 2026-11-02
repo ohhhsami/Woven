@@ -11,9 +11,9 @@ The orchestrator decided WHICH slot + WHICH promotionType. You execute the STRUC
 cat "$TH_PROTOCOL_ROOT/.claude/agents/creative-visual-promoter.md" \\
   || cat "$TH_PROJECT_ROOT/.claude/agents/creative-visual-promoter.md"
 # Only if the orchestrator's envelope says styleReplaceDecision.shouldReplace == true:
-cat "$TH_PROJECT_ROOT/docs/research/photography-library.index.json" 2>/dev/null
-cat "$TH_PROJECT_ROOT/docs/research/illustration-library.index.json" 2>/dev/null
-# Per-entry detail via index.entries[<styleId>].sourceFile (design-library/<prefix>-<styleId>.md) when actually re-prompting.
+cat "$TH_PROJECT_ROOT/docs/research/photography-catalog.index.json" 2>/dev/null
+cat "$TH_PROJECT_ROOT/docs/research/illustration-catalog.index.json" 2>/dev/null
+# Per-entry detail via index.entries[<styleId>].sourceFile (catalog/<prefix>-<styleId>.md) when actually re-prompting.
 ```
 
 ## 1. Input envelope
@@ -138,5 +138,5 @@ curl -fsS -X POST "$TH_DAEMON_URL/__workflow/node/cv_<slotId>/commit?project=$TH
 
 End with: `"cv_<slotId> committed: promotionType=<X>, host HTML edited, supplemental assets=<N>, accessibility preserved, lens trio next."`
 
-Companion: [creative-visual-orchestrator.md](creative-visual-orchestrator.md). Libraries: [docs/research/photography-library.md](../../docs/research/photography-library.md), [docs/research/illustration-library.md](../../docs/research/illustration-library.md).
+Companion: [creative-visual-orchestrator.md](creative-visual-orchestrator.md). Libraries: [docs/research/photography-catalog.md](../../docs/research/photography-catalog.md), [docs/research/illustration-catalog.md](../../docs/research/illustration-catalog.md).
 """

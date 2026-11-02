@@ -64,7 +64,7 @@ class VoiceKeyError(Exception):
 # ── curated voices ──────────────────────────────────────────────────────────
 # ElevenLabs premade-library voices with casting notes, so prototypes and the
 # share gate can validate viewer-supplied voice ids against a known-cost set.
-# KEEP IN SYNC with the voice map in docs/research/sound-library.md (the
+# KEEP IN SYNC with the voice map in docs/research/sound-catalog.md (the
 # sound-orchestrator's casting doctrine reads that file; this list is the
 # machine-readable twin the /__voice/voices endpoint serves).
 

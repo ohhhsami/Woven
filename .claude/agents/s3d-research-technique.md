@@ -14,7 +14,7 @@ SEAM (BINDING - docs/agents/game-seam-contract.md): every handle line you commit
 2. **`docs/research/immersive-world-study.md`** - the inhabitable-PLACE doctrine (the two tracks, the two fidelity registers, the six coherence pillars, the web-budget technique matrix, the stylized families). Read this FIRST because §0.5 forks the whole research on it.
 3. `docs/research/interactive-3d-study.md` - the register definition for the OBJECT-hero track (refractive glass / chrome luxe / cinematic light / print-process) + composition contract. Binding only when §0.5 commits `immersionMode: object-hero`.
 4. `docs/research/location-archetype-library.index.json` → when heading toward `immersive-place`, pick ONE `archetypeId`, then read that entry in `docs/research/location-archetype-library.md` (source of truth for lightingModel / atmosphere / materialPalette / subsystemSet / motionSignature / compositionNote / paletteHexes / antiPatterns). NEVER fabricate an archetypeId.
-5. `docs/research/material-library.index.json` → look up candidate materials; then read each candidate's `design-library/material-<id>.md` (source of truth - reeded-fluted-glass, smoked-obsidian-glass, dispersion-prism-glass, chrome-extruded-type, anodized-chainmail, edge-lit-acrylic, volumetric-light-shaft, filament-strand-ribbon, chrome-mirror, frosted-glass...).
+5. `docs/research/material-catalog.index.json` → look up candidate materials; then read each candidate's `catalog/material-<id>.md` (source of truth - reeded-fluted-glass, smoked-obsidian-glass, dispersion-prism-glass, chrome-extruded-type, anodized-chainmail, edge-lit-acrylic, volumetric-light-shaft, filament-strand-ribbon, chrome-mirror, frosted-glass...).
 6. `editor/kinds/3D_CAPABILITIES.md` - render sources, texture strategies, budgets, the GPU-sim recipes (cloth verlet, gerstner/FBM water, instanced vegetation, GPGPU particles).
 7. `docs/research/prism-glass-reference/prism-hero.html` - the verified quality reference; for `object-hero` your renderer-config defaults start from what it commits.
 8. If the brief wants a stylization pass over the 3D, the post chain composes it as ONE merged fullscreen Effect that reads the rendered scene (no pass per effect).
@@ -120,7 +120,7 @@ deliberate topology, painted texture planes), not fewer drawers.
     "renderRoute": "3d" | "particle-gl" | "shader" | "gaussian-splat",   // the EXISTING drawer this PLANS as…
     "splatSource": "worldlabs-generate" | "uploaded-asset" | "fal-object",  // gaussian-splat ONLY: where the .spz/.ply comes from
     "routeNote": "<the real implementation detail s3d-subsystem-author draws - geometry, sim model, params>",
-    "materialIds": ["<design-library id>", ...],       // [] if pure shader/particle
+    "materialIds": ["<catalog id>", ...],       // [] if pure shader/particle
     "handles": ["<entityId>", ...],            // objects exposed for host-driven callers / interaction
     "registerDirective": "<prose: write THIS subsystem's build brief in the vocabulary 3D work actually uses FOR WHAT THIS SUBSYSTEM DOES - geometry, light direction+softness, material response, mass, depth, camera - DERIVED from the committed plate/aesthetic + this entry's renderer/material config, never a house 3D word-bag>",
     "principleStance": "<prose: what 'real' means for THIS subsystem, phrased for a lens to judge holistically, not a checklist>",

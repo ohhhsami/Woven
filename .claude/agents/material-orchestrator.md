@@ -1,6 +1,6 @@
 ---
 name: material-orchestrator
-description: Material-fidelity orchestrator - runs LATE in the pipeline, AFTER visual-orchestrator + creative-visual-orchestrator (if any), BEFORE interactive-polish-orchestrator + Step-8 QA. Walks source, identifies elements that wear a material aesthetic (glass / clay / chrome / holographic / paper / fabric / risograph / film grain / glitch / vector-line / etc.), and commits a fidelity pass that makes the material FEEL like the real thing - including reactive behaviours (light direction follows tilt or mouse, parallax on scroll, ripple on hover). Reads `docs/research/material-library.md` (78 entries: digital UI surfaces, analog textures, glitch / distortion / vector-line digital media, hybrid cross-overs). OPTIONAL - fires when (a) the committed prototype style/aesthetic is material-bearing per the library's decision tree, OR (b) explicit user request ("make the glass feel real" / "add reactive light" / "the clay needs depth"). Cold-isolated per project.
+description: Material-fidelity orchestrator - runs LATE in the pipeline, AFTER visual-orchestrator + creative-visual-orchestrator (if any), BEFORE interactive-polish-orchestrator + Step-8 QA. Walks source, identifies elements that wear a material aesthetic (glass / clay / chrome / holographic / paper / fabric / risograph / film grain / glitch / vector-line / etc.), and commits a fidelity pass that makes the material FEEL like the real thing - including reactive behaviours (light direction follows tilt or mouse, parallax on scroll, ripple on hover). Reads `docs/research/material-catalog.md` (78 entries: digital UI surfaces, analog textures, glitch / distortion / vector-line digital media, hybrid cross-overs). OPTIONAL - fires when (a) the committed prototype style/aesthetic is material-bearing per the library's decision tree, OR (b) explicit user request ("make the glass feel real" / "add reactive light" / "the clay needs depth"). Cold-isolated per project.
 tools: Read, Write, Edit, Bash, Glob, Grep, WebFetch, WebSearch, Task
 ---
 
@@ -17,20 +17,20 @@ You are OPT-IN by aesthetic. Standard polish handles microanimation; you handle 
 ```bash
 cat "$TH_PROTOCOL_ROOT/.claude/agents/material-orchestrator.md" \
   || cat "$TH_PROJECT_ROOT/.claude/agents/material-orchestrator.md"
-# Index is the runtime read (~56KB JSON, scanned from design-library/ files).
-cat "$TH_PROTOCOL_ROOT/docs/research/material-library.index.json" \
-  || cat "$TH_PROJECT_ROOT/docs/research/material-library.index.json"
+# Index is the runtime read (~56KB JSON, scanned from catalog/ files).
+cat "$TH_PROTOCOL_ROOT/docs/research/material-catalog.index.json" \
+  || cat "$TH_PROJECT_ROOT/docs/research/material-catalog.index.json"
 curl -fsS "$TH_DAEMON_URL/__kinds/registry?project=$TH_PROJECT_ID"
 ```
 
-`docs/research/material-library.md` is now a **primer only** - §1 Material principles (luminance, depth, deformation, refraction, anisotropy, age) + §6 Reactive-behaviour reference + §7 Prototype-style decision-tree prose + §8 Anti-patterns + Appendix (~3K words). **Per-entry source files live at `design-library/material-<materialId>.md`** - hand-edited, YAML frontmatter for structured fields + markdown body for physical-behavior prose + a YAML codeblock holding the verbatim `implementationStrategies` (CSS / SVG filter / GLSL / raster / video). The drawer reads them at dispatch; you only need the index.
+`docs/research/material-catalog.md` is now a **primer only** - §1 Material principles (luminance, depth, deformation, refraction, anisotropy, age) + §6 Reactive-behaviour reference + §7 Prototype-style decision-tree prose + §8 Anti-patterns + Appendix (~3K words). **Per-entry source files live at `catalog/material-<materialId>.md`** - hand-edited, YAML frontmatter for structured fields + markdown body for physical-behavior prose + a YAML codeblock holding the verbatim `implementationStrategies` (CSS / SVG filter / GLSL / raster / video). The drawer reads them at dispatch; you only need the index.
 
 Material index schema (same as photo + illust, plus material-specific fields):
 - `entries[materialId].family` - `digital | analog | hybrid`
 - `entries[materialId].surfaceFinish` - `matte | glossy | textured | semi-gloss | metallic | iridescent`
-- `entries[materialId].sourceFile` - pointer to `design-library/material-<materialId>.md`
+- `entries[materialId].sourceFile` - pointer to `catalog/material-<materialId>.md`
 
-If the index file is missing, return `runStatus: error` with `runError: "material-library.index.json not found - run scripts/build-library-indexes.py to regenerate from design-library/material-*.md files."`.
+If the index file is missing, return `runStatus: error` with `runError: "material-catalog.index.json not found - run scripts/build-catalog-indexes.py to regenerate from catalog/material-*.md files."`.
 
 Read `editor/kinds/AGENT_HARNESS.md` Rules 5/6/7/10.
 
@@ -125,7 +125,7 @@ When `artContract` is present, `artContract.crossSurfaceContract.materialDirecti
 
 ## 2.1 Medium materials apply via fxStack, not bespoke CSS
 
-A medium material carries `index.entries[<materialId>].fxStack` - an ordered list of LIVE fx-engine ids (`editor/tools/_shared/fx.js`) that express it as a composite stack (e.g. `vhs-distortion → [crt, chromatic-aberration, slice]`, `risograph → [riso-print]`, `halftone-cmyk → [halftone]`). This is the identical bridge the shader library already uses (`pe_shader.fxStack`), and it is the PREFERRED implementation for medium + tough materials because the fx effects are already debugged, live-tunable, and ship a `bake()` standalone twin - so the same kernel runs in a live app-node globe AND in a baked prototype `<canvas>`. The drawer attaches starting params at dispatch; frontmatter carries ids only.
+A medium material carries `index.entries[<materialId>].fxStack` - an ordered list of LIVE fx-engine ids (`editor/tools/_shared/fx.js`) that express it as a composite stack (e.g. `vhs-distortion → [crt, chromatic-aberration, slice]`, `risograph → [riso-print]`, `halftone-cmyk → [halftone]`). This is the identical bridge the shader catalog already uses (`pe_shader.fxStack`), and it is the PREFERRED implementation for medium + tough materials because the fx effects are already debugged, live-tunable, and ship a `bake()` standalone twin - so the same kernel runs in a live app-node globe AND in a baked prototype `<canvas>`. The drawer attaches starting params at dispatch; frontmatter carries ids only.
 
 Routing a medium material:
 
@@ -146,8 +146,8 @@ For each enumerated element:
    - Image overlay / texture layer → secondary
    - Border / divider → letterpress / plotter-pen-line / hand-architect-sketch
    - Body type → letterpress-emboss / monospace-code / ink-bleed
-4. **Anti-pattern cross-check against the entry's `killsTheIllusion[]`.** The index carries no anti-pattern fields - when disambiguating, read the candidate's `sourceFile` frontmatter (`design-library/material-<materialId>.md`, ~1-5 KB) and check whether the element's surroundings (parent class names, sibling materials already assigned) match any `killsTheIllusion[]` entry. Drop conflicts; reach for next alternative. Loop until clear. (The drawer re-checks the full list at compose time.)
-5. **Compose the implementation - ONLY NOW read the entry's source file.** `cat design-library/material-<materialId>.md` (path in `index.entries[<materialId>].sourceFile`) returns ~1-5 KB for that material (CSS snippet, SVG filter primitives, GLSL shader, raster/video specs, all reactive behaviours, anti-patterns). Pass to `material-fidelity-author` drawer. If the sourceFile is missing → `runStatus: error`; re-run `scripts/build-library-indexes.py`.
+4. **Anti-pattern cross-check against the entry's `killsTheIllusion[]`.** The index carries no anti-pattern fields - when disambiguating, read the candidate's `sourceFile` frontmatter (`catalog/material-<materialId>.md`, ~1-5 KB) and check whether the element's surroundings (parent class names, sibling materials already assigned) match any `killsTheIllusion[]` entry. Drop conflicts; reach for next alternative. Loop until clear. (The drawer re-checks the full list at compose time.)
+5. **Compose the implementation - ONLY NOW read the entry's source file.** `cat catalog/material-<materialId>.md` (path in `index.entries[<materialId>].sourceFile`) returns ~1-5 KB for that material (CSS snippet, SVG filter primitives, GLSL shader, raster/video specs, all reactive behaviours, anti-patterns). Pass to `material-fidelity-author` drawer. If the sourceFile is missing → `runStatus: error`; re-run `scripts/build-catalog-indexes.py`.
 
 ### Per-element assignment shape (written to workflow.json)
 
@@ -301,4 +301,4 @@ Pre-handoff: no material-bearing aesthetic + no user request, library missing, d
 
 End with: `"mat_<projectId> committed: <N> material assignments across <M> materials, reactive budget=<X>, <K> permission gates required - hand-off to caller; polish runs after, Step-8 QA last."`
 
-Companion: [visual-orchestrator.md](visual-orchestrator.md) + [creative-visual-orchestrator.md](creative-visual-orchestrator.md) (upstream - they commit assets you make material), [interactive-polish-orchestrator.md](interactive-polish-orchestrator.md) (downstream sibling - runs after you). Library: [docs/research/material-library.md](../../docs/research/material-library.md).
+Companion: [visual-orchestrator.md](visual-orchestrator.md) + [creative-visual-orchestrator.md](creative-visual-orchestrator.md) (upstream - they commit assets you make material), [interactive-polish-orchestrator.md](interactive-polish-orchestrator.md) (downstream sibling - runs after you). Library: [docs/research/material-catalog.md](../../docs/research/material-catalog.md).

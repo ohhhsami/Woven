@@ -1,0 +1,3634 @@
+{
+  "version": "2.0",
+  "library": "illustration",
+  "sourceDir": "catalog/",
+  "totalEntries": 149,
+  "decisionTree": {
+    "aesthetic-dark-academia": {
+      "default": "3d-arsham-eroded",
+      "alternatives": [
+        "antique-cartography",
+        "antique-engraving-etch",
+        "beatrix-potter-watercolor",
+        "carved-wooden-icons",
+        "charcoal-loose",
+        "classical-painting-remix",
+        "gouache-storybook",
+        "hand-drawn-pencil-sketch",
+        "humanities-marginalia",
+        "ink-wash-atmosphere",
+        "lofi-contemplative",
+        "painterly-mythic-creature",
+        "polish-poster-gouache",
+        "typo-art-nouveau-ornament",
+        "typo-blackletter-neo-gothic",
+        "typo-signpainter-chalk"
+      ]
+    },
+    "aesthetic-defi-cosmic": {
+      "default": "3d-arsham-eroded",
+      "alternatives": [
+        "3d-crypto-gold-chrome",
+        "3d-neon-emissive-glow",
+        "bioluminescent-creature",
+        "cosmic-finance",
+        "particle-figure"
+      ]
+    },
+    "recipe-warm-restraint": {
+      "default": "3d-arsham-eroded",
+      "alternatives": [
+        "3d-fur-rendered-mascot",
+        "3d-knit-yarn-character",
+        "beatrix-potter-watercolor",
+        "carved-wooden-icons",
+        "charley-harper-minimal-realism",
+        "classical-painting-remix",
+        "clay-3d-soft-sculpt",
+        "corporate-memphis-scenes",
+        "cozy-objects",
+        "domestic-vignettes",
+        "ethereal-pastel",
+        "gouache-potted-plants",
+        "gouache-storybook",
+        "hand-drawn-pencil-sketch",
+        "ink-wash-atmosphere",
+        "origami-paper-3d",
+        "painterly-3d-hybrid",
+        "painterly-mythic-creature",
+        "pastoral-watercolor-bg",
+        "shinkai-hyperreal-anime",
+        "skeuomorphic-detailed",
+        "typo-art-nouveau-ornament",
+        "typo-hand-lettered-editorial",
+        "typo-vintage-type-revival",
+        "typo-wood-type-letterpress",
+        "vintage-seed-lithograph",
+        "volumetric-emotion"
+      ]
+    },
+    "aesthetic-vaporwave": {
+      "default": "3d-arsham-eroded",
+      "alternatives": [
+        "3d-retro-low-poly",
+        "classical-painting-remix",
+        "dreamcore-liminal",
+        "typo-vector-musica",
+        "typo-y2k-chrome-3d"
+      ]
+    },
+    "style-restrained-hairline": {
+      "default": "3d-arsham-eroded",
+      "alternatives": [
+        "3d-premium-product-hero",
+        "architectural-section-poche",
+        "outline-wireframe-illustration"
+      ]
+    },
+    "recipe-devtools-marketing": {
+      "default": "3d-bubbly-product",
+      "alternatives": [
+        "3d-technical-exploded-precision",
+        "doodle-ui-handdrawn",
+        "isometric-tech-saas",
+        "retro-contraption-3d",
+        "stylized-3d-avatar",
+        "typo-vectorheart-industrial-futurist"
+      ]
+    },
+    "recipe-aurora-marketing": {
+      "default": "3d-bubbly-product",
+      "alternatives": [
+        "aurorism-mesh-gradient",
+        "monochrome-set-design",
+        "organic-blob-shapes",
+        "translucent-elements"
+      ]
+    },
+    "recipe-ai-foundry-dark": {
+      "default": "3d-bubbly-product",
+      "alternatives": [
+        "3d-neon-emissive-glow",
+        "3d-technical-exploded-precision",
+        "aurorism-mesh-gradient",
+        "cyborg-zine-ink",
+        "ink-wash-atmosphere",
+        "particle-figure",
+        "typo-vectorheart-industrial-futurist",
+        "wireframe-3d"
+      ]
+    },
+    "style-glassmorphism": {
+      "default": "3d-bubbly-product",
+      "alternatives": [
+        "liquid-glass-3d",
+        "organic-blob-shapes",
+        "translucent-elements"
+      ]
+    },
+    "style-liquid-glass": {
+      "default": "3d-bubbly-product",
+      "alternatives": [
+        "aurorism-mesh-gradient",
+        "liquid-glass-3d",
+        "simplified-hands-3d",
+        "translucent-elements"
+      ]
+    },
+    "style-aurorism": {
+      "default": "3d-bubbly-product",
+      "alternatives": [
+        "aurorism-mesh-gradient",
+        "ethereal-pastel",
+        "hilma-af-klint-symbolist",
+        "organic-blob-shapes",
+        "translucent-elements",
+        "volumetric-emotion"
+      ]
+    },
+    "aesthetic-frutiger-aero": {
+      "default": "3d-bubbly-product",
+      "alternatives": [
+        "3d-inflatable-balloon",
+        "organic-blob-shapes",
+        "team-hero-stylized-pbr",
+        "translucent-elements",
+        "volumetric-emotion"
+      ]
+    },
+    "aesthetic-crypto-degen": {
+      "default": "3d-crypto-gold-chrome",
+      "alternatives": [
+        "3d-neon-emissive-glow",
+        "cosmic-finance",
+        "typo-metallic-gothic-luxury"
+      ]
+    },
+    "aesthetic-urbling": {
+      "default": "3d-crypto-gold-chrome",
+      "alternatives": [
+        "typo-bubble-graffiti",
+        "typo-metallic-gothic-luxury",
+        "typo-wildstyle-blackbook"
+      ]
+    },
+    "aesthetic-y2k-futurism": {
+      "default": "3d-crypto-gold-chrome",
+      "alternatives": [
+        "cyborg-zine-ink",
+        "typo-metallic-gothic-luxury",
+        "typo-y2k-chrome-3d"
+      ]
+    },
+    "style-holographic": {
+      "default": "3d-crypto-gold-chrome",
+      "alternatives": [
+        "3d-neon-emissive-glow",
+        "aurorism-mesh-gradient",
+        "typo-metallic-gothic-luxury"
+      ]
+    },
+    "aesthetic-pastoral-serene": {
+      "default": "3d-dreamscape-terrain",
+      "alternatives": [
+        "3d-miniature-diorama",
+        "botanical-engraving",
+        "folk-papercut-wycinanki",
+        "lofi-contemplative",
+        "nature-meets-ui",
+        "vintage-seed-lithograph"
+      ]
+    },
+    "aesthetic-surreal-dream-stage": {
+      "default": "3d-dreamscape-terrain",
+      "alternatives": [
+        "polish-poster-gouache"
+      ]
+    },
+    "aesthetic-frutiger-eco": {
+      "default": "3d-dreamscape-terrain",
+      "alternatives": [
+        "3d-fur-rendered-mascot",
+        "3d-knit-yarn-character",
+        "3d-miniature-diorama",
+        "eco-doodles",
+        "space-doodles"
+      ]
+    },
+    "shell-scroll-journey-scene": {
+      "default": "3d-dreamscape-terrain",
+      "alternatives": [
+        "3d-miniature-diorama",
+        "enchanted-forest-glow"
+      ]
+    },
+    "aesthetic-positivity-kawaii": {
+      "default": "3d-fur-rendered-mascot",
+      "alternatives": [
+        "3d-inflatable-balloon",
+        "3d-knit-yarn-character",
+        "3d-miniature-diorama",
+        "clay-3d-soft-sculpt",
+        "claymation-stop-motion",
+        "corporate-memphis-energetic",
+        "corporate-memphis-scenes",
+        "crayon-wax-children",
+        "eric-carle-tissue-collage",
+        "everyday-isometric-stickers",
+        "expressive-faces",
+        "flat-currency-icons",
+        "flowing-line-friends",
+        "fluffy-plush-3d",
+        "funky-vector-marks",
+        "handdrawn-arrows",
+        "isometric-halo-stickers",
+        "jelly-characters-3d",
+        "kawaii-mascot",
+        "keith-haring-radiant",
+        "mary-blair-stylized",
+        "monochrome-set-design",
+        "papercraft-diorama-world",
+        "patterned-streetwear",
+        "plasticine-3d-rougher",
+        "playful-geometric-people",
+        "radial-flower-shapes",
+        "shoujo-soft-line-anime",
+        "sports-characters",
+        "stylized-3d-avatar",
+        "team-hero-stylized-pbr",
+        "vibrant-folk-festival",
+        "volumetric-emotion"
+      ]
+    },
+    "aesthetic-cottagecore": {
+      "default": "3d-fur-rendered-mascot",
+      "alternatives": [
+        "3d-knit-yarn-character",
+        "beatrix-potter-watercolor",
+        "botanical-engraving",
+        "brush-line-portraits",
+        "carved-wooden-icons",
+        "charley-harper-minimal-realism",
+        "clay-3d-soft-sculpt",
+        "cozy-objects",
+        "domestic-vignettes",
+        "eco-doodles",
+        "eric-carle-tissue-collage",
+        "folk-papercut-wycinanki",
+        "frida-folk-surreal",
+        "gouache-potted-plants",
+        "gouache-storybook",
+        "papercraft-diorama-world",
+        "pastoral-watercolor-bg",
+        "shinkai-hyperreal-anime",
+        "typo-art-nouveau-ornament",
+        "typo-wood-type-letterpress"
+      ]
+    },
+    "style-claymorphism": {
+      "default": "3d-fur-rendered-mascot",
+      "alternatives": [
+        "3d-inflatable-balloon",
+        "bubbly-tech-ui",
+        "clay-3d-soft-sculpt",
+        "claymation-stop-motion",
+        "ethereal-pastel",
+        "flat-currency-icons",
+        "fluffy-plush-3d",
+        "jelly-characters-3d",
+        "team-hero-stylized-pbr",
+        "volumetric-emotion"
+      ]
+    },
+    "aesthetic-frutiger-bright-tertiaries": {
+      "default": "3d-inflatable-balloon",
+      "alternatives": []
+    },
+    "recipe-bento-marketing": {
+      "default": "3d-inflatable-balloon",
+      "alternatives": [
+        "3d-miniature-diorama",
+        "3d-premium-product-hero",
+        "assorted-stickers",
+        "bubbly-tech-ui",
+        "corporate-memphis-energetic",
+        "corporate-memphis-noodle",
+        "corporate-memphis-scenes",
+        "cosmic-finance",
+        "everyday-isometric-stickers",
+        "flat-cityscapes",
+        "flat-currency-icons",
+        "funky-vector-marks",
+        "geometric-modular-figures",
+        "geometric-shape-collection",
+        "handdrawn-arrows",
+        "isometric-halo-stickers",
+        "isometric-tech-saas",
+        "monochrome-set-design",
+        "office-vignettes",
+        "playful-geometric-people",
+        "repeating-patterns",
+        "sculptural-3d-object",
+        "sticker-cutout-puffy",
+        "team-hero-stylized-pbr"
+      ]
+    },
+    "aesthetic-coastal-grandmother": {
+      "default": "3d-knit-yarn-character",
+      "alternatives": [
+        "carved-wooden-icons",
+        "charley-harper-minimal-realism",
+        "corporate-memphis-scenes",
+        "domestic-vignettes",
+        "ethereal-pastel",
+        "gouache-potted-plants",
+        "origami-paper-3d",
+        "pastoral-watercolor-bg",
+        "shinkai-hyperreal-anime",
+        "typo-vintage-type-revival"
+      ]
+    },
+    "aesthetic-cyberpunk": {
+      "default": "3d-neon-emissive-glow",
+      "alternatives": [
+        "cyborg-zine-ink",
+        "painterly-3d-hybrid",
+        "typo-vectorheart-industrial-futurist",
+        "wireframe-3d"
+      ]
+    },
+    "aesthetic-depin-hardware": {
+      "default": "3d-neon-emissive-glow",
+      "alternatives": [
+        "3d-premium-product-hero",
+        "3d-technical-exploded-precision"
+      ]
+    },
+    "recipe-scientific-infra-marketing": {
+      "default": "3d-premium-product-hero",
+      "alternatives": [
+        "3d-technical-exploded-precision",
+        "brick-instruction-diagram",
+        "isometric-tech-saas"
+      ]
+    },
+    "recipe-ios-system": {
+      "default": "3d-premium-product-hero",
+      "alternatives": [
+        "liquid-glass-3d",
+        "simplified-hands-3d"
+      ]
+    },
+    "aesthetic-pixel-isometric-tactics": {
+      "default": "3d-retro-low-poly",
+      "alternatives": [
+        "pixel-bitmap-illustration"
+      ]
+    },
+    "aesthetic-cassette-futurism": {
+      "default": "3d-retro-low-poly",
+      "alternatives": [
+        "3d-technical-exploded-precision",
+        "cyborg-zine-ink",
+        "retro-contraption-3d",
+        "saul-bass-cutout",
+        "space-doodles",
+        "typo-vintage-type-revival",
+        "wireframe-3d"
+      ]
+    },
+    "aesthetic-pc-98": {
+      "default": "3d-retro-low-poly",
+      "alternatives": [
+        "shoujo-soft-line-anime"
+      ]
+    },
+    "recipe-terminal-on-web": {
+      "default": "3d-retro-low-poly",
+      "alternatives": [
+        "wireframe-3d"
+      ]
+    },
+    "aesthetic-dieselpunk": {
+      "default": "3d-technical-exploded-precision",
+      "alternatives": []
+    },
+    "style-serif-warm-paper": {
+      "default": "antique-cartography",
+      "alternatives": [
+        "antique-engraving-etch",
+        "botanical-engraving",
+        "humanities-marginalia",
+        "polish-poster-gouache",
+        "typo-hand-lettered-editorial",
+        "typo-signpainter-chalk",
+        "vintage-seed-lithograph",
+        "woodblock-ukiyoe"
+      ]
+    },
+    "shell-infinite-canvas": {
+      "default": "antique-cartography",
+      "alternatives": [
+        "papercraft-diorama-world"
+      ]
+    },
+    "recipe-brand-story-journey": {
+      "default": "antique-cartography",
+      "alternatives": [
+        "folk-papercut-wycinanki",
+        "woodblock-ukiyoe"
+      ]
+    },
+    "recipe-newspaper-of-record": {
+      "default": "antique-engraving-etch",
+      "alternatives": [
+        "editorial-thick-brush",
+        "humanities-marginalia",
+        "noir-comic-ink"
+      ]
+    },
+    "recipe-editorial-magazine": {
+      "default": "antique-engraving-etch",
+      "alternatives": [
+        "bollywood-painted-poster",
+        "botanical-engraving",
+        "brush-line-portraits",
+        "charcoal-loose",
+        "classical-painting-remix",
+        "editorial-thick-brush",
+        "gouache-storybook",
+        "halftone-shape",
+        "hand-drawn-pencil-sketch",
+        "handdrawn-arrows",
+        "humanities-marginalia",
+        "jean-jullien-thick-line",
+        "mary-blair-stylized",
+        "mc-escher-paradox",
+        "noir-comic-ink",
+        "painterly-3d-hybrid",
+        "painterly-mythic-creature",
+        "polish-poster-gouache",
+        "pop-art-silkscreen-repeat",
+        "pulp-cover-painted",
+        "raster-cutout-collage",
+        "risograph-illustration",
+        "saul-bass-cutout",
+        "typo-hand-lettered-editorial",
+        "typo-letter-scatter",
+        "typo-massin-stage",
+        "typo-vintage-type-revival",
+        "typo-weingart-deconstructed",
+        "typo-wood-type-letterpress",
+        "vibrant-folk-festival",
+        "victorian-psychedelic",
+        "woodblock-ukiyoe"
+      ]
+    },
+    "aesthetic-swiss-modernist": {
+      "default": "architectural-section-poche",
+      "alternatives": [
+        "bauhaus-geometric",
+        "low-poly-paper-3d",
+        "segmented-circle-shapes",
+        "typo-letter-scatter",
+        "typo-weingart-deconstructed"
+      ]
+    },
+    "recipe-swiss-grid": {
+      "default": "architectural-section-poche",
+      "alternatives": [
+        "segmented-circle-shapes"
+      ]
+    },
+    "aesthetic-monochrome-tech-editorial": {
+      "default": "architectural-section-poche",
+      "alternatives": [
+        "ink-wash-atmosphere",
+        "noir-comic-ink",
+        "typo-letter-scatter"
+      ]
+    },
+    "aesthetic-cluttercore": {
+      "default": "assorted-stickers",
+      "alternatives": [
+        "crayon-wax-children",
+        "lowbrow-kustom-kulture",
+        "sticker-cutout-puffy",
+        "vibrant-folk-festival"
+      ]
+    },
+    "aesthetic-maximalism": {
+      "default": "assorted-stickers",
+      "alternatives": [
+        "bold-fashion-poses",
+        "bollywood-painted-poster",
+        "classical-painting-remix",
+        "expressive-faces",
+        "fashionable-dog-walkers",
+        "frida-folk-surreal",
+        "inclusive-portraits",
+        "keith-haring-radiant",
+        "loteria-folk-card",
+        "lowbrow-kustom-kulture",
+        "patterned-streetwear",
+        "vibrant-folk-festival"
+      ]
+    },
+    "aesthetic-bauhaus": {
+      "default": "bauhaus-geometric",
+      "alternatives": [
+        "low-poly-paper-3d",
+        "repeating-patterns",
+        "segmented-circle-shapes",
+        "toyism-symbol-pop"
+      ]
+    },
+    "aesthetic-de-stijl": {
+      "default": "bauhaus-geometric",
+      "alternatives": [
+        "repeating-patterns",
+        "segmented-circle-shapes",
+        "toyism-symbol-pop"
+      ]
+    },
+    "aesthetic-constructivism": {
+      "default": "bauhaus-geometric",
+      "alternatives": [
+        "expressionist-woodcut",
+        "low-poly-paper-3d",
+        "mc-escher-paradox",
+        "saul-bass-cutout",
+        "solidarity-agitprop-flat"
+      ]
+    },
+    "aesthetic-cottagegoth": {
+      "default": "beatrix-potter-watercolor",
+      "alternatives": [
+        "dreamcore-liminal",
+        "enchanted-forest-glow",
+        "typo-blackletter-neo-gothic"
+      ]
+    },
+    "aesthetic-bioluminescent-deep": {
+      "default": "bioluminescent-creature",
+      "alternatives": [
+        "enchanted-forest-glow",
+        "particle-figure"
+      ]
+    },
+    "aesthetic-y2k-memphis-loud": {
+      "default": "bold-fashion-poses",
+      "alternatives": [
+        "comic-halftone-animation",
+        "expressive-faces",
+        "fashionable-dog-walkers",
+        "frida-folk-surreal",
+        "halftone-shape",
+        "patterned-streetwear",
+        "radial-flower-shapes",
+        "silver-age-comic-print",
+        "typo-bubble-graffiti",
+        "typo-y2k-chrome-3d"
+      ]
+    },
+    "aesthetic-acid-design": {
+      "default": "bold-fashion-poses",
+      "alternatives": [
+        "comic-halftone-animation",
+        "patterned-streetwear",
+        "pop-art-silkscreen-repeat",
+        "radial-flower-shapes",
+        "raster-cutout-collage",
+        "skate-deck-silkscreen",
+        "typo-vector-musica",
+        "typo-wildstyle-blackbook"
+      ]
+    },
+    "style-bold-display": {
+      "default": "bollywood-painted-poster",
+      "alternatives": [
+        "expressionist-woodcut",
+        "geometric-shape-collection",
+        "loteria-folk-card",
+        "pop-art-silkscreen-repeat",
+        "pulp-cover-painted",
+        "silver-age-comic-print",
+        "solidarity-agitprop-flat",
+        "typo-letter-scatter"
+      ]
+    },
+    "shell-hero-stack": {
+      "default": "bollywood-painted-poster",
+      "alternatives": [
+        "pulp-cover-painted"
+      ]
+    },
+    "shell-centered-column": {
+      "default": "botanical-engraving",
+      "alternatives": [
+        "woodblock-ukiyoe"
+      ]
+    },
+    "aesthetic-industrial-catalog": {
+      "default": "brick-instruction-diagram",
+      "alternatives": [
+        "vintage-seed-lithograph"
+      ]
+    },
+    "style-flat-design": {
+      "default": "brick-instruction-diagram",
+      "alternatives": [
+        "folk-papercut-wycinanki",
+        "toyism-symbol-pop"
+      ]
+    },
+    "shell-bento-grid": {
+      "default": "brick-instruction-diagram",
+      "alternatives": [
+        "loteria-folk-card"
+      ]
+    },
+    "style-doodle": {
+      "default": "brush-line-portraits",
+      "alternatives": [
+        "doodle-ui-handdrawn",
+        "flowing-line-friends",
+        "funky-vector-marks",
+        "handdrawn-arrows",
+        "jean-jullien-thick-line"
+      ]
+    },
+    "style-neumorphism": {
+      "default": "bubbly-tech-ui",
+      "alternatives": []
+    },
+    "aesthetic-solarpunk": {
+      "default": "carved-wooden-icons",
+      "alternatives": [
+        "charley-harper-minimal-realism",
+        "eco-doodles",
+        "gouache-potted-plants",
+        "nature-meets-ui",
+        "origami-paper-3d",
+        "pastoral-watercolor-bg"
+      ]
+    },
+    "aesthetic-wacky-pomo": {
+      "default": "claymation-stop-motion",
+      "alternatives": [
+        "crayon-wax-children",
+        "loteria-folk-card",
+        "plasticine-3d-rougher",
+        "retro-contraption-3d",
+        "silver-age-comic-print",
+        "victorian-psychedelic"
+      ]
+    },
+    "aesthetic-angular-heist-pop": {
+      "default": "comic-halftone-animation",
+      "alternatives": []
+    },
+    "style-pixel-bitmap": {
+      "default": "comic-halftone-animation",
+      "alternatives": [
+        "pixel-bitmap-illustration"
+      ]
+    },
+    "recipe-y2k-memphis-loud": {
+      "default": "comic-halftone-animation",
+      "alternatives": []
+    },
+    "aesthetic-corporate-memphis": {
+      "default": "corporate-memphis-energetic",
+      "alternatives": [
+        "corporate-memphis-noodle",
+        "corporate-memphis-scenes",
+        "flat-cityscapes",
+        "funky-vector-marks",
+        "geometric-modular-figures",
+        "handdrawn-arrows",
+        "inclusive-portraits",
+        "plasticine-3d-rougher",
+        "playful-geometric-people",
+        "repeating-patterns",
+        "sports-characters"
+      ]
+    },
+    "style-brutalist-raw": {
+      "default": "cyborg-zine-ink",
+      "alternatives": [
+        "skate-deck-silkscreen",
+        "typo-dry-brush-grunge",
+        "typo-vectorheart-industrial-futurist"
+      ]
+    },
+    "aesthetic-dreamcore": {
+      "default": "dreamcore-liminal",
+      "alternatives": [
+        "hilma-af-klint-symbolist",
+        "lofi-contemplative"
+      ]
+    },
+    "style-raster-cutout": {
+      "default": "eric-carle-tissue-collage",
+      "alternatives": [
+        "raster-cutout-collage",
+        "risograph-illustration",
+        "typo-wildstyle-blackbook"
+      ]
+    },
+    "recipe-precision-product-ui": {
+      "default": "everyday-isometric-stickers",
+      "alternatives": [
+        "geometric-modular-figures",
+        "isometric-halo-stickers",
+        "isometric-tech-saas",
+        "office-vignettes",
+        "outline-wireframe-illustration"
+      ]
+    },
+    "aesthetic-zine-type-wall": {
+      "default": "expressionist-woodcut",
+      "alternatives": [
+        "pop-art-silkscreen-repeat",
+        "skate-deck-silkscreen",
+        "typo-massin-stage",
+        "typo-wildstyle-blackbook"
+      ]
+    },
+    "aesthetic-monochrome-pop-poster": {
+      "default": "expressionist-woodcut",
+      "alternatives": [
+        "monochrome-set-design",
+        "pop-art-silkscreen-repeat",
+        "pulp-cover-painted",
+        "solidarity-agitprop-flat"
+      ]
+    },
+    "aesthetic-curly-girly": {
+      "default": "fashionable-dog-walkers",
+      "alternatives": [
+        "flowing-line-friends",
+        "fluffy-plush-3d",
+        "handdrawn-arrows",
+        "kawaii-mascot",
+        "papercraft-diorama-world",
+        "radial-flower-shapes",
+        "shoujo-soft-line-anime"
+      ]
+    },
+    "recipe-neo-grotesque-portfolio": {
+      "default": "geometric-shape-collection",
+      "alternatives": [
+        "sculptural-3d-object",
+        "stylized-3d-avatar"
+      ]
+    },
+    "aesthetic-anti-design": {
+      "default": "halftone-shape",
+      "alternatives": [
+        "keith-haring-radiant",
+        "raster-cutout-collage",
+        "risograph-illustration",
+        "sculptural-3d-object",
+        "typo-fella-anti-design"
+      ]
+    },
+    "aesthetic-angelcore": {
+      "default": "hilma-af-klint-symbolist",
+      "alternatives": []
+    },
+    "style-skeuomorphism": {
+      "default": "jelly-characters-3d",
+      "alternatives": [
+        "origami-paper-3d",
+        "skeuomorphic-detailed"
+      ]
+    },
+    "style-sf-pro-ios": {
+      "default": "liquid-glass-3d",
+      "alternatives": [
+        "simplified-hands-3d"
+      ]
+    },
+    "style-ransom-glyph-mix": {
+      "default": "lowbrow-kustom-kulture",
+      "alternatives": [
+        "typo-massin-stage"
+      ]
+    },
+    "shell-scrapbook-substrate": {
+      "default": "lowbrow-kustom-kulture",
+      "alternatives": [
+        "skate-deck-silkscreen",
+        "sticker-cutout-puffy"
+      ]
+    },
+    "aesthetic-op-art": {
+      "default": "mc-escher-paradox",
+      "alternatives": []
+    },
+    "aesthetic-organic-overgrowth": {
+      "default": "nature-meets-ui",
+      "alternatives": []
+    },
+    "aesthetic-web-brutalism": {
+      "default": "noir-comic-ink",
+      "alternatives": [
+        "thick-border-cartoon",
+        "typo-fella-anti-design",
+        "typo-weingart-deconstructed"
+      ]
+    },
+    "shell-horizontal-scroll-stage": {
+      "default": "noir-comic-ink",
+      "alternatives": []
+    },
+    "aesthetic-polished-space-fantasy": {
+      "default": "painterly-3d-hybrid",
+      "alternatives": [
+        "team-hero-stylized-pbr"
+      ]
+    },
+    "aesthetic-painterly-virtual-world": {
+      "default": "painterly-3d-hybrid",
+      "alternatives": []
+    },
+    "aesthetic-cosmic-horizon": {
+      "default": "particle-figure",
+      "alternatives": []
+    },
+    "style-silk-chrome-flow": {
+      "default": "particle-figure",
+      "alternatives": []
+    },
+    "aesthetic-pixel-8bit-platformer": {
+      "default": "pixel-bitmap-illustration",
+      "alternatives": []
+    },
+    "aesthetic-pixel-handheld-mono": {
+      "default": "pixel-bitmap-illustration",
+      "alternatives": []
+    },
+    "aesthetic-pixel-16bit-jrpg": {
+      "default": "pixel-bitmap-illustration",
+      "alternatives": [
+        "voxel-miniatures"
+      ]
+    },
+    "aesthetic-pixel-arcade": {
+      "default": "pixel-bitmap-illustration",
+      "alternatives": [
+        "voxel-miniatures"
+      ]
+    },
+    "aesthetic-pixel-modern-cozy": {
+      "default": "pixel-bitmap-illustration",
+      "alternatives": [
+        "voxel-miniatures"
+      ]
+    },
+    "aesthetic-atompunk": {
+      "default": "retro-contraption-3d",
+      "alternatives": [
+        "saul-bass-cutout",
+        "space-doodles"
+      ]
+    },
+    "aesthetic-sculptural-minimal": {
+      "default": "sculptural-3d-object",
+      "alternatives": []
+    },
+    "style-neubrutalism": {
+      "default": "silver-age-comic-print",
+      "alternatives": [
+        "thick-border-cartoon"
+      ]
+    },
+    "recipe-brutalist-web": {
+      "default": "solidarity-agitprop-flat",
+      "alternatives": [
+        "thick-border-cartoon",
+        "typo-fella-anti-design",
+        "typo-weingart-deconstructed"
+      ]
+    },
+    "aesthetic-neubrutalism": {
+      "default": "thick-border-cartoon",
+      "alternatives": [
+        "toyism-symbol-pop"
+      ]
+    },
+    "aesthetic-corporate-grunge": {
+      "default": "typo-blackletter-neo-gothic",
+      "alternatives": [
+        "typo-dry-brush-grunge",
+        "typo-fella-anti-design",
+        "typo-wood-type-letterpress"
+      ]
+    },
+    "aesthetic-acid-graphics": {
+      "default": "typo-bubble-graffiti",
+      "alternatives": []
+    },
+    "aesthetic-luxury-cinematic-dark": {
+      "default": "typo-dry-brush-grunge",
+      "alternatives": [
+        "typo-signpainter-chalk"
+      ]
+    },
+    "material-ink-wash-sumi-e": {
+      "default": "typo-dry-brush-grunge",
+      "alternatives": []
+    },
+    "style-oversized-neo-grotesque": {
+      "default": "typo-letter-scatter",
+      "alternatives": []
+    },
+    "aesthetic-neubrutalism-monochrome-editorial": {
+      "default": "typo-massin-stage",
+      "alternatives": []
+    },
+    "material-parchment": {
+      "default": "typo-signpainter-chalk",
+      "alternatives": []
+    },
+    "aesthetic-vector-vector-musica": {
+      "default": "typo-vector-musica",
+      "alternatives": []
+    },
+    "aesthetic-vector-neovectorheart": {
+      "default": "typo-vectorheart-industrial-futurist",
+      "alternatives": []
+    },
+    "aesthetic-vector-vectorbloom": {
+      "default": "typo-vectorheart-industrial-futurist",
+      "alternatives": []
+    },
+    "aesthetic-frutiger-chromecore": {
+      "default": "typo-y2k-chrome-3d",
+      "alternatives": []
+    },
+    "aesthetic-avantropop": {
+      "default": "victorian-psychedelic",
+      "alternatives": []
+    },
+    "style-editorial-italic-accent": {
+      "default": "victorian-psychedelic",
+      "alternatives": []
+    },
+    "aesthetic-rgb-gamer": {
+      "default": "voxel-miniatures",
+      "alternatives": []
+    },
+    "aesthetic-japanese-poster-layout": {
+      "default": "woodblock-ukiyoe",
+      "alternatives": []
+    }
+  },
+  "entries": {
+    "3d-arsham-eroded": {
+      "name": "Arsham eroded-sculpture 3D",
+      "category": "3D",
+      "subCategory": "render-cinematic",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "Daniel Arsham's signature **eroded-relic** style - classical sculpture forms (Greco-Roman busts, classical drapery, modern objects) decayed as if unearthed centuries from now, with **crystals, calcite, selenite, or volcanic ash** emerging from the broken interiors. Monochrome base (chalk-white, ash-grey, blue calcite, or bronze) with metallic or crystalline accent revealing through the erosion. Speaks to \"future relic\" / time-decay / archaeology-of-the-now. Used for high-end fashion, luxury crypto, gallery work, gravitas tech-marketing.",
+      "notForUseWhen": "positivity-kawaii, friendly-tech, kids' brands",
+      "pairsPrototypes": [
+        "aesthetic-dark-academia",
+        "aesthetic-defi-cosmic",
+        "recipe-warm-restraint",
+        "aesthetic-vaporwave",
+        "style-restrained-hairline"
+      ],
+      "sourceFile": "catalog/illust-3d-arsham-eroded.md"
+    },
+    "3d-bubbly-product": {
+      "name": "Bubbly product 3D",
+      "category": "3D",
+      "subCategory": "plastic-glossy",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "The early browser-3D hero aesthetic - soft volumetric blobs, glossy plastic spheres, iridescent holographic gradients, interactive 3D shapes that float, morph, and respond to scroll/pointer. The 2022-2026 dev-tools / AI-product / fintech landing-page register.",
+      "notForUseWhen": "brutalism, cottagecore, restrained editorial",
+      "pairsPrototypes": [
+        "recipe-devtools-marketing",
+        "recipe-aurora-marketing",
+        "recipe-ai-foundry-dark",
+        "style-glassmorphism",
+        "style-liquid-glass",
+        "style-aurorism",
+        "aesthetic-frutiger-aero"
+      ],
+      "sourceFile": "catalog/illust-3d-bubbly-product.md"
+    },
+    "3d-crypto-gold-chrome": {
+      "name": "Crypto gold-chrome 3D (Bitcoin / token coin)",
+      "category": "3D",
+      "subCategory": "plastic-glossy",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "Bitcoin, Ethereum, generic crypto coin or token symbols rendered as **polished gold or chrome 3D objects** - often floating mid-frame with a soft drop-shadow, sometimes with a circular halo / neon ring / rim-light. Saturated luxury palette. Used for DeFi product launches, NFT marketing, crypto-exchange hero shots, token-presale pages, web3 brand decks. The \"money is shiny and the future is shiny too\" register.",
+      "notForUseWhen": "cottagecore, restrained editorial, B2B-clean, warm-lifestyle",
+      "pairsPrototypes": [
+        "aesthetic-defi-cosmic",
+        "aesthetic-crypto-degen",
+        "aesthetic-urbling",
+        "aesthetic-y2k-futurism",
+        "style-holographic"
+      ],
+      "sourceFile": "catalog/illust-3d-crypto-gold-chrome.md"
+    },
+    "3d-dreamscape-terrain": {
+      "name": "3D dreamscape terrain",
+      "category": "3D",
+      "subCategory": "scenic-environment",
+      "role": "hero",
+      "roleAffinity": [
+        "hero"
+      ],
+      "oneLine": "Idealized rolling landscape rendered soft - velvet hills, cotton clouds, glassy water - a green-hill world rebuilt in gentle 3D.",
+      "notForUseWhen": "Brief needs gritty realism or hard-tech credibility - the terrain is idealized and soft.",
+      "pairsPrototypes": [
+        "aesthetic-pastoral-serene",
+        "aesthetic-surreal-dream-stage",
+        "aesthetic-frutiger-eco",
+        "shell-scroll-journey-scene"
+      ],
+      "sourceFile": "catalog/illust-3d-dreamscape-terrain.md"
+    },
+    "3d-fur-rendered-mascot": {
+      "name": "Fur-rendered mascot 3D",
+      "category": "3D",
+      "subCategory": "fluffy-plush",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "Feature-film simulated fur - characters and objects rendered with **millions of individually-simulated hairs**, soft cuddly volume, big-fluffy-touchable form. The \"warm hug\" / \"I want to pet it\" register. Used for friendly-tech mascots, kids' brands, soft-luxury skincare, anywhere you want a character that feels touchable through the screen.",
+      "notForUseWhen": "brutalism, cyberpunk, B2B-serious, restrained editorial",
+      "pairsPrototypes": [
+        "aesthetic-positivity-kawaii",
+        "aesthetic-cottagecore",
+        "recipe-warm-restraint",
+        "aesthetic-frutiger-eco",
+        "style-claymorphism"
+      ],
+      "sourceFile": "catalog/illust-3d-fur-rendered-mascot.md"
+    },
+    "3d-inflatable-balloon": {
+      "name": "Inflatable balloon 3D",
+      "category": "3D",
+      "subCategory": "plastic-glossy",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "Objects look inflated and slightly compressed under their own weight. Model soft seams, broad reflections and small wrinkles at contact points.",
+      "notForUseWhen": "brutalism, restrained editorial, dark themes, B2B-serious",
+      "pairsPrototypes": [
+        "aesthetic-frutiger-aero",
+        "aesthetic-positivity-kawaii",
+        "aesthetic-frutiger-bright-tertiaries",
+        "recipe-bento-marketing",
+        "style-claymorphism"
+      ],
+      "sourceFile": "catalog/illust-3d-inflatable-balloon.md"
+    },
+    "3d-knit-yarn-character": {
+      "name": "Knit / yarn 3D character (cozy wool)",
+      "category": "3D",
+      "subCategory": "fluffy-plush",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "Characters and objects modeled to look like they're **knitted from wool, crocheted from yarn, or felted from raw fiber** - visible stitch pattern repeating across the surface, soft fiber-fuzz at the silhouette edges, slight stitch-row imperfections that read as \"made by hand.\" Cozy / craft / slow-living register. Distinct from `illust-claymation-stop-motion` (clay surface), `illust-3d-fur-rendered-mascot` (simulated fur), and `illust-3d-plush-toy-soft` (fabric-stuffed with seams) - knit-yarn is FIBRE-STITCH with visible loops.",
+      "notForUseWhen": "cyberpunk, brutalism, B2B-tech, edgy fashion",
+      "pairsPrototypes": [
+        "aesthetic-cottagecore",
+        "aesthetic-coastal-grandmother",
+        "recipe-warm-restraint",
+        "aesthetic-positivity-kawaii",
+        "aesthetic-frutiger-eco"
+      ],
+      "sourceFile": "catalog/illust-3d-knit-yarn-character.md"
+    },
+    "3d-miniature-diorama": {
+      "name": "3D miniature diorama world",
+      "category": "3D",
+      "subCategory": "scenic-miniature",
+      "role": "hero",
+      "roleAffinity": [
+        "hero"
+      ],
+      "oneLine": "A tiny self-contained world - floating island, zen garden, micro-village - rendered in soft 3D with toy-scale charm.",
+      "notForUseWhen": "Brief needs gravitas, luxury, or enterprise seriousness - miniatures read charming.",
+      "pairsPrototypes": [
+        "aesthetic-pastoral-serene",
+        "aesthetic-positivity-kawaii",
+        "recipe-bento-marketing",
+        "aesthetic-frutiger-eco",
+        "shell-scroll-journey-scene"
+      ],
+      "sourceFile": "catalog/illust-3d-miniature-diorama.md"
+    },
+    "3d-neon-emissive-glow": {
+      "name": "Neon emissive glow 3D",
+      "category": "3D",
+      "subCategory": "render-cinematic",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "Bright lines describe the edges of near-black 3D geometry. Keep surfaces quiet so that reflected light and a narrow halo reveal their depth.",
+      "notForUseWhen": "cottagecore, warm-lifestyle, restrained-clean editorial, kids brands",
+      "pairsPrototypes": [
+        "recipe-ai-foundry-dark",
+        "aesthetic-cyberpunk",
+        "aesthetic-depin-hardware",
+        "aesthetic-defi-cosmic",
+        "aesthetic-crypto-degen",
+        "style-holographic"
+      ],
+      "sourceFile": "catalog/illust-3d-neon-emissive-glow.md"
+    },
+    "3d-premium-product-hero": {
+      "name": "Premium product hero 3D",
+      "category": "3D",
+      "subCategory": "render-cinematic",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "A studio portrait of a premium device. Grazing reflections reveal the precision of its edges, seams and materials.",
+      "notForUseWhen": "cottagecore, brutalism, kids brands, hand-made craft",
+      "pairsPrototypes": [
+        "recipe-scientific-infra-marketing",
+        "recipe-bento-marketing",
+        "recipe-ios-system",
+        "style-restrained-hairline",
+        "aesthetic-depin-hardware"
+      ],
+      "sourceFile": "catalog/illust-3d-premium-product-hero.md"
+    },
+    "3d-retro-low-poly": {
+      "name": "Retro low-poly 3D",
+      "category": "3D",
+      "subCategory": "low-poly-paper",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "Characters, objects, and environments rendered in the **32-bit console low-poly aesthetic** - angular silhouettes, low-resolution texture maps (256×256 for hero, 128×128 for everything else), vertex-jitter / wobble (because the PS1 had no subpixel precision), flat-shaded planes, no antialiasing, affine texture mapping (textures warp on tilted faces). Used for retro-game revival, nostalgic gaming brands, demoscene-adjacent work, vaporwave hybrids, indie-game marketing.",
+      "notForUseWhen": "premium-luxury, restrained editorial, photoreal product",
+      "pairsPrototypes": [
+        "aesthetic-pixel-isometric-tactics",
+        "aesthetic-vaporwave",
+        "aesthetic-cassette-futurism",
+        "aesthetic-pc-98",
+        "recipe-terminal-on-web"
+      ],
+      "sourceFile": "catalog/illust-3d-retro-low-poly.md"
+    },
+    "3d-technical-exploded-precision": {
+      "name": "Technical exploded-view precision 3D",
+      "category": "3D",
+      "subCategory": "render-cinematic",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "The internals of a device rendered as a **3D exploded-view technical illustration** - components floating apart in their assembly relationships (PCB, battery, antenna, sensor array, mechanical chassis, screws), often with **hairline label-lines** connecting components to small annotations or product-spec text. Clean grey/white backdrop, sharp directional studio shadow, no environment clutter. Engineering / precision / \"look how it's built\" register. Distinct from generic 3D product render in that the WHOLE is taken APART to make the assembly legible.",
+      "notForUseWhen": "cottagecore, kids brands, warm-lifestyle, positivity-kawaii",
+      "pairsPrototypes": [
+        "recipe-devtools-marketing",
+        "recipe-scientific-infra-marketing",
+        "recipe-ai-foundry-dark",
+        "aesthetic-depin-hardware",
+        "aesthetic-cassette-futurism",
+        "aesthetic-dieselpunk"
+      ],
+      "sourceFile": "catalog/illust-3d-technical-exploded-precision.md"
+    },
+    "antique-cartography": {
+      "name": "Antique nautical cartography",
+      "category": "Traditional print / engraving",
+      "subCategory": "antique-cartography",
+      "role": "hero",
+      "roleAffinity": [
+        "hero"
+      ],
+      "oneLine": "a full chart drawing system: rhumb lines, hatched coasts, compass roses, sepia ink on stained vellum.",
+      "notForUseWhen": "clinical modern UI, neon futurism, minimal flat SaaS",
+      "pairsPrototypes": [
+        "aesthetic-dark-academia",
+        "style-serif-warm-paper",
+        "shell-infinite-canvas",
+        "recipe-brand-story-journey"
+      ],
+      "sourceFile": "catalog/illust-antique-cartography.md"
+    },
+    "antique-engraving-etch": {
+      "name": "Antique engraving etch",
+      "category": "Traditional print / engraving",
+      "subCategory": "antique-engraving-etch",
+      "role": "hero",
+      "roleAffinity": [
+        "hero"
+      ],
+      "oneLine": "dense crosshatched pen scenes at old printing-plate density, ink black on cream.",
+      "notForUseWhen": "friendly SaaS, candy-color kids brands, minimal flat design",
+      "pairsPrototypes": [
+        "aesthetic-dark-academia",
+        "recipe-newspaper-of-record",
+        "style-serif-warm-paper",
+        "recipe-editorial-magazine"
+      ],
+      "sourceFile": "catalog/illust-antique-engraving-etch.md"
+    },
+    "architectural-section-poche": {
+      "name": "Architectural section poche",
+      "category": "Diagram / technical",
+      "subCategory": "architectural-section-poche",
+      "role": "hero",
+      "roleAffinity": [
+        "hero"
+      ],
+      "oneLine": "precise drafted building section: hard black poche fills, annotation leaders and sun-shaft overlays as ornament.",
+      "notForUseWhen": "playful kids brands, maximalist pop, grunge, cartoon registers",
+      "pairsPrototypes": [
+        "aesthetic-swiss-modernist",
+        "recipe-swiss-grid",
+        "style-restrained-hairline",
+        "aesthetic-monochrome-tech-editorial"
+      ],
+      "sourceFile": "catalog/illust-architectural-section-poche.md"
+    },
+    "assorted-stickers": {
+      "name": "Assorted stickers",
+      "category": "Flat vector",
+      "subCategory": "flat-iconographic",
+      "role": "decoration",
+      "roleAffinity": [
+        "decoration"
+      ],
+      "oneLine": "small assorted sticker-style objects.",
+      "notForUseWhen": "minimalist single-hero",
+      "pairsPrototypes": [
+        "recipe-bento-marketing",
+        "aesthetic-cluttercore",
+        "aesthetic-maximalism"
+      ],
+      "sourceFile": "catalog/illust-assorted-stickers.md"
+    },
+    "aurorism-mesh-gradient": {
+      "name": "Aurorism mesh gradient",
+      "category": "Abstract / decoration",
+      "subCategory": "aurorism-mesh",
+      "role": "decoration",
+      "roleAffinity": [
+        "decoration"
+      ],
+      "oneLine": "smooth multi-stop mesh gradient.",
+      "notForUseWhen": "brutalism, editorial, terminal",
+      "pairsPrototypes": [
+        "style-aurorism",
+        "recipe-aurora-marketing",
+        "recipe-ai-foundry-dark",
+        "style-holographic",
+        "style-liquid-glass"
+      ],
+      "sourceFile": "catalog/illust-aurorism-mesh-gradient.md"
+    },
+    "bauhaus-geometric": {
+      "name": "Bauhaus pure geometric",
+      "category": "Mid-century / vintage",
+      "subCategory": "eames-mid-century",
+      "role": "hero",
+      "roleAffinity": [
+        "hero"
+      ],
+      "oneLine": "primary geometric shapes - circle, square, triangle.",
+      "notForUseWhen": "warm, cottagecore, playful",
+      "pairsPrototypes": [
+        "aesthetic-bauhaus",
+        "aesthetic-de-stijl",
+        "aesthetic-constructivism",
+        "aesthetic-swiss-modernist"
+      ],
+      "sourceFile": "catalog/illust-bauhaus-geometric.md"
+    },
+    "beatrix-potter-watercolor": {
+      "name": "Beatrix Potter soft watercolor",
+      "category": "Children's book / storybook",
+      "subCategory": "beatrix-potter-watercolor",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "animals in human clothing (dresses, suits).",
+      "notForUseWhen": "tech, brutalism, modern minimal",
+      "pairsPrototypes": [
+        "aesthetic-cottagecore",
+        "aesthetic-cottagegoth",
+        "recipe-warm-restraint",
+        "aesthetic-dark-academia"
+      ],
+      "sourceFile": "catalog/illust-beatrix-potter-watercolor.md"
+    },
+    "bioluminescent-creature": {
+      "name": "Bioluminescent creature render",
+      "category": "3D",
+      "subCategory": "organic-emissive",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "A translucent deep-sea or fantastical organism - jellyfish, medusa, glowing totem-being - self-lit against true black, tendrils trailing.",
+      "notForUseWhen": "Brief is warm-domestic, budget, or daylight - the creature lives in expensive darkness.",
+      "pairsPrototypes": [
+        "aesthetic-bioluminescent-deep",
+        "aesthetic-defi-cosmic"
+      ],
+      "sourceFile": "catalog/illust-bioluminescent-creature.md"
+    },
+    "bold-fashion-poses": {
+      "name": "Bold fashion poses",
+      "category": "Flat vector",
+      "subCategory": "flat-with-pattern",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "bright colors, bold patterns, fierce style.",
+      "notForUseWhen": "B2B serious, restrained AI",
+      "pairsPrototypes": [
+        "aesthetic-maximalism",
+        "aesthetic-y2k-memphis-loud",
+        "aesthetic-acid-design"
+      ],
+      "sourceFile": "catalog/illust-bold-fashion-poses.md"
+    },
+    "bollywood-painted-poster": {
+      "name": "Bollywood painted poster",
+      "category": "Painted poster / vintage",
+      "subCategory": "bollywood-painted-poster",
+      "role": "hero",
+      "roleAffinity": [
+        "hero"
+      ],
+      "oneLine": "heroic hand-painted film portraiture with chunky two-script showcard titles on aged poster paper.",
+      "notForUseWhen": "minimal SaaS, clinical dashboards, quiet luxury, pastel friendliness",
+      "pairsPrototypes": [
+        "recipe-editorial-magazine",
+        "aesthetic-maximalism",
+        "style-bold-display",
+        "shell-hero-stack"
+      ],
+      "sourceFile": "catalog/illust-bollywood-painted-poster.md"
+    },
+    "botanical-engraving": {
+      "name": "Copperplate botanical engraving",
+      "category": "Traditional print / engraving",
+      "subCategory": "botanical-engraving",
+      "role": "spot",
+      "roleAffinity": [
+        "spot"
+      ],
+      "oneLine": "fine hatched specimen plates with muted natural hand-color on warm cream.",
+      "notForUseWhen": "loud maximalism, tech dashboards, neon nightlife brands",
+      "pairsPrototypes": [
+        "aesthetic-cottagecore",
+        "aesthetic-pastoral-serene",
+        "style-serif-warm-paper",
+        "recipe-editorial-magazine",
+        "shell-centered-column"
+      ],
+      "sourceFile": "catalog/illust-botanical-engraving.md"
+    },
+    "brick-instruction-diagram": {
+      "name": "Brick build-instruction diagram",
+      "category": "Diagram / technical",
+      "subCategory": "brick-instruction-diagram",
+      "role": "spot",
+      "roleAffinity": [
+        "spot"
+      ],
+      "oneLine": "toy build-instruction graphics: bold-outlined isometric parts in glossy ABS color on flat instruction-page blue.",
+      "notForUseWhen": "moody atmospheric brands, painterly editorial, luxury, organic hand-drawn looks",
+      "pairsPrototypes": [
+        "recipe-scientific-infra-marketing",
+        "aesthetic-industrial-catalog",
+        "style-flat-design",
+        "shell-bento-grid"
+      ],
+      "sourceFile": "catalog/illust-brick-instruction-diagram.md"
+    },
+    "brush-line-portraits": {
+      "name": "Brush line portraits",
+      "category": "Hand-drawn / sketch",
+      "subCategory": "ink-line-brush",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "all forms drawn with 4-6px wobbly black brush line.",
+      "notForUseWhen": "cinematic 3D contexts, brutalism, dense data UI",
+      "pairsPrototypes": [
+        "style-doodle",
+        "recipe-editorial-magazine",
+        "aesthetic-cottagecore"
+      ],
+      "sourceFile": "catalog/illust-brush-line-portraits.md"
+    },
+    "bubbly-tech-ui": {
+      "name": "Bubbly tech UI in 3D",
+      "category": "3D",
+      "subCategory": "plastic-glossy",
+      "role": "spot-illustration",
+      "roleAffinity": [
+        "spot-illustration"
+      ],
+      "oneLine": "tech objects (laptops, phones, cards) rendered as inflated bubble forms.",
+      "notForUseWhen": "dev-tools marketing wanting credibility, terminal-on-web",
+      "pairsPrototypes": [
+        "style-claymorphism",
+        "recipe-bento-marketing",
+        "style-neumorphism"
+      ],
+      "sourceFile": "catalog/illust-bubbly-tech-ui.md"
+    },
+    "carved-wooden-icons": {
+      "name": "Carved wooden icons",
+      "category": "3D",
+      "subCategory": "wood-craft",
+      "role": "spot-illustration",
+      "roleAffinity": [
+        "spot-illustration"
+      ],
+      "oneLine": "hand-carved beech / pine grain visible on every surface.",
+      "notForUseWhen": "crypto-degen, cyberpunk, RGB gamer",
+      "pairsPrototypes": [
+        "aesthetic-cottagecore",
+        "aesthetic-solarpunk",
+        "recipe-warm-restraint",
+        "aesthetic-dark-academia",
+        "aesthetic-coastal-grandmother"
+      ],
+      "sourceFile": "catalog/illust-carved-wooden-icons.md"
+    },
+    "charcoal-loose": {
+      "name": "Loose charcoal sketch",
+      "category": "Hand-drawn / sketch",
+      "subCategory": "charcoal",
+      "role": "spot-illustration",
+      "roleAffinity": [
+        "spot-illustration"
+      ],
+      "oneLine": "smudged willow charcoal.",
+      "notForUseWhen": "tech, brutalism, polished",
+      "pairsPrototypes": [
+        "recipe-editorial-magazine",
+        "aesthetic-dark-academia"
+      ],
+      "sourceFile": "catalog/illust-charcoal-loose.md"
+    },
+    "charley-harper-minimal-realism": {
+      "name": "Charley Harper minimal-realism nature",
+      "category": "Mid-century / vintage",
+      "subCategory": "charley-harper-minimal-realism",
+      "role": "spot-illustration",
+      "roleAffinity": [
+        "spot-illustration"
+      ],
+      "oneLine": "nature subjects (birds, fish, mammals) distilled to geometric shapes.",
+      "notForUseWhen": "photoreal, brutalism, cyberpunk",
+      "pairsPrototypes": [
+        "aesthetic-solarpunk",
+        "aesthetic-cottagecore",
+        "recipe-warm-restraint",
+        "aesthetic-coastal-grandmother"
+      ],
+      "sourceFile": "catalog/illust-charley-harper-minimal-realism.md"
+    },
+    "classical-painting-remix": {
+      "name": "Classical painting remix",
+      "category": "Mid-century / vintage",
+      "subCategory": "neoclassical-remix",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "Renaissance/Baroque-style painted figures interacting with modern products and gestures - a fashion campaign device.",
+      "notForUseWhen": "Brief is tech-minimal, futurist, or engineering-led - oil paint reads heritage and wit.",
+      "pairsPrototypes": [
+        "recipe-editorial-magazine",
+        "aesthetic-dark-academia",
+        "recipe-warm-restraint",
+        "aesthetic-vaporwave",
+        "aesthetic-maximalism"
+      ],
+      "sourceFile": "catalog/illust-classical-painting-remix.md"
+    },
+    "clay-3d-soft-sculpt": {
+      "name": "3D Clay / Soft Sculpt",
+      "category": "3D",
+      "subCategory": "clay",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "matte fingerprinted clay surface with subtle thumbprint dents.",
+      "notForUseWhen": "cyberpunk, brutalism, neon",
+      "pairsPrototypes": [
+        "style-claymorphism",
+        "recipe-warm-restraint",
+        "aesthetic-cottagecore",
+        "aesthetic-positivity-kawaii"
+      ],
+      "sourceFile": "catalog/illust-clay-3d-soft-sculpt.md"
+    },
+    "claymation-stop-motion": {
+      "name": "Claymation stop-motion 3D",
+      "category": "3D",
+      "subCategory": "claymation-stop-motion",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "clay character with armature bones showing through pose.",
+      "notForUseWhen": "enterprise, brutalism",
+      "pairsPrototypes": [
+        "aesthetic-positivity-kawaii",
+        "style-claymorphism",
+        "aesthetic-wacky-pomo"
+      ],
+      "sourceFile": "catalog/illust-claymation-stop-motion.md"
+    },
+    "comic-halftone-animation": {
+      "name": "Comic halftone animation",
+      "category": "3D",
+      "subCategory": "render-cinematic",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "Apply a printed comic vocabulary to animated 3D characters. Halftone dots, offset color plates, ink lines and drawn motion streaks carry the shading and movement.",
+      "notForUseWhen": "restrained-editorial, cottagecore, B2B-clean, premium-luxury-restraint",
+      "pairsPrototypes": [
+        "aesthetic-y2k-memphis-loud",
+        "aesthetic-acid-design",
+        "aesthetic-angular-heist-pop",
+        "style-pixel-bitmap",
+        "recipe-y2k-memphis-loud"
+      ],
+      "sourceFile": "catalog/illust-comic-halftone-animation.md"
+    },
+    "corporate-memphis-energetic": {
+      "name": "Corporate Memphis energetic",
+      "category": "Flat vector",
+      "subCategory": "corporate-memphis",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "Bright-palette mid-action flat-vector characters - bouncy, dope, doing hobbies, group celebration.",
+      "notForUseWhen": "enterprise serious, brutalism, dark themes",
+      "pairsPrototypes": [
+        "aesthetic-corporate-memphis",
+        "aesthetic-positivity-kawaii",
+        "recipe-bento-marketing"
+      ],
+      "sourceFile": "catalog/illust-corporate-memphis-energetic.md"
+    },
+    "corporate-memphis-noodle": {
+      "name": "Corporate Memphis noodle-people",
+      "category": "Flat vector",
+      "subCategory": "corporate-memphis",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "flat geometric humans, disproportionate.",
+      "notForUseWhen": "indie / editorial / brutalism - anywhere personality matters",
+      "pairsPrototypes": [
+        "aesthetic-corporate-memphis",
+        "recipe-bento-marketing"
+      ],
+      "sourceFile": "catalog/illust-corporate-memphis-noodle.md"
+    },
+    "corporate-memphis-scenes": {
+      "name": "Corporate Memphis scenes",
+      "category": "Flat vector",
+      "subCategory": "corporate-memphis",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "Flat-vector everyday-life scenes - characters going about daily activity (office, park, walking, shopping, family moments) on a simple single-prop background.",
+      "notForUseWhen": "brutalism, youth-music, dark themes",
+      "pairsPrototypes": [
+        "aesthetic-corporate-memphis",
+        "recipe-bento-marketing",
+        "recipe-warm-restraint",
+        "aesthetic-coastal-grandmother",
+        "aesthetic-positivity-kawaii"
+      ],
+      "sourceFile": "catalog/illust-corporate-memphis-scenes.md"
+    },
+    "cosmic-finance": {
+      "name": "Cosmic finance",
+      "category": "Flat vector",
+      "subCategory": "geometric-mid-century",
+      "role": "spot-illustration",
+      "roleAffinity": [
+        "spot-illustration"
+      ],
+      "oneLine": "money/finance objects in cosmic context (bitcoins flying through space).",
+      "notForUseWhen": "serious financial dashboards, market terminal",
+      "pairsPrototypes": [
+        "aesthetic-defi-cosmic",
+        "aesthetic-crypto-degen",
+        "recipe-bento-marketing"
+      ],
+      "sourceFile": "catalog/illust-cosmic-finance.md"
+    },
+    "cozy-objects": {
+      "name": "Cozy objects",
+      "category": "Flat vector",
+      "subCategory": "corporate-memphis",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "cozy small joys: coffee, books, popcorn.",
+      "notForUseWhen": "B2B technical",
+      "pairsPrototypes": [
+        "recipe-warm-restraint",
+        "aesthetic-cottagecore"
+      ],
+      "sourceFile": "catalog/illust-cozy-objects.md"
+    },
+    "crayon-wax-children": {
+      "name": "Crayon / wax children",
+      "category": "Hand-drawn / sketch",
+      "subCategory": "crayon-wax",
+      "role": "spot-illustration",
+      "roleAffinity": [
+        "spot-illustration"
+      ],
+      "oneLine": "waxy texture with visible drag marks.",
+      "notForUseWhen": "enterprise, brutalism",
+      "pairsPrototypes": [
+        "aesthetic-positivity-kawaii",
+        "aesthetic-wacky-pomo",
+        "aesthetic-cluttercore"
+      ],
+      "sourceFile": "catalog/illust-crayon-wax-children.md"
+    },
+    "cyborg-zine-ink": {
+      "name": "Cyborg zine ink",
+      "category": "Hand-drawn / sketch",
+      "subCategory": "ink-line-brush",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "Draw cyborg characters in rough black brush strokes. Leave the paper white between strokes and add optional flat color overlays. Combine reflective visors, robotic parts and the imperfect lines of a punk zine.",
+      "notForUseWhen": "cottagecore, restrained editorial, warm-lifestyle, B2B-clean",
+      "pairsPrototypes": [
+        "aesthetic-cyberpunk",
+        "aesthetic-y2k-futurism",
+        "recipe-ai-foundry-dark",
+        "style-brutalist-raw",
+        "aesthetic-cassette-futurism"
+      ],
+      "sourceFile": "catalog/illust-cyborg-zine-ink.md"
+    },
+    "domestic-vignettes": {
+      "name": "Domestic vignettes",
+      "category": "Flat vector",
+      "subCategory": "corporate-memphis",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "domestic daily-life scenes during lockdown.",
+      "notForUseWhen": "outdoor/adventure, brutalism",
+      "pairsPrototypes": [
+        "recipe-warm-restraint",
+        "aesthetic-cottagecore",
+        "aesthetic-coastal-grandmother"
+      ],
+      "sourceFile": "catalog/illust-domestic-vignettes.md"
+    },
+    "doodle-ui-handdrawn": {
+      "name": "Doodle UI hand-drawn",
+      "category": "Hand-drawn / sketch",
+      "subCategory": "scribble-marker",
+      "role": "spot-illustration",
+      "roleAffinity": [
+        "spot-illustration"
+      ],
+      "oneLine": "wobbly hand-drawn line as if on whiteboard.",
+      "notForUseWhen": "photoreal, enterprise polish",
+      "pairsPrototypes": [
+        "style-doodle",
+        "recipe-devtools-marketing"
+      ],
+      "sourceFile": "catalog/illust-doodle-ui-handdrawn.md"
+    },
+    "dreamcore-liminal": {
+      "name": "Dreamcore liminal scene",
+      "category": "Surreal / esoteric",
+      "subCategory": "dreamcore-liminal",
+      "role": "hero",
+      "roleAffinity": [
+        "hero"
+      ],
+      "oneLine": "faded photo of empty mundane space (hallway, pool, mall).",
+      "notForUseWhen": "SaaS friendly, B2B, kids",
+      "pairsPrototypes": [
+        "aesthetic-dreamcore",
+        "aesthetic-vaporwave",
+        "aesthetic-cottagegoth"
+      ],
+      "sourceFile": "catalog/illust-dreamcore-liminal.md"
+    },
+    "eco-doodles": {
+      "name": "Eco doodles",
+      "category": "Flat vector",
+      "subCategory": "corporate-memphis",
+      "role": "spot-illustration",
+      "roleAffinity": [
+        "spot-illustration"
+      ],
+      "oneLine": "eco-doodles: trees, recycling, solar panels.",
+      "notForUseWhen": "edgy, brutalism, neon",
+      "pairsPrototypes": [
+        "aesthetic-solarpunk",
+        "aesthetic-frutiger-eco",
+        "aesthetic-cottagecore"
+      ],
+      "sourceFile": "catalog/illust-eco-doodles.md"
+    },
+    "editorial-thick-brush": {
+      "name": "Editorial thick-brush op-ed",
+      "category": "Editorial conceptual",
+      "subCategory": "editorial-thick-brush",
+      "role": "spot-illustration",
+      "roleAffinity": [
+        "spot-illustration"
+      ],
+      "oneLine": "bold thick painted strokes.",
+      "notForUseWhen": "marketing, friendly, decorative",
+      "pairsPrototypes": [
+        "recipe-newspaper-of-record",
+        "recipe-editorial-magazine"
+      ],
+      "sourceFile": "catalog/illust-editorial-thick-brush.md"
+    },
+    "enchanted-forest-glow": {
+      "name": "Enchanted forest glow",
+      "category": "3D",
+      "subCategory": "magical-environment",
+      "role": "hero",
+      "roleAffinity": [
+        "hero"
+      ],
+      "oneLine": "Twilight woodland lit from within - lanterns, fireflies, glowing flora - deep teal darkness held back by pools of warm magical light.",
+      "notForUseWhen": "Brief is rational, corporate, or daylight-honest - the register is twilight wonder.",
+      "pairsPrototypes": [
+        "aesthetic-bioluminescent-deep",
+        "aesthetic-cottagegoth",
+        "shell-scroll-journey-scene"
+      ],
+      "sourceFile": "catalog/illust-enchanted-forest-glow.md"
+    },
+    "eric-carle-tissue-collage": {
+      "name": "Eric Carle tissue-paper collage",
+      "category": "Children's book / storybook",
+      "subCategory": "eric-carle-collage",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "subjects assembled from torn painted tissue paper.",
+      "notForUseWhen": "B2B, brutalism, polished tech",
+      "pairsPrototypes": [
+        "aesthetic-positivity-kawaii",
+        "aesthetic-cottagecore",
+        "style-raster-cutout"
+      ],
+      "sourceFile": "catalog/illust-eric-carle-tissue-collage.md"
+    },
+    "ethereal-pastel": {
+      "name": "Ethereal pastel",
+      "category": "3D",
+      "subCategory": "render-cinematic",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "Set translucent pastel figures and continuous-line characters in a spare, abstract dream space. Vary the density of their materials to suggest different states of being.",
+      "notForUseWhen": "brutalism, cyberpunk, gritty-documentary, kinetic-tech, dark themes",
+      "pairsPrototypes": [
+        "recipe-warm-restraint",
+        "style-aurorism",
+        "style-claymorphism",
+        "aesthetic-coastal-grandmother"
+      ],
+      "sourceFile": "catalog/illust-ethereal-pastel.md"
+    },
+    "everyday-isometric-stickers": {
+      "name": "Everyday isometric stickers",
+      "category": "3D",
+      "subCategory": "isometric-tech",
+      "role": "spot-illustration",
+      "roleAffinity": [
+        "spot-illustration"
+      ],
+      "oneLine": "everyday objects (laptop, coffee, book) in true 2:1 isometric.",
+      "notForUseWhen": "editorial magazine, brutalism, dark cinematic UI",
+      "pairsPrototypes": [
+        "recipe-bento-marketing",
+        "recipe-precision-product-ui",
+        "aesthetic-positivity-kawaii"
+      ],
+      "sourceFile": "catalog/illust-everyday-isometric-stickers.md"
+    },
+    "expressionist-woodcut": {
+      "name": "German Expressionist woodcut",
+      "category": "Traditional print / engraving",
+      "subCategory": "expressionist-woodcut",
+      "role": "hero",
+      "roleAffinity": [
+        "hero"
+      ],
+      "oneLine": "jagged knife-slashed figures and letterforms, one poison hue against black.",
+      "notForUseWhen": "calm wellness brands, pastel kids products, corporate trust marketing",
+      "pairsPrototypes": [
+        "aesthetic-constructivism",
+        "aesthetic-zine-type-wall",
+        "aesthetic-monochrome-pop-poster",
+        "style-bold-display"
+      ],
+      "sourceFile": "catalog/illust-expressionist-woodcut.md"
+    },
+    "expressive-faces": {
+      "name": "Expressive faces",
+      "category": "Flat vector",
+      "subCategory": "flat-with-pattern",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "vibrant bold-color characters with strong expressive faces.",
+      "notForUseWhen": "restrained AI marketing, brutalism",
+      "pairsPrototypes": [
+        "aesthetic-maximalism",
+        "aesthetic-positivity-kawaii",
+        "aesthetic-y2k-memphis-loud"
+      ],
+      "sourceFile": "catalog/illust-expressive-faces.md"
+    },
+    "fashionable-dog-walkers": {
+      "name": "Fashionable dog walkers",
+      "category": "Flat vector",
+      "subCategory": "flat-with-pattern",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "sleek confident characters with bouncy pink dogs.",
+      "notForUseWhen": "B2B serious",
+      "pairsPrototypes": [
+        "aesthetic-y2k-memphis-loud",
+        "aesthetic-curly-girly",
+        "aesthetic-maximalism"
+      ],
+      "sourceFile": "catalog/illust-fashionable-dog-walkers.md"
+    },
+    "flat-cityscapes": {
+      "name": "Flat cityscapes",
+      "category": "Flat vector",
+      "subCategory": "geometric-mid-century",
+      "role": "decoration",
+      "roleAffinity": [
+        "decoration"
+      ],
+      "oneLine": "towns, cities, hilly landscapes.",
+      "notForUseWhen": "brutalism, editorial",
+      "pairsPrototypes": [
+        "recipe-bento-marketing",
+        "aesthetic-corporate-memphis"
+      ],
+      "sourceFile": "catalog/illust-flat-cityscapes.md"
+    },
+    "flat-currency-icons": {
+      "name": "Flat currency icons",
+      "category": "Flat vector",
+      "subCategory": "flat-iconographic",
+      "role": "decoration",
+      "roleAffinity": [
+        "decoration"
+      ],
+      "oneLine": "cute stylized cash, coins, cards as flat icons.",
+      "notForUseWhen": "institutional finance, brutalism",
+      "pairsPrototypes": [
+        "aesthetic-positivity-kawaii",
+        "recipe-bento-marketing",
+        "style-claymorphism"
+      ],
+      "sourceFile": "catalog/illust-flat-currency-icons.md"
+    },
+    "flowing-line-friends": {
+      "name": "Flowing line friends",
+      "category": "Hand-drawn / sketch",
+      "subCategory": "ink-line-brush",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "everything is a wavy curving line - limbs, hair, shadows.",
+      "notForUseWhen": "B2B serious, brutalism, financial dashboards",
+      "pairsPrototypes": [
+        "style-doodle",
+        "aesthetic-curly-girly",
+        "aesthetic-positivity-kawaii"
+      ],
+      "sourceFile": "catalog/illust-flowing-line-friends.md"
+    },
+    "fluffy-plush-3d": {
+      "name": "3D Fluffy / Plush",
+      "category": "3D",
+      "subCategory": "fluffy-plush",
+      "role": "mascot",
+      "roleAffinity": [
+        "mascot"
+      ],
+      "oneLine": "long fiber fur shader covering the whole form.",
+      "notForUseWhen": "B2B, brutalism, dark themes",
+      "pairsPrototypes": [
+        "aesthetic-positivity-kawaii",
+        "aesthetic-curly-girly",
+        "style-claymorphism"
+      ],
+      "sourceFile": "catalog/illust-fluffy-plush-3d.md"
+    },
+    "folk-papercut-wycinanki": {
+      "name": "Folk papercut wycinanki",
+      "category": "Folk / craft",
+      "subCategory": "folk-papercut-wycinanki",
+      "role": "decoration",
+      "roleAffinity": [
+        "decoration"
+      ],
+      "oneLine": "symmetric layered paper cutouts of roosters and flowers with scalloped scissor edges.",
+      "notForUseWhen": "dark tech, brutalist rawness, corporate dashboards",
+      "pairsPrototypes": [
+        "aesthetic-cottagecore",
+        "aesthetic-pastoral-serene",
+        "style-flat-design",
+        "recipe-brand-story-journey"
+      ],
+      "sourceFile": "catalog/illust-folk-papercut-wycinanki.md"
+    },
+    "frida-folk-surreal": {
+      "name": "Frida Kahlo folk surrealism",
+      "category": "Surreal / esoteric",
+      "subCategory": "frida-folk-surreal",
+      "role": "hero",
+      "roleAffinity": [
+        "hero"
+      ],
+      "oneLine": "botanical vines framing portrait.",
+      "notForUseWhen": "minimalist tech, brutalism",
+      "pairsPrototypes": [
+        "aesthetic-maximalism",
+        "aesthetic-cottagecore",
+        "aesthetic-y2k-memphis-loud"
+      ],
+      "sourceFile": "catalog/illust-frida-folk-surreal.md"
+    },
+    "funky-vector-marks": {
+      "name": "Funky vector marks",
+      "category": "Abstract / decoration",
+      "subCategory": "squiggle-line",
+      "role": "decoration",
+      "roleAffinity": [
+        "decoration"
+      ],
+      "oneLine": "single-line abstract scribbles - squiggles, loops, tangles.",
+      "notForUseWhen": "editorial, brutalism, photoreal",
+      "pairsPrototypes": [
+        "style-doodle",
+        "aesthetic-corporate-memphis",
+        "recipe-bento-marketing",
+        "aesthetic-positivity-kawaii"
+      ],
+      "sourceFile": "catalog/illust-funky-vector-marks.md"
+    },
+    "geometric-modular-figures": {
+      "name": "Geometric modular figures",
+      "category": "Flat vector",
+      "subCategory": "noodle-people",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "rigid geometric torso + modular limbs that snap together.",
+      "notForUseWhen": "editorial, brutalism, anything emotive",
+      "pairsPrototypes": [
+        "recipe-bento-marketing",
+        "aesthetic-corporate-memphis",
+        "recipe-precision-product-ui"
+      ],
+      "sourceFile": "catalog/illust-geometric-modular-figures.md"
+    },
+    "geometric-shape-collection": {
+      "name": "Geometric shape collection",
+      "category": "Abstract / decoration",
+      "subCategory": "geometric-primitive",
+      "role": "decoration",
+      "roleAffinity": [
+        "decoration"
+      ],
+      "oneLine": "80+ SVG shapes spanning organic + geometric.",
+      "notForUseWhen": "dense data UI, brutalism",
+      "pairsPrototypes": [
+        "recipe-neo-grotesque-portfolio",
+        "style-bold-display",
+        "recipe-bento-marketing"
+      ],
+      "sourceFile": "catalog/illust-geometric-shape-collection.md"
+    },
+    "gouache-potted-plants": {
+      "name": "Gouache potted plants",
+      "category": "Hand-drawn / sketch",
+      "subCategory": "gouache",
+      "role": "decoration",
+      "roleAffinity": [
+        "decoration"
+      ],
+      "oneLine": "hand-painted plants in terracotta or ceramic pots.",
+      "notForUseWhen": "tech, finance, anything cool-toned",
+      "pairsPrototypes": [
+        "aesthetic-cottagecore",
+        "aesthetic-solarpunk",
+        "aesthetic-coastal-grandmother",
+        "recipe-warm-restraint"
+      ],
+      "sourceFile": "catalog/illust-gouache-potted-plants.md"
+    },
+    "gouache-storybook": {
+      "name": "Modern gouache storybook",
+      "category": "Hand-drawn / sketch",
+      "subCategory": "gouache",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "opaque matte gouache layered blocky color.",
+      "notForUseWhen": "tech, brutalism",
+      "pairsPrototypes": [
+        "aesthetic-cottagecore",
+        "recipe-warm-restraint",
+        "recipe-editorial-magazine",
+        "aesthetic-dark-academia"
+      ],
+      "sourceFile": "catalog/illust-gouache-storybook.md"
+    },
+    "halftone-shape": {
+      "name": "Halftone retro shape",
+      "category": "Abstract / decoration",
+      "subCategory": "halftone-shape",
+      "role": "decoration",
+      "roleAffinity": [
+        "decoration"
+      ],
+      "oneLine": "circle / arc / wave with halftone-dot fill.",
+      "notForUseWhen": "minimalist clean SaaS",
+      "pairsPrototypes": [
+        "recipe-editorial-magazine",
+        "aesthetic-anti-design",
+        "aesthetic-y2k-memphis-loud"
+      ],
+      "sourceFile": "catalog/illust-halftone-shape.md"
+    },
+    "hand-drawn-pencil-sketch": {
+      "name": "Pencil graphite sketch",
+      "category": "Hand-drawn / sketch",
+      "subCategory": "pencil-graphite",
+      "role": "spot-illustration",
+      "roleAffinity": [
+        "spot-illustration"
+      ],
+      "oneLine": "HB-to-6B graphite range on cream paper.",
+      "notForUseWhen": "tech, brutalism, polished",
+      "pairsPrototypes": [
+        "recipe-editorial-magazine",
+        "aesthetic-dark-academia",
+        "recipe-warm-restraint"
+      ],
+      "sourceFile": "catalog/illust-hand-drawn-pencil-sketch.md"
+    },
+    "handdrawn-arrows": {
+      "name": "Hand-drawn arrows",
+      "category": "Hand-drawn / sketch",
+      "subCategory": "ink-line-brush",
+      "role": "decoration",
+      "roleAffinity": [
+        "decoration"
+      ],
+      "oneLine": "A whole mark library - arrows, doodles, full illustrations, infographic accents, underlines - drawn by one hand (Eren Can Arica / Eronred). Single artist, single marker, consistent wobble, one entry to rule them all. Promptable per sub-asset role (arrow / doodle / illustration / infographic / underline).",
+      "notForUseWhen": "dense data UI, brutalism, corporate Fortune-500",
+      "pairsPrototypes": [
+        "style-doodle",
+        "aesthetic-corporate-memphis",
+        "aesthetic-positivity-kawaii",
+        "aesthetic-curly-girly",
+        "recipe-bento-marketing",
+        "recipe-editorial-magazine"
+      ],
+      "sourceFile": "catalog/illust-handdrawn-arrows.md"
+    },
+    "hilma-af-klint-symbolist": {
+      "name": "Hilma af Klint esoteric symbolism",
+      "category": "Surreal / esoteric",
+      "subCategory": "hilma-symbolist",
+      "role": "hero",
+      "roleAffinity": [
+        "hero"
+      ],
+      "oneLine": "geometric forms with spiritual symbolic meaning.",
+      "notForUseWhen": "tech, brutalism, neon",
+      "pairsPrototypes": [
+        "aesthetic-angelcore",
+        "aesthetic-dreamcore",
+        "style-aurorism"
+      ],
+      "sourceFile": "catalog/illust-hilma-af-klint-symbolist.md"
+    },
+    "humanities-marginalia": {
+      "name": "Humanities (medieval-marginalia revival)",
+      "category": "Hand-drawn / sketch",
+      "subCategory": "marginalia-quirky",
+      "role": "spot-illustration",
+      "roleAffinity": [
+        "spot-illustration"
+      ],
+      "oneLine": "quirky hand-drawn characters echoing medieval-manuscript marginalia.",
+      "notForUseWhen": "SaaS marketing, cute-friendly contexts, 3D contexts",
+      "pairsPrototypes": [
+        "aesthetic-dark-academia",
+        "recipe-editorial-magazine",
+        "recipe-newspaper-of-record",
+        "style-serif-warm-paper"
+      ],
+      "sourceFile": "catalog/illust-humanities-marginalia.md"
+    },
+    "inclusive-portraits": {
+      "name": "Inclusive portraits",
+      "category": "Flat vector",
+      "subCategory": "flat-with-pattern",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "diverse female + non-binary figures.",
+      "notForUseWhen": "B2B technical",
+      "pairsPrototypes": [
+        "aesthetic-corporate-memphis",
+        "aesthetic-maximalism"
+      ],
+      "sourceFile": "catalog/illust-inclusive-portraits.md"
+    },
+    "ink-wash-atmosphere": {
+      "name": "Ink-wash atmosphere field",
+      "category": "Abstract / decoration",
+      "subCategory": "ink-wash",
+      "role": "decoration",
+      "roleAffinity": [
+        "decoration"
+      ],
+      "oneLine": "Monochrome sumi-e cloud and sky fields - billowing ink masses, graded washes, paper breathing through - as hero atmosphere rather than subject.",
+      "notForUseWhen": "Brief is playful-bright or vector-crisp - the wash is contemplative and tonal.",
+      "pairsPrototypes": [
+        "aesthetic-dark-academia",
+        "recipe-warm-restraint",
+        "recipe-ai-foundry-dark",
+        "aesthetic-monochrome-tech-editorial"
+      ],
+      "sourceFile": "catalog/illust-ink-wash-atmosphere.md"
+    },
+    "isometric-halo-stickers": {
+      "name": "Isometric halo stickers",
+      "category": "3D",
+      "subCategory": "isometric-tech",
+      "role": "spot-illustration",
+      "roleAffinity": [
+        "spot-illustration"
+      ],
+      "oneLine": "everyday isometric objects with white halo.",
+      "notForUseWhen": "editorial, brutalism",
+      "pairsPrototypes": [
+        "recipe-bento-marketing",
+        "recipe-precision-product-ui",
+        "aesthetic-positivity-kawaii"
+      ],
+      "sourceFile": "catalog/illust-isometric-halo-stickers.md"
+    },
+    "isometric-tech-saas": {
+      "name": "Isometric tech SaaS scene",
+      "category": "3D",
+      "subCategory": "isometric-tech",
+      "role": "hero",
+      "roleAffinity": [
+        "hero"
+      ],
+      "oneLine": "2.5D isometric scenes of platform architecture.",
+      "notForUseWhen": "editorial, brutalism, cottagecore",
+      "pairsPrototypes": [
+        "recipe-bento-marketing",
+        "recipe-precision-product-ui",
+        "recipe-devtools-marketing",
+        "recipe-scientific-infra-marketing"
+      ],
+      "sourceFile": "catalog/illust-isometric-tech-saas.md"
+    },
+    "jean-jullien-thick-line": {
+      "name": "Jean Jullien thick brush cartoon",
+      "category": "Children's book / storybook",
+      "subCategory": "jean-jullien-thick-line",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "thick black brush stroke (8-10px) outlining everything.",
+      "notForUseWhen": "enterprise, photoreal",
+      "pairsPrototypes": [
+        "style-doodle",
+        "recipe-editorial-magazine"
+      ],
+      "sourceFile": "catalog/illust-jean-jullien-thick-line.md"
+    },
+    "jelly-characters-3d": {
+      "name": "Jelly characters 3D",
+      "category": "3D",
+      "subCategory": "jelly-gummy",
+      "role": "mascot",
+      "roleAffinity": [
+        "mascot"
+      ],
+      "oneLine": "translucent gummy-bear surface with subsurface light.",
+      "notForUseWhen": "dense market terminal data UI, brutalist or editorial layouts",
+      "pairsPrototypes": [
+        "style-claymorphism",
+        "aesthetic-positivity-kawaii",
+        "style-skeuomorphism"
+      ],
+      "sourceFile": "catalog/illust-jelly-characters-3d.md"
+    },
+    "kawaii-mascot": {
+      "name": "Kawaii mascot",
+      "category": "Anime / manga",
+      "subCategory": "kawaii-mascot",
+      "role": "mascot",
+      "roleAffinity": [
+        "mascot"
+      ],
+      "oneLine": "super-cute round simplified character.",
+      "notForUseWhen": "B2B serious",
+      "pairsPrototypes": [
+        "aesthetic-positivity-kawaii",
+        "aesthetic-curly-girly"
+      ],
+      "sourceFile": "catalog/illust-kawaii-mascot.md"
+    },
+    "keith-haring-radiant": {
+      "name": "Keith Haring radiant pop",
+      "category": "Mid-century / vintage",
+      "subCategory": "1960s-psychedelic",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "thick uniform black lines defining all forms.",
+      "notForUseWhen": "enterprise, brutalism, cottagecore",
+      "pairsPrototypes": [
+        "aesthetic-positivity-kawaii",
+        "aesthetic-maximalism",
+        "aesthetic-anti-design"
+      ],
+      "sourceFile": "catalog/illust-keith-haring-radiant.md"
+    },
+    "liquid-glass-3d": {
+      "name": "Liquid glass 3D translucent",
+      "category": "3D",
+      "subCategory": "plastic-glossy",
+      "role": "spot-illustration",
+      "roleAffinity": [
+        "spot-illustration"
+      ],
+      "oneLine": "translucent refractive glass-like surface.",
+      "notForUseWhen": "brutalism, cottagecore, hand-drawn",
+      "pairsPrototypes": [
+        "style-liquid-glass",
+        "recipe-ios-system",
+        "style-sf-pro-ios",
+        "style-glassmorphism"
+      ],
+      "sourceFile": "catalog/illust-liquid-glass-3d.md"
+    },
+    "lofi-contemplative": {
+      "name": "Lo-fi contemplative scene",
+      "category": "Anime / manga",
+      "subCategory": "lofi-chill",
+      "role": "hero",
+      "roleAffinity": [
+        "hero"
+      ],
+      "oneLine": "A solitary figure at rest in a vast quiet scene - dusk meadow, rooftop, window desk - rendered in the lo-fi-beats illustration tradition.",
+      "notForUseWhen": "Brief is energetic, corporate, or urgency-driven - the whole register is exhale.",
+      "pairsPrototypes": [
+        "aesthetic-pastoral-serene",
+        "aesthetic-dreamcore",
+        "aesthetic-dark-academia"
+      ],
+      "sourceFile": "catalog/illust-lofi-contemplative.md"
+    },
+    "loteria-folk-card": {
+      "name": "Loteria folk card",
+      "category": "Folk / craft",
+      "subCategory": "loteria-folk-card",
+      "role": "spot",
+      "roleAffinity": [
+        "spot"
+      ],
+      "oneLine": "flat engraved-line icons in numbered card frames, fiesta color and carnival woodtype.",
+      "notForUseWhen": "somber minimalism, cold enterprise software, luxury restraint",
+      "pairsPrototypes": [
+        "aesthetic-maximalism",
+        "aesthetic-wacky-pomo",
+        "style-bold-display",
+        "shell-bento-grid"
+      ],
+      "sourceFile": "catalog/illust-loteria-folk-card.md"
+    },
+    "low-poly-paper-3d": {
+      "name": "Low-Poly Paper Craft 3D",
+      "category": "3D",
+      "subCategory": "low-poly-paper",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "faceted polygon surfaces like a paper Pepakura model.",
+      "notForUseWhen": "cute, soft, photoreal",
+      "pairsPrototypes": [
+        "aesthetic-bauhaus",
+        "aesthetic-constructivism",
+        "aesthetic-swiss-modernist"
+      ],
+      "sourceFile": "catalog/illust-low-poly-paper-3d.md"
+    },
+    "lowbrow-kustom-kulture": {
+      "name": "Lowbrow kustom kulture",
+      "category": "Pop surreal / kustom",
+      "subCategory": "lowbrow-kustom-kulture",
+      "role": "hero",
+      "roleAffinity": [
+        "hero"
+      ],
+      "oneLine": "candy-metalflake hot-rod monster art with pinstripe lacquer flourishes and hand-lettered showman script.",
+      "notForUseWhen": "corporate trust surfaces, fintech, minimal editorial, quiet luxury",
+      "pairsPrototypes": [
+        "aesthetic-maximalism",
+        "aesthetic-cluttercore",
+        "style-ransom-glyph-mix",
+        "shell-scrapbook-substrate"
+      ],
+      "sourceFile": "catalog/illust-lowbrow-kustom-kulture.md"
+    },
+    "mary-blair-stylized": {
+      "name": "Mary Blair stylized mid-century",
+      "category": "Mid-century / vintage",
+      "subCategory": "mary-blair-stylized",
+      "role": "hero",
+      "roleAffinity": [
+        "hero"
+      ],
+      "oneLine": "2D stylized characters with bold non-naturalistic color.",
+      "notForUseWhen": "B2B, brutalism, tech",
+      "pairsPrototypes": [
+        "aesthetic-positivity-kawaii",
+        "recipe-editorial-magazine"
+      ],
+      "sourceFile": "catalog/illust-mary-blair-stylized.md"
+    },
+    "mc-escher-paradox": {
+      "name": "M.C. Escher impossible geometry",
+      "category": "Surreal / esoteric",
+      "subCategory": "mc-escher-paradox",
+      "role": "hero",
+      "roleAffinity": [
+        "hero"
+      ],
+      "oneLine": "tessellated repeating shapes that transform.",
+      "notForUseWhen": "friendly consumer, cottagecore",
+      "pairsPrototypes": [
+        "aesthetic-op-art",
+        "aesthetic-constructivism",
+        "recipe-editorial-magazine"
+      ],
+      "sourceFile": "catalog/illust-mc-escher-paradox.md"
+    },
+    "monochrome-set-design": {
+      "name": "Monochrome set-design still life",
+      "category": "3D",
+      "subCategory": "set-design-stage",
+      "role": "hero",
+      "roleAffinity": [
+        "hero"
+      ],
+      "oneLine": "A single-hue 3D prop stage - pink room with pink objects, blue world of blue toys - physical-set-design energy in render form.",
+      "notForUseWhen": "Brief needs realism or documentary trust - the staged set reads art-directed and brand-forward.",
+      "pairsPrototypes": [
+        "aesthetic-monochrome-pop-poster",
+        "recipe-bento-marketing",
+        "aesthetic-positivity-kawaii",
+        "recipe-aurora-marketing"
+      ],
+      "sourceFile": "catalog/illust-monochrome-set-design.md"
+    },
+    "nature-meets-ui": {
+      "name": "Nature-meets-UI interpenetration",
+      "category": "3D",
+      "subCategory": "organic-tech-composite",
+      "role": "hero",
+      "roleAffinity": [
+        "hero"
+      ],
+      "oneLine": "Interface elements physically hosting plant life - topiary growing out of stat cards, vines threading through a dashboard, moss on a button.",
+      "notForUseWhen": "Brief needs literal product screenshots untouched - this style ALTERS the interface with growth.",
+      "pairsPrototypes": [
+        "aesthetic-organic-overgrowth",
+        "aesthetic-pastoral-serene",
+        "aesthetic-solarpunk"
+      ],
+      "sourceFile": "catalog/illust-nature-meets-ui.md"
+    },
+    "noir-comic-ink": {
+      "name": "Noir comic ink",
+      "category": "Hand-drawn / sketch",
+      "subCategory": "ink-noir",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "High-contrast black-and-white ink illustration - brush splatter, dramatic spot blacks, hard-boiled narrative panels.",
+      "notForUseWhen": "Brief is cheerful, pastel, kid-friendly, or corporate-safe - noir ink carries grit.",
+      "pairsPrototypes": [
+        "aesthetic-monochrome-tech-editorial",
+        "recipe-editorial-magazine",
+        "aesthetic-web-brutalism",
+        "recipe-newspaper-of-record",
+        "shell-horizontal-scroll-stage"
+      ],
+      "sourceFile": "catalog/illust-noir-comic-ink.md"
+    },
+    "office-vignettes": {
+      "name": "Office vignettes",
+      "category": "Flat vector",
+      "subCategory": "corporate-memphis",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "polished modern characters with relatable office scenes.",
+      "notForUseWhen": "editorial, brutalism, youth-music",
+      "pairsPrototypes": [
+        "recipe-precision-product-ui",
+        "recipe-bento-marketing"
+      ],
+      "sourceFile": "catalog/illust-office-vignettes.md"
+    },
+    "organic-blob-shapes": {
+      "name": "Organic blob shapes",
+      "category": "Abstract / decoration",
+      "subCategory": "gradient-blob",
+      "role": "decoration",
+      "roleAffinity": [
+        "decoration"
+      ],
+      "oneLine": "asymmetric organic free-form blob shapes.",
+      "notForUseWhen": "brutalism, hairline-restraint",
+      "pairsPrototypes": [
+        "style-aurorism",
+        "aesthetic-frutiger-aero",
+        "recipe-aurora-marketing",
+        "style-glassmorphism"
+      ],
+      "sourceFile": "catalog/illust-organic-blob-shapes.md"
+    },
+    "origami-paper-3d": {
+      "name": "Origami / Folded Paper 3D",
+      "category": "3D",
+      "subCategory": "origami",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "subject built from folded paper planes.",
+      "notForUseWhen": "cyberpunk, brutalism",
+      "pairsPrototypes": [
+        "aesthetic-solarpunk",
+        "aesthetic-coastal-grandmother",
+        "recipe-warm-restraint",
+        "style-skeuomorphism"
+      ],
+      "sourceFile": "catalog/illust-origami-paper-3d.md"
+    },
+    "outline-wireframe-illustration": {
+      "name": "Outline wireframe illustration",
+      "category": "Flat vector",
+      "subCategory": "hairline",
+      "role": "spot-illustration",
+      "roleAffinity": [
+        "spot-illustration"
+      ],
+      "oneLine": "1-2px line, no fill.",
+      "notForUseWhen": "cottagecore, brutalism, kids",
+      "pairsPrototypes": [
+        "style-restrained-hairline",
+        "recipe-precision-product-ui"
+      ],
+      "sourceFile": "catalog/illust-outline-wireframe-illustration.md"
+    },
+    "painterly-3d-hybrid": {
+      "name": "Painterly 3D hybrid",
+      "category": "3D",
+      "subCategory": "render-cinematic",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "Build the character in 3D, then paint light and surface detail into the textures. Keep broad brush strokes visible across the planes of the face and clothing.",
+      "notForUseWhen": "cottagecore, kids brands, restrained-tech, B2B-clean",
+      "pairsPrototypes": [
+        "aesthetic-polished-space-fantasy",
+        "aesthetic-painterly-virtual-world",
+        "aesthetic-cyberpunk",
+        "recipe-editorial-magazine",
+        "recipe-warm-restraint"
+      ],
+      "sourceFile": "catalog/illust-painterly-3d-hybrid.md"
+    },
+    "painterly-mythic-creature": {
+      "name": "Painterly mythic creature",
+      "category": "Hand-drawn / sketch",
+      "subCategory": "loose-painterly",
+      "role": "hero",
+      "roleAffinity": [
+        "hero"
+      ],
+      "oneLine": "A phoenix, stag, serpent, or spirit-bird rendered in loose expressive brushwork - gesture over anatomy, drama in the strokes.",
+      "notForUseWhen": "Brief is technical, minimal, or photoreal - the creature is expressive brushwork, not asset-render.",
+      "pairsPrototypes": [
+        "recipe-editorial-magazine",
+        "aesthetic-dark-academia",
+        "recipe-warm-restraint"
+      ],
+      "sourceFile": "catalog/illust-painterly-mythic-creature.md"
+    },
+    "papercraft-diorama-world": {
+      "name": "Papercraft diorama world",
+      "category": "3D",
+      "subCategory": "paper-craft-scene",
+      "role": "hero",
+      "roleAffinity": [
+        "hero"
+      ],
+      "oneLine": "A whole navigable scene built from visible cut paper - layered card hills, folded houses, tab-and-slot trees - craft-table charm at world scale.",
+      "notForUseWhen": "Brief is premium-sleek or serious-enterprise - paper reads handmade and playful.",
+      "pairsPrototypes": [
+        "aesthetic-positivity-kawaii",
+        "aesthetic-cottagecore",
+        "shell-infinite-canvas",
+        "aesthetic-curly-girly"
+      ],
+      "sourceFile": "catalog/illust-papercraft-diorama-world.md"
+    },
+    "particle-figure": {
+      "name": "Particle-formed figure",
+      "category": "Abstract / decoration",
+      "subCategory": "particle-emergence",
+      "role": "hero",
+      "roleAffinity": [
+        "hero"
+      ],
+      "oneLine": "A creature, object, or figure materializing from thousands of glowing particles - half-dissolved between dust and form.",
+      "notForUseWhen": "Brief is warm, organic, handcrafted, or budget - particles read high-tech and cold.",
+      "pairsPrototypes": [
+        "aesthetic-cosmic-horizon",
+        "aesthetic-bioluminescent-deep",
+        "aesthetic-defi-cosmic",
+        "recipe-ai-foundry-dark",
+        "style-silk-chrome-flow"
+      ],
+      "sourceFile": "catalog/illust-particle-figure.md"
+    },
+    "pastoral-watercolor-bg": {
+      "name": "Pastoral watercolor background",
+      "category": "Anime / manga",
+      "subCategory": "pastoral-watercolor-bg",
+      "role": "hero",
+      "roleAffinity": [
+        "hero"
+      ],
+      "oneLine": "hand-painted watercolor matte background.",
+      "notForUseWhen": "tech, brutalism, neon",
+      "pairsPrototypes": [
+        "aesthetic-cottagecore",
+        "aesthetic-solarpunk",
+        "aesthetic-coastal-grandmother",
+        "recipe-warm-restraint"
+      ],
+      "sourceFile": "catalog/illust-pastoral-watercolor-bg.md"
+    },
+    "patterned-streetwear": {
+      "name": "Patterned streetwear",
+      "category": "Flat vector",
+      "subCategory": "flat-with-pattern",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "bold abstract patterns on clothing (checkerboard, stripes, dots).",
+      "notForUseWhen": "enterprise, serious finance, restrained AI marketing",
+      "pairsPrototypes": [
+        "aesthetic-maximalism",
+        "aesthetic-y2k-memphis-loud",
+        "aesthetic-positivity-kawaii",
+        "aesthetic-acid-design"
+      ],
+      "sourceFile": "catalog/illust-patterned-streetwear.md"
+    },
+    "pixel-bitmap-illustration": {
+      "name": "Pixel bitmap illustration",
+      "category": "3D",
+      "subCategory": "voxel",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "explicit pixel grid, no anti-aliasing.",
+      "notForUseWhen": "cinematic, photoreal, warm-restraint",
+      "pairsPrototypes": [
+        "aesthetic-pixel-8bit-platformer",
+        "aesthetic-pixel-handheld-mono",
+        "aesthetic-pixel-16bit-jrpg",
+        "aesthetic-pixel-arcade",
+        "aesthetic-pixel-modern-cozy",
+        "aesthetic-pixel-isometric-tactics",
+        "style-pixel-bitmap"
+      ],
+      "sourceFile": "catalog/illust-pixel-bitmap-illustration.md"
+    },
+    "plasticine-3d-rougher": {
+      "name": "3D Plasticine (rougher than clay)",
+      "category": "3D",
+      "subCategory": "plasticine",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "oilier surface than clay, more visible tool marks.",
+      "notForUseWhen": "refined, restrained, AI marketing",
+      "pairsPrototypes": [
+        "aesthetic-positivity-kawaii",
+        "aesthetic-corporate-memphis",
+        "aesthetic-wacky-pomo"
+      ],
+      "sourceFile": "catalog/illust-plasticine-3d-rougher.md"
+    },
+    "playful-geometric-people": {
+      "name": "Playful geometric people",
+      "category": "Flat vector",
+      "subCategory": "corporate-memphis",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "modern characters with fun colors + simple abstract shape accents.",
+      "notForUseWhen": "editorial, brutalism",
+      "pairsPrototypes": [
+        "aesthetic-positivity-kawaii",
+        "aesthetic-corporate-memphis",
+        "recipe-bento-marketing"
+      ],
+      "sourceFile": "catalog/illust-playful-geometric-people.md"
+    },
+    "polish-poster-gouache": {
+      "name": "Polish School poster gouache",
+      "category": "Painted poster / vintage",
+      "subCategory": "polish-poster-gouache",
+      "role": "hero",
+      "roleAffinity": [
+        "hero"
+      ],
+      "oneLine": "dark expressive gouache where one symbolic image and hand-painted lettering share a single brush gesture.",
+      "notForUseWhen": "cheerful consumer brands, kids products, clean tech marketing",
+      "pairsPrototypes": [
+        "aesthetic-dark-academia",
+        "aesthetic-surreal-dream-stage",
+        "recipe-editorial-magazine",
+        "style-serif-warm-paper"
+      ],
+      "sourceFile": "catalog/illust-polish-poster-gouache.md"
+    },
+    "pop-art-silkscreen-repeat": {
+      "name": "Pop art silkscreen repeat",
+      "category": "Retro print / pop",
+      "subCategory": "pop-art-silkscreen-repeat",
+      "role": "hero",
+      "roleAffinity": [
+        "hero"
+      ],
+      "oneLine": "the same portrait repeated in a serial grid, each pull drifting off register in fluoro duotones.",
+      "notForUseWhen": "cozy craft brands, pastoral calm, conservative corporate",
+      "pairsPrototypes": [
+        "aesthetic-monochrome-pop-poster",
+        "aesthetic-acid-design",
+        "aesthetic-zine-type-wall",
+        "style-bold-display",
+        "recipe-editorial-magazine"
+      ],
+      "sourceFile": "catalog/illust-pop-art-silkscreen-repeat.md"
+    },
+    "pulp-cover-painted": {
+      "name": "Pulp cover painted noir",
+      "category": "Painted poster / vintage",
+      "subCategory": "pulp-cover-painted",
+      "role": "hero",
+      "roleAffinity": [
+        "hero"
+      ],
+      "oneLine": "mid-century paperback cover painting: brushed dramatic realism with tiered cover lines in taxi yellow and lipstick red.",
+      "notForUseWhen": "family-friendly brands, healthcare, minimal corporate, kids content",
+      "pairsPrototypes": [
+        "recipe-editorial-magazine",
+        "style-bold-display",
+        "aesthetic-monochrome-pop-poster",
+        "shell-hero-stack"
+      ],
+      "sourceFile": "catalog/illust-pulp-cover-painted.md"
+    },
+    "radial-flower-shapes": {
+      "name": "Radial flower shapes",
+      "category": "Abstract / decoration",
+      "subCategory": "geometric-primitive",
+      "role": "decoration",
+      "roleAffinity": [
+        "decoration"
+      ],
+      "oneLine": "flower-like radial shapes, complex stars, mandala-adjacent forms.",
+      "notForUseWhen": "minimalist hairline UI",
+      "pairsPrototypes": [
+        "aesthetic-y2k-memphis-loud",
+        "aesthetic-curly-girly",
+        "aesthetic-positivity-kawaii",
+        "aesthetic-acid-design"
+      ],
+      "sourceFile": "catalog/illust-radial-flower-shapes.md"
+    },
+    "raster-cutout-collage": {
+      "name": "Raster cutout collage",
+      "category": "Mid-century / vintage",
+      "subCategory": "1970s-airbrush",
+      "role": "hero",
+      "roleAffinity": [
+        "hero"
+      ],
+      "oneLine": "photo cutouts assembled into surreal scene.",
+      "notForUseWhen": "B2B, polished SaaS",
+      "pairsPrototypes": [
+        "style-raster-cutout",
+        "aesthetic-anti-design",
+        "aesthetic-acid-design",
+        "recipe-editorial-magazine"
+      ],
+      "sourceFile": "catalog/illust-raster-cutout-collage.md"
+    },
+    "repeating-patterns": {
+      "name": "Repeating patterns",
+      "category": "Abstract / decoration",
+      "subCategory": "geometric-primitive",
+      "role": "decoration",
+      "roleAffinity": [
+        "decoration"
+      ],
+      "oneLine": "tileable repeating patterns.",
+      "notForUseWhen": "cluttered scenes, photoreal",
+      "pairsPrototypes": [
+        "aesthetic-bauhaus",
+        "aesthetic-de-stijl",
+        "aesthetic-corporate-memphis",
+        "recipe-bento-marketing"
+      ],
+      "sourceFile": "catalog/illust-repeating-patterns.md"
+    },
+    "retro-contraption-3d": {
+      "name": "Retro contraption 3D",
+      "category": "3D",
+      "subCategory": "whimsical-machine",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "A whimsical invented machine - part typewriter, part computer, part appliance - rendered in friendly 3D with knobs, tubes, and personality.",
+      "notForUseWhen": "Brief is sleek-premium or serious-enterprise - the machine is deliberately charming and clunky.",
+      "pairsPrototypes": [
+        "aesthetic-cassette-futurism",
+        "aesthetic-wacky-pomo",
+        "recipe-devtools-marketing",
+        "aesthetic-atompunk"
+      ],
+      "sourceFile": "catalog/illust-retro-contraption-3d.md"
+    },
+    "risograph-illustration": {
+      "name": "Risograph 2-color illustration",
+      "category": "Hand-drawn / sketch",
+      "subCategory": "gouache",
+      "role": "spot-illustration",
+      "roleAffinity": [
+        "spot-illustration"
+      ],
+      "oneLine": "2-3 ink colors, semi-transparent overlays.",
+      "notForUseWhen": "enterprise polish, photoreal",
+      "pairsPrototypes": [
+        "recipe-editorial-magazine",
+        "aesthetic-anti-design",
+        "style-raster-cutout"
+      ],
+      "sourceFile": "catalog/illust-risograph-illustration.md"
+    },
+    "saul-bass-cutout": {
+      "name": "Saul Bass cutout collage",
+      "category": "Mid-century / vintage",
+      "subCategory": "saul-bass-cutout",
+      "role": "hero",
+      "roleAffinity": [
+        "hero"
+      ],
+      "oneLine": "bold cut-paper shapes with rough scissor edges.",
+      "notForUseWhen": "friendly SaaS, brutalism, cottagecore",
+      "pairsPrototypes": [
+        "aesthetic-cassette-futurism",
+        "aesthetic-atompunk",
+        "recipe-editorial-magazine",
+        "aesthetic-constructivism"
+      ],
+      "sourceFile": "catalog/illust-saul-bass-cutout.md"
+    },
+    "sculptural-3d-object": {
+      "name": "Sculptural 3D object",
+      "category": "3D",
+      "subCategory": "abstract-form",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "One abstract gallery-grade form - a twisted ribbon, stacked discs, eroded stone, a perfect knot - single material, studio-lit, plinth-ready.",
+      "notForUseWhen": "Brief needs depicted subjects or narrative - the form is abstract and mute by design.",
+      "pairsPrototypes": [
+        "aesthetic-sculptural-minimal",
+        "recipe-neo-grotesque-portfolio",
+        "recipe-bento-marketing",
+        "aesthetic-anti-design"
+      ],
+      "sourceFile": "catalog/illust-sculptural-3d-object.md"
+    },
+    "segmented-circle-shapes": {
+      "name": "Segmented circle shapes",
+      "category": "Abstract / decoration",
+      "subCategory": "geometric-primitive",
+      "role": "decoration",
+      "roleAffinity": [
+        "decoration"
+      ],
+      "oneLine": "clean geometric circles with variations: dotted, double-stroked, segmented.",
+      "notForUseWhen": "cluttered scenes",
+      "pairsPrototypes": [
+        "aesthetic-bauhaus",
+        "aesthetic-de-stijl",
+        "aesthetic-swiss-modernist",
+        "recipe-swiss-grid"
+      ],
+      "sourceFile": "catalog/illust-segmented-circle-shapes.md"
+    },
+    "shinkai-hyperreal-anime": {
+      "name": "Makoto Shinkai hyperreal anime",
+      "category": "Anime / manga",
+      "subCategory": "shinkai-hyperreal",
+      "role": "hero",
+      "roleAffinity": [
+        "hero"
+      ],
+      "oneLine": "near-photographic anime backgrounds with stratus clouds.",
+      "notForUseWhen": "B2B serious, brutalism",
+      "pairsPrototypes": [
+        "aesthetic-cottagecore",
+        "recipe-warm-restraint",
+        "aesthetic-coastal-grandmother"
+      ],
+      "sourceFile": "catalog/illust-shinkai-hyperreal-anime.md"
+    },
+    "shoujo-soft-line-anime": {
+      "name": "Shoujo soft-line anime",
+      "category": "Anime / manga",
+      "subCategory": "shoujo-soft-line",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "delicate thin character lines.",
+      "notForUseWhen": "B2B, brutalism",
+      "pairsPrototypes": [
+        "aesthetic-positivity-kawaii",
+        "aesthetic-curly-girly",
+        "aesthetic-pc-98"
+      ],
+      "sourceFile": "catalog/illust-shoujo-soft-line-anime.md"
+    },
+    "silver-age-comic-print": {
+      "name": "Silver-age comic print",
+      "category": "Retro print / pop",
+      "subCategory": "silver-age-comic-print",
+      "role": "hero",
+      "roleAffinity": [
+        "hero"
+      ],
+      "oneLine": "ben-day dot fills and misregistered CMY flats on aged pulp newsprint.",
+      "notForUseWhen": "luxury minimalism, serious finance, quiet editorial calm",
+      "pairsPrototypes": [
+        "aesthetic-wacky-pomo",
+        "aesthetic-y2k-memphis-loud",
+        "style-bold-display",
+        "style-neubrutalism"
+      ],
+      "sourceFile": "catalog/illust-silver-age-comic-print.md"
+    },
+    "simplified-hands-3d": {
+      "name": "Simplified hands 3D",
+      "category": "3D",
+      "subCategory": "render-cinematic",
+      "role": "spot-illustration",
+      "roleAffinity": [
+        "spot-illustration"
+      ],
+      "oneLine": "anatomically simplified but realistically lit hand renders.",
+      "notForUseWhen": "cartoon contexts, brutalism, dense data UI",
+      "pairsPrototypes": [
+        "style-liquid-glass",
+        "style-sf-pro-ios",
+        "recipe-ios-system"
+      ],
+      "sourceFile": "catalog/illust-simplified-hands-3d.md"
+    },
+    "skate-deck-silkscreen": {
+      "name": "Skate deck silkscreen",
+      "category": "Print / street",
+      "subCategory": "skate-deck-silkscreen",
+      "role": "hero",
+      "roleAffinity": [
+        "hero"
+      ],
+      "oneLine": "80s-90s skate deck graphics: silkscreened screaming-skull art with brush-scrawl lettering in neon on grip-tape black.",
+      "notForUseWhen": "corporate trust surfaces, healthcare, luxury restraint, quiet editorial",
+      "pairsPrototypes": [
+        "aesthetic-zine-type-wall",
+        "aesthetic-acid-design",
+        "style-brutalist-raw",
+        "shell-scrapbook-substrate"
+      ],
+      "sourceFile": "catalog/illust-skate-deck-silkscreen.md"
+    },
+    "skeuomorphic-detailed": {
+      "name": "Skeuomorphic detailed object",
+      "category": "3D",
+      "subCategory": "render-cinematic",
+      "role": "spot-illustration",
+      "roleAffinity": [
+        "spot-illustration"
+      ],
+      "oneLine": "photoreal materials - leather stitch, brushed metal, wood grain.",
+      "notForUseWhen": "flat-vector marketing, brutalism",
+      "pairsPrototypes": [
+        "style-skeuomorphism",
+        "recipe-warm-restraint"
+      ],
+      "sourceFile": "catalog/illust-skeuomorphic-detailed.md"
+    },
+    "solidarity-agitprop-flat": {
+      "name": "Solidarity agitprop flat",
+      "category": "Print / propaganda",
+      "subCategory": "solidarity-agitprop-flat",
+      "role": "hero",
+      "roleAffinity": [
+        "hero"
+      ],
+      "oneLine": "tricontinental solidarity poster: symbolic flat figures and raised fists in three to four unmodulated silkscreen inks on cream.",
+      "notForUseWhen": "soft lifestyle brands, luxury, whimsical kids content, neutral corporate tone",
+      "pairsPrototypes": [
+        "aesthetic-constructivism",
+        "recipe-brutalist-web",
+        "style-bold-display",
+        "aesthetic-monochrome-pop-poster"
+      ],
+      "sourceFile": "catalog/illust-solidarity-agitprop-flat.md"
+    },
+    "space-doodles": {
+      "name": "Space doodles",
+      "category": "Flat vector",
+      "subCategory": "geometric-mid-century",
+      "role": "spot-illustration",
+      "roleAffinity": [
+        "spot-illustration"
+      ],
+      "oneLine": "retro-futurist space doodles: rockets, planets, astronauts.",
+      "notForUseWhen": "photoreal, dense data UI",
+      "pairsPrototypes": [
+        "aesthetic-atompunk",
+        "aesthetic-cassette-futurism",
+        "aesthetic-frutiger-eco"
+      ],
+      "sourceFile": "catalog/illust-space-doodles.md"
+    },
+    "sports-characters": {
+      "name": "Sports characters",
+      "category": "Flat vector",
+      "subCategory": "corporate-memphis",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "sports characters (basketball, baseball, soccer).",
+      "notForUseWhen": "editorial",
+      "pairsPrototypes": [
+        "aesthetic-corporate-memphis",
+        "aesthetic-positivity-kawaii"
+      ],
+      "sourceFile": "catalog/illust-sports-characters.md"
+    },
+    "sticker-cutout-puffy": {
+      "name": "Sticker cutout puffy",
+      "category": "Abstract / decoration",
+      "subCategory": "sticker-cutout",
+      "role": "decoration",
+      "roleAffinity": [
+        "decoration"
+      ],
+      "oneLine": "subject with white halo outline like die-cut sticker.",
+      "notForUseWhen": "editorial restraint, brutalism",
+      "pairsPrototypes": [
+        "shell-scrapbook-substrate",
+        "aesthetic-cluttercore",
+        "recipe-bento-marketing"
+      ],
+      "sourceFile": "catalog/illust-sticker-cutout-puffy.md"
+    },
+    "stylized-3d-avatar": {
+      "name": "Stylized 3D self-avatar",
+      "category": "3D",
+      "subCategory": "character-avatar",
+      "role": "mascot",
+      "roleAffinity": [
+        "mascot"
+      ],
+      "oneLine": "A feature-film stylized 3D character portrait of a REAL person - the designer/founder as their own hero asset.",
+      "notForUseWhen": "Brief is corporate-formal, luxury, or anonymous-brand - a personal avatar centers an individual.",
+      "pairsPrototypes": [
+        "recipe-neo-grotesque-portfolio",
+        "aesthetic-positivity-kawaii",
+        "recipe-devtools-marketing"
+      ],
+      "sourceFile": "catalog/illust-stylized-3d-avatar.md"
+    },
+    "team-hero-stylized-pbr": {
+      "name": "Team hero with stylized PBR",
+      "category": "3D",
+      "subCategory": "plastic-glossy",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "Exaggerate proportions for a recognizable silhouette. Use physically based materials and broad, deliberately placed highlights to keep the character readable in motion.",
+      "notForUseWhen": "restrained-editorial, brutalism, cottagecore, premium-luxury-restraint",
+      "pairsPrototypes": [
+        "aesthetic-positivity-kawaii",
+        "aesthetic-frutiger-aero",
+        "aesthetic-polished-space-fantasy",
+        "recipe-bento-marketing",
+        "style-claymorphism"
+      ],
+      "sourceFile": "catalog/illust-team-hero-stylized-pbr.md"
+    },
+    "thick-border-cartoon": {
+      "name": "Thick-border cartoon (neubrutalism vector)",
+      "category": "Flat vector",
+      "subCategory": "thick-border-cartoon",
+      "role": "spot-illustration",
+      "roleAffinity": [
+        "spot-illustration"
+      ],
+      "oneLine": "4-6px black outline around everything.",
+      "notForUseWhen": "warm-restraint, editorial, refined",
+      "pairsPrototypes": [
+        "style-neubrutalism",
+        "aesthetic-neubrutalism",
+        "recipe-brutalist-web",
+        "aesthetic-web-brutalism"
+      ],
+      "sourceFile": "catalog/illust-thick-border-cartoon.md"
+    },
+    "toyism-symbol-pop": {
+      "name": "Toyism symbol pop",
+      "category": "Geometric / symbol pop",
+      "subCategory": "toyism-symbol-pop",
+      "role": "hero",
+      "roleAffinity": [
+        "hero"
+      ],
+      "oneLine": "hand-painted symbol-set pop: flat primary glyphs assembled from a shared vocabulary, with spray, brush and stamp paint textures.",
+      "notForUseWhen": "photoreal product marketing, luxury restraint, organic hand-drawn warmth",
+      "pairsPrototypes": [
+        "aesthetic-bauhaus",
+        "aesthetic-de-stijl",
+        "style-flat-design",
+        "aesthetic-neubrutalism"
+      ],
+      "sourceFile": "catalog/illust-toyism-symbol-pop.md"
+    },
+    "translucent-elements": {
+      "name": "Translucent elements",
+      "category": "3D",
+      "subCategory": "jelly-gummy",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "Give fire, water, earth or air a personality. Let the physical behavior of the element determine silhouette, movement and light transmission.",
+      "notForUseWhen": "brutalism, restrained-editorial, B2B-clean, gritty-documentary",
+      "pairsPrototypes": [
+        "style-liquid-glass",
+        "style-glassmorphism",
+        "style-aurorism",
+        "aesthetic-frutiger-aero",
+        "recipe-aurora-marketing"
+      ],
+      "sourceFile": "catalog/illust-translucent-elements.md"
+    },
+    "typo-art-nouveau-ornament": {
+      "name": "Art Nouveau ornamental lettering",
+      "category": "Illustrative typography",
+      "subCategory": "art-nouveau-ornament",
+      "role": "typography",
+      "roleAffinity": [
+        "typography"
+      ],
+      "oneLine": "letterforms entwined with floral vines, buds, tendrils.",
+      "notForUseWhen": "tech, brutalism, neon",
+      "pairsPrototypes": [
+        "recipe-warm-restraint",
+        "aesthetic-dark-academia",
+        "aesthetic-cottagecore"
+      ],
+      "sourceFile": "catalog/illust-typo-art-nouveau-ornament.md"
+    },
+    "typo-blackletter-neo-gothic": {
+      "name": "Blackletter / Neo-Gothic illustrative",
+      "category": "Illustrative typography",
+      "subCategory": "blackletter-neo-gothic",
+      "role": "typography",
+      "roleAffinity": [
+        "typography"
+      ],
+      "oneLine": "blackletter foundation with sharp ornate flourishes.",
+      "notForUseWhen": "friendly SaaS, Bauhaus, kawaii",
+      "pairsPrototypes": [
+        "aesthetic-cottagegoth",
+        "aesthetic-dark-academia",
+        "aesthetic-corporate-grunge"
+      ],
+      "sourceFile": "catalog/illust-typo-blackletter-neo-gothic.md"
+    },
+    "typo-bubble-graffiti": {
+      "name": "Bubble graffiti display",
+      "category": "Illustrative typography",
+      "subCategory": "bubble-graffiti",
+      "role": "typography",
+      "roleAffinity": [
+        "typography"
+      ],
+      "oneLine": "rounded chunky bubble letterforms.",
+      "notForUseWhen": "B2B, editorial restraint",
+      "pairsPrototypes": [
+        "aesthetic-urbling",
+        "aesthetic-y2k-memphis-loud",
+        "aesthetic-acid-graphics"
+      ],
+      "sourceFile": "catalog/illust-typo-bubble-graffiti.md"
+    },
+    "typo-dry-brush-grunge": {
+      "name": "Dry-brush grunge display",
+      "category": "Illustrative typography",
+      "subCategory": "dry-brush-grunge",
+      "role": "typography",
+      "roleAffinity": [
+        "typography"
+      ],
+      "oneLine": "Ragged dry-brush strokes doing the job of headline type - each letter a single fast pass of a starved brush, bristle streaks and broken edges left in. Ash white and ember orange on carbon black, with crackle and cinder texture soaking the whole frame. Fire-and-ash energy: the type looks scorched, not painted.",
+      "notForUseWhen": "friendly consumer onboarding, pastel wellness, precise fintech, kids products",
+      "pairsPrototypes": [
+        "style-brutalist-raw",
+        "aesthetic-corporate-grunge",
+        "aesthetic-luxury-cinematic-dark",
+        "material-ink-wash-sumi-e"
+      ],
+      "sourceFile": "catalog/illust-typo-dry-brush-grunge.md"
+    },
+    "typo-fella-anti-design": {
+      "name": "Ed Fella anti-design hand-letter",
+      "category": "Illustrative typography",
+      "subCategory": "fella-anti-design",
+      "role": "typography",
+      "roleAffinity": [
+        "typography"
+      ],
+      "oneLine": "intentionally misshapen, irregular hand-lettered glyphs.",
+      "notForUseWhen": "enterprise, polished SaaS",
+      "pairsPrototypes": [
+        "aesthetic-anti-design",
+        "aesthetic-web-brutalism",
+        "recipe-brutalist-web",
+        "aesthetic-corporate-grunge"
+      ],
+      "sourceFile": "catalog/illust-typo-fella-anti-design.md"
+    },
+    "typo-hand-lettered-editorial": {
+      "name": "Hand-lettered editorial (modern brush)",
+      "category": "Illustrative typography",
+      "subCategory": "hand-lettered-editorial",
+      "role": "typography",
+      "roleAffinity": [
+        "typography"
+      ],
+      "oneLine": "bespoke brush lettering with confident smooth curves.",
+      "notForUseWhen": "brutalism, sans-only design system",
+      "pairsPrototypes": [
+        "recipe-editorial-magazine",
+        "recipe-warm-restraint",
+        "style-serif-warm-paper"
+      ],
+      "sourceFile": "catalog/illust-typo-hand-lettered-editorial.md"
+    },
+    "typo-letter-scatter": {
+      "name": "Letterform dispersal display",
+      "category": "Illustrative typography",
+      "subCategory": "letter-scatter",
+      "role": "typography",
+      "roleAffinity": [
+        "typography"
+      ],
+      "oneLine": "Heavy monochrome display type whose glyphs break loose and scatter - letters dissolve off a word's trailing edge into flocks, streams and weather that literally depict the word's meaning. Type as image: RIVER's letters spill into a winding current of small glyphs, a bird word bursts into a flock.",
+      "notForUseWhen": "dense data UI, long-form reading surfaces, playful candy-color branding",
+      "pairsPrototypes": [
+        "style-bold-display",
+        "aesthetic-monochrome-tech-editorial",
+        "recipe-editorial-magazine",
+        "style-oversized-neo-grotesque",
+        "aesthetic-swiss-modernist"
+      ],
+      "sourceFile": "catalog/illust-typo-letter-scatter.md"
+    },
+    "typo-massin-stage": {
+      "name": "Typographic theatre",
+      "category": "Illustrative typography",
+      "subCategory": "massin-stage",
+      "role": "typography",
+      "roleAffinity": [
+        "typography"
+      ],
+      "oneLine": "Type performed as dialogue on a paper stage - every voice gets its own color, size and attack. The shouting character is a wall of towering rubber-stamped capitals slammed at an angle; the timid reply shrinks word by word, cascading down the page in perspective until it trails off into scattered characters. Speech made visible through scale, direction and ink pressure alone.",
+      "notForUseWhen": "calm reading apps, luxury restraint, data-dense dashboards, corporate reassurance",
+      "pairsPrototypes": [
+        "aesthetic-zine-type-wall",
+        "style-ransom-glyph-mix",
+        "aesthetic-neubrutalism-monochrome-editorial",
+        "recipe-editorial-magazine"
+      ],
+      "sourceFile": "catalog/illust-typo-massin-stage.md"
+    },
+    "typo-metallic-gothic-luxury": {
+      "name": "Metallic gothic luxury lettering",
+      "category": "Illustrative typography",
+      "subCategory": "metallic-gothic-luxury",
+      "role": "typography",
+      "roleAffinity": [
+        "typography"
+      ],
+      "oneLine": "Gothic jewelry lettering - **Cloister Black** blackletter (Morris Fuller Benton, 1904 - Old English style) rendered in chrome / silver-jewelry finish, with crosses, daggers, fleur-de-lis, and occasional gemstone accents filling the counters. Streetwear-luxury register. The intersection of `illust-typo-blackletter-neo-gothic` (the raw blackletter form) and `illust-typo-y2k-chrome-3d` (the chrome-extruded treatment) - distinct from both because it commits to BOTH together as a coherent brand-bling identity.",
+      "notForUseWhen": "B2B, restrained editorial, Bauhaus, cottagecore",
+      "pairsPrototypes": [
+        "aesthetic-urbling",
+        "aesthetic-y2k-futurism",
+        "style-holographic",
+        "aesthetic-crypto-degen"
+      ],
+      "sourceFile": "catalog/illust-typo-metallic-gothic-luxury.md"
+    },
+    "typo-signpainter-chalk": {
+      "name": "Victorian signpainter chalk",
+      "category": "Illustrative typography",
+      "subCategory": "signpainter-chalk",
+      "role": "typography",
+      "roleAffinity": [
+        "typography"
+      ],
+      "oneLine": "Ornamented signpainter lettering on a near-black ground - gilded script with swash flourishes over chalk-textured small caps, framed by engraved rules, tickets and celestial ornament. The register of the Victorian shopfront and the tavern chalkboard at once.",
+      "notForUseWhen": "tech-minimal, kinetic-loud youth brands, clinical SaaS dashboards",
+      "pairsPrototypes": [
+        "aesthetic-dark-academia",
+        "style-serif-warm-paper",
+        "material-parchment",
+        "aesthetic-luxury-cinematic-dark"
+      ],
+      "sourceFile": "catalog/illust-typo-signpainter-chalk.md"
+    },
+    "typo-vector-musica": {
+      "name": "Vector Música typographic illustration",
+      "category": "Illustrative typography",
+      "subCategory": "hand-lettered-editorial",
+      "role": "typography",
+      "roleAffinity": [
+        "typography"
+      ],
+      "oneLine": "music-festival poster lettering: chunky display + decorative motif.",
+      "notForUseWhen": "editorial restraint, B2B",
+      "pairsPrototypes": [
+        "aesthetic-vector-vector-musica",
+        "aesthetic-acid-design",
+        "aesthetic-vaporwave"
+      ],
+      "sourceFile": "catalog/illust-typo-vector-musica.md"
+    },
+    "typo-vectorheart-industrial-futurist": {
+      "name": "Vectorheart industrial-futurist",
+      "category": "Illustrative typography",
+      "subCategory": "vectorheart-decorative",
+      "role": "typography",
+      "roleAffinity": [
+        "typography"
+      ],
+      "oneLine": "Treat display lettering like the livery of a futuristic race team. Condensed lettering, modular symbols and striped panels carry the sense of speed.",
+      "notForUseWhen": "cottagecore, romantic-craft, warm-paper editorial",
+      "pairsPrototypes": [
+        "aesthetic-vector-neovectorheart",
+        "aesthetic-vector-vectorbloom",
+        "aesthetic-cyberpunk",
+        "recipe-devtools-marketing",
+        "recipe-ai-foundry-dark",
+        "style-brutalist-raw"
+      ],
+      "sourceFile": "catalog/illust-typo-vectorheart-industrial-futurist.md"
+    },
+    "typo-vintage-type-revival": {
+      "name": "Vintage display type revival",
+      "category": "Illustrative typography",
+      "subCategory": "house-industries-revival",
+      "role": "typography",
+      "roleAffinity": [
+        "typography"
+      ],
+      "oneLine": "mid-century American commercial lettering revival.",
+      "notForUseWhen": "brutalism, tech-futurist",
+      "pairsPrototypes": [
+        "aesthetic-cassette-futurism",
+        "aesthetic-coastal-grandmother",
+        "recipe-warm-restraint",
+        "recipe-editorial-magazine"
+      ],
+      "sourceFile": "catalog/illust-typo-vintage-type-revival.md"
+    },
+    "typo-weingart-deconstructed": {
+      "name": "Weingart deconstructed typography",
+      "category": "Illustrative typography",
+      "subCategory": "weingart-deconstructed",
+      "role": "typography",
+      "roleAffinity": [
+        "typography"
+      ],
+      "oneLine": "letterforms stretched to extreme spacing, layered halftones.",
+      "notForUseWhen": "friendly consumer UI, kids, Y2K bling",
+      "pairsPrototypes": [
+        "aesthetic-web-brutalism",
+        "recipe-brutalist-web",
+        "aesthetic-swiss-modernist",
+        "recipe-editorial-magazine"
+      ],
+      "sourceFile": "catalog/illust-typo-weingart-deconstructed.md"
+    },
+    "typo-wildstyle-blackbook": {
+      "name": "Wildstyle blackbook marker",
+      "category": "Illustrative typography",
+      "subCategory": "wildstyle-blackbook",
+      "role": "typography",
+      "roleAffinity": [
+        "typography"
+      ],
+      "oneLine": "Angular interlocked wildstyle graffiti lettering worked up in marker on sketchbook paper - the writer's blackbook register, not the finished wall.",
+      "notForUseWhen": "corporate trust, luxury restraint, quiet editorial, fintech",
+      "pairsPrototypes": [
+        "aesthetic-urbling",
+        "aesthetic-acid-design",
+        "aesthetic-zine-type-wall",
+        "style-raster-cutout"
+      ],
+      "sourceFile": "catalog/illust-typo-wildstyle-blackbook.md"
+    },
+    "typo-wood-type-letterpress": {
+      "name": "Wood-type letterpress slab",
+      "category": "Illustrative typography",
+      "subCategory": "wood-type-letterpress",
+      "role": "typography",
+      "roleAffinity": [
+        "typography"
+      ],
+      "oneLine": "chunky slab letterforms with grain showing through ink.",
+      "notForUseWhen": "tech, brutalism",
+      "pairsPrototypes": [
+        "aesthetic-cottagecore",
+        "recipe-warm-restraint",
+        "recipe-editorial-magazine",
+        "aesthetic-corporate-grunge"
+      ],
+      "sourceFile": "catalog/illust-typo-wood-type-letterpress.md"
+    },
+    "typo-y2k-chrome-3d": {
+      "name": "Y2K Chrome 3D typography",
+      "category": "Illustrative typography",
+      "subCategory": "y2k-chrome-3d",
+      "role": "typography",
+      "roleAffinity": [
+        "typography"
+      ],
+      "oneLine": "bulbous 3D letterforms with chrome / liquid metal surface.",
+      "notForUseWhen": "editorial restraint, B2B, Bauhaus",
+      "pairsPrototypes": [
+        "aesthetic-y2k-futurism",
+        "aesthetic-y2k-memphis-loud",
+        "aesthetic-vaporwave",
+        "aesthetic-frutiger-chromecore"
+      ],
+      "sourceFile": "catalog/illust-typo-y2k-chrome-3d.md"
+    },
+    "vibrant-folk-festival": {
+      "name": "Vibrant folk festival in 3D",
+      "category": "3D",
+      "subCategory": "render-cinematic",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "Draw on the craft traditions of Día de los Muertos. Build a luminous city full of suspended paper cutouts, glowing marigolds, painted skulls and brightly colored folk sculptures.",
+      "notForUseWhen": "restrained-editorial, brutalism, B2B-clean, cyberpunk",
+      "pairsPrototypes": [
+        "aesthetic-cluttercore",
+        "aesthetic-maximalism",
+        "aesthetic-positivity-kawaii",
+        "recipe-editorial-magazine"
+      ],
+      "sourceFile": "catalog/illust-vibrant-folk-festival.md"
+    },
+    "victorian-psychedelic": {
+      "name": "Victorian psychedelic",
+      "category": "Mid-century / vintage",
+      "subCategory": "victorian-psychedelic",
+      "role": "hero",
+      "roleAffinity": [
+        "hero"
+      ],
+      "oneLine": "Victorian circus display type paired with flat-color psychedelic flowing-figure illustration in a candy palette on cream.",
+      "notForUseWhen": "dark tech, brutalism, clinical dashboards, somber editorial",
+      "pairsPrototypes": [
+        "aesthetic-avantropop",
+        "aesthetic-wacky-pomo",
+        "recipe-editorial-magazine",
+        "style-editorial-italic-accent"
+      ],
+      "sourceFile": "catalog/illust-victorian-psychedelic.md"
+    },
+    "vintage-seed-lithograph": {
+      "name": "Vintage seed-packet lithograph",
+      "category": "Vintage commercial print",
+      "subCategory": "vintage-seed-lithograph",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "saturated chromolithograph produce under arched seedsman lettering on buff paper.",
+      "notForUseWhen": "dark tech futurism, neon nightlife, sterile clinical UI",
+      "pairsPrototypes": [
+        "aesthetic-pastoral-serene",
+        "aesthetic-industrial-catalog",
+        "style-serif-warm-paper",
+        "recipe-warm-restraint"
+      ],
+      "sourceFile": "catalog/illust-vintage-seed-lithograph.md"
+    },
+    "volumetric-emotion": {
+      "name": "Volumetric emotion",
+      "category": "3D",
+      "subCategory": "fluffy-plush",
+      "role": "subject",
+      "roleAffinity": [
+        "subject"
+      ],
+      "oneLine": "Represent an emotion as an expressive 3D figure made of colored particles. The edge glow should soften its outline without losing the gesture.",
+      "notForUseWhen": "brutalism, cyberpunk, restrained-editorial, B2B-clean",
+      "pairsPrototypes": [
+        "aesthetic-positivity-kawaii",
+        "recipe-warm-restraint",
+        "style-aurorism",
+        "style-claymorphism",
+        "aesthetic-frutiger-aero"
+      ],
+      "sourceFile": "catalog/illust-volumetric-emotion.md"
+    },
+    "voxel-miniatures": {
+      "name": "Voxel miniatures",
+      "category": "3D",
+      "subCategory": "voxel",
+      "role": "spot-illustration",
+      "roleAffinity": [
+        "spot-illustration"
+      ],
+      "oneLine": "3D pixel art - cubes assembled into figures.",
+      "notForUseWhen": "editorial, brutalism, warm-restraint",
+      "pairsPrototypes": [
+        "aesthetic-pixel-modern-cozy",
+        "aesthetic-pixel-16bit-jrpg",
+        "aesthetic-pixel-arcade",
+        "aesthetic-rgb-gamer"
+      ],
+      "sourceFile": "catalog/illust-voxel-miniatures.md"
+    },
+    "wireframe-3d": {
+      "name": "3D Wireframe / Mesh",
+      "category": "3D",
+      "subCategory": "wireframe",
+      "role": "spot-illustration",
+      "roleAffinity": [
+        "spot-illustration"
+      ],
+      "oneLine": "polygon mesh wireframe shown without solid fill.",
+      "notForUseWhen": "warm consumer, cottagecore, friendly",
+      "pairsPrototypes": [
+        "aesthetic-cyberpunk",
+        "aesthetic-cassette-futurism",
+        "recipe-terminal-on-web",
+        "recipe-ai-foundry-dark"
+      ],
+      "sourceFile": "catalog/illust-wireframe-3d.md"
+    },
+    "woodblock-ukiyoe": {
+      "name": "Japanese woodblock print",
+      "category": "Traditional print / engraving",
+      "subCategory": "woodblock-ukiyoe",
+      "role": "hero",
+      "roleAffinity": [
+        "hero"
+      ],
+      "oneLine": "carved-line mountain landscapes in indigo ink on warm washi paper.",
+      "notForUseWhen": "glossy tech marketing, neon cyberpunk, corporate SaaS flat vector",
+      "pairsPrototypes": [
+        "aesthetic-japanese-poster-layout",
+        "style-serif-warm-paper",
+        "recipe-editorial-magazine",
+        "recipe-brand-story-journey",
+        "shell-centered-column"
+      ],
+      "sourceFile": "catalog/illust-woodblock-ukiyoe.md"
+    }
+  }
+}

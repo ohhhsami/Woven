@@ -63,7 +63,7 @@ I want to lock direction before drawing - taste decisions belong to you, not me.
     <!-- emit photo / illust ONLY when the decisionTree hits AND the orchestrator gate is open (step-neg1-register.md) -->
     <image axis="photo"     src=".prototype-options/<TURN_SLUG>/option-1-photo.png"     alt="Photo · <photo-styleId>"/>
     <image axis="illust"    src=".prototype-options/<TURN_SLUG>/option-1-illust.png"    alt="Illust · <illust-styleId>"/>
-    <badge>auto-preview · no LLM · 5 axes recoloured from design-library/</badge>
+    <badge>auto-preview · no LLM · 5 axes recoloured from catalog/</badge>
   </opt>
 
   <opt value="2">
@@ -82,7 +82,7 @@ I want to lock direction before drawing - taste decisions belong to you, not me.
     <image axis="style"     src=".prototype-options/<TURN_SLUG>/option-2-style.png"     alt="Style · <style-Y>"/>
     <image axis="shell"     src=".prototype-options/<TURN_SLUG>/option-2-shell.png"     alt="Shell · <shell-X>"/>
     <!-- omit photo / illust <image> tags when the decisionTree returns no hit, the orchestrator gate is closed, or the source PNG hasn't been added to the library yet - the text register strip from step-neg1-register.md still carries that info -->
-    <badge>auto-preview · no LLM · 3 axes recoloured from design-library/</badge>
+    <badge>auto-preview · no LLM · 3 axes recoloured from catalog/</badge>
   </opt>
 
   <opt value="3">
@@ -122,7 +122,7 @@ Per-`<opt>` child tags (all optional, but `<label>` is effectively required beca
 - `<display font="<Google-Fonts family>">text</display>` - display sample. The chat lazy-loads the family via Google Fonts CSS link and renders the text in that family with a tasteful display weight (700-800) and tight tracking. Use a REAL candidate headline from the brief, not "Aa Bb" placeholder.
 - `<body font="<Google-Fonts family>">text</body>` - body sample. Same shape as `<display>` but rendered at body size with normal weight. Use a REAL candidate body sentence from the brief.
 - `<image axis="aesthetic|style|shell|photo|illust" src="..." alt="..."/>` - per-axis recoloured library preview. **Emit one `<image>` tag per always-emit + registered axis** (3 to 5 per option: aesthetic + style + shell always; photo / illust only when the corresponding decisionTree hits AND the orchestrator gate is open AND the source PNG exists). The chat renders them as a horizontal strip with the axis name as caption under each thumbnail; the strip wraps to a second row when there are more than 3 cells. The `axis="..."` attribute is REQUIRED - it drives the caption and the layout order (**aesthetic · style · shell · photo · illust**, left to right, top to bottom - aesthetic and style first because they're the visually decisive pair). The chat resolves `src` via `apiUrl()`, so project context is preserved automatically. Click-to-zoom wired by default.
-- `<badge>...</badge>` - short footer line, typically `auto-preview · no LLM · N axes recoloured from design-library/` where N is the actual count of `<image>` tags this option emits (3-5). The chat prepends an `◉` glyph in the accent colour.
+- `<badge>...</badge>` - short footer line, typically `auto-preview · no LLM · N axes recoloured from catalog/` where N is the actual count of `<image>` tags this option emits (3-5). The chat prepends an `◉` glyph in the accent colour.
 
 What the agent does NOT need to emit:
 
@@ -165,7 +165,7 @@ Each `<opt>` emits a `<badge>` child whose text the chat prepends with a `◉` g
 - **Type sample** - the candidate strings come from the brief; the chat's `ensureGoogleFontFamily` lazy-loads the family via a `<link>` and renders in the real face.
 - **Library preview images** - `scripts/prototype-recolor.py` is pure OKLab/RBF math, no model. A deterministic colour swap of baked references (one per axis), NOT a fresh generation.
 
-Recommended badge text per option: `auto-preview · no LLM · N axes recoloured from design-library/` where N is the actual `<image>` tag count for that option (3-5: always aesthetic + style + shell; +1 each for photo / illust when those gates open). Under 80 chars. The `◉` glyph is added automatically; do NOT include it yourself.
+Recommended badge text per option: `auto-preview · no LLM · N axes recoloured from catalog/` where N is the actual `<image>` tag count for that option (3-5: always aesthetic + style + shell; +1 each for photo / illust when those gates open). Under 80 chars. The `◉` glyph is added automatically; do NOT include it yourself.
 
 ## Which library images to preview per option - ONE image PER COMMITTED + REGISTERED AXIS
 
@@ -177,11 +177,11 @@ The user is comparing three directions across multiple axes (aesthetic, style, s
 
 | Axis | When to emit | Source PNG path |
 |---|---|---|
-| `aesthetic` | ALWAYS. When the option's *committed* aesthetic is `(none)`, the agent still picks a **representative** aesthetic for the visual - closest-shipped fit for the option's style (see "(none)" fallback rules below). The committed `<axes>` text on the option still reads `Aesthetic: (none)`; the image is illustrative only. | `design-library/aesthetic-<id>-ui.png` |
-| `style` | ALWAYS | `design-library/style-<id>-ui.png` |
-| `shell` | ALWAYS | `design-library/shell-<id>-ui.png` |
-| `photo` | When the option's picks resolve to a photography decisionTree hit AND the photography orchestrator is on AND `imageGen` is wired (see step-neg1-register.md gates) | `design-library/photo-<styleId>-ui.png` |
-| `illust` | When the option's picks resolve to an illustration decisionTree hit AND the illustration orchestrator is on AND `imageGen` is wired (see step-neg1-register.md gates) | `design-library/illust-<styleId>-ui.png` |
+| `aesthetic` | ALWAYS. When the option's *committed* aesthetic is `(none)`, the agent still picks a **representative** aesthetic for the visual - closest-shipped fit for the option's style (see "(none)" fallback rules below). The committed `<axes>` text on the option still reads `Aesthetic: (none)`; the image is illustrative only. | `catalog/aesthetic-<id>-ui.png` |
+| `style` | ALWAYS | `catalog/style-<id>-ui.png` |
+| `shell` | ALWAYS | `catalog/shell-<id>-ui.png` |
+| `photo` | When the option's picks resolve to a photography decisionTree hit AND the photography orchestrator is on AND `imageGen` is wired (see step-neg1-register.md gates) | `catalog/photo-<styleId>-ui.png` |
+| `illust` | When the option's picks resolve to an illustration decisionTree hit AND the illustration orchestrator is on AND `imageGen` is wired (see step-neg1-register.md gates) | `catalog/illust-<styleId>-ui.png` |
 
 ### Aesthetic `(none)` fallback - which representative aesthetic to use
 
@@ -210,13 +210,13 @@ The representative pick is illustrative, NOT committal - when the user picks the
 
 **Result:** each option emits **2 to 5 `<image>` tags** depending on its picks and the orchestrator gates. The chat renders them as one horizontal strip with the axis name as caption under each thumbnail; the strip wraps to a second row when there are more than 3 cells.
 
-**Sourcing photo / illust `styleId`.** Read [`step-neg1-register.md`](./step-neg1-register.md) for the decisionTree resolution rules (`recipe-<id>` → `aesthetic-<id>` → `style-<id>` → `shell-<id>`, take the `default`). Same `styleId` becomes the per-axis filename: photo decisionTree → `design-library/photo-<styleId>-ui.png`; illust decisionTree → `design-library/illust-<styleId>-ui.png`.
+**Sourcing photo / illust `styleId`.** Read [`step-neg1-register.md`](./step-neg1-register.md) for the decisionTree resolution rules (`recipe-<id>` → `aesthetic-<id>` → `style-<id>` → `shell-<id>`, take the `default`). Same `styleId` becomes the per-axis filename: photo decisionTree → `catalog/photo-<styleId>-ui.png`; illust decisionTree → `catalog/illust-<styleId>-ui.png`.
 
-**Subject-heavy brief override** (a portfolio, brand mark, mascot is central) - swap `-ui.png` for `-isolated.png` for any axis whose library entry has an `-isolated.png` variant. Per-axis: shell rarely has isolated; style sometimes; aesthetic often; photo / illust often. Check existence first (`ls design-library/<file>`) and fall back to `-ui.png` if the isolated variant doesn't exist for that axis.
+**Subject-heavy brief override** (a portfolio, brand mark, mascot is central) - swap `-ui.png` for `-isolated.png` for any axis whose library entry has an `-isolated.png` variant. Per-axis: shell rarely has isolated; style sometimes; aesthetic often; photo / illust often. Check existence first (`ls catalog/<file>`) and fall back to `-ui.png` if the isolated variant doesn't exist for that axis.
 
 **Recipes do NOT get their own image.** When a recipe is the picked option, decompose it into its constituent shell + style + aesthetic (read by the recipe file's first lines or its `axes` tag), THEN run the same photo / illust decisionTree lookup against the decomposed picks, and emit one `<image>` tag per resulting axis. The user sees the same axes regardless of whether the agent reached them via recipe shortcut or ad-hoc composition.
 
-**Existence check before each recolor call.** `ls design-library/<file>` to confirm the source PNG is on disk. If a per-axis image is missing entirely, skip THAT axis's `<image>` tag for THAT option only - don't fall back to an unrelated axis, don't invent a path, don't drop the whole option. Photography + illustration libraries currently ship as `.md` text-only entries; their `-ui.png` samples are added incrementally - skip the `<image axis="photo">` / `<image axis="illust">` tag when its source PNG hasn't been added yet AND let [`step-neg1-register.md`](./step-neg1-register.md)'s text-only register strip carry that information instead. A 4-image option is fine; a 3-image option is fine; zero-image option (no axis-image available at all) is the failure case where you emit no `<image>` tags and add a `<badge>library images unavailable for this combo - palette + type only</badge>`.
+**Existence check before each recolor call.** `ls catalog/<file>` to confirm the source PNG is on disk. If a per-axis image is missing entirely, skip THAT axis's `<image>` tag for THAT option only - don't fall back to an unrelated axis, don't invent a path, don't drop the whole option. Photography + illustration libraries currently ship as `.md` text-only entries; their `-ui.png` samples are added incrementally - skip the `<image axis="photo">` / `<image axis="illust">` tag when its source PNG hasn't been added yet AND let [`step-neg1-register.md`](./step-neg1-register.md)'s text-only register strip carry that information instead. A 4-image option is fine; a 3-image option is fine; zero-image option (no axis-image available at all) is the failure case where you emit no `<image>` tags and add a `<badge>library images unavailable for this combo - palette + type only</badge>`.
 
 ## Recoloring the library image - per-turn unique slug
 
@@ -249,7 +249,7 @@ Then run the recolor **once per axis × per option** into the slugged subdirecto
 
 for AXIS in $AXES; do
   STYLE_ID="${IDS[$AXIS]}"                 # e.g. anti-design when AXIS=aesthetic + (none) fallback fired
-  SRC="design-library/${AXIS}-${STYLE_ID}-ui.png"
+  SRC="catalog/${AXIS}-${STYLE_ID}-ui.png"
   if [ ! -f "$SRC" ]; then continue; fi    # skip axis if PNG hasn't been added to the library yet
   python scripts/prototype-recolor.py \
       "$SRC" \

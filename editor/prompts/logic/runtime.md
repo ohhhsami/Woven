@@ -1,4 +1,4 @@
-## Composer runtime surface (the design-library for app-nodes)
+## Composer runtime surface (the catalog for app-nodes)
 
 This is the authoritative reference for what the mm-composer runtime actually does at run time: every `position` mode, every `effect` type, the shared physics world + forces, the camera / detector, and feedback. Use this instead of reading the composer source. Names + param ranges below are verified against SPEC_SOURCE_TEMPLATES + SPEC_NODE_DEFS in app.js. Params are wired by binding a logic output into `position.param:<name>` / `effect.param:<name>` (NUMBER controls only; see `dataflow`).
 
@@ -68,7 +68,7 @@ Frame-history effects (read the per-layer ring of recent frames - auto-maintaine
 
 #### Illustrative shaders (stackable effects)
 
-22 more built-in effects for procedural illustrations. They STACK + blend like every other effect: wire several into one layer's `in` (or the composer's `comp.in`) and they apply in order as that layer's / the frame's effect stack. Two classes: **SOURCES** generate their own field and IGNORE the layer beneath (drop one on a layer / comp at intensity 1 to FILL it; light-emitting ones want a dark base); **FILTERS** transform the pixels beneath. Colour is driven by scalar `hue` / `saturation` / `value` params (0..1) - stack a `gradient-map` or `color` pass on top to force a brand palette. For an exact brand-hex procedural fill in a prototype (not an app node), the `shader` skill + `docs/research/shader-library.md` write richer bespoke GLSL.
+22 more built-in effects for procedural illustrations. They STACK + blend like every other effect: wire several into one layer's `in` (or the composer's `comp.in`) and they apply in order as that layer's / the frame's effect stack. Two classes: **SOURCES** generate their own field and IGNORE the layer beneath (drop one on a layer / comp at intensity 1 to FILL it; light-emitting ones want a dark base); **FILTERS** transform the pixels beneath. Colour is driven by scalar `hue` / `saturation` / `value` params (0..1) - stack a `gradient-map` or `color` pass on top to force a brand palette. For an exact brand-hex procedural fill in a prototype (not an app node), the `shader` skill + `docs/research/shader-catalog.md` write richer bespoke GLSL.
 
 SOURCES (generate their own field):
 - `mesh-gradient` - animated multi-point colour mesh (premium SaaS backdrop). params: hue (0.6, 0..1), spread (0.3, 0..0.5), speed (0.2, 0..2), value (0.9, 0..1).

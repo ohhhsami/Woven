@@ -1,4 +1,4 @@
-"""Caretaker: a manager agent that looks after the design library while the
+"""Caretaker: a manager agent that looks after the catalog while the
 daemon runs. The user talks ONLY to the manager; the manager sends workers
 out, vets what they bring back, and shows the user only what passes.
 
@@ -12,12 +12,12 @@ out, vets what they bring back, and shows the user only what passes.
   muse       A research worker (.claude/agents/caretaker-muse.md) the manager
              dispatches as a subagent. It drafts new entries with sample
              images through GET /__caretaker/worker + the proposal endpoints.
-  backfill   Daemon-side: draws the sample images that library entries
+  backfill   Daemon-side: draws the sample images that catalog entries
              declare in their `images:` frontmatter but never got, then wakes
              the manager to review them.
 
 Proposal states: draft (worker output, hidden from the user) -> pending (the
-manager approved it; shows in Design library > Proposed) -> accepted /
+manager approved it; shows in Catalog > Proposed) -> accepted /
 rejected (the user). The manager can also send a draft back once (revise) or
 drop it (dropped, logged for the workers).
 
@@ -33,7 +33,7 @@ Storage (survives app updates: the workspace, not the install):
   <tmp>/woven-muse/<run>/                 the agent's only writable place
 
 Accept is deterministic daemon code, never the agent: copy into
-INSTALL_ROOT/design-library/, rebuild the generated indexes, add the
+INSTALL_ROOT/catalog/, rebuild the generated indexes, add the
 PROTOTYPE.md roster line for aesthetics and styles.
 
 serve.py binds this module at import (bind) and routes /__caretaker* here.
@@ -56,6 +56,8 @@ import urllib.parse
 import urllib.request
 import uuid
 
+import catalog as _catalog
+
 S = None  # the serve module
 
 
@@ -72,8 +74,9 @@ def bind(serve_module) -> None:
 
 _LOCK = threading.RLock()
 
-# Library families the muse may propose for. `images` is the convention the
+# Catalog families the muse may propose for. `images` is the convention the
 # existing entries follow (filename template, the `reason` line, aspect).
+# Which families have a generated index comes from editor/catalog.py.
 FAMILIES = {
     "aesthetic": {
         "label": "Aesthetics",
@@ -97,7 +100,6 @@ FAMILIES = {
         "label": "Illustration",
         "exemplar": "illust-saul-bass-cutout.md",
         "images": [("{slug}.png", "Illustration style sample.", "1:1")],
-        "indexed": True,
         "note": "Frontmatter styleId / name / category / subCategory / role / pairsPrototypes / "
                 "notForUseWhen, then Visual signatures and Prompt keywords.",
     },
@@ -105,21 +107,18 @@ FAMILIES = {
         "label": "Photography",
         "exemplar": "photo-golden-hour-indoor-warm.md",
         "images": [("{slug}.png", "Photography style sample.", "1:1")],
-        "indexed": True,
         "note": "",
     },
     "material": {
         "label": "Materials",
         "exemplar": "material-ceramic-glaze.md",
         "images": [("{slug}.png", "Material fidelity sample.", "1:1")],
-        "indexed": True,
         "note": "See material-risograph.md too for scope / fxStack.",
     },
     "shader": {
         "label": "Shaders",
         "exemplar": "shader-bokeh-blur.md",
         "images": [("{slug}.png", "Shader fill preview.", "16:9")],
-        "indexed": True,
         "note": "",
     },
     "motion": {
@@ -127,7 +126,6 @@ FAMILIES = {
         "exemplar": "motion-ambient-loop-atmosphere.md",
         "images": [("{slug}-ui.png", "Motion technique UI mockup.", "16:9"),
                    ("{slug}-isolated.png", "Signature technique, isolated.", "16:9")],
-        "indexed": True,
         "note": "",
     },
 }
@@ -149,12 +147,12 @@ DEFAULT_CONFIG = {
 # never written per worker. Muse and Image backfill are built in; the others
 # live in <root>/workers/<id>/ (see the custom workers section).
 CORE_WORKERS = {
-    "muse": {"name": "Muse", "area": "Design library", "delivers": ["entry", "image"], "runner": "agent",
+    "muse": {"name": "Muse", "area": "Catalog", "delivers": ["entry", "image"], "runner": "agent",
              "agent": "caretaker-muse",
-             "purpose": "Researches current visual culture and drafts new design-library entries (styles, "
+             "purpose": "Researches current visual culture and drafts new catalog entries (styles, "
                         "aesthetics, materials, shaders) with sample images"},
-    "backfill": {"name": "Image backfill", "area": "Design library", "delivers": ["image"], "runner": "daemon",
-                 "purpose": "Draws the sample images some library entries name but never got, so they stop "
+    "backfill": {"name": "Image backfill", "area": "Catalog", "delivers": ["image"], "runner": "daemon",
+                 "purpose": "Draws the sample images some catalog entries name but never got, so they stop "
                             "showing blank"},
 }
 JOB_LABELS = {k: v["name"] for k, v in CORE_WORKERS.items()}
@@ -170,7 +168,7 @@ def _root() -> str:
 
 
 def _lib_dir() -> str:
-    return os.path.join(S.INSTALL_ROOT, "design-library")
+    return os.path.join(S.INSTALL_ROOT, "catalog")
 
 
 def _p(*parts) -> str:
@@ -915,7 +913,7 @@ def _roster_groups(prefix: str) -> list:
         if m:
             cur = m.group(1).strip().rstrip(":")
             continue
-        if cur and line.startswith("- ") and ("./design-library/%s-" % prefix) in line:
+        if cur and line.startswith("- ") and ("./catalog/%s-" % prefix) in line:
             if cur not in groups:
                 groups.append(cur)
     return groups
@@ -1407,7 +1405,7 @@ def request_image(run_key: str, body: dict) -> dict:
 # ── accept / reject ────────────────────────────────────────────────────────
 
 def _rebuild_indexes() -> str:
-    script = os.path.join(S.INSTALL_ROOT, "scripts", "build-library-indexes.py")
+    script = os.path.join(S.INSTALL_ROOT, "scripts", "build-catalog-indexes.py")
     if not os.path.isfile(script):
         return "index script missing"
     r = subprocess.run([sys.executable, script], cwd=S.INSTALL_ROOT,
@@ -1420,7 +1418,7 @@ def _roster_line(prop: dict) -> str:
     line = line.strip()
     if not line.startswith("- "):
         line = "- " + line.lstrip("-* ")
-    link = "./design-library/%s" % prop["file"]
+    link = "./catalog/%s" % prop["file"]
     if link not in line:
         line += " → [`%s`](%s)" % (prop["file"], link)
     return line
@@ -1433,7 +1431,7 @@ def _roster_insert(prefix: str, group: str, line: str, file: str) -> str:
             text = f.read()
     except Exception:
         return "PROTOTYPE.md missing"
-    if "./design-library/%s" % file in text:
+    if "./catalog/%s" % file in text:
         return ""
     lines = text.split("\n")
     norm = lambda s: re.sub(r"[^a-z0-9]+", " ", (s or "").lower()).strip()
@@ -1450,7 +1448,7 @@ def _roster_insert(prefix: str, group: str, line: str, file: str) -> str:
             break
     if at is None:
         hits = [i for i, l in enumerate(lines)
-                if l.startswith("- ") and ("./design-library/%s-" % prefix) in l]
+                if l.startswith("- ") and ("./catalog/%s-" % prefix) in l]
         if not hits:
             return "no roster section for %s" % prefix
         at = hits[-1] + 1
@@ -1480,7 +1478,7 @@ def accept(pid: str) -> dict:
             _save_prop(prop)
             return {"ok": True, "id": pid, "copied": [], "notes": notes, "installed": installed}
         lib, src_dir = _lib_dir(), _prop_dir(pid)
-        keep = _p("accepted", "design-library")
+        keep = _p("accepted", "catalog")
         os.makedirs(keep, exist_ok=True)
         copied, notes = [], []
         if prop["kind"] == "entry":
@@ -1500,7 +1498,7 @@ def accept(pid: str) -> dict:
             shutil.copy2(os.path.join(src_dir, name), os.path.join(keep, name))
             copied.append(name)
         family = prop.get("family") or prop["file"].split("-", 1)[0]
-        if prop["kind"] == "entry" and FAMILIES.get(family, {}).get("indexed"):
+        if prop["kind"] == "entry" and _catalog.indexed(family):
             err = _rebuild_indexes()
             if err:
                 notes.append("index rebuild: " + err)
@@ -1587,31 +1585,33 @@ def reject(pid: str, reason: str) -> dict:
 
 def reinstall_accepted() -> None:
     """An app update swaps the install folder, which takes accepted entries
-    with it. Put back anything the user accepted that is missing."""
-    keep = _p("accepted", "design-library")
-    if not os.path.isdir(keep):
-        return
+    with it. Put back anything the user accepted that is missing. Copies kept
+    before the catalog rename sit in accepted/design-library/."""
     lib = _lib_dir()
     restored, reindex = [], False
-    for name in os.listdir(keep):
-        if not os.path.exists(os.path.join(lib, name)):
-            shutil.copy2(os.path.join(keep, name), os.path.join(lib, name))
-            restored.append(name)
-            if name.endswith(".md") and FAMILIES.get(name.split("-", 1)[0], {}).get("indexed"):
-                reindex = True
+    for keep in (_p("accepted", "catalog"), _p("accepted", "design-library")):
+        if not os.path.isdir(keep):
+            continue
+        for name in os.listdir(keep):
+            if not os.path.exists(os.path.join(lib, name)):
+                shutil.copy2(os.path.join(keep, name), os.path.join(lib, name))
+                restored.append(name)
+                if name.endswith(".md") and _catalog.indexed(name.split("-", 1)[0]):
+                    reindex = True
     if reindex:
         _rebuild_indexes()
     for row in _read_jsonl(_p("accepted", "roster.jsonl")):
         if row.get("file") and os.path.exists(os.path.join(lib, row["file"])):
-            _roster_insert(row.get("prefix") or "", row.get("group") or "", row.get("line") or "", row["file"])
+            line = (row.get("line") or "").replace("./design-library/", "./catalog/")
+            _roster_insert(row.get("prefix") or "", row.get("group") or "", line, row["file"])
     if restored:
-        print("[caretaker] restored %d accepted library files after an update" % len(restored), flush=True)
+        print("[caretaker] restored %d accepted catalog files after an update" % len(restored), flush=True)
 
 
 # ── backfill ───────────────────────────────────────────────────────────────
 
 _PROMPT_SYSTEM = (
-    "You write ONE image-generation prompt for a design-library sample image. "
+    "You write ONE image-generation prompt for a catalog sample image. "
     "Read the library entry, then describe the image so it shows the entry's own "
     "visual signatures precisely: palette, materials, light, composition, typography "
     "treatment. A UI mockup shows a realistic app or web screen styled in the entry's "
@@ -1802,7 +1802,7 @@ _MANAGER_RULES = (
 # delivers plus the worker's own notes (check.md in its folder): nothing in
 # the Caretaker's instructions is written for one particular worker.
 DELIVERABLES = {
-    "entry": {"label": "library entries", "button": "Add to library", "done": "Added to the library", "check": (
+    "entry": {"label": "catalog entries", "button": "Add to catalog", "done": "Added to the catalog", "check": (
         "Library entries: Read each entry file, and the family exemplar once per family. It matches the "
         "exemplar's frontmatter keys and section order; it is genuinely new (not a rename of the closest "
         "existing entry, nor of anything waiting, rejected or dropped); it is specific enough for a build "
@@ -1967,7 +1967,7 @@ def worker_text(run_key: str) -> str:
            "library. You never talk to the user: your final message is a report to the Caretaker. What you "
            "make are DRAFTS; the Caretaker vets each one (format, novelty, sources, images) before the user "
            "sees anything, and sends weak ones back to you once.\n",
-           "The library (design-library/*.md, read by every build through docs/research/*.index.json and "
+           "The library (catalog/*.md, read by every build through docs/research/*.index.json and "
            "PROTOTYPE.md) is the vocabulary Woven's agents design with, so a draft must be new, specific and "
            "in the exact house format.\n",
            "## Hard rules\n"
@@ -1999,7 +1999,7 @@ def worker_text(run_key: str) -> str:
         meta = FAMILIES[f]
         images = ", ".join("`%s` (%s, %s)" % (t.format(slug="<slug>"), r.rstrip("."), a)
                            for t, r, a in meta["images"])
-        out.append("### %s\nExemplar: `design-library/%s`. Slug prefix `%s-`. Images: %s. %s" % (
+        out.append("### %s\nExemplar: `catalog/%s`. Slug prefix `%s-`. Images: %s. %s" % (
             meta["label"], meta["exemplar"], f, images, meta.get("note") or ""))
         if meta.get("roster"):
             out.append("Roster: give `roster.group` (one of: %s, or a new group name) and `roster.line` in the "
@@ -2732,7 +2732,7 @@ _WORKER_RULES = (
     "for a specific new agent (what it should look after), draft it:\n"
     "1. Ask at most one short question if something essential is missing (what to check, how often).\n"
     "2. POST to `%s/__caretaker/workers` with `{\"request\": \"<the user's words, quoted exactly from their "
-    "latest message>\", \"name\": \"Short name\", \"area\": \"Prototypes | Research | Design library | ...\", "
+    "latest message>\", \"name\": \"Short name\", \"area\": \"Prototypes | Research | Catalog | ...\", "
     "\"purpose\": \"one line\", \"delivers\": [\"note\"], \"cadence\": \"none|daily|weekly\", \"weekday\": 0, "
     "\"hour\": 9, \"maxFindings\": 5, \"brief\": \"its instructions: what to look at, how to judge it, what a "
     "finding must contain, what to leave alone\", \"check\": \"optional: what you should check in its results "
@@ -3111,7 +3111,7 @@ def status(lite: bool = False) -> dict:
     d = load()
     pending = list_proposals("pending")
     out = {"ok": True, "pending": len(pending),
-           # per kind, for the places that show only theirs (Design library, Custom fonts)
+           # per kind, for the places that show only theirs (Catalog, Custom fonts)
            "pendingByKind": {k: sum(1 for p in pending if p.get("deliverable") == k) for k in DELIVERABLES}}
     if lite:
         out["working"] = any(r.get("status") in ("running", "reviewing") for r in d["state"]["runs"].values()) \

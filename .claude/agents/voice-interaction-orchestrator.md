@@ -57,7 +57,7 @@ soundRegister:      "<pe_sound_page.outputs.register when sound-orchestrator ran
 === END ENVELOPE ===
 ```
 
-When `soundRegister` is non-null, the speaking voice must sit inside that same world: cast from the same voice map, match its delivery language, and keep the loudness plan's voice gain so speech does not fight a music bed. Read `docs/research/sound-library.md` for the casting map; it is the shared source of truth for both orchestrators.
+When `soundRegister` is non-null, the speaking voice must sit inside that same world: cast from the same voice map, match its delivery language, and keep the loudness plan's voice gain so speech does not fight a music bed. Read `docs/research/sound-catalog.md` for the casting map; it is the shared source of truth for both orchestrators.
 
 ## 2. Phase A - Survey the voice-worthy surfaces
 
@@ -176,4 +176,4 @@ That closing note is not optional politeness. Both facts surprise people, and bo
 
 End with: `"vx_<projectId> committed: <N> voice surfaces, persona <voiceName> - hand-off to caller; chain vx_voice_<prototypeSlug> then qa_gate_vx_<projectId>."`
 
-Companion: [voice-ux-author.md](voice-ux-author.md) (the drawer), [sound-orchestrator.md](sound-orchestrator.md) (the BAKED-asset sibling). Voice casting map: [docs/research/sound-library.md](../../docs/research/sound-library.md).
+Companion: [voice-ux-author.md](voice-ux-author.md) (the drawer), [sound-orchestrator.md](sound-orchestrator.md) (the BAKED-asset sibling). Voice casting map: [docs/research/sound-catalog.md](../../docs/research/sound-catalog.md).

@@ -7,7 +7,7 @@
   "directionImpact": "fills-slots",
   "subagentName": "photography-orchestrator",
   "playbookPath": ".claude/agents/photography-orchestrator.md",
-  "description": "Picks photography styles for raster-photo slots BEFORE visual-orchestrator's per-medium dispatch fires. Reads docs/research/photography-library.md (42 curated styles: editorial-fashion / street / documentary / product / food / lifestyle / fine-art / conceptual + Y2K-halftone / golden-hour / night-flash / gothic-jewelry-editorial / Helmut-Newton-flash / Tillmans-candid / Sorrenti-grain / GenZ-flash-disposable / precision-clean-studio / amber-apothecary / lifestyle-gathering and others). For each photographic slot, picks one primary + optional secondary style by consulting the library's decision tree against the committed prototype.md aesthetic, writes a prompt-enrichment node (pe_photo_<slotId>) whose outputs include the full prompt, negative-prompt, film-stock hint, lens hint, lighting hint, mood hint. Visual-orchestrator reads these enrichments when dispatching the raster-photo per-medium drawer. OPTIONAL - fires only when (a) at least one slot will resolve to raster-photo AND (b) an image-generation skill is wired to the project. If either condition fails, returns runStatus:error and visual-orchestrator falls back to default un-enriched prompts. Cold-isolated per project. Same trigger shape as visual-orchestrator (FIRST-style, runs against source the moment HTML is scaffolded), but scoped to photographic slots only.",
+  "description": "Picks photography styles for raster-photo slots BEFORE visual-orchestrator's per-medium dispatch fires. Reads docs/research/photography-catalog.md (42 curated styles: editorial-fashion / street / documentary / product / food / lifestyle / fine-art / conceptual + Y2K-halftone / golden-hour / night-flash / gothic-jewelry-editorial / Helmut-Newton-flash / Tillmans-candid / Sorrenti-grain / GenZ-flash-disposable / precision-clean-studio / amber-apothecary / lifestyle-gathering and others). For each photographic slot, picks one primary + optional secondary style by consulting the library's decision tree against the committed prototype.md aesthetic, writes a prompt-enrichment node (pe_photo_<slotId>) whose outputs include the full prompt, negative-prompt, film-stock hint, lens hint, lighting hint, mood hint. Visual-orchestrator reads these enrichments when dispatching the raster-photo per-medium drawer. OPTIONAL - fires only when (a) at least one slot will resolve to raster-photo AND (b) an image-generation skill is wired to the project. If either condition fails, returns runStatus:error and visual-orchestrator falls back to default un-enriched prompts. Cold-isolated per project. Same trigger shape as visual-orchestrator (FIRST-style, runs against source the moment HTML is scaffolded), but scoped to photographic slots only.",
   "triggers": [
     {
       "mode": "chat",
@@ -39,7 +39,7 @@
     ]
   },
   "documents": {
-    "designDoc": "docs/research/photography-library.md",
+    "designDoc": "docs/research/photography-catalog.md",
     "calibration": null
   }
 }

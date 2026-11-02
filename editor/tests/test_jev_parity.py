@@ -55,7 +55,7 @@ def tearDownModule():
     typed_judge.SHADOW_LOG_PATH, typed_judge.LABELS_PATH = _REAL_LOG
 PROTOTYPE_MD = ROOT / "PROTOTYPE.md"
 
-# Mirrors DIRECTION_AXES in scripts/build-library-indexes.py. Named here rather
+# Mirrors DIRECTION_AXES in scripts/build-catalog-indexes.py. Named here rather
 # than imported so the test fails when the generator quietly stops covering a
 # roster, instead of agreeing with it.
 ROSTER_HEADINGS = {

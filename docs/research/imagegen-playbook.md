@@ -12,7 +12,7 @@ visual / illustration / photography orchestrators author for it.
 
 ## When not to use
 
-- Extending or matching an existing SVG / vector icon set, logo system, or illustration library inside the repo - prefer the `svg-gen` skill or editing the source vector directly
+- Extending or matching an existing SVG / vector icon set, logo system, or illustration catalog inside the repo - prefer the `svg-gen` skill or editing the source vector directly
 - Simple shapes, diagrams, wireframes, or icons better produced as code (`svg-gen`, `viz`, `html-page`, `shader`)
 - A small project-local edit when the source file already exists in an editable native format
 - Any task where deterministic code-native output beats a generated bitmap

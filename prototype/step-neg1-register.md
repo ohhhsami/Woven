@@ -7,7 +7,7 @@ description: Photography + illustration register handling - drives two surfaces 
 
 Loaded only when composing the `<direction-options>` UI AND at least one option's recipe/style/aesthetic maps to a register decisionTree entry. This file drives **two surfaces** per option:
 
-1. **Per-axis thumbnail** in the option's strip (`<image axis="photo">` / `<image axis="illust">`) - recoloured from `design-library/<axis>-<styleId>-ui.png` when that PNG exists. Same recolour pipeline + per-option palette as the shell / style / aesthetic axes. See [`step-neg1-emit-ui.md`](./step-neg1-emit-ui.md) §"Which library images to preview per option" for the image emission shape.
+1. **Per-axis thumbnail** in the option's strip (`<image axis="photo">` / `<image axis="illust">`) - recoloured from `catalog/<axis>-<styleId>-ui.png` when that PNG exists. Same recolour pipeline + per-option palette as the shell / style / aesthetic axes. See [`step-neg1-emit-ui.md`](./step-neg1-emit-ui.md) §"Which library images to preview per option" for the image emission shape.
 2. **Text register strip** under the per-option image area - a short line naming the styleId + a one-line summary, ALWAYS emitted when the decisionTree hits (regardless of whether the `-ui.png` for the thumbnail exists yet). The text strip is the textual fallback that carries the orchestrator's pick even when the library hasn't been populated with photo / illust sample PNGs yet.
 
 Both surfaces share the same decisionTree resolution and the same toggle gates - they're two views of the same pick. The thumbnail is forward-compatible (skipped silently when its source PNG is missing); the text strip is always available because it reads from the `.md` frontmatter that already exists.
@@ -19,9 +19,9 @@ Recipes / aesthetics / styles that resolve to raster-photo slots (editorial, loo
 ## Sourcing - read the prebuilt indexes, never the orchestrators
 
 ```bash
-# Built by scripts/build-library-indexes.py (run after editing design-library/photo-* or design-library/illust-*)
-docs/research/photography-library.index.json    # decisionTree + per-entry summary for the 42 photo styles
-docs/research/illustration-library.index.json   # decisionTree + per-entry summary for the 108 illust styles
+# Built by scripts/build-catalog-indexes.py (run after editing catalog/photo-* or catalog/illust-*)
+docs/research/photography-catalog.index.json    # decisionTree + per-entry summary for the 42 photo styles
+docs/research/illustration-catalog.index.json   # decisionTree + per-entry summary for the 108 illust styles
 ```
 
 Each index's `decisionTree` is keyed by prototype slug (`recipe-warm-restraint`, `style-cream-humanist`, `aesthetic-cottagecore`, `shell-mobile-app`, etc.) and yields `{ default: <styleId>, alternatives: [<styleId>, …] }`. For one option, resolve in this order until you find a hit:
@@ -31,7 +31,7 @@ Each index's `decisionTree` is keyed by prototype slug (`recipe-warm-restraint`,
 3. `style-<id>`
 4. `shell-<id>`
 
-Take the **default** styleId from the first matched key. If no key matches the option's picks, the option doesn't ship a register strip - that's fine, omit it. Pull the one-line summary and named references from `design-library/photo-<styleId>.md` or `design-library/illust-<styleId>.md` (frontmatter + first ## header).
+Take the **default** styleId from the first matched key. If no key matches the option's picks, the option doesn't ship a register strip - that's fine, omit it. Pull the one-line summary and named references from `catalog/photo-<styleId>.md` or `catalog/illust-<styleId>.md` (frontmatter + first ## header).
 
 ## Toggle gate - suppress when the orchestrator is off OR image-gen is missing
 
@@ -53,7 +53,7 @@ Absent fields = orchestrator default (on). Photo and illust gates are independen
 
 ## Per-axis thumbnail (when the source PNG exists)
 
-When the photo or illust decisionTree returns a hit AND the toggle gates above are open AND `design-library/<axis>-<styleId>-ui.png` exists on disk, emit a `<image axis="photo">` / `<image axis="illust">` tag inside that option's `<opt>` block. The recolour pipeline matches the shell / style / aesthetic path exactly - same per-turn slug, same per-option palette, same wrapper script. See [`step-neg1-emit-ui.md`](./step-neg1-emit-ui.md) for the bash loop + path convention.
+When the photo or illust decisionTree returns a hit AND the toggle gates above are open AND `catalog/<axis>-<styleId>-ui.png` exists on disk, emit a `<image axis="photo">` / `<image axis="illust">` tag inside that option's `<opt>` block. The recolour pipeline matches the shell / style / aesthetic path exactly - same per-turn slug, same per-option palette, same wrapper script. See [`step-neg1-emit-ui.md`](./step-neg1-emit-ui.md) for the bash loop + path convention.
 
 The library's photo / illust entries are text-first by design - many ship without a `-ui.png` sample yet. The text register strip below is the fallback that always works; the thumbnail is the upgrade that lights up as PNGs get added incrementally.
 

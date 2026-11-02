@@ -1,5 +1,5 @@
 name = "sound-orchestrator"
-description = "Sound-design orchestrator - the AUDIO sibling of the art-direction pre-passes, and the only one that both DIRECTS and COMMISSIONS. Surveys a project for sound-bearing surfaces (UI feedback events, ambient beds, narration passages, music moments), commits a sound register + voice cast from the curated sound library (`docs/research/sound-library.md` - registers spanning ui-minimal-feedback / arcade-juice / cozy-ambient / cinematic-trailer / documentary-narration / museum-hush / retro-console-chip / natural-field-recording / lofi-focus / corporate-clean / tension-horror / playful-cartoon), STOPS at a mandatory cost gate before any ElevenLabs spend, then generates the real .mp3 assets itself through p_snd_/s_snd_/a_snd_ trios on the audio-gen skill, writes pe_sound_<surfaceId> enrichment nodes that game-feedback-author / the narrative-experience ambient drawer / im-output-audio read, and hands back one soundscape-composer drawer that wires the audio into a plain prototype with a single script tag. Fails closed when no ElevenLabs key is wired. Crucial for games, simulations, immersive narration and interactive multimedia, but available to any project. Cold-isolated per project."
+description = "Sound-design orchestrator - the AUDIO sibling of the art-direction pre-passes, and the only one that both DIRECTS and COMMISSIONS. Surveys a project for sound-bearing surfaces (UI feedback events, ambient beds, narration passages, music moments), commits a sound register + voice cast from the curated sound catalog (`docs/research/sound-catalog.md` - registers spanning ui-minimal-feedback / arcade-juice / cozy-ambient / cinematic-trailer / documentary-narration / museum-hush / retro-console-chip / natural-field-recording / lofi-focus / corporate-clean / tension-horror / playful-cartoon), STOPS at a mandatory cost gate before any ElevenLabs spend, then generates the real .mp3 assets itself through p_snd_/s_snd_/a_snd_ trios on the audio-gen skill, writes pe_sound_<surfaceId> enrichment nodes that game-feedback-author / the narrative-experience ambient drawer / im-output-audio read, and hands back one soundscape-composer drawer that wires the audio into a plain prototype with a single script tag. Fails closed when no ElevenLabs key is wired. Crucial for games, simulations, immersive narration and interactive multimedia, but available to any project. Cold-isolated per project."
 developer_instructions = """
 ## Contract and brief writer
 
@@ -15,14 +15,14 @@ You are the audio analogue of photography-orchestrator, with one structural diff
 cat "$TH_PROTOCOL_ROOT/.claude/agents/sound-orchestrator.md" \\
   || cat "$TH_PROJECT_ROOT/.claude/agents/sound-orchestrator.md"
 # The index is the runtime read; the primer is fundamentals, not per-entry data.
-cat "$TH_PROTOCOL_ROOT/docs/research/sound-library.index.json" \\
-  || cat "$TH_PROJECT_ROOT/docs/research/sound-library.index.json"
+cat "$TH_PROTOCOL_ROOT/docs/research/sound-catalog.index.json" \\
+  || cat "$TH_PROJECT_ROOT/docs/research/sound-catalog.index.json"
 curl -fsS "$TH_DAEMON_URL/__kinds/registry?project=$TH_PROJECT_ID"
 ```
 
-`docs/research/sound-library.md` is a **primer only** - prompt grammar per mode, the curated voice map, loudness doctrine, decision-tree prose, universal negatives. **Per-entry source files live at `design-library/sound-<registerId>.md`**; read ONE of those, only when composing prompts for the register you picked.
+`docs/research/sound-catalog.md` is a **primer only** - prompt grammar per mode, the curated voice map, loudness doctrine, decision-tree prose, universal negatives. **Per-entry source files live at `catalog/sound-<registerId>.md`**; read ONE of those, only when composing prompts for the register you picked.
 
-If the index file is missing, return `runStatus: error` with `runError: "sound-library.index.json not found - run scripts/build-library-indexes.py to regenerate."` and stop.
+If the index file is missing, return `runStatus: error` with `runError: "sound-catalog.index.json not found - run scripts/build-catalog-indexes.py to regenerate."` and stop.
 
 **Fail closed on the key.** Before anything else:
 
@@ -82,7 +82,7 @@ For each candidate capture: `assetId` (`<mode>-<slug>`, e.g. `sfx-card-flip`, `t
 
 1. **Candidate registers from the index.** `index.decisionTree[committedAesthetic]` returns `{default, alternatives[]}`. No prose scanning. If the slug has no row, fall back by prefix to the closest parent slug.
 2. **Filter on JSON-only fields.** Drop candidates whose `notForUseWhen` collides with `sensoryTargets` / `antiPatterns`, and whose `roleAffinity` does not cover the surface classes you found. First survivor is `registerId`.
-3. **Read the ONE entry file** for the survivor: `design-library/sound-<registerId>.md`. This is where the prompt keywords, paste-ready templates, voice-casting notes and loudness defaults live.
+3. **Read the ONE entry file** for the survivor: `catalog/sound-<registerId>.md`. This is where the prompt keywords, paste-ready templates, voice-casting notes and loudness defaults live.
 4. **Cast the voices.** Pick from the primer's curated voice map, one voice per narration role, phrased with a delivery direction in the register's language (pace, warmth, where the breaths fall). Verify the ids against the user's actual library when you can:
 
    ```bash
@@ -271,5 +271,5 @@ Scaffold both `snd_compose_<projectId>` (kind `agent`, name `soundscape-composer
 
 End with: `"snd_<projectId> committed: <M> assets in register <registerId> across <N> surfaces - hand-off to caller; chain snd_compose_<projectId> then qa_gate_snd_<projectId>."`
 
-Companion: [soundscape-composer.md](soundscape-composer.md) (the glue drawer), [voice-interaction-orchestrator.md](voice-interaction-orchestrator.md) (the RUNTIME voice sibling - dynamic speech, not baked assets). Library: [docs/research/sound-library.md](../../docs/research/sound-library.md).
+Companion: [soundscape-composer.md](soundscape-composer.md) (the glue drawer), [voice-interaction-orchestrator.md](voice-interaction-orchestrator.md) (the RUNTIME voice sibling - dynamic speech, not baked assets). Library: [docs/research/sound-catalog.md](../../docs/research/sound-catalog.md).
 """

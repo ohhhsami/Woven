@@ -58,6 +58,7 @@ import visual_report
 import plan_split
 import side_chat as _side
 import caretaker as _caretaker
+import catalog as _catalog
 _caretaker.bind(_sys.modules[__name__])   # reads serve's globals lazily, at call time
 import datetime as _dt
 import difflib
@@ -3349,7 +3350,7 @@ def _ffmpeg_densify_keyframes(video_bytes, gop=12, drop_audio=True):
     resolution. Generation providers return web-delivery encodes with sparse
     keyframes - measured GOP 64 on real fal + Higgsfield output, i.e. seeks
     snapping in ~2.7s jumps at 24fps - and NO prompt can change that, because
-    the encoder is the provider's, not the model's. motion-scene-library.md
+    the encoder is the provider's, not the model's. motion-scene-catalog.md
     §1.3 states the requirement (`-g 12` or lower); this is the step that
     actually enforces it.
 
@@ -11432,7 +11433,7 @@ def _chat_jsonl_path(project_root: str, branch: str = "main") -> str:
 
 
 # workspace-level SYSTEM agent threads (landing → System tab →
-# Orchestrators / Design library). Their transcripts must NOT land in
+# Orchestrators / Catalog). Their transcripts must NOT land in
 # <root>/editor/chat.jsonl: in Layout A the install root IS the workspace
 # root, and editor/ is the mirrored install binary - polluting it with chat
 # history would leak conversations into the rsync mirror. One JSONL per
@@ -12642,7 +12643,7 @@ class RunState:
                  # <workspace>/.system-chats/<section>.jsonl and tells
                  # /resume to rebuild the elevated spawn config instead of
                  # the project one. section names the System-tab home
-                 # ("orchestrators" / "design-library"). Both None for
+                 # ("orchestrators" / "catalog"). Both None for
                  # ordinary project runs.
                  "scope", "section",
                  "started_at", "events", "lock", "waiters", "reply_lock",
@@ -15822,7 +15823,7 @@ class _CodexStderrParser:
     # Codex's built-in tool markers. A bare lowercase token opens a new tool
     # call ONLY when it's one of these. Any OTHER lone word - a heading or
     # fenced-block word inside catted file output (e.g. "done", "chromatic"
-    # from a design-library doc) - is content, not a phantom tool. Codex
+    # from a catalog doc) - is content, not a phantom tool. Codex
     # routes all shell work through `exec`, so this set is small and stable.
     _TOOL_MARKERS = {
         "exec", "apply_patch", "read_file", "write_file",
@@ -17271,7 +17272,7 @@ def _apply_guard_env(env: dict, guards: dict) -> dict:
 
 
 # System agent threads (landing → System tab → Orchestrators /
-# Design library). These spawns deliberately INVERT the project-agent
+# Catalog). These spawns deliberately INVERT the project-agent
 # policy: cwd is the WORKSPACE/INSTALL ROOT, permissions default to full
 # bypass, and none of the project confinement (capabilities preamble,
 # orchestrator hard-rule gates, harness PreToolUse hooks, slash-command
@@ -17324,14 +17325,15 @@ to scope the work down instead.
 - **Subagents (drawers/lenses)** - single `.md` files under `.claude/agents/`
   with `name:` / `description:` / `tools:` frontmatter. Auto-discovered into
   the capabilities catalog per request.
-- **Design library** - `design-library/<prefix>-<slug>.md` at the workspace
+- **Catalog** (the user calls its halves Vibes and Patterns; it was the
+  "design library" before) - `catalog/<prefix>-<slug>.md` at the workspace
   root, grouped by filename prefix (`shell-`, `style-`, `aesthetic-`,
-  `recipe-`, `photo-`, `illust-`, `material-`, `motion-`), each with YAML
-  frontmatter + prose + sample images referenced alongside. Surfaced via
-  `GET /__prototype_catalog` and consumed by the `/prototype` skill AND by
+  `recipe-`, `photo-`, `illust-`, `material-`, `motion-`, `shader-`,
+  `sound-`), each with YAML frontmatter + prose + sample images referenced
+  alongside. Surfaced via `GET /__catalog` and consumed by the `/prototype` skill AND by
   orchestrator playbooks (photography / illustration / material / motion
-  families reference their library docs; scrapbook + creative-visual read
-  library style ids). The library is deliberately NOT hand-edited from the
+  families reference their catalog docs; scrapbook + creative-visual read
+  catalog style ids). The catalog is deliberately NOT hand-edited from the
   UI because entries couple to orchestrators: when you add, rename, or remove
   an entry, grep `.claude/agents/` and `prototype/` for references to the
   affected slugs and update them in the same change.
@@ -17358,7 +17360,7 @@ to scope the work down instead.
    appear; for a new orchestrator with a manifest hardRule, confirm the rule
    text shows up in a fresh spawn's preamble (the daemon re-reads manifests
    per spawn).
-4. `curl -s '$TH_DAEMON_URL/__prototype_catalog'` after library edits.
+4. `curl -s '$TH_DAEMON_URL/__catalog'` after catalog edits.
 
 ### Boundaries
 
@@ -17940,20 +17942,24 @@ class H(http.server.SimpleHTTPRequestHandler):
         # Protocol docs (shared).
         if parts[:1] == ["docs"] or parts in (["AGENTS.md"], ["PROTOTYPE.md"]):
             return os.path.join(INSTALL_ROOT, *parts)
-        # Design library (shared, read-only). Per-shell / per-style /
+        # Catalog (shared, read-only). Per-shell / per-style /
         # per-aesthetic / per-recipe / per-photo / per-illust / per-material
         # detail .md files + per-entry sample image references for the
         # landing System tab's catalog. The folder is committed at
-        # INSTALL_ROOT/design-library/ next to PROTOTYPE.md; routing it here
-        # means `<img src="/design-library/foo.png">` from the landing works
+        # INSTALL_ROOT/catalog/ next to PROTOTYPE.md; routing it here
+        # means `<img src="/catalog/foo.png">` from the landing works
         # the same in workspace and single-project modes - without it the
         # path would resolve under whichever project happens to load first.
         # Skill-detail files (step-*, scene-addendum-details, gallery-html,
         # demo-dock, raster-requirements, preflight-checklist,
         # woven-repo-conventions, slot-annotations) live in INSTALL_ROOT/
         # prototype/ - routed by the next clause.
-        if parts[:1] == ["design-library"] or parts[:1] == ["prototype"]:
+        if parts[:1] == ["catalog"] or parts[:1] == ["prototype"]:
             return os.path.join(INSTALL_ROOT, *parts)
+        # The catalog was called design-library/ before. Old prototypes,
+        # chats and recolored direction thumbnails still name that path.
+        if parts[:1] == ["design-library"]:
+            return os.path.join(INSTALL_ROOT, "catalog", *parts[1:])
         # Per-project sources + per-project docs (DESIGN.md, NOTES.md,
         # prototype.json, MERGES.md, FORK_REQUEST.md, edits.json, ...).
         return os.path.join(project_root, *parts)
@@ -17965,8 +17971,8 @@ class H(http.server.SimpleHTTPRequestHandler):
     def _cacheable_static_asset(self):
         # The blanket no-store below exists so HTML/JS/data edits show up on a
         # plain reload. But it also re-downloads the curated image catalog -
-        # ~450 MB of design-library sample PNGs (some 1-4 MB each) - on EVERY
-        # page open, which is what makes the Capabilities → Design library page
+        # ~450 MB of catalog sample PNGs (some 1-4 MB each) - on EVERY
+        # page open, which is what makes the Capabilities → Catalog page
         # feel heavy and lets thumbnails trickle in / fail under load. These
         # assets are immutable for the lifetime of a session, so let the browser
         # cache them. The handler still sends Last-Modified, so after the
@@ -17979,7 +17985,8 @@ class H(http.server.SimpleHTTPRequestHandler):
         if not path.endswith((".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".avif")):
             return False
         return (
-            path.startswith("/design-library/")
+            path.startswith("/catalog/")
+            or path.startswith("/design-library/")
             or path.startswith("/prototype/")
             or path.startswith("/editor/orchestrator-art/")
         )
@@ -18566,7 +18573,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self._orchestrators_registry(urllib.parse.parse_qs(parsed.query))
         if url_path == "/__cc_skills":
             return self._cc_skills_list()
-        if url_path == "/__prototype_catalog":
+        if url_path in ("/__catalog", "/__prototype_catalog"):   # old name kept for running sessions
             return self._prototype_catalog()
         if url_path.startswith("/__caretaker"):
             return _caretaker.handle_get(self, url_path, urllib.parse.parse_qs(parsed.query))
@@ -35163,8 +35170,8 @@ class H(http.server.SimpleHTTPRequestHandler):
 
     # ── Prototype detail catalog ─────────────────────────────────────────
     #
-    # GET /__prototype_catalog - list every library .md file under
-    # INSTALL_ROOT/design-library/, grouped by category prefix
+    # GET /__catalog (old name /__prototype_catalog) - list every .md file under
+    # INSTALL_ROOT/catalog/, grouped by category prefix
     # (shell- / style- / aesthetic- / recipe- / photo- / illust- / material-).
     # Each entry carries:
     #   {file, category, title, summary, images:[{src, reason}], path}
@@ -35193,8 +35200,8 @@ class H(http.server.SimpleHTTPRequestHandler):
     #   # Bento grid shell
     #   ...
     #
-    # `src` may be a bare filename (resolved under /design-library/) or a path
-    # relative to /design-library/. Images that don't exist on disk are
+    # `src` may be a bare filename (resolved under /catalog/) or a path
+    # relative to /catalog/. Images that don't exist on disk are
     # still surfaced - the UI shows a placeholder until the user drops in
     # the real file. This is intentional: the user adds sample images
     # incrementally and the catalog has to keep working in the meantime.
@@ -35206,22 +35213,15 @@ class H(http.server.SimpleHTTPRequestHandler):
     # Skill-detail files (step-*, scene-addendum-details, gallery-html,
     # demo-dock, raster-requirements, preflight-checklist, woven-repo-
     # conventions, slot-annotations) live in INSTALL_ROOT/prototype/, NOT
-    # in design-library/ - they describe HOW to draw, not what. They're
+    # in catalog/ - they describe HOW to draw, not what. They're
     # still readable as PROTOTYPE.md detail files but are not surfaced in
-    # the Design library catalog. The legacy _PROTOTYPE_HIDDEN_PREFIXES
+    # the Catalog. The legacy _PROTOTYPE_HIDDEN_PREFIXES
     # belt-and-braces filter below catches any that accidentally land in
-    # design-library/.
-    _PROTOTYPE_CATEGORIES = (
-        ("shell",     "Shells",       "Page-level layout chassis - where things sit before any styling is applied."),
-        ("style",     "Styles",       "Surface treatment - color, type, hairlines, shadows, radii."),
-        ("aesthetic", "Aesthetics",   "Cultural/visual movement applied on top of a style - vaporwave, cottagecore, bauhaus, etc."),
-        ("recipe",    "Recipes",      "Known-good (shell + style + aesthetic + voice) bundles for common briefs."),
-        ("photo",     "Photography",  "Curated photography styles for raster-photo slots - editorial-fashion, street, documentary, product, food, lifestyle, fine-art, conceptual, era-specific (y2k-halftone, frutiger-aero, vaporwave) - read by photography-orchestrator. Full library: docs/research/photography-library.md."),
-        ("illust",    "Illustration", "Curated illustration styles for raster-foreground slots - 3D (clay / fluffy / animation studio / origami / voxel), flat-vector (corporate-memphis / thick-border / jean-jullien), hand-drawn (scribble / watercolor / gouache / pencil), anime (storybook / Shinkai / shoujo / kawaii), illustrative-typography, abstract-decoration, mid-century, surreal-esoteric - read by illustration-orchestrator. Full library: docs/research/illustration-library.md."),
-        ("material",  "Materials",    "Material taxonomy for the material-orchestrator's fidelity pass - digital UI surfaces (glass / clay / chrome / holographic / aurora / Frutiger), digital media textures (pixel / CRT / dither / ANSI / datamosh / RGB-split / JPEG-corruption / chromatic-aberration / displacement / plotter / wireframe / schematic / hand-architect), analog materials (paper / fabric / leather / film grain / VHS / risograph / halftone / letterpress / ink-wash / pencil), hybrid cross-overs. Full library: docs/research/material-library.md."),
-        ("motion",    "Motion scenes", "Full-bleed video + motion-raster presentation techniques for the motion-studio-orchestrator - scroll-driven (entrance / scrub-rotation / pinned-transform / sequence-frames), pointer-driven (mouse-scrub look + orbit / parallax layers / spotlight), ambient (atmosphere loops / cinemagraphs / living gradients), scene choreography (stepper / crossfade / match-cut / zoom-through), composition (quiet-zone headline / subject-offset counterweight / video text mask / frame-hold beats). Full library: docs/research/motion-scene-library.md."),
-        ("shader",    "Illustrative shaders", "Stackable animated GLSL/WebGL layers in the shader collection / paper-design-shaders register, read by the shader skill - 32 entries at full parity with Figma's shader catalog. 16 SOURCES that generate their own field (mesh-gradient, fractal-noise, clouds, nebula, glowing-wave, concentric-patterns, pattern-grid, moire-interference, dither-waves, fluid-halftone, neuro-noise, metaball-merge, water-caustics, godrays, particle-web, magnetic-field) + 16 FILTERS that transform the layer beneath (gradient-map, channel-mixer, dither, halftone, hatching, color-outline, lens-distortion, organic-distortion, pattern-refraction, particle-stretch, pixelate, slice-shift, chromatic-metal, bokeh-blur, riso-print, luminance-particles). Each entry commits a stack contract (source/filter + defaultBlend + layer role) so effects compose. Full library: docs/research/shader-library.md."),
-    )
+    # catalog/.
+    # One row per family that lives in catalog/, from the shared table in
+    # editor/catalog.py (Vibes first, then Patterns).
+    _PROTOTYPE_CATEGORIES = tuple((f["prefix"], f["label"], f["description"])
+                                  for f in _catalog.folder_families())
     _PROTOTYPE_HIDDEN_PREFIXES = ("step-", "scene-")
 
     def _parse_prototype_md(self, path):
@@ -35334,11 +35334,12 @@ class H(http.server.SimpleHTTPRequestHandler):
         return {"title": title, "summary": summary, "images": images}
 
     def _prototype_catalog(self):
-        """GET /__prototype_catalog - emit the design library shipped with
-        this repo (INSTALL_ROOT/design-library/). Returned shape:
+        """GET /__catalog - emit the catalog shipped with
+        this repo (INSTALL_ROOT/catalog/). Returned shape:
             {
+              kinds: [{key: "vibe"|"pattern", label, description}],
               groups: [
-                {key, label, description, items: [{file, slug, title, summary, images:[{src, reason, exists}]}]}
+                {key, label, description, kind, items: [{file, slug, title, summary, images:[{src, reason, exists}]}]}
               ],
               total: <int>,
               categories: [{key, label}],
@@ -35347,10 +35348,11 @@ class H(http.server.SimpleHTTPRequestHandler):
         The UI surfaces this in the System tab so the user can browse
         what shells / aesthetics / recipes / styles / scenes / steps are
         available, and add sample images per detail file over time."""
-        proto_dir = os.path.join(INSTALL_ROOT, "design-library")
+        proto_dir = os.path.join(INSTALL_ROOT, "catalog")
         groups_by_key = {}
         for key, label, desc in self._PROTOTYPE_CATEGORIES:
-            groups_by_key[key] = {"key": key, "label": label, "description": desc, "items": []}
+            groups_by_key[key] = {"key": key, "label": label, "description": desc,
+                                  "kind": _catalog.kind_of(key), "items": []}
         unknown = {"key": "other", "label": "Other", "description": "Detail files that don't match a known category prefix.", "items": []}
         # a NEW library group (a new filename prefix) created by a
         # system-agent thread must surface as its OWN labeled group, not get
@@ -35388,10 +35390,10 @@ class H(http.server.SimpleHTTPRequestHandler):
                     src = (img.get("src") or "").strip()
                     if not src:
                         continue
-                    # Resolve relative `foo.png` to /design-library/foo.png;
+                    # Resolve relative `foo.png` to /catalog/foo.png;
                     # leave explicit absolute / project-relative paths alone.
                     if "/" not in src:
-                        rel = "design-library/" + src
+                        rel = "catalog/" + src
                     else:
                         rel = src.lstrip("/")
                     on_disk = os.path.isfile(os.path.join(INSTALL_ROOT, rel))
@@ -35406,7 +35408,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                     "title":   parsed["title"] or slug,
                     "summary": parsed["summary"],
                     "images":  images,
-                    "path":    "design-library/" + name,
+                    "path":    "catalog/" + name,
                 }
                 if cat is not None:
                     bucket = groups_by_key[cat]
@@ -35416,8 +35418,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                     if g is None:
                         g = {"key": prefix,
                              "label": prefix.replace("_", " ").title(),
-                             "description": f"Custom library group (design-library/{prefix}-*) added in this workspace.",
-                             "items": [], "custom": True}
+                             "description": f"Custom library group (catalog/{prefix}-*) added in this workspace.",
+                             "kind": _catalog.kind_of(prefix), "items": [], "custom": True}
                         dynamic_groups[prefix] = g
                     bucket = g
                 else:
@@ -35430,10 +35432,12 @@ class H(http.server.SimpleHTTPRequestHandler):
         if unknown["items"]:
             groups.append(unknown)
         total = sum(len(g["items"]) for g in groups)
-        categories = [{"key": k, "label": l} for k, l, _ in self._PROTOTYPE_CATEGORIES]
-        categories += [{"key": g["key"], "label": g["label"]}
+        categories = [{"key": k, "label": l, "kind": _catalog.kind_of(k)}
+                      for k, l, _ in self._PROTOTYPE_CATEGORIES]
+        categories += [{"key": g["key"], "label": g["label"], "kind": g["kind"]}
                        for _, g in sorted(dynamic_groups.items()) if g["items"]]
         return self._reply(200, {
+            "kinds":      list(_catalog.KINDS),
             "groups":     groups,
             "total":      total,
             "categories": categories,
@@ -41235,6 +41239,45 @@ def _idle_watch_round(states, now: float) -> None:
             proxy.keepalive_forget(rid)
 
 
+def _migrate_design_library_dir() -> None:
+    """The design library became catalog/. An install that still holds a real
+    design-library/ folder (entries the Caretaker added, or an older mirror)
+    moves every file catalog/ lacks into catalog/, sets the old folder aside
+    and leaves a design-library -> catalog link, so running sessions and old
+    notes that read design-library/<file> keep working."""
+    old = os.path.join(INSTALL_ROOT, "design-library")
+    new = os.path.join(INSTALL_ROOT, "catalog")
+    if not os.path.isdir(new) or os.path.islink(old):
+        return
+    try:
+        moved = []
+        if os.path.isdir(old):
+            for name in os.listdir(old):
+                src = os.path.join(old, name)
+                if os.path.isfile(src) and not os.path.exists(os.path.join(new, name)):
+                    shutil.move(src, os.path.join(new, name))
+                    moved.append(name)
+            aside = old + ".migrated"
+            if os.path.lexists(aside):
+                aside += "-%d" % int(time.time())
+            os.rename(old, aside)
+        os.symlink("catalog", old)
+        roster = os.path.join(INSTALL_ROOT, "PROTOTYPE.md")
+        if os.path.isfile(roster):
+            with open(roster, encoding="utf-8") as f:
+                text = f.read()
+            if "./design-library/" in text:
+                with open(roster + ".tmp", "w", encoding="utf-8") as f:
+                    f.write(text.replace("./design-library/", "./catalog/"))
+                os.replace(roster + ".tmp", roster)
+        if any(n.endswith(".md") for n in moved):
+            _caretaker._rebuild_indexes()
+        if moved:
+            print("[catalog] moved %d files from design-library/ into catalog/" % len(moved), flush=True)
+    except Exception as e:
+        print(f"[catalog] design-library migration failed: {e}", flush=True)
+
+
 def _idle_watch_loop() -> None:
     while True:
         time.sleep(IDLE_POLL_S)
@@ -41431,7 +41474,9 @@ if __name__ == "__main__":
     # Idle threads: release their process trees, keep their prompt cache warm.
     threading.Thread(target=_idle_watch_loop, daemon=True,
                      name="idle-watch").start()
-    # Caretaker: scheduled library jobs (off until the user turns them on).
+    # Before the Caretaker restores accepted entries into catalog/.
+    _migrate_design_library_dir()
+    # Caretaker: scheduled catalog jobs (off until the user turns them on).
     _caretaker.start()
     # auto-replace any stale serve.py holding our port. Without this,
     # the user gets EADDRINUSE every time the previous daemon wasn't cleaned

@@ -10600,7 +10600,7 @@ function composeModeAwarePrompt(mode, userText) {
       "The canvas holds two kinds of object: (a) workflow NODES + edges - prompt → skill → asset trios that generate ideas + visual content (generate-image, svg-gen, shader, threejs, rembg), AND native interactive app nodes (a live logic graph: input-pointer / touch / keyboard / scroll / gyro / audio / camera / video, vision-detect, operators, if / while / state, and renderable blocks layer / position / effect / shape / Kinetic Type wired into a live composer); and (b) WHITEBOARD ITEMS - the top-level `wb` array (siblings of nodes): text, textbox, sticky (post-it), ink, shape, arrow, image.",
       "ROUTING - DEFAULT TO ACTING ON THE CANVAS. If the user refers to NODES or ITEMS ON THE CANVAS (any node/edge, or a whiteboard item: sticky / post-it / textbox / text / shape / arrow / image / ink) and asks to add / change / move / connect / arrange / group / convert / delete / run them, that is a CANVAS operation - do it, do NOT route to PROTOTYPE.md and do NOT scaffold a prototype or an interactive-media runtime.html. Node + edge ops: commit to workflow.json via POST `$TH_DAEMON_URL/__workflow/nodes/add?project=$TH_PROJECT_ID` (addNodes / addEdges); update existing specs with node/<id>/status. Whiteboard ops: POST `$TH_DAEMON_URL/__workflow/wb?project=$TH_PROJECT_ID` with {add/update/remove} (never edit workflow.json directly). The app-node / canvas surface is OPT-IN BY EXPLICIT VOCABULARY, never the default. Dispatch the `app-node-orchestrator` subagent ONLY when (a) the user explicitly names the surface - \"use app nodes\", \"build this with logic nodes\", \"on the canvas\", \"in the composer\", \"the logic graph\", \"mm-composer\" - OR (b) the user points at existing app / logic nodes already on the canvas and asks to build / wire / extend an interactive behaviour from them. In those cases FIRST fetch the authoring guide `GET $TH_DAEMON_URL/__logic_guide?project=$TH_PROJECT_ID`, then dispatch `app-node-orchestrator` (never hand-wire a build solo): it decomposes the interaction into slots, classifies each to the nearest primitive, scaffolds the nodes on the canvas, and hands back a manifest so you fan out one `app-node-slot-author` per slot. Each author customises project-local controls, a custom effect, or a sketch. Project agents must never edit the shared editor engine or TH_PROTOCOL_ROOT. If those mechanisms cannot deliver a required behavior, report the precise missing capability and request a separately authorized editor maintenance task. BUT if the user describes an interactive / reactive piece WITHOUT naming the app-node / canvas / logic-graph surface (e.g. \"a camera surface of living ink\", \"a voice-reactive visual\", \"make it interactive\"), do NOT assume the canvas is the deliverable - that is a normal build request: follow `PROTOTYPE.md` and the capabilities routing table EXACTLY as the main chat would (a body / device-driven brief routes to `interactive-media-orchestrator` as a prototype). This matches the \"Surface check FIRST\" rule in capabilities.py: naming the surface is the one thing that opts into the canvas; absent it, fall through to the standard prototype routing.",
       "Editor data (frames, IA, user flow, entities) is secondary context - only touch editor/data.js or source/ files if the user explicitly asks.",
-      "**If the user asks to generate / build / create / make / scaffold ANY `source/*` build - a WEBSITE / multi-page APP / dashboard / landing / portfolio / mobile UI / DS gallery / editorial spread, AND EQUALLY a GAME / simulation / interactive or reactive experience / narrative piece / any other `source/*` artefact (a 'prototype' here means ANY built artefact under `source/`, NOT only a page: a game or simulation IS a prototype - an owns-surface built inside one - so it goes through the SAME pipeline and the SAME direction pick) (NOT operations on canvas nodes or whiteboard items - see ROUTING above), you MUST first `Read` the repo's prototype discipline file `PROTOTYPE.md` IN FULL (at the protocol/install root - try `$TH_PROTOCOL_ROOT/PROTOTYPE.md`) and follow its pipeline BEFORE any write to `source/<branch>/` and BEFORE deciding a genre / style / aesthetic / palette / typography. Do NOT invoke a `/prototype` slash command - it is disabled in this runtime and the installed copy is stale; `PROTOTYPE.md` plus its sibling `design-library/` and `prototype/` folders are the ONLY source of truth. Do NOT commit a 'genre' or pick a recipe from training-data design vocabulary - the discipline (Step -1 stop-and-ask, the `<direction-options>` three-options pick UI with palette + type + recoloured design-library preview, photo / illust register strips, image-gen availability gating) lives in `PROTOTYPE.md` and the detail files it points to (e.g. `prototype/step-neg1-emit-ui.md`); Read them in full before composing your reply, and emit the real `<direction-options>` XML card - never improvise options in its place, whether as prose OR as an ad-hoc `<question-form>` of your own; a game / simulation / interactive brief goes through this SAME `<direction-options>` direction pick, never a substitute.**",
+      "**If the user asks to generate / build / create / make / scaffold ANY `source/*` build - a WEBSITE / multi-page APP / dashboard / landing / portfolio / mobile UI / DS gallery / editorial spread, AND EQUALLY a GAME / simulation / interactive or reactive experience / narrative piece / any other `source/*` artefact (a 'prototype' here means ANY built artefact under `source/`, NOT only a page: a game or simulation IS a prototype - an owns-surface built inside one - so it goes through the SAME pipeline and the SAME direction pick) (NOT operations on canvas nodes or whiteboard items - see ROUTING above), you MUST first `Read` the repo's prototype discipline file `PROTOTYPE.md` IN FULL (at the protocol/install root - try `$TH_PROTOCOL_ROOT/PROTOTYPE.md`) and follow its pipeline BEFORE any write to `source/<branch>/` and BEFORE deciding a genre / style / aesthetic / palette / typography. Do NOT invoke a `/prototype` slash command - it is disabled in this runtime and the installed copy is stale; `PROTOTYPE.md` plus its sibling `catalog/` and `prototype/` folders are the ONLY source of truth. Do NOT commit a 'genre' or pick a recipe from training-data design vocabulary - the discipline (Step -1 stop-and-ask, the `<direction-options>` three-options pick UI with palette + type + recoloured catalog preview, photo / illust register strips, image-gen availability gating) lives in `PROTOTYPE.md` and the detail files it points to (e.g. `prototype/step-neg1-emit-ui.md`); Read them in full before composing your reply, and emit the real `<direction-options>` XML card - never improvise options in its place, whether as prose OR as an ad-hoc `<question-form>` of your own; a game / simulation / interactive brief goes through this SAME `<direction-options>` direction pick, never a substitute.**",
       "",
       text,
     ].join("\n");
@@ -10610,7 +10610,7 @@ function composeModeAwarePrompt(mode, userText) {
       "[Context: you're chatting from EDITOR MODE of the prototype editor.]",
       "The user is looking at the multi-view design tool (Canvas / Prototype / User flow / IA / Design system / Entities / State machine / Timeline / Grid). Bias your responses toward: prototype source code (source/), the project data file (editor/data.js - frames, lanes, arrows, entities, primitives), the design-system trio (design-systems/<id>/), and Workflow 1/2 operations.",
       "Workflow node-graph operations (workflow/workflow.json, asset generation) are secondary context - only touch them if the user explicitly asks.",
-      "**If the user asks to generate / build / create / make / scaffold / start / spin up / mock up / draw / design / rebuild / extend / update ANY `source/*` build - a website / app / dashboard / landing / portfolio / mobile UI / DS gallery / editorial spread, AND EQUALLY a GAME / simulation / interactive or reactive experience / narrative piece / any other `source/*` artefact (a 'prototype' here means ANY built artefact under `source/`, NOT only a page: a game or simulation IS a prototype, so it goes through the SAME pipeline and the SAME direction pick), you MUST first `Read` the repo's prototype discipline file `PROTOTYPE.md` IN FULL (at the protocol/install root - try `$TH_PROTOCOL_ROOT/PROTOTYPE.md`) and follow its pipeline BEFORE any write to `source/<branch>/` and BEFORE deciding a genre / style / aesthetic / palette / typography. Do NOT invoke a `/prototype` slash command - it is disabled in this runtime and the installed copy is stale; `PROTOTYPE.md` plus its sibling `design-library/` and `prototype/` folders are the ONLY source of truth. Do NOT commit a 'genre' or pick a recipe from training-data design vocabulary - the discipline (Step -1 stop-and-ask, the `<direction-options>` three-options pick UI with palette + type + recoloured design-library preview, photo / illust register strips, image-gen availability gating) lives in `PROTOTYPE.md` and the detail files it points to (e.g. `prototype/step-neg1-emit-ui.md`); Read them in full before composing your reply, and emit the real `<direction-options>` XML card - never improvise options in its place, whether as prose OR as an ad-hoc `<question-form>` of your own; a game / simulation / interactive brief goes through this SAME `<direction-options>` direction pick, never a substitute.**",
+      "**If the user asks to generate / build / create / make / scaffold / start / spin up / mock up / draw / design / rebuild / extend / update ANY `source/*` build - a website / app / dashboard / landing / portfolio / mobile UI / DS gallery / editorial spread, AND EQUALLY a GAME / simulation / interactive or reactive experience / narrative piece / any other `source/*` artefact (a 'prototype' here means ANY built artefact under `source/`, NOT only a page: a game or simulation IS a prototype, so it goes through the SAME pipeline and the SAME direction pick), you MUST first `Read` the repo's prototype discipline file `PROTOTYPE.md` IN FULL (at the protocol/install root - try `$TH_PROTOCOL_ROOT/PROTOTYPE.md`) and follow its pipeline BEFORE any write to `source/<branch>/` and BEFORE deciding a genre / style / aesthetic / palette / typography. Do NOT invoke a `/prototype` slash command - it is disabled in this runtime and the installed copy is stale; `PROTOTYPE.md` plus its sibling `catalog/` and `prototype/` folders are the ONLY source of truth. Do NOT commit a 'genre' or pick a recipe from training-data design vocabulary - the discipline (Step -1 stop-and-ask, the `<direction-options>` three-options pick UI with palette + type + recoloured catalog preview, photo / illust register strips, image-gen availability gating) lives in `PROTOTYPE.md` and the detail files it points to (e.g. `prototype/step-neg1-emit-ui.md`); Read them in full before composing your reply, and emit the real `<direction-options>` XML card - never improvise options in its place, whether as prose OR as an ad-hoc `<question-form>` of your own; a game / simulation / interactive brief goes through this SAME `<direction-options>` direction pick, never a substitute.**",
       "",
       text,
     ].join("\n");
@@ -20321,16 +20321,16 @@ async function __pickerLoadOrchestrators() {
   }));
 }
 
-// Design library - shells / styles / aesthetics / recipes. These ARE files
-// (design-library/<file>.md), so they attach a reference chip.
+// Catalog - shells / styles / aesthetics / recipes. These ARE files
+// (catalog/<file>.md), so they attach a reference chip.
 async function __pickerLoadLibrary() {
-  const r = await fetch(apiUrl("/__prototype_catalog"));
+  const r = await fetch(apiUrl("/__catalog"));
   if (!r || !r.ok) return [];
   const j = await r.json();
   const out = [];
   for (const g of (j.groups || [])) {
     for (const it of (g.items || [])) {
-      const path = it.path || ("design-library/" + it.file);
+      const path = it.path || ("catalog/" + it.file);
       // First on-disk sample image (catalog order - the -ui.png mock leads
       // by convention) becomes the detail-pane preview.
       const img = (it.images || []).find(im => im && im.src && im.exists !== false);
@@ -20340,7 +20340,7 @@ async function __pickerLoadLibrary() {
         token: "/library/" + it.slug,
         insertText: it.slug + " ",
         libraryGroup: g.key,
-        ref: { path, name: it.slug, scope: "project", label: g.label || "design library" },
+        ref: { path, name: it.slug, scope: "project", label: g.label || "catalog" },
         preview: img ? { kind: "image", src: img.src } : { kind: "glyph" },
       });
     }
@@ -20742,7 +20742,7 @@ const PICKER_NAMESPACES = [
   { trigger: "/", key: "orchestrator", label: "Orchestrators",  hint: "build pipelines the agent dispatches", eager: true,  load: __pickerLoadOrchestrators },
   { trigger: "/", key: "skill",        label: "Skills",         hint: "workspace instruction documents",      eager: true,  load: __pickerLoadSkills },
   { trigger: "/", key: "media",        label: "Media",          hint: "image / video / audio / 3d generation", eager: true, load: __pickerLoadMedia },
-  { trigger: "/", key: "library",      label: "Design library", hint: "shells, styles, aesthetics, recipes",  eager: true,  load: __pickerLoadLibrary },
+  { trigger: "/", key: "library",      label: "Catalog", hint: "shells, styles, aesthetics, recipes",  eager: true,  load: __pickerLoadLibrary },
   { trigger: "@", key: "file",         label: "Pages",          hint: "prototype pages under source/",        eager: true,  load: __pickerLoadFiles },
   { trigger: "@", key: "designsystem", label: "Design system",  hint: "components, templates, shells",        eager: false, load: __pickerLoadDesignSystems },
 ];
@@ -20778,7 +20778,7 @@ function __pickerLoad(nsKey) {
               Live pages are heavy, so the iframe only mounts once the
               highlight has SETTLED - arrowing down a list must not spawn
               twenty documents - and a skeleton holds the space until onLoad.
-     "image"  a still (design-library sample, orchestrator portrait), same
+     "image"  a still (catalog sample, orchestrator portrait), same
               skeleton-until-loaded treatment.
      "glyph"  the item's line icon in a kind-tinted tile. No fetch at all.
 
@@ -23328,7 +23328,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
           // can't crop the menu (it grows wider than the chat column).
           return createPortal(html`
             <div className="chat-slash-menu" role="listbox"
-              aria-label=${isPointMenu ? "Points in this thread" : isRefMenu ? "Project references" : slashTrigger === "/" ? "Orchestrators, skills and design library" : "Project pages and design systems"}
+              aria-label=${isPointMenu ? "Points in this thread" : isRefMenu ? "Project references" : slashTrigger === "/" ? "Orchestrators, skills and catalog" : "Project pages and design systems"}
               style=${{ left: slashPos.left + "px", bottom: slashPos.bottom + "px", minWidth: slashPos.minWidth + "px" }}>
               <div className="chat-slash-head">
                 <span className="chat-slash-head-title">
@@ -32913,7 +32913,7 @@ function ModelInstallDialog({ onClose, onRefresh }) {
 // ─── Workspace SYSTEM AGENT threads - shared infrastructure ────────────────
 // The system agent (cwd = the workspace repo itself, full permission
 // bypass, NONE of the project-agent confinement) edits the harness's own
-// building blocks: orchestrators, the design library, skills, MCP wiring.
+// building blocks: orchestrators, the catalog, skills, MCP wiring.
 // Design rules (keep it quiet - no persistent always-on warning panels):
 //   • the warning + intake live INSIDE an "Add orchestrator" / "Add library
 //     entry" flow, surfaced only when the user opts in,
@@ -32921,7 +32921,7 @@ function ModelInstallDialog({ onClose, onRefresh }) {
 //     needs new library) and a visual of the orchestrator pipeline, then
 //     composes a brief and hands it to a system thread,
 //   • running / recent threads are reachable from ONE shared Bot icon button
-//     in the landing title row - shared across Orchestrators + Design library.
+//     in the landing title row - shared across Orchestrators + Catalog.
 // The run/persistence plumbing is scope:"system", /__system_runs,
 // .system-chats/<section>.jsonl; the spawn + drawer live at
 // ProjectsLanding so the header button can reach them.
@@ -33104,7 +33104,7 @@ ${libLine}
 
 Scaffold it end-to-end following the workspace conventions you already know:
 1. Write \`.claude/agents/${proposedId || "<id>"}.md\` (the playbook: \`name\` / \`description\` / \`tools\` frontmatter, then full operating instructions) and \`.claude/agents/${proposedId || "<id>"}.manifest.json\` (the registry entry the daemon + landing page read). If this orchestrator should gate project spawns, include a \`hardRule\` { header, body } field in the manifest so the capabilities preamble injects it dynamically (no capabilities.py edit needed).
-2. If it defines new library group(s): each is NEW STRUCTURE (a category the orchestrator owns), not just entries in an existing group. For EACH new group, pick a kebab \`<prefix>\`, scaffold a few seed entries at \`design-library/<prefix>-<slug>.md\` (use an existing family like photo-* / material-* as the shape template), add a \`docs/research/<prefix>-library.md\` index if the family warrants one (mirroring photography-library.md / material-library.md), and wire the playbook to read that group. Existing library groups are read as-is - no new files.
+2. If it defines new library group(s): each is NEW STRUCTURE (a category the orchestrator owns), not just entries in an existing group. For EACH new group, pick a kebab \`<prefix>\`, scaffold a few seed entries at \`catalog/<prefix>-<slug>.md\` (use an existing family like photo-* / material-* as the shape template), add a \`docs/research/<prefix>-library.md\` index if the family warrants one (mirroring photography-catalog.md / material-catalog.md), and wire the playbook to read that group. Existing library groups are read as-is - no new files.
 3. Run the validation loop: \`curl $TH_DAEMON_URL/__orchestrators\` (your manifest parses + registers) and \`curl $TH_DAEMON_URL/__capabilities\` (it shows up). Report exactly what you created.
 
 Restate your file plan in one short message; if anything is genuinely ambiguous, ask - otherwise proceed and report.`;
@@ -33193,7 +33193,7 @@ Restate your file plan in one short message; if anything is genuinely ambiguous,
   `, document.body);
 }
 
-// ── Add / update design-library entry intake modal (lighter) ──
+// ── Add / update catalog entry intake modal (lighter) ──
 function AddLibraryModal({ onClose, onSubmit }) {
   const [desc, setDesc]     = useState("");
   const [groups, setGroups] = useState(() => new Set());
@@ -33211,7 +33211,7 @@ function AddLibraryModal({ onClose, onSubmit }) {
     const grpLine = [...groups].map(g => (LIBRARY_GROUPS.find(x => x.id === g) || {}).label || g).join(", ") || "(decide which group fits)";
     const consumers = libraryConsumersFor([...groups]);
     const readBy = consumers.length ? consumers.join(", ") : "the group's consumer (an orchestrator family, or the /prototype skill for shell / style / aesthetic / recipe)";
-    return `Add or update design-library ENTRIES inside an existing group.
+    return `Add or update catalog ENTRIES inside an existing group.
 
 **Target group(s):** ${grpLine}
 **Read by:** ${readBy}
@@ -33220,9 +33220,9 @@ function AddLibraryModal({ onClose, onSubmit }) {
 ${desc.trim()}
 
 This is an ENTRY change inside an existing group - NOT a new group (a new group is new structure, which is a new-orchestrator task). The group's consumer already reads the whole group, so:
-1. Create or edit \`design-library/<prefix>-<slug>.md\` (YAML frontmatter + prose + any sample-image references), using the existing entries in that group as the shape template.
+1. Create or edit \`catalog/<prefix>-<slug>.md\` (YAML frontmatter + prose + any sample-image references), using the existing entries in that group as the shape template.
 2. If the group has a discovery index (e.g. \`docs/research/<group>-library.index.json\` / \`.md\` for photo / illust / shader / material / motion), add or update your entry there too so the consumer can find it. Grep \`.claude/agents/\` and \`prototype/\` for references to any slug you rename or remove and fix them in the SAME change.
-3. Verify with \`curl $TH_DAEMON_URL/__prototype_catalog\` and report what changed.
+3. Verify with \`curl $TH_DAEMON_URL/__catalog\` and report what changed.
 
 Restate your plan briefly; if anything is ambiguous, ask - otherwise proceed and report.`;
   };
@@ -33231,8 +33231,8 @@ Restate your plan briefly; if anything is ambiguous, ask - otherwise proceed and
     if (!canSubmit) return;
     setBusy(true); setErr(null);
     try {
-      const title = `Library update: ${desc.trim().slice(0, 44)}`;
-      await onSubmit({ section: "design-library", prompt: compose(), title });
+      const title = `Catalog update: ${desc.trim().slice(0, 44)}`;
+      await onSubmit({ section: "catalog", prompt: compose(), title });
       onClose();
     } catch (e) {
       setErr(e.message || String(e));
@@ -33242,7 +33242,7 @@ Restate your plan briefly; if anything is ambiguous, ask - otherwise proceed and
 
   return createPortal(html`
     <div className="sysadd-overlay" onMouseDown=${(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="sysadd-card" role="dialog" aria-modal="true" aria-label="Add library entry">
+      <div className="sysadd-card" role="dialog" aria-modal="true" aria-label="Add catalog entry">
         <div className="sysadd-head">
           <h2>Add / update a library entry</h2>
           <button title="Close" className="sysadd-close" onClick=${onClose} aria-label="Close"><${Icon.X}/></button>
@@ -33394,18 +33394,18 @@ function SystemLanding({ onSpawnSystemThread, onOpenSystemThread }) {
   // Live counts for the sidebar - hydrate from /__capabilities (cheap GET).
   const [caps, setCaps]         = useState(null);
   const [orchestratorsData, setOrchestratorsData] = useState(null);
-  // Design library catalog. Cheap GET; the daemon walks
-  // INSTALL_ROOT/design-library/ each call so newly-dropped sample images
-  // and edited frontmatter show up without restarting the server. (Endpoint
-  // name `/__prototype_catalog` is kept for compatibility - the catalog
-  // sources from design-library/, not from the prototype/ skill-detail folder.)
+  // Catalog. Cheap GET; the daemon walks
+  // INSTALL_ROOT/catalog/ each call so newly-dropped sample images
+  // and edited frontmatter show up without restarting the server. (The old
+  // endpoint name `/__prototype_catalog` still answers. It reads catalog/,
+  // not the prototype/ skill-detail folder.)
   const [protoCatalog, setProtoCatalog] = useState(null);
   const [mcpCatalog, setMcpCatalog] = useState(null);
   const [globalFonts, setGlobalFonts] = useState(null);
   useEffect(() => {
     fetch(apiUrl("/__capabilities")).then(r => r.ok ? r.json() : null).then(setCaps).catch(() => {});
     fetch(apiUrl("/__orchestrators")).then(r => r.ok ? r.json() : null).then(setOrchestratorsData).catch(() => {});
-    fetch(apiUrl("/__prototype_catalog")).then(r => r.ok ? r.json() : null).then(setProtoCatalog).catch(() => {});
+    fetch(apiUrl("/__catalog")).then(r => r.ok ? r.json() : null).then(setProtoCatalog).catch(() => {});
     fetch(apiUrl("/__mcp_catalog")).then(r => r.ok ? r.json() : null).then(setMcpCatalog).catch(() => {});
     fetch(apiUrl("/__fonts?scope=global")).then(r => r.ok ? r.json() : null).then(setGlobalFonts).catch(() => {});
   }, []);
@@ -33421,7 +33421,7 @@ function SystemLanding({ onSpawnSystemThread, onOpenSystemThread }) {
     const refetch = () => {
       fetch(apiUrl("/__capabilities")).then(r => r.ok ? r.json() : null).then(setCaps).catch(() => {});
       fetch(apiUrl("/__orchestrators")).then(r => r.ok ? r.json() : null).then(setOrchestratorsData).catch(() => {});
-      fetch(apiUrl("/__prototype_catalog")).then(r => r.ok ? r.json() : null).then(setProtoCatalog).catch(() => {});
+      fetch(apiUrl("/__catalog")).then(r => r.ok ? r.json() : null).then(setProtoCatalog).catch(() => {});
       fetch(apiUrl("/__mcp_catalog")).then(r => r.ok ? r.json() : null).then(setMcpCatalog).catch(() => {});
     };
     window.addEventListener("th:system-changed", refetch);
@@ -33432,8 +33432,8 @@ function SystemLanding({ onSpawnSystemThread, onOpenSystemThread }) {
   const sections = [
     { id: "default-library", label: "Template Design System", count: null,
       hint: "The bundled template design system - curated retunes previewed on two surfaces + try customisation live" },
-    { id: "prototype",  label: "Design library", count: protoCatalog ? protoCatalog.total : 548,
-      hint: "Shells · styles · aesthetics · recipes · photography · illustration · materials · motion scenes · shaders - the design-library/ visual catalog" },
+    { id: "prototype",  label: "Catalog", count: protoCatalog ? protoCatalog.total : 548,
+      hint: "Shells · styles · aesthetics · recipes · photography · illustration · materials · motion scenes · shaders - vibes and patterns in catalog/" },
     { id: "orchestrators",   label: "Orchestrators",   count: orchestratorsData ? orchestratorsData.count : 3,
       hint: "Orchestrators that dispatch families of subagents" },
     { id: "fonts",      label: "Custom fonts",   count: globalFonts ? globalFonts.count : 0,
@@ -33805,19 +33805,19 @@ function CcSkillCard({ skill: sk, reload }) {
 
 
 // ─── PrototypeCatalogLanding ─────────────────────────────────────────────
-// The PROTOTYPE.md-backed design library, rendered as a browsable catalog.
+// The PROTOTYPE.md-backed catalog, rendered as a browsable page.
 //
 // What this surface is. Woven prototypes commit a "genre" - a shell + style +
 // aesthetic + voice tuple - before any drawing happens (see PROTOTYPE.md
 // §Step zero). The detail vocabulary for every choice lives one file per
-// option under INSTALL_ROOT/design-library/. Until now those files were only
+// option under INSTALL_ROOT/catalog/. Until now those files were only
 // readable when an agent loaded them mid-build; the user couldn't browse
 // the menu. This component fixes that: the user opens the System tab,
-// switches to "Design library", and scans every shell / style / aesthetic /
+// switches to "Catalog", and scans every shell / style / aesthetic /
 // recipe / photography / illustration / material the workspace ships with.
 // (Skill-detail files - step-*, scene-addendum-details, gallery-html,
 // demo-dock, raster-requirements, preflight-checklist, woven-repo-conventions,
-// slot-annotations - live in INSTALL_ROOT/prototype/ NOT in design-library/;
+// slot-annotations - live in INSTALL_ROOT/prototype/ NOT in catalog/;
 // they describe HOW to draw, not WHAT, and are excluded from this catalog.)
 //
 // Sample images. Each genre can attach 0..N sample images via optional
@@ -33905,16 +33905,16 @@ function PrototypeCatalogLanding({ data, onSpawnSystemThread, onOpenSystemThread
   }, [hasMore, renderedCount]);
 
   if (!data) {
-    return html`<div className="ref-loading">Loading design library…</div>`;
+    return html`<div className="ref-loading">Loading catalog…</div>`;
   }
 
   return html`
     <div className="ref-root">
       <${SystemSectionHead}
-        name="Design library"
+        name="Catalog"
         count=${total}
         desc="The vocabulary every Woven prototype inherits from. Each category feeds a specific consumer:"
-        action=${onSpawnSystemThread && html`<${SystemAddBar} kind="design-library" onSpawn=${onSpawnSystemThread}/>`}
+        action=${onSpawnSystemThread && html`<${SystemAddBar} kind="catalog" onSpawn=${onSpawnSystemThread}/>`}
         extra=${html`<ul className="ref-header-categories">
           <li><strong>Shells · Styles · Aesthetics · Recipes</strong> - read by the <code>/prototype</code> skill when a project commits a direction.</li>
           <li><strong>Photography</strong> - read by <code>photography-orchestrator</code> to art-direct raster-photo slots.</li>
@@ -36165,7 +36165,7 @@ function ProjectsLanding({ info, projects, onReload }) {
   // Workspace SYSTEM AGENT threads, lifted to the landing root so the
   // shared Bot icon button in the title row and both System-tab section
   // "Add" buttons drive ONE drawer + thread list (threads are shared across
-  // Orchestrators + Design library). See the SystemThreadsPanel→intake
+  // Orchestrators + Catalog). See the SystemThreadsPanel→intake
   // redesign block above for the rationale.
   const [systemThreads, setSystemThreads] = useState([]);
   const [systemRun, setSystemRun] = useState(null);

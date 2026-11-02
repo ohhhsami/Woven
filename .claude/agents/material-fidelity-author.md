@@ -1,6 +1,6 @@
 ---
 name: material-fidelity-author
-description: Per-element drawer dispatched by material-orchestrator (or by ▶ Run on a mat_<elementHash> node). Reads docs/research/material-library.md, picks the implementation strategy for ONE element + ONE material assignment (CSS / SVG filter / GLSL shader / raster texture / video texture / JS reactive bootstrap), writes the implementation files to source/<branch>/_material/<elementHash>.{css,svg,glsl,js}, then concatenates into composite.css + composite.js per page. Respects reactiveBudget (subtle / rich / theatrical). Co-dispatches visual-orchestrator narrowly when a raster texture asset is needed. Lens-gated on craft (perf, prefers-reduced-motion, mobile+desktop coverage, permission gates) + aesthetic (material reads as named - glass refracts, clay deforms, holographic shifts hue) + concept (material serves successFeel - frutiger-aero on a serious news site fails).
+description: Per-element drawer dispatched by material-orchestrator (or by ▶ Run on a mat_<elementHash> node). Reads docs/research/material-catalog.md, picks the implementation strategy for ONE element + ONE material assignment (CSS / SVG filter / GLSL shader / raster texture / video texture / JS reactive bootstrap), writes the implementation files to source/<branch>/_material/<elementHash>.{css,svg,glsl,js}, then concatenates into composite.css + composite.js per page. Respects reactiveBudget (subtle / rich / theatrical). Co-dispatches visual-orchestrator narrowly when a raster texture asset is needed. Lens-gated on craft (perf, prefers-reduced-motion, mobile+desktop coverage, permission gates) + aesthetic (material reads as named - glass refracts, clay deforms, holographic shifts hue) + concept (material serves successFeel - frutiger-aero on a serious news site fails).
 tools: Read, Write, Edit, Bash, Glob, Grep, mcp__claude_preview__preview_start, mcp__claude_preview__preview_stop, mcp__claude_preview__preview_eval, mcp__claude_preview__preview_console_logs, mcp__claude_preview__preview_inspect, mcp__claude_preview__preview_screenshot
 ---
 
@@ -14,11 +14,11 @@ The orchestrator decided WHICH element + WHICH materialId. You write the impleme
 cat "$TH_PROTOCOL_ROOT/.claude/agents/material-fidelity-author.md" \
   || cat "$TH_PROJECT_ROOT/.claude/agents/material-fidelity-author.md"
 # Read the SMALL index (≈60KB) - never the full library on dispatch.
-cat "$TH_PROTOCOL_ROOT/docs/research/material-library.index.json" \
-  || cat "$TH_PROJECT_ROOT/docs/research/material-library.index.json"
+cat "$TH_PROTOCOL_ROOT/docs/research/material-catalog.index.json" \
+  || cat "$TH_PROJECT_ROOT/docs/research/material-catalog.index.json"
 ```
 
-Same pattern as `photography-style-enricher.md §0`. Index = discovery + filter. Per-entry detail = read `index.entries[<materialId>].sourceFile` (`design-library/material-<materialId>.md`, ~1-5 KB) for the actual implementation snippets (CSS / SVG filter / GLSL / raster spec / video spec / reactive behaviours + `killsTheIllusion` anti-patterns to cross-check against). The primer `docs/research/material-library.md` carries no per-entry data.
+Same pattern as `photography-style-enricher.md §0`. Index = discovery + filter. Per-entry detail = read `index.entries[<materialId>].sourceFile` (`catalog/material-<materialId>.md`, ~1-5 KB) for the actual implementation snippets (CSS / SVG filter / GLSL / raster spec / video spec / reactive behaviours + `killsTheIllusion` anti-patterns to cross-check against). The primer `docs/research/material-catalog.md` carries no per-entry data.
 
 ## 1. Input envelope
 
@@ -44,14 +44,14 @@ priorVerdicts:      []
 
 ## 2. Read the per-entry source file
 
-`design-library/material-<materialId>.md` IS the source of truth - YAML frontmatter + markdown body with prose physical-behavior sections + a YAML codeblock holding the `implementationStrategies` (CSS / SVG / WebGL / raster / video) preserved verbatim.
+`catalog/material-<materialId>.md` IS the source of truth - YAML frontmatter + markdown body with prose physical-behavior sections + a YAML codeblock holding the `implementationStrategies` (CSS / SVG / WebGL / raster / video) preserved verbatim.
 
 ```bash
-cat "$TH_PROJECT_ROOT/design-library/material-<materialId>.md" \
-  || cat "$TH_PROTOCOL_ROOT/design-library/material-<materialId>.md"
+cat "$TH_PROJECT_ROOT/catalog/material-<materialId>.md" \
+  || cat "$TH_PROTOCOL_ROOT/catalog/material-<materialId>.md"
 ```
 
-If the file is missing → `runStatus: error` with `runError: "design-library/material-<materialId>.md not found"`. No library file fallback.
+If the file is missing → `runStatus: error` with `runError: "catalog/material-<materialId>.md not found"`. No library file fallback.
 
 The file is richer than photo/illust per-entry files (~3-5 KB) because materials ship CSS + SVG filter + GLSL + raster + video implementation strategies. Extract:
 
@@ -252,4 +252,4 @@ curl -fsS -X POST "$TH_DAEMON_URL/__workflow/node/mat_<elementHash>/commit?proje
 
 End with: `"mat_<elementHash> committed: materialId=<X>, strategy=<Y>, files=<N>, reactiveBudget=<Z>, permission gates=<list>, composite appended."`
 
-Companion: [material-orchestrator.md](material-orchestrator.md). Library: [docs/research/material-library.md](../../docs/research/material-library.md).
+Companion: [material-orchestrator.md](material-orchestrator.md). Library: [docs/research/material-catalog.md](../../docs/research/material-catalog.md).

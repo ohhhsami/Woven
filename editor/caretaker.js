@@ -35,7 +35,7 @@ async function caretakerPost(path, body) {
 }
 
 /* How many passed items wait for the user: all of them, or only the kinds a
-   place shows (Design library: entries and images; Custom fonts: fonts). */
+   place shows (Catalog: entries and images; Custom fonts: fonts). */
 function useCaretakerPending(kinds) {
   const [n, setN] = useState(0);
   const key = (kinds || []).join(",");
@@ -666,7 +666,7 @@ function CaretakerLanding({ onOpenThread, embedded }) {
    the preview and what the primary button does; Reject always asks why and
    tells the worker. */
 const CK_KINDS = {
-  entry: { button: "Add to library", done: "Added to the library" },
+  entry: { button: "Add to catalog", done: "Added to the catalog" },
   image: { button: "Add image", done: "Image added" },
   font: { button: "Add to my fonts", done: "Added to your fonts" },
   note: { button: "Got it", done: "Seen" },
@@ -1116,9 +1116,9 @@ function CaretakerRunCard({ run }) {
 function caretakerTeam(st) {
   if (Array.isArray(st.team)) return st.team;
   return [
-    { id: "muse", core: true, name: "Muse", area: "Design library",
+    { id: "muse", core: true, name: "Muse", area: "Catalog",
       purpose: "Finds styles and techniques the library lacks and drafts them as entries with images" },
-    { id: "backfill", core: true, name: "Image backfill", area: "Design library",
+    { id: "backfill", core: true, name: "Image backfill", area: "Catalog",
       purpose: "Draws the sample images some entries name but never got, so they stop showing blank" },
     ...(st.workers || [])];
 }

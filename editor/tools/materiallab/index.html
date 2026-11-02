@@ -210,7 +210,7 @@
   /* ── adaptive text polarity ──────────────────────────────────────────────
      Light materials (chrome, brushed metal, ceramic, paper, holo pearl…) flip
      the UI text to dark ink with a faint light halo, so the design-system copy
-     reads ON the surface - matching the design-library references where the
+     reads ON the surface - matching the catalog references where the
      type is black-on-metal, never the white-on-white the lab used to ship. */
   #stage[data-surface="light"] .head,
   #stage[data-surface="light"] .type-display,
@@ -687,7 +687,7 @@ const DIALS = {
 /*  MATERIAL CATALOG - each entry is a genuinely DIFFERENT surface, with    */
 /*  its own GLSL shade(Ctx) function. They share the panel-geometry +       */
 /*  bezel-normal scaffold (GLSL_HEAD/MAIN) but morph the surface entirely.  */
-/*  Studied from design-library/material-*.md.                              */
+/*  Studied from catalog/material-*.md.                              */
 /* ====================================================================== */
 const MATERIALS = {
 

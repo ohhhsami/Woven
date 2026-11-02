@@ -159,7 +159,7 @@ A drawer that produced an asset but didn't return a prompt is broken - re-dispat
 
 ## Step 0a (v3.5) - Look for upstream art-direction enrichments (photography + illustration + shader orchestrators)
 
-**Before scaffolding any prompt nodes, walk `workflow/workflow.json` for `pe_photo_*`, `pe_illust_*`, and `pe_shader_*` nodes** committed by photography-orchestrator / illustration-orchestrator / shader-orchestrator. These are the FIRST-style art-direction passes that ran before you. Each enrichment node binds to a specific `slotId` and supplies a paste-ready prompt + hints sourced from `docs/research/photography-library.md`, `docs/research/illustration-library.md`, or `docs/research/shader-library.md`.
+**Before scaffolding any prompt nodes, walk `workflow/workflow.json` for `pe_photo_*`, `pe_illust_*`, and `pe_shader_*` nodes** committed by photography-orchestrator / illustration-orchestrator / shader-orchestrator. These are the FIRST-style art-direction passes that ran before you. Each enrichment node binds to a specific `slotId` and supplies a paste-ready prompt + hints sourced from `docs/research/photography-catalog.md`, `docs/research/illustration-catalog.md`, or `docs/research/shader-catalog.md`.
 
 ```bash
 curl -fsS "$TH_DAEMON_URL/__workflow?project=$TH_PROJECT_ID" \\
@@ -260,7 +260,7 @@ Some projects reuse the SAME character / mascot / specific subject identity acro
 
 Run this AFTER classification (Steps 2-3) and BEFORE you write the dispatch manifest (Step 6). It only considers `keep` assets whose medium is `raster-foreground` or `raster-photo` - those are the only media that go through `generate-image`, the only skill the daemon can hand a reference image.
 
-1. **Group by identity.** Read the assets' intents + surrounding code. Cluster assets that depict ONE recurring named character / mascot / specific subject. A cluster of size 1 is NOT a group - leave it alone (no link, no ordering; dispatched in parallel exactly as before). Only clusters of size >= 2 become a `characterGroup`. Do NOT group by mere style ("all watercolor") - the Step 0 style cue + the illustration library's "one entry per page" rule already enforce shared STYLE. This step is about shared IDENTITY (same face, same body, same outfit), which style alone never gives you.
+1. **Group by identity.** Read the assets' intents + surrounding code. Cluster assets that depict ONE recurring named character / mascot / specific subject. A cluster of size 1 is NOT a group - leave it alone (no link, no ordering; dispatched in parallel exactly as before). Only clusters of size >= 2 become a `characterGroup`. Do NOT group by mere style ("all watercolor") - the Step 0 style cue + the illustration catalog's "one entry per page" rule already enforce shared STYLE. This step is about shared IDENTITY (same face, same body, same outfit), which style alone never gives you.
 
 2. **Pick the anchor.** Within each group, designate ONE asset as the `anchor` - the canonical, fullest, most front-facing view of the character (heuristic: hero register / largest bbox / earliest full-body or face view in the DOM). The rest are `dependents`.
 

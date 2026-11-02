@@ -1975,7 +1975,7 @@ button {
   min-width: 0;
 }
 
-/* ─── v3.12 - System agent threads (Orchestrators / Design library) ──── */
+/* ─── v3.12 - System agent threads (Orchestrators / Catalog) ──── */
 .system-threads {
   display: flex;
   flex-direction: column;
@@ -2400,7 +2400,7 @@ select.sysadd-input {
 .ref-empty { padding: 28px; text-align: center; color: var(--text-muted); font-size: 13px; border: 1px dashed var(--border); border-radius: 8px; }
 
 /* ─── v3.6 - Prototype catalog ──────────────────────────────────────────
-   Lives in the System tab as the "Design library" surface. Each card
+   Lives in the System tab as the "Catalog" surface. Each card
    surfaces one prototype/<slug>.md detail file with an image strip of
    sample references. The grid is wider than .ref-grid so the image strip
    has room; cards inherit the .ref-* token vocabulary so adding new
@@ -15090,7 +15090,7 @@ body:not([data-wf-no-simplify]) .workflow-node-fmttext[data-quiet="bare"]:not(:h
   white-space: nowrap;
 }
 /* Visual preview in the detail pane. Library entries show their
-   design-library sample PNG (cover-cropped UI mock); orchestrators show
+   catalog sample PNG (cover-cropped UI mock); orchestrators show
    their anthropomorphised vector portrait (editor/orchestrator-art/<id>.svg,
    contained on a soft green tile); skills show their line icon rendered
    large in a kind-tinted tile. */

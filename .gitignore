@@ -59,3 +59,7 @@ run-titles.json
 
 # Caretaker state per workspace (jobs, proposals, workers)
 .caretaker/
+
+# The catalog was design-library/ before; installs keep a link there.
+/design-library
+/design-library.migrated*

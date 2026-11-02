@@ -28,7 +28,7 @@ priorVerdicts:  []
 === END ENVELOPE ===
 ```
 
-**The storyboard decides which bindings you write - implement ONLY what its `scenes[].techniqueId` set uses.** For each distinct techniqueId, resolve `design-library/motion-<techniqueId>.md` via `docs/research/motion-scene-library.index.json` and read its **"Interaction binding"** section - that snippet is the reference implementation you adapt. **Never fabricate techniqueIds**; an unresolvable one is `runStatus: "error"`. A piece whose storyboard has no pointer-driven technique ships NO pointer binding; `binding: "host-scroll"` ships NO wheel/swipe stepping.
+**The storyboard decides which bindings you write - implement ONLY what its `scenes[].techniqueId` set uses.** For each distinct techniqueId, resolve `catalog/motion-<techniqueId>.md` via `docs/research/motion-scene-catalog.index.json` and read its **"Interaction binding"** section - that snippet is the reference implementation you adapt. **Never fabricate techniqueIds**; an unresolvable one is `runStatus: "error"`. A piece whose storyboard has no pointer-driven technique ships NO pointer binding; `binding: "host-scroll"` ships NO wheel/swipe stepping.
 
 ## 2. Binding implementations - keyed by techniqueId
 

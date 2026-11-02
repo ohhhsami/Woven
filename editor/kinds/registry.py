@@ -956,8 +956,8 @@ KINDS = {
             # MOTION-STUDIO orchestrator (library-backed - cinematic full-bleed
             # video/raster + UI choreographed as LINEAR full-screen scenes; the
             # cinematic product showcases). Library:
-            # docs/research/motion-scene-library.index.json → per-technique
-            # entries at design-library/motion-<techniqueId>.md. Node-id
+            # docs/research/motion-scene-catalog.index.json → per-technique
+            # entries at catalog/motion-<techniqueId>.md. Node-id
             # convention: ms_<component>_<msId>, e.g. ms_storyboard_hero_reveal.
             # Unique trigger shape: mode=brainstorm runs BEFORE the shell exists
             # (claims surfaces, returns ms-mount slot tags); mode=build is the
@@ -975,7 +975,7 @@ KINDS = {
                     "(self vs host-scroll) + assetPolicy (video-first vs "
                     "raster-first, validated against live provider "
                     "availability) + scene count (2-6) + per-scene technique "
-                    "candidates from the motion-scene library index + "
+                    "candidates from the motion-scene catalog index + "
                     "transition register + the opt-in multiDraftRecommendation."
                 ),
             },
@@ -2315,7 +2315,7 @@ KINDS = {
         "notes": (
             "Live iframe of a high-fidelity 3D hero scene. Run re-builds via "
             "re-dispatching hero-3d-orchestrator. materialCast lists the "
-            "design-library materialIds the scene wears. Component children "
+            "catalog materialIds the scene wears. Component children "
             "own their files + lens verdicts; this container is marked done "
             "only when the orchestrator's commit carries lensVerdict='pass'."
         ),
@@ -2641,7 +2641,7 @@ KINDS = {
     # Presentation-first sections/pages: full-bleed generated video (or motion
     # raster) + UI choreographed as a LINEAR sequence of full-screen scenes
     # with within-scene hold beats. Library: docs/research/motion-scene-
-    # library.index.json → design-library/motion-<techniqueId>.md. Unique
+    # library.index.json → catalog/motion-<techniqueId>.md. Unique
     # trigger shape: mode=brainstorm runs BEFORE the shell exists. See
     # `motion-studio-orchestrator.md`.
     "motion-studio": {
@@ -2741,7 +2741,7 @@ KINDS = {
             "visual-orchestrator's per-medium dispatch. Each pe_photo_<slotId> "
             "child carries a paste-ready promptForRasterPhoto + negativePrompt "
             "+ film/lens/lighting/mood hints sourced from the photography "
-            "library's per-entry file (design-library/photo-<styleId>.md). "
+            "library's per-entry file (catalog/photo-<styleId>.md). "
             "visual-orchestrator Step 0a reads the children by id pattern; no "
             "edges connect the two orchestrators. Degrade-gracefully: when "
             "this container is absent, raster-photo drawers proceed with "
@@ -2750,7 +2750,7 @@ KINDS = {
     },
 
     # ── illustration-enrichment (container) ──────────────────────────────
-    # Sibling of photography-enrichment - same shape, illustration library.
+    # Sibling of photography-enrichment - same shape, illustration catalog.
     # See `illustration-orchestrator.md §3`.
     "illustration-enrichment": {
         "title":        "Illustration enrichments",
@@ -2783,8 +2783,8 @@ KINDS = {
             "Art-direction pre-pass container - committed BEFORE "
             "visual-orchestrator's per-medium dispatch. Each pe_illust_<slotId> "
             "child carries promptForRasterForeground + negativePrompt + "
-            "material/line/color/role hints from the illustration library's "
-            "per-entry file (design-library/illust-<styleId>.md). "
+            "material/line/color/role hints from the illustration catalog's "
+            "per-entry file (catalog/illust-<styleId>.md). "
             "visual-orchestrator Step 0a reads the children by id pattern when "
             "dispatching raster-foreground / depictive vector-mark. May coexist "
             "with photography-enrichment on the same project (different slots)."
@@ -2802,7 +2802,7 @@ KINDS = {
         "inputs": {
             "projectId":     {"type": "text",   "userEditable": False, "required": True},
             "registerId":    {"type": "text",   "userEditable": False,
-                               "doc": "Library register committed for the project (design-library/sound-<registerId>.md)."},
+                               "doc": "Library register committed for the project (catalog/sound-<registerId>.md)."},
             "totalSurfaces": {"type": "number", "userEditable": False,
                                "doc": "Sound-bearing surfaces enriched (one pe_sound_<surfaceId> node each)."},
             "assetCount":    {"type": "number", "userEditable": False,

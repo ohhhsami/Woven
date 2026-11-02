@@ -42,7 +42,7 @@ Read in this order, BEFORE drafting:
 
 1. **storyboard.json** - `scenes[]` (each: `sceneId`, `techniqueId`, `asset{medium, subjectAnchor, quietZone, holdFrames, interactionClause, layers}`, `ui{placement, holdBeats}`, `transitionIn`, `transitionOut`), plus top-level `binding: "self"|"host-scroll"`, `assetPolicy`, `alwaysInMotion`. Every number you ship traces back here.
 2. **scenes.html + scenes.css** - the static scene markup. It exposes `window.__msScenes = { sceneEls, mount() }`; `sceneEls[i]` corresponds 1:1 to `storyboard.scenes[i]`. You add NO markup.
-3. **Per-technique library entries** - for every distinct `techniqueId` in the storyboard, resolve `design-library/motion-<techniqueId>.md` via `docs/research/motion-scene-library.index.json` and read its **"Motion signature"** section. Those numbers (durations, lerp factors, thresholds, hold behaviour) are your implementation reference. **Never fabricate techniqueIds** - if a storyboard techniqueId has no library entry, commit `runStatus: "error"` naming it.
+3. **Per-technique library entries** - for every distinct `techniqueId` in the storyboard, resolve `catalog/motion-<techniqueId>.md` via `docs/research/motion-scene-catalog.index.json` and read its **"Motion signature"** section. Those numbers (durations, lerp factors, thresholds, hold behaviour) are your implementation reference. **Never fabricate techniqueIds** - if a storyboard techniqueId has no library entry, commit `runStatus: "error"` naming it.
 
 If `multiDraft.variant`, write to `_motion_remix/<variant>/motion.js + motion.css`. Variants diverge on the transition-register axis:
 - `va` - `seamless-cinematic` (long crossfades / match-cuts, overlapping media, no visible seams)
