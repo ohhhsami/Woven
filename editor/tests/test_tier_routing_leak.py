@@ -81,6 +81,21 @@ class TierRoutingLeakTests(unittest.TestCase):
         self.assertIn("SAMPLE_RULE_BODY", routing)
         self.assertEqual(routing.count("SAMPLE_RULE_BODY"), 1)
 
+    def test_polish_respects_the_approved_roster(self):
+        # Mental-model step 8 runs polish only when the roster approved it; the
+        # trigger table and the END-OF-WORK gate must say the same, checked
+        # right after the explicit-ask row and before the DS / genre checks.
+        setup = self.tiers["setup"]
+        table = setup.split("### The trigger - gated, in order")[1].split("\n### ")[0]
+        self.assertLess(table.find("The user explicitly asked for polish"),
+                        table.find("Polish is not in this build's approved roster"))
+        self.assertLess(table.find("Polish is not in this build's approved roster"),
+                        table.find("`meta.dsRef` is set"))
+        gate = setup.split("END-OF-WORK GATE")[1]
+        self.assertIn("Skip the next three sub-checks", gate)
+        self.assertLess(gate.find("in this build's approved roster"), gate.find("Is `meta.dsRef` set"))
+        self.assertIn("(in the approved roster + no DS + expressive genre", gate)
+
     def test_no_long_dashes(self):
         for t, text in self.tiers.items():
             self.assertNotIn("—", text, t)

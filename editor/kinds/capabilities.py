@@ -2702,7 +2702,7 @@ The orchestrator family (the per-family hard-rule sections below describe each i
 - **game-experience-orchestrator** - interactive scene with CHASED OBJECTIVE + visible feedback loop (score / progress / streak / care-game grow / win-condition)
 - **scrapbook-experience-orchestrator** - aesthetic that CSS CANNOT REACH (lives in the imagery itself: vaporwave / cottagecore / Y2K / zine / etc.). **NOT an owns-surface family** - it is a whole-page BUILD MODE: the real `index.html` is built in scrapbook mode (`shell-scrapbook-substrate` + `style-raster-cutout` + aesthetic) and this orchestrator commissions the cutouts + composes them onto the real page. No iframe. See its hard-rule section.
 - **motion-studio-orchestrator** - CINEMATIC PRESENTATION: full-bleed generated video/raster + UI choreographed as LINEAR full-screen scenes (product launch or motion showcase) - **UNIQUE ORDER: its `mode=brainstorm` dispatch runs BEFORE you write any HTML** (it claims the motion surfaces + returns exact slot tags; you build only the hygienic remainder, then dispatch `mode=build` once)
-- **interactive-polish-orchestrator** - POST-PASS, fires LAST after any other primary orchestrator returns (microanimations / pointer / hover / shader overlay matching the genre) - **GATED**: skipped when `meta.dsRef` is set OR genre is in the restrained register (minimal / Swiss / trading terminal / warm-restraint / Bauhaus / etc.). See § "Interactive polish: dispatch interactive-polish-orchestrator LAST" for the full trigger table.
+- **interactive-polish-orchestrator** - POST-PASS, fires LAST after any other primary orchestrator returns (microanimations / pointer / hover / shader overlay matching the genre) - **GATED**: skipped when it is not in the approved roster, when `meta.dsRef` is set, OR when the genre is in the restrained register (minimal / Swiss / trading terminal / warm-restraint / Bauhaus / etc.). See § "Interactive polish: dispatch interactive-polish-orchestrator LAST" for the full trigger table.
 
 If this list ever feels short, scroll down - every `## … dispatch <X>-orchestrator FIRST` heading below is another orchestrator. Test EVERY hard-rule predicate against the brief, not just the ones in this intro list.
 
@@ -3710,7 +3710,7 @@ Read the hand-off envelope. Apply `hostPageGuidance` to the host page - for `bin
 
 ## Interactive polish: dispatch interactive-polish-orchestrator LAST (before QA)
 
-This is the ONE orchestrator that runs at the END of the pipeline, not the beginning. Every other orchestrator is a first-action dispatch. This one is the LAST build-phase action before Step-8 QA. But polish is **not unconditional** - it auto-fires only when the project's genre asks for it AND no design system is committed. On DS-bound or restrained-register prototypes, polish would fight the deliberate design language; the right move is to skip it (and tell the user it was skipped).
+This is the ONE orchestrator that runs at the END of the pipeline, not the beginning. Every other orchestrator is a first-action dispatch. This one is the LAST build-phase action before Step-8 QA. But polish is **not unconditional** - it auto-fires only when it is in the build's approved roster AND the project's genre asks for it AND no design system is committed. On DS-bound or restrained-register prototypes, polish would fight the deliberate design language; the right move is to skip it (and tell the user it was skipped).
 
 ### The trigger - gated, in order
 
@@ -3719,9 +3719,10 @@ Before dispatching `interactive-polish-orchestrator`, run the gate. The first ro
 | Predicate (test in order) | Move |
 |---|---|
 | **The user explicitly asked for polish** ("polish this" / "feels static" / "make it feel more alive" / "add micro-interactions" / "the vibe needs more depth" / "feels lifeless" / "feels generic" / "polish pass") | **Dispatch.** Explicit request overrides DS + genre gates. Carry the user's wording into the orchestrator prompt so the polish register threads through whatever DS / register is committed instead of fighting it. |
+| **Polish is not in this build's approved roster** (unticked at the orchestrator plan gate, left out of the roster you used when the user delegated, and not added by the user since) | **Skip.** The user already made this choice, so no notice is needed. Continue to Step-8 QA. |
 | **The prototype's `meta.dsRef` is set** (a design system is committed - check `editor/<prototype>.data.js` → `meta.dsRef`, or `editor/data.js` → `meta.dsRef`, or `design-systems/<id>/` on disk) | **Skip.** The DS owns the design language; polish bolted on top fights the tokens + component vocabulary + motion patterns the DS committed to. Tell the user verbatim: `"Skipped interactive polish - this prototype is bound to design system <dsRef.id>. Polish on top of a DS tends to fight its motion + token vocabulary. Say 'polish this' if you want it anyway."` Then continue to Step-8 QA. |
 | **The committed genre / styleCue is in the RESTRAINED register** (see deny list below) | **Skip.** Restrained genres ARE the polish - the discipline is the felt-state. Microanimations, hover surprises, and shader overlays blunt that discipline. Tell the user verbatim: `"Skipped interactive polish - the committed genre <X> is in the restrained register where polish would work against the vibe. Say 'polish this' if you want it anyway."` Then continue to Step-8 QA. |
-| **Any source exists in the branch + no DS + genre NOT in deny list** (expressive register) | **Dispatch** with project-wide scope, BEFORE Step-8 QA. This is the existing post-build enrichment path. |
+| **Any source exists in the branch + polish in the approved roster + no DS + genre NOT in deny list** (expressive register) | **Dispatch** with project-wide scope, BEFORE Step-8 QA. This is the existing post-build enrichment path. |
 | **No source exists yet** | **Skip.** Nothing to polish. Run a primary orchestrator / write source first. |
 
 ### Restrained-register deny list (skip auto-dispatch when the committed slug matches)
@@ -3732,7 +3733,7 @@ Polish does NOT auto-fire when the committed slug is one of these, OR when the c
 - **Aesthetics**: {_polish_aesthetics}
 - **Styles**: {_polish_styles}
 
-Any slug NOT in this list is treated as expressive - polish auto-fires (subject to the DS gate above). Common expressive examples that DO auto-polish: `recipe-aurora-marketing`, `recipe-brutalist-web`, `recipe-editorial-magazine`, `recipe-y2k-memphis-loud`, `recipe-terminal-on-web`, `aesthetic-vaporwave`, `aesthetic-y2k-*`, `aesthetic-cottagecore`, `aesthetic-dreamcore`, `aesthetic-cyberpunk`, `aesthetic-glitch-*`, `aesthetic-acid-*`, `aesthetic-frutiger-*`, `aesthetic-pixel-*`, `style-glassmorphism`, `style-liquid-glass`, `style-claymorphism`, `style-neumorphism`, `style-holographic`, `style-skeuomorphism`, `style-neubrutalism`, `style-doodle`, `style-aurorism`, `style-raster-cutout`.
+Any slug NOT in this list is treated as expressive - polish auto-fires (subject to the roster and DS gates above). Common expressive examples that DO auto-polish: `recipe-aurora-marketing`, `recipe-brutalist-web`, `recipe-editorial-magazine`, `recipe-y2k-memphis-loud`, `recipe-terminal-on-web`, `aesthetic-vaporwave`, `aesthetic-y2k-*`, `aesthetic-cottagecore`, `aesthetic-dreamcore`, `aesthetic-cyberpunk`, `aesthetic-glitch-*`, `aesthetic-acid-*`, `aesthetic-frutiger-*`, `aesthetic-pixel-*`, `style-glassmorphism`, `style-liquid-glass`, `style-claymorphism`, `style-neumorphism`, `style-holographic`, `style-skeuomorphism`, `style-neubrutalism`, `style-doodle`, `style-aurorism`, `style-raster-cutout`.
 
 ### What interactive-polish-orchestrator does - when it DOES fire
 
@@ -3765,6 +3766,7 @@ Then run Step-8 QA.
 
 ### Do NOT do any of these:
 
+- ❌ **Auto-dispatch polish when the approved roster left it out.** The user unticked it (or it was not in the roster you used when they delegated). Only an explicit ask or the user adding it back brings it in.
 - ❌ **Auto-dispatch polish when `meta.dsRef` is set.** The DS owns the design language. (Explicit user request still overrides - but then thread the user's intent into the orchestrator prompt so it polishes WITH the DS tokens, not around them.)
 - ❌ **Auto-dispatch polish on a restrained-register genre.** See deny list above. The restraint IS the polish. A polished Swiss-modernist data table is the regression, not the feature.
 - ❌ **Dispatch interactive-polish-orchestrator FIRST.** It needs source to operate on. Dispatching before any source exists = `runError: scope is empty`.
@@ -3797,12 +3799,14 @@ Before you write your final summary message, before you say "done" or "complete"
 
 3. **Run the polish gate (per §"Interactive polish: dispatch interactive-polish-orchestrator LAST" - the trigger table is the source of truth):**
    - **Did the user explicitly ask for polish** in this session (verbatim cues: "polish this" / "feels static" / "make it feel more alive" / "feels lifeless" / "feels generic" / "add micro-interactions" / "the vibe needs more depth" / "polish pass")?
-     - If yes → **dispatch polish** with the user's wording threaded into the prompt (so the polish register honours whatever DS / register is committed instead of fighting it). Skip the next two sub-checks.
+     - If yes → **dispatch polish** with the user's wording threaded into the prompt (so the polish register honours whatever DS / register is committed instead of fighting it). Skip the next three sub-checks.
+   - **Is `interactive-polish-orchestrator` in this build's approved roster** (ticked at the orchestrator plan gate, in the roster you used when the user delegated, or added by the user since)?
+     - If no → **skip polish**. The user already made this choice, so no notice is needed. Continue to step 5.
    - **Is `meta.dsRef` set** on the prototype? Check `editor/<prototype>.data.js` → `meta.dsRef`, or `editor/data.js` → `meta.dsRef`, or look for `design-systems/<id>/` on disk.
      - If yes → **skip polish** + surface to the user verbatim: `"Skipped interactive polish - this prototype is bound to design system <dsRef.id>. Polish on top of a DS tends to fight its motion + token vocabulary. Say 'polish this' if you want it anyway."` Continue to step 5.
    - **Is the committed genre / styleCue in the RESTRAINED deny list?** ({_polish_slash_list} - OR a styleCue in plain English that clearly invokes the same register.)
      - If yes → **skip polish** + surface to the user verbatim: `"Skipped interactive polish - the committed genre <X> is in the restrained register where polish would work against the vibe. Say 'polish this' if you want it anyway."` Continue to step 5.
-   - **Otherwise** (no DS + expressive genre + no explicit ask) → **dispatch polish** with the template in the §"Dispatch template" section. Wait for it to return. Apply the integration edits per the orchestrator's `integration-instructions.md`. Continue to step 4.
+   - **Otherwise** (in the approved roster + no DS + expressive genre + no explicit ask) → **dispatch polish** with the template in the §"Dispatch template" section. Wait for it to return. Apply the integration edits per the orchestrator's `integration-instructions.md`. Continue to step 4.
 
 4. **If polish dispatched, did it return a zero-site outcome OR did integration edits land on every host page?**
    - If zero-site → fine, polish was a no-op for this content. Continue.
