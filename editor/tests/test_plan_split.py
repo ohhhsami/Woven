@@ -334,6 +334,59 @@ def fake_run(rid, split_obj=None, turn_done=True, turns=1, done=False, result="o
     return state
 
 
+class ParentAfterRestartTests(unittest.TestCase):
+    """A plan executed right after a daemon restart: its children name a
+    planning thread RUNS no longer holds. They must still find it, from the
+    chat log, or they open with no group, no sibling briefs and the wrong
+    tier."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.root = os.path.join(self.tmp, "sample")
+        os.makedirs(os.path.join(self.root, "editor"))
+        head = {"runId": "plan9", "branch": "prototype", "agentId": "claude", "kind": "freeform",
+                "tier": "scoped", "prototype": "prototype", "title": "plan", "startedAt": 1000.0}
+        with open(os.path.join(self.root, "editor", "chat.jsonl"), "w") as f:
+            for seq, (kind, data) in enumerate([
+                    ("status", {"label": "spawned", "agentId": "claude", "kind": "freeform",
+                                "tier": "scoped", "prototype": "prototype"}),
+                    ("agent", {"type": "system", "sessionId": "sess-9"}),
+                    ("user_message", {"text": "plan the inventory screens"})]):
+                f.write(json.dumps(dict(head, seq=seq, type=kind, data=data, ts=1000.0 + seq)) + "\n")
+        p = patch.dict(serve.RUNS, {}, clear=True)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_a_parent_missing_from_memory_is_loaded_from_the_log(self):
+        parent = serve._delegating_parent("plan9", self.root)
+        self.assertIsNotNone(parent)
+        self.assertEqual((parent.tier, parent.prototype), ("scoped", "prototype"))
+        self.assertIs(serve.RUNS.get("plan9"), parent)       # the planner's own resume reuses it
+
+    def test_children_opened_together_load_it_once(self):
+        loads, real = [], serve._rehydrate_run_from_jsonl
+        def load(rid, root):
+            loads.append(rid)
+            return real(rid, root)
+        with patch.object(serve, "_rehydrate_run_from_jsonl", side_effect=load):
+            got = []
+            ts = [threading.Thread(target=lambda: got.append(serve._delegating_parent("plan9", self.root)))
+                  for _ in range(3)]
+            for t in ts: t.start()
+            for t in ts: t.join(10)
+        self.assertEqual(loads, ["plan9"])
+        self.assertEqual(len({id(g) for g in got}), 1)
+
+    def test_another_projects_run_or_a_bad_id_is_no_parent(self):
+        other = os.path.join(self.tmp, "other")
+        os.makedirs(os.path.join(other, "editor"))
+        self.assertIsNone(serve._delegating_parent("plan9", other))
+        serve._delegating_parent("plan9", self.root)
+        self.assertIsNone(serve._delegating_parent("plan9", other))   # in RUNS, wrong project
+        self.assertIsNone(serve._delegating_parent("../plan9", self.root))
+
+
 class JoinTests(unittest.TestCase):
     def setUp(self):
         serve._SPLIT_JOINED.clear()

@@ -12510,6 +12510,34 @@ def _rehydrate_run_from_jsonl(run_id: str, project_root: str,
     return None
 
 
+_PARENT_LOAD_LOCK = threading.Lock()
+
+
+def _delegating_parent(parent_id, project_root):
+    """The run a delegated spawn (a plan's children) inherits from, or None
+    when it is not a run of this project. A daemon restart empties RUNS and a
+    thread goes back in only when something resumes it, so a plan executed
+    right after a restart opened its children first: they lost their group,
+    their sibling briefs and the planner's tier. Load it from the chat log
+    the way /resume does. One load at a time, so children opened together
+    share one RunState instead of each reading the log."""
+    parent_id = str(parent_id or "")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", parent_id):
+        return None
+    with _PARENT_LOAD_LOCK:
+        with RUNS_LOCK:
+            cand = RUNS.get(parent_id)
+        if cand is None:
+            try:
+                cand = _rehydrate_run_from_jsonl(parent_id, project_root)
+            except Exception:
+                cand = None
+    if cand is None or os.path.realpath(
+            getattr(cand, "project_root", "") or "") != os.path.realpath(project_root):
+        return None
+    return cand
+
+
 # (path) -> ((mtime_ns, size), rows). chat.jsonl grows without bound and the
 # frontend polls /__runs and /__chat while panels are open, so re-parsing the
 # whole file per request is O(full history) per poll tick. The (mtime, size)
@@ -39169,17 +39197,12 @@ class H(http.server.SimpleHTTPRequestHandler):
         # split off a thread scoped to another prototype would otherwise open
         # its children pointed at the wrong source tree. Each field inherits
         # only when the caller did not ask for something specific.
-        _parent_inherit = None
-        if body.get("parent"):
-            with RUNS_LOCK:
-                _cand = RUNS.get(str(body.get("parent")))
-            if _cand is not None and os.path.realpath(
-                    getattr(_cand, "project_root", "") or "") == os.path.realpath(project_root):
-                _parent_inherit = _cand
-                if not body.get("tier"):
-                    body["tier"] = _normalize_chat_tier(getattr(_cand, "tier", None))
-                if not body.get("branch") and getattr(_cand, "prototype", None):
-                    body["branch"] = _cand.prototype
+        _parent_inherit = _delegating_parent(body.get("parent"), project_root) if body.get("parent") else None
+        if _parent_inherit is not None:
+            if not body.get("tier"):
+                body["tier"] = _normalize_chat_tier(getattr(_parent_inherit, "tier", None))
+            if not body.get("branch") and getattr(_parent_inherit, "prototype", None):
+                body["branch"] = _parent_inherit.prototype
         _default_branch = self._default_prototype_slug(project_root) or "main"
         _raw_branch = (body.get("branch") or _default_branch).strip()
         if re.match(r"^[A-Za-z0-9_.-]{1,80}(?:/[A-Za-z0-9_.-]{1,80})?$", _raw_branch):
