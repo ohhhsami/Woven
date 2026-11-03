@@ -367,6 +367,14 @@ function CatalogBoard({ onOpenCaretaker, setupNeeded, onFinishSetup }) {
   }, [scope]);
   useEffect(() => { if (data && data.active && data.active !== taste) setTaste(data.active); }, [data && data.active]);
 
+  // While Muse brings more samples for a find, look again every few seconds.
+  const fetching = !!(data && data.items.some(it => it.moreRun));
+  useEffect(() => {
+    if (!fetching) return;
+    const t = setInterval(load, 6000);
+    return () => clearInterval(t);
+  }, [fetching, load]);
+
   // Switching lists starts that list fresh: its own sort, no filters.
   const setList = useCallback((id) => {
     bdLastList = id;
@@ -841,7 +849,8 @@ function CatalogBoard({ onOpenCaretaker, setupNeeded, onFinishSetup }) {
           } catch (e) { await uiAlert(e.message || String(e), { title: "Could not start it" }); }
         }}
         onCaretaker=${onOpenCaretaker}
-        onFontsChanged=${(msg) => { load(); try { window.dispatchEvent(new CustomEvent("th:fonts-changed")); } catch {} if (msg) { setOpen(null); showToast(msg); } }}/>`}
+        onFontsChanged=${(msg) => { load(); try { window.dispatchEvent(new CustomEvent("th:fonts-changed")); } catch {} if (msg) { setOpen(null); showToast(msg); } }}
+        onSamplesChanged=${load} onToast=${showToast}/>`}
     </div>`;
 }
 
@@ -862,6 +871,7 @@ function BoardCard({ item, data, selected, onOpen, onPol, onAccept, onRemove, fo
             : img.thumb ? html`<img src=${bdThumb(img, 480)} alt=${item.title} loading="lazy" decoding="async" draggable=${false}/>`
             : html`<span className="bd-card-embed-name">${bdEmbedName(img)}</span>`}
           ${img.type === "embed" && html`<span className="bd-card-play" aria-hidden="true"><${Icon.Play}/></span>`}
+          ${bdPending(item) && item.images.length > 1 && html`<span className="bd-card-count" title=${item.images.length + " samples to choose from"}>${item.images.length} samples</span>`}
         </div>`
       : item.font ? html`
         <div className="bd-card-font" style=${{ fontFamily: `"${item.font.family}", var(--font-sans)` }}>
@@ -1128,13 +1138,17 @@ function bdScopeOptions(data, family) {
   return out;
 }
 
-function BoardPinDetail({ item, data, order, vocab, tastes, canPick, onTastesChanged, onNavigate, onClose, onSaved, onNotMyTaste, onRemove, onAccept, onPromote, onCaretaker, onFontsChanged }) {
+function BoardPinDetail({ item, data, order, vocab, tastes, canPick, onTastesChanged, onNavigate, onClose, onSaved, onNotMyTaste, onRemove, onAccept, onPromote, onCaretaker, onFontsChanged, onSamplesChanged, onToast }) {
   // Whose marks this detail shows and saves: the board's, or (on the Catalog)
   // a brand picked here; it holds while stepping through cards.
   const [forTaste, setForTaste] = useState(bdActiveTaste);
   const tasteLabel = forTaste !== BD_MINE ? ((tastes || []).find(t => t.slug === forTaste) || {}).name || forTaste : "";
   const [note, setNote] = useState(null);
   const [imgIdx, setImgIdx] = useState(0);
+  // A find's samples open side by side; one opens large (with boxes) on click.
+  const [single, setSingle] = useState(false);
+  const [picks, setPicks] = useState({});           // sample key -> pick, ahead of the board's next load
+  const [asking, setAsking] = useState(false);
   const [drawing, setDrawing] = useState(false);
   const [selRegion, setSelRegion] = useState(-1);
   const [tagInput, setTagInput] = useState("");
@@ -1145,7 +1159,7 @@ function BoardPinDetail({ item, data, order, vocab, tastes, canPick, onTastesCha
 
   useEffect(() => {
     let alive = true;
-    setNote(null); setImgIdx(0); setSelRegion(-1); setDrawing(false); setTagInput("");
+    setNote(null); setImgIdx(0); setSelRegion(-1); setDrawing(false); setTagInput(""); setSingle(false); setPicks({});
     fetch(apiUrl(`/__taste/pin?id=${encodeURIComponent(item.id)}&taste=${encodeURIComponent(forTaste)}`)).then(r => r.json()).then(j => {
       if (!alive) return;
       setNote(j.note || { id: item.id }); setNotes((j.note && j.note.notes) || "");
@@ -1217,6 +1231,25 @@ function BoardPinDetail({ item, data, order, vocab, tastes, canPick, onTastesCha
   const setRegions = (rs) => save({ regions: rs });
   const famLabel = bdFamilyLabel(data, item.family);
   const isProposal = item.source === "proposal", isPending = bdPending(item), isOwn = item.source === "own";
+  // A waiting find with several samples: keep or drop each, ask for more like the keepers.
+  const pickOf = (im) => (im.key in picks ? picks[im.key] : im.pick || 0);
+  const compare = isPending && item.images.length > 1;
+  const kept = item.images.filter(im => pickOf(im) > 0).length;
+  const dropped = item.images.filter(im => pickOf(im) < 0).length;
+  const pickSample = async (im, pick) => {
+    setPicks(p => ({ ...p, [im.key]: pick }));
+    try { await boardPost(`/__caretaker/proposals/${item.id.slice(2)}/samples`, { sample: im.key, pick }); onSamplesChanged && onSamplesChanged(); }
+    catch (e) { setPicks(p => { const n = { ...p }; delete n[im.key]; return n; }); uiAlert(e.message || String(e), { title: "Could not save" }); }
+  };
+  const askMore = async () => {
+    setAsking(true);
+    try {
+      await boardPost(`/__caretaker/proposals/${item.id.slice(2)}/more`, {});
+      onToast && onToast("Muse is finding more like your keepers");
+      onSamplesChanged && onSamplesChanged();
+    } catch (e) { uiAlert(e.message || String(e), { title: "Could not ask for more" }); }
+    finally { setAsking(false); }
+  };
 
   return createPortal(html`
     <div className="fontprev-overlay" onClick=${(e) => { if (e.target === e.currentTarget) { flushNotes(); onClose(); } }}>
@@ -1243,7 +1276,34 @@ function BoardPinDetail({ item, data, order, vocab, tastes, canPick, onTastesCha
         </header>
         <div className="bd-detail-body">
           <div className="bd-detail-stage">
-            ${img && img.type === "video" ? html`
+            ${compare && !single ? html`
+              <div className="bd-samples-bar">
+                <span className="bd-muted">${kept ? `${kept} kept` : "Keep the ones you like"}${dropped ? `, ${dropped} dropped` : ""}. Adding it keeps only your keepers.</span>
+                ${item.deliverable === "entry" && html`<button className="bd-btn" disabled=${!kept || asking || !!item.moreRun}
+                  title=${kept ? "More like my keepers - Muse brings a few new samples that mix what you kept" : "More like my keepers - keep at least one first"}
+                  onClick=${askMore}><${Icon.Spark}/> ${item.moreRun ? "Finding more…" : "More like my keepers"}</button>`}
+              </div>
+              <div className="bd-samples">
+                ${item.images.map((im, i) => html`
+                  <div key=${im.key || i} className=${"bd-sample" + (pickOf(im) > 0 ? " is-kept" : pickOf(im) < 0 ? " is-dropped" : "")}>
+                    <button className="bd-sample-media" title=${im.reason || "Open large"} aria-label=${"Open sample " + (i + 1)}
+                      onClick=${() => { setImgIdx(i); setSingle(true); setSelRegion(-1); setDrawing(false); }}>
+                      ${im.type === "video" ? html`<${BoardVideo} m=${im}/>`
+                        : im.thumb ? html`<img src=${bdThumb(im, 480)} alt="" loading="lazy"/>`
+                        : html`<span className="bd-card-embed-name">${bdEmbedName(im)}</span>`}
+                      ${im.type === "embed" && html`<span className="bd-card-play" aria-hidden="true"><${Icon.Play}/></span>`}
+                      ${im.new && html`<span className="bd-sample-new">New</span>`}
+                    </button>
+                    <div className="bd-sample-foot">
+                      <span className="bd-sample-what" title=${im.source || im.reason || ""}>${im.kind === "capture" ? (bdHost(im.source || "") || "Captured") : "Generated"}</span>
+                      <button className=${"bd-act" + (pickOf(im) > 0 ? " is-on" : "")} title="Keep - accepting adds only the samples you keep" aria-label="Keep"
+                        onClick=${() => pickSample(im, pickOf(im) > 0 ? 0 : 1)}><${Icon.ThumbUp}/></button>
+                      <button className=${"bd-act" + (pickOf(im) < 0 ? " is-on" : "")} title="Drop" aria-label="Drop"
+                        onClick=${() => pickSample(im, pickOf(im) < 0 ? 0 : -1)}><${Icon.ThumbDown}/></button>
+                    </div>
+                  </div>`)}
+              </div>`
+            : img && img.type === "video" ? html`
               <div className="bd-detail-player">
                 <video key=${img.src} src=${apiUrl(img.src)} poster=${img.thumb ? bdThumb(img, 960) : undefined}
                   controls autoPlay muted loop playsInline/>
@@ -1269,7 +1329,8 @@ function BoardPinDetail({ item, data, order, vocab, tastes, canPick, onTastesCha
                 <div className="bd-detail-font-small">0123456789 · ${(item.font.weights || []).join(" ") || "one weight"}${item.font.hasItalic ? " · italics" : ""}</div>
               </div>`
             : html`<div className="bd-detail-text">${bdPlain(item.summary)}</div>`}
-            ${img && ((img.type || "image") === "image" || item.images.length > 1 || (img.source && img.source !== item.sourceUrl)) && html`<div className="bd-stage-tools">
+            ${!(compare && !single) && img && ((img.type || "image") === "image" || item.images.length > 1 || (img.source && img.source !== item.sourceUrl)) && html`<div className="bd-stage-tools">
+              ${compare && html`<button className="bd-btn" onClick=${() => { setSingle(false); setDrawing(false); setSelRegion(-1); }}>All samples</button>`}
               ${(img.type || "image") === "image" && html`<button className=${"bd-btn" + (drawing ? " is-active" : "")} onClick=${() => { setDrawing(d => !d); setSelRegion(-1); }}>
                 <${Icon.SquareTool}/> ${drawing ? "Drag on the image" : "Mark a part"}</button>`}
               ${item.images.length > 1 && item.images.map((im, i) => html`
@@ -1291,7 +1352,7 @@ function BoardPinDetail({ item, data, order, vocab, tastes, canPick, onTastesCha
             ${item.reason && html`<p className="bd-detail-reason">You turned it down: ${item.reason}</p>`}
             ${(item.source === "font" || item.source === "gfont") && html`<${BoardFontPanel} item=${item} onChanged=${onFontsChanged}/>`}
             ${(isPending || isOwn) && html`<div className="bd-detail-actions">
-              ${isPending && html`<button className="bd-btn bd-primary" onClick=${onAccept}>${item.button || "Add to catalog"}</button>`}
+              ${isPending && html`<button className="bd-btn bd-primary" onClick=${onAccept}>${item.button || "Add to catalog"}${compare && kept ? ` with ${kept} sample${kept === 1 ? "" : "s"}` : ""}</button>`}
               ${isOwn && !item.proposal && html`<button className="bd-btn bd-primary" onClick=${onPromote}
                 title="Caretaker drafts a catalog entry from this pin, its tags and notes">Add to catalog</button>`}
               ${isOwn && item.proposal && html`<span className="bd-muted">Caretaker is drafting an entry from this pin</span>`}

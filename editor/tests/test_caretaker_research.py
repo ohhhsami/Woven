@@ -55,7 +55,9 @@ class BrowserTests(ResearchWorkspace):
         cfg = args[args.index("--mcp-config") + 1]
         self.assertEqual(cfg, agent_browser.CARETAKER_CONFIG_PATH)
         with open(cfg) as f:
-            self.assertEqual(list(json.load(f)["mcpServers"]), [agent_browser.SERVER_ID], "only the browser")
+            servers = json.load(f)["mcpServers"]
+        self.assertEqual(list(servers), [agent_browser.SERVER_ID], "only the browser")
+        self.assertIn("--no-category-input", servers[agent_browser.SERVER_ID]["args"], "no input tools at all")
         self.assertEqual(self.launches, [(None, True)], "started in the background when down")
         deny = args[args.index("--disallowedTools") + 1:]
         for tool in ("click", "fill", "fill_form", "upload_file", "press_key", "hover", "drag", "handle_dialog"):

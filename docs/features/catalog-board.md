@@ -34,6 +34,13 @@ and why. Agents read that taste when they pick a direction, imagery or type.
   video file, YouTube, Vimeo or an X post plays as an embed, and a page link
   uses the page's own video or preview image). A dropped font file installs
   as a font card.
+- **Several samples per find**: a waiting find comes with 4 to 6 samples
+  (real captures from its sources first, each with the page it came from;
+  generated takes fill the rest), shown side by side in its detail. Keep or
+  drop each (the card shows "N samples"); click one to open it large, with
+  boxes. "More like my keepers" asks Muse for up to 3 new samples that mix
+  what you kept; they land on the find marked New. Adding the find keeps
+  only your keepers (or everything not dropped when none was kept).
 - **Video**: a video card plays silently while it is on screen and pauses
   off it or while the tab is hidden; an embed card shows its still (or the
   player's name) with a play mark. The detail plays the video with controls,
@@ -174,6 +181,19 @@ opens on Projects instead.
   Embeds are made only for YouTube (youtube-nocookie), Vimeo and X post
   links. Videos are sent with byte ranges (`/__taste/file`, `/catalog/`).
   `POST /__taste/own-file?name=&taste=` takes a dropped file as raw bytes.
+- **Samples** (`caretaker.py`): a find's `images` carry `kind` (capture or
+  take), `source`, `type`, `pick` and `new`. Muse posts captures to `POST
+  /__caretaker/media?run=` (a scratch file, a picture or video link, or a
+  YouTube, Vimeo or X post, with `source` and `caption`) and new takes to
+  `/__caretaker/image` with `src: "new"`; a first run may give a draft up to
+  6, a "more" run (`POST /__caretaker/proposals/<id>/more`, page only) up to
+  3 more, 9 in all. `POST /__caretaker/proposals/<id>/samples` records the
+  user's `pick` (page only, logged to `picks.jsonl`, summed in the
+  Caretaker's memory by kind and by site) or the Caretaker's `drop` of a
+  broken sample. On accept, kept takes go beside the entry and kept captures
+  to `catalog/captured/<slug>/` (gitignored, backed up and restored after
+  an update); the entry's `images:` lines carry `type`, `poster`, `source`
+  and `embed`.
 - **Research in the Woven browser** (`agent_browser.py`, Capabilities >
   Browser; References has one line and a Browser settings window with the
   same panel): in the `woven` mode, Caretaker workers get a config holding

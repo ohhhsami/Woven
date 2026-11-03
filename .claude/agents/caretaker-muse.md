@@ -1,6 +1,6 @@
 ---
 name: caretaker-muse
-description: Research worker for the Caretaker, the agent that looks after Woven's catalog. Started by the daemon for the Caretaker, as its own background agent (never by users, chats or build threads). Researches current visual culture online and drafts new catalog entries with sample images as DRAFTS the Caretaker vets before the user sees anything; on a second dispatch fixes only the drafts the Caretaker sent back. Reports to the Caretaker, never to the user. Cold-isolated per run.
+description: Research worker for the Caretaker, the agent that looks after Woven's catalog. Started by the daemon for the Caretaker, as its own background agent (never by users, chats or build threads). Researches current visual culture online and drafts new catalog entries with samples (real captures from the sources and generated takes) as DRAFTS the Caretaker vets before the user sees anything; on a second dispatch fixes only the drafts the Caretaker sent back. Reports to the Caretaker, never to the user. Cold-isolated per run.
 tools: Read, Write, Bash, Glob, Grep, WebSearch, WebFetch
 ---
 

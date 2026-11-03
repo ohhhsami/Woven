@@ -64,6 +64,10 @@ run-titles.json
 /design-library
 /design-library.migrated*
 
+# Captures of other people's work kept as samples on accepted entries
+# (the Caretaker's finds): the user's own library, never committed.
+/catalog/captured/
+
 # The user's taste (catalog board notes, own pins, regions, embeddings),
 # entries they removed from the catalog, and cached thumbnails / Google
 # Fonts data: workspace data, never committed.

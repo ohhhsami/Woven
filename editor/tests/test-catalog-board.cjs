@@ -125,6 +125,13 @@ const server = http.createServer((req, res) => {
         board.removed = (board.removed || []).filter(r => !b.ids.includes(r.id));
         return json({ ok: true, restored: b.ids, errors: [] });
       }
+      const sm = u.pathname.match(/^\/__caretaker\/proposals\/([a-z0-9-]+)\/(samples|more)$/);
+      if (sm) {
+        const it = board.items.find(i => i.id === 'p:' + sm[1]);
+        if (it && sm[2] === 'samples') { const im = it.images.find(x => x.key === b.sample); if (im) im.pick = b.pick; }
+        if (it && sm[2] === 'more') it.moreRun = 'muse-more-1';
+        return json({ ok: true });
+      }
       const pm = u.pathname.match(/^\/__caretaker\/proposals\/([a-z0-9-]+)\/(reject|accept)$/);
       if (pm) {
         const it = board.items.find(i => i.id === 'p:' + pm[1]);
@@ -528,6 +535,50 @@ function BoardHarness() {
       assert.deepEqual([up.name, up.taste, up.bytes], ['sample-reel.webm', 'mine', fs.statSync(VIDEO).size], 'a video goes up as raw bytes');
       await toList('Catalog');
     } else console.log('# skipped video checks: no ffmpeg');
+
+    // 8d. Several takes: a waiting find shows its samples side by side; keep
+    //     one, drop one, ask for more like the keepers; one opens large.
+    {
+      const pic = board.items.find(i => i.images.length && i.source === 'entry').images[0];
+      const take = (key, kind, extra) => ({ ...pic, type: 'image', key, pick: 0, kind, exists: true, ...extra });
+      board.items.unshift({ id: 'p:aesthetic-sample-takes', source: 'proposal', family: 'aesthetic', kind: 'vibe', title: 'Sample takes',
+        summary: 'Three ways to show it.', status: 'pending', deliverable: 'entry', button: 'Add to catalog', forTaste: 'mine',
+        createdAt: Date.now() / 1000 + 5, labels: [], images: [
+          take('cap-1.png', 'capture', { source: 'https://studio.example/work', reason: 'The studio panel' }),
+          take('aesthetic-sample-takes-ui.png', 'take', { reason: 'A screen in this style' }),
+          take('cap-2.png', 'capture', { source: 'https://www.other.example/p', reason: 'A poster', new: true })] });
+      await page.evaluate(() => window.dispatchEvent(new Event('th:caretaker-changed')));
+      await toList('Suggestions');
+      const card = page.locator('.bd-card[data-card-id="p:aesthetic-sample-takes"]');
+      assert.equal((await card.locator('.bd-card-count').textContent()).trim(), '3 samples');
+      await card.click();
+      await page.locator('.bd-samples .bd-sample').first().waitFor();
+      assert.equal(await page.locator('.bd-samples .bd-sample').count(), 3);
+      assert.deepEqual((await page.locator('.bd-sample-what').allTextContents()).map(t => t.trim()), ['studio.example', 'Generated', 'other.example']);
+      assert.equal(await page.locator('.bd-sample-new').count(), 1);
+      assert.ok(await page.locator('.bd-samples-bar .bd-btn', { hasText: 'More like my keepers' }).isDisabled(), 'more needs a keeper');
+      const samplesBefore = posts.filter(p => p.path.endsWith('/samples')).length;
+      await page.locator('.bd-sample').nth(0).locator('.bd-act[aria-label="Keep"]').click();
+      assert.deepEqual((await waitPost('/__caretaker/proposals/aesthetic-sample-takes/samples', samplesBefore)).body, { sample: 'cap-1.png', pick: 1 });
+      await page.locator('.bd-sample').nth(1).locator('.bd-act[aria-label="Drop"]').click();
+      await page.waitForFunction(() => document.querySelectorAll('.bd-sample.is-kept').length === 1 && document.querySelectorAll('.bd-sample.is-dropped').length === 1);
+      assert.match(await page.locator('.bd-samples-bar .bd-muted').textContent(), /1 kept, 1 dropped/);
+      assert.match(await page.locator('.bd-detail .bd-btn.bd-primary').textContent(), /Add to catalog with 1 sample$/);
+      await shot('board-samples');
+      await page.locator('.bd-samples-bar .bd-btn', { hasText: 'More like my keepers' }).click();
+      await waitPost('/__caretaker/proposals/aesthetic-sample-takes/more');
+      await page.locator('.bd-samples-bar .bd-btn', { hasText: 'Finding more' }).waitFor();
+      await page.locator('.bd-sample').nth(2).locator('.bd-sample-media').click();
+      await page.locator('.bd-stage-tools .bd-btn', { hasText: 'All samples' }).waitFor();
+      assert.equal(await page.locator('.bd-samples').count(), 0, 'one sample opens large');
+      await page.locator('.bd-stage-tools .bd-btn', { hasText: 'All samples' }).click();
+      await page.locator('.bd-samples').waitFor();
+      await page.setViewportSize({ width: 760, height: 1000 });
+      await shot('board-samples-760');
+      await page.setViewportSize({ width: 1280, height: 1000 });
+      await page.keyboard.press('Escape');
+      await toList('Catalog');
+    }
 
     // 9. Fonts: the Google Fonts chip lists families you do not have; one is added
     //    from its card, and an installed family keeps its library fields.

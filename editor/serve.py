@@ -35501,7 +35501,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                             k, _, v = rest.partition(":")
                             k = k.strip().lower()
                             v = v.strip().strip('"').strip("'")
-                            if k in ("src", "reason"):
+                            if k in ("src", "reason", "type", "poster", "source", "embed"):
                                 cur[k] = v
                         continue
                     if cur is None:
@@ -35510,7 +35510,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                         k, _, v = bare.partition(":")
                         k = k.strip().lower()
                         v = v.strip().strip('"').strip("'")
-                        if k in ("src", "reason"):
+                        if k in ("src", "reason", "type", "poster", "source", "embed"):
                             cur[k] = v
 
         # Title: first `# heading` line in the body.
@@ -35625,11 +35625,16 @@ class H(http.server.SimpleHTTPRequestHandler):
                     else:
                         rel = src.lstrip("/")
                     on_disk = os.path.isfile(os.path.join(INSTALL_ROOT, rel))
-                    images.append({
+                    row = {
                         "src":    "/" + rel,
                         "reason": (img.get("reason") or "").strip(),
                         "exists": on_disk,
-                    })
+                    }
+                    # a capture (a Caretaker find's sample): its page, and a video's poster or an embed
+                    for k in ("type", "source", "embed"):
+                        if img.get(k):
+                            row[k] = img[k].strip()
+                    images.append(row)
                 item = {
                     "file":    name,
                     "slug":    slug,

@@ -235,7 +235,9 @@ def caretaker_spawn_args():
     browser is started when it is down). Deny caretaker_denied_tools() too."""
     if load_mode() != "woven":
         return []
-    path = write_spawn_config({SERVER_ID: mcp_server_spec("woven")}, CARETAKER_CONFIG_PATH)
+    spec = mcp_server_spec("woven")
+    spec["args"] = spec["args"] + ["--no-category-input"]     # the server leaves out click, fill, ...
+    path = write_spawn_config({SERVER_ID: spec}, CARETAKER_CONFIG_PATH)
     if not path:
         return []
     ensure_running()

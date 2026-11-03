@@ -190,3 +190,147 @@ class RemoveTurnedDownTests(Workspace):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SamplesTests(Workspace):
+    """Several takes per find: captures with their page, generated takes,
+    the user's keep or drop, "more like my keepers", and accepting only the
+    keepers (captures into catalog/captured/, out of the repo)."""
+
+    def setUp(self):
+        super().setUp()
+        self.ck = serve._caretaker
+        self.scratch = Path(tempfile.mkdtemp(prefix="woven-muse-test-"))
+        self.key = self.ck._run_record("muse", "test")
+        self.pid = "material-sample-glow-ab12"
+        d = self.work / ".caretaker" / "proposals" / self.pid
+        d.mkdir(parents=True)
+        md = ("---\ntitle: Sample glow\nimages:\n  - src: material-sample-glow.png\n    reason: the material\n---\n\n"
+              "# Sample glow\n\n" + "A soft glowing material. " * 12 + "\n")
+        (d / "material-sample-glow.md").write_text(md)
+        (d / "material-sample-glow.png").write_bytes(PNG_1x1)
+        (d / "proposal.json").write_text(json.dumps({
+            "id": self.pid, "kind": "entry", "runKey": self.key, "job": "muse", "status": "draft", "taste": "mine",
+            "family": "material", "slug": "material-sample-glow", "file": "material-sample-glow.md", "title": "Sample glow",
+            "createdAt": 1, "images": [{"src": "material-sample-glow.png", "reason": "the material", "aspect": "1:1",
+                                        "kind": "take"}]}))
+        self.dir = d
+
+    def tearDown(self):
+        shutil.rmtree(self.scratch, ignore_errors=True)
+        super().tearDown()
+
+    def shot(self, name="shot.png", data=PNG_1x1):
+        p = self.scratch / name
+        p.write_bytes(data)
+        return str(p)
+
+    def test_captures_keep_their_page_and_the_caps_hold(self):
+        add = lambda **kw: self.ck.add_media(self.key, dict({"proposal": self.pid, "path": self.shot(),  # noqa: E731
+                                                              "source": "https://studio.example/work",
+                                                              "caption": "A glowing panel by Studio Sample"}, **kw))
+        s = add()["sample"]
+        self.assertEqual((s["src"], s["type"], s["kind"], s["source"]), ("cap-1.png", "image", "capture",
+                                                                         "https://studio.example/work"))
+        for bad in ({"source": "studio.example"}, {"caption": "glow"}, {"path": self.shot("x.txt", b"<html>")}):
+            with self.assertRaises(ValueError):
+                add(**bad)
+        with self.assertRaises(ValueError):
+            self.ck.add_media(self.ck._run_record("muse", "other"), {"proposal": self.pid, "path": self.shot(),
+                              "source": "https://a.example", "caption": "someone else's draft"})
+        with patch.object(serve._taste, "_fetch", return_value=(PNG_1x1, "image/png")):
+            e = add(path=None, url="https://youtu.be/dQw4w9WgXcQ")["sample"]
+        self.assertEqual((e["type"], e["src"]), ("embed", "cap-2.png"))
+        self.assertTrue(e["embed"].startswith("https://www.youtube-nocookie.com/"))
+        for _ in range(self.ck.SAMPLES_FIRST - 3):
+            add()
+        with self.assertRaises(ValueError):
+            add()
+        listed = next(p for p in self.ck.list_proposals("draft") if p["id"] == self.pid)
+        self.assertTrue(all(i["exists"] for i in listed["images"]))
+        packet = self.ck.drafts_text(ids=[self.pid])
+        self.assertIn("image capture from https://studio.example/work", packet)
+        self.assertIn("generated take", packet)
+
+    @unittest.skipUnless(FFMPEG, "ffmpeg not installed")
+    def test_a_captured_video_gets_its_poster(self):
+        v = self.scratch / "reel.mp4"
+        tiny_video(str(v))
+        s = self.ck.add_media(self.key, {"proposal": self.pid, "path": str(v), "source": "https://studio.example/reel",
+                                         "caption": "The studio's material reel"})["sample"]
+        self.assertEqual((s["type"], s["src"]), ("video", "cap-1.mp4"))
+        self.assertTrue((self.dir / "cap-1.poster.jpg").is_file())
+
+    def test_new_takes_and_picks(self):
+        def fake_png(prompt, aspect, out):
+            Path(out).write_bytes(PNG_1x1)
+        with patch.object(self.ck, "_generate_png", fake_png):
+            r = self.ck.request_image(self.key, {"proposal": self.pid, "src": "new", "reason": "A darker take",
+                                                 "prompt": "A dark smoky glowing material, deep teal light, close up, studio."})
+        self.assertTrue(r.get("ok"), r)
+        prop = self.ck._load_prop(self.pid)
+        self.assertEqual([i["src"] for i in prop["images"]], ["material-sample-glow.png", "material-sample-glow-take-1.png"])
+        self.ck.set_sample(self.pid, {"sample": "material-sample-glow-take-1.png", "pick": 1})
+        self.ck.set_sample(self.pid, {"sample": "material-sample-glow.png", "pick": -1})
+        self.assertIn("Generated takes: kept 1, dropped 1", "".join(self.ck._memory_blocks()))
+        self.ck.set_sample(self.pid, {"sample": "material-sample-glow.png", "drop": True})
+        self.assertFalse((self.dir / "material-sample-glow.png").exists(), "a dropped sample's file goes")
+        with self.assertRaises(ValueError):
+            self.ck.set_sample(self.pid, {"sample": "nope.png", "pick": 1})
+
+    def _pending_with(self, images):
+        prop = self.ck._load_prop(self.pid)
+        prop.update(status="pending", images=images)
+        self.ck._save_prop(prop)
+
+    @unittest.skipUnless(FFMPEG, "ffmpeg not installed")
+    def test_accept_keeps_only_keepers_and_captures_go_to_captured(self):
+        v = self.scratch / "reel.mp4"
+        tiny_video(str(v))
+        self.ck.add_media(self.key, {"proposal": self.pid, "path": str(v), "source": "https://studio.example/reel",
+                                     "caption": "The studio's material reel"})
+        prop = self.ck._load_prop(self.pid)
+        self._pending_with([dict(i, pick=1 if i["src"] == "cap-1.mp4" else -1) for i in prop["images"]])
+        board = {i["id"]: i for i in serve._taste.board()["items"]}["p:" + self.pid]
+        self.assertEqual([m["key"] for m in board["images"]], ["cap-1.mp4", "material-sample-glow.png"], "keepers lead")
+        self.assertEqual((board["images"][0]["pick"], board["images"][0]["kind"]), (1, "capture"))
+        self.ck.accept(self.pid)
+        lib = self.install / "catalog"
+        self.assertFalse((lib / "material-sample-glow.png").exists(), "a dropped take is not added")
+        cap = lib / "captured" / "material-sample-glow"
+        self.assertTrue((cap / "cap-1.mp4").is_file() and (cap / "cap-1.poster.jpg").is_file())
+        fm, _ = self.ck._frontmatter((lib / "material-sample-glow.md").read_text())
+        imgs = self.ck._fm_images(fm)
+        self.assertEqual(imgs, [{"src": "catalog/captured/material-sample-glow/cap-1.mp4", "reason": "The studio's material reel",
+                                 "type": "video", "poster": "catalog/captured/material-sample-glow/cap-1.poster.jpg",
+                                 "source": "https://studio.example/reel"}])
+        entry = next(i for i in serve._taste.board()["items"] if i["id"] == "e:material-sample-glow")
+        self.assertEqual((entry["images"][0]["type"], entry["images"][0]["source"]), ("video", "https://studio.example/reel"))
+        self.assertTrue(entry["images"][0]["thumb"], "the poster is its still")
+        shutil.rmtree(lib / "captured")
+        self.ck.reinstall_accepted()
+        self.assertTrue((cap / "cap-1.mp4").is_file(), "restored after an app update")
+
+    def test_more_like_my_keepers(self):
+        self._pending_with([{"src": "material-sample-glow.png", "reason": "the material", "kind": "take", "pick": 0}])
+        with self.assertRaises(ValueError):
+            self.ck.more_takes(self.pid)
+        self._pending_with([{"src": "material-sample-glow.png", "reason": "the material", "kind": "take", "pick": 1}])
+        with patch.object(self.ck, "_spawn_worker", return_value="rid"), \
+                patch.object(self.ck, "availability", return_value={"muse": {"ok": True}}):
+            key = self.ck.more_takes(self.pid)["runKey"]
+            with self.assertRaises(ValueError):
+                self.ck.more_takes(self.pid)
+        self.assertEqual(self.ck._load_prop(self.pid)["moreRun"], key)
+        brief = self.ck.worker_text(key)
+        self.assertIn("more takes", brief)
+        self.assertIn("## Kept (more like these)", brief)
+        self.assertIn(str(self.dir / "material-sample-glow.png"), brief)
+        for _ in range(self.ck.MORE_TAKES):
+            s = self.ck.add_media(key, {"proposal": self.pid, "path": self.shot(), "source": "https://a.example/x",
+                                        "caption": "Another glowing panel"})["sample"]
+            self.assertTrue(s["new"])
+        with self.assertRaises(ValueError):
+            self.ck.add_media(key, {"proposal": self.pid, "path": self.shot(), "source": "https://a.example/x",
+                                    "caption": "One too many glowing panels"})
+        self.assertEqual(self.ck._load_prop(self.pid)["status"], "pending", "the find stays on the board")

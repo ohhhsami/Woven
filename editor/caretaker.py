@@ -57,6 +57,7 @@ import urllib.request
 import uuid
 
 import catalog as _catalog
+import media as _media
 
 S = None  # the serve module
 
@@ -150,7 +151,8 @@ CORE_WORKERS = {
     "muse": {"name": "Muse", "area": "Catalog", "delivers": ["entry", "image"], "runner": "agent",
              "agent": "caretaker-muse",
              "purpose": "Researches current visual culture and drafts new catalog entries (styles, "
-                        "aesthetics, materials, shaders) with sample images"},
+                        "aesthetics, materials, shaders) with samples to choose from: real captures and "
+                        "generated takes"},
     "backfill": {"name": "Image backfill", "area": "Catalog", "delivers": ["image"], "runner": "daemon",
                  "purpose": "Draws the sample images some catalog entries name but never got, so they stop "
                             "showing blank"},
@@ -189,6 +191,13 @@ DEFAULT_SOURCES = [
 ]
 SOURCES_MAX = 80
 SOURCES_PER_RUN = 6
+
+# Several takes per find, side by side for the user to keep or drop: real
+# captures from the sources first, generated takes to fill. "More like my
+# keepers" brings up to MORE_TAKES new ones; accepting keeps only keepers.
+SAMPLES_FIRST = 6
+SAMPLES_MAX = 9
+MORE_TAKES = 3
 SLUG_OK = re.compile(r"^[a-z0-9][a-z0-9-]{2,90}$")
 BRIEF_MAX = 4000
 IMAGE_WAIT_S = 100
@@ -793,7 +802,8 @@ def _finalize_worker(key: str, run_id: str) -> None:
         r["workerReport"] = report[:4000]
         # time the worker itself took (all rounds): what "usually about" is based on
         r["workSeconds"] = round(float(r.get("workSeconds") or 0) + time.time() - float(r.get("workerStartedAt") or time.time()))
-        review = bool(drafts) or r.get("trigger") == "chat"
+        more = r.get("more")
+        review = (bool(drafts) or r.get("trigger") == "chat") and not more
         if review:
             r["status"], r["wokenAt"] = "reviewing", None
             d["state"]["reviewQueue"] = [k for k in (d["state"].get("reviewQueue") or []) if k != key] + [key]
@@ -803,6 +813,12 @@ def _finalize_worker(key: str, run_id: str) -> None:
             st.proc.stdin.close()      # one turn per worker: let the process exit
     except Exception:
         pass
+    if more:
+        with _LOCK:
+            prop = _load_prop(more)
+            if prop and prop.get("moreRun") == key:
+                prop.pop("moreRun", None)
+                _save_prop(prop)
     if review:
         _try_reviews()
     else:
@@ -834,7 +850,8 @@ def start_job(job: str, trigger: str, focus: str = "") -> dict:
     av = availability(fresh=True)["muse"]
     if not av["ok"]:
         return {"ok": False, "error": av["reason"], "unavailable": True}
-    if any(r.get("job") == job and r.get("status") == "running" for r in load()["state"]["runs"].values()):
+    if any(r.get("job") == job and r.get("status") == "running" and not r.get("more")
+           for r in load()["state"]["runs"].values()):
         return {"ok": False, "error": "%s is already working" % member["name"], "busy": True}
     key = _run_record(job, trigger, focus)
     if _is_worker(job) and trigger != "chat":
@@ -917,9 +934,13 @@ def _frontmatter(text: str):
     return (m.group(1), m.end()) if m else ("", 0)
 
 
+IMAGE_KEYS = ("reason", "type", "poster", "source", "embed")
+
+
 def _fm_images(fm: str) -> list:
-    """[{src, reason}] from an `images:` block (the two-line form the library
-    uses: `- src: x.png` then `reason: ...`)."""
+    """[{src, reason, ...}] from an `images:` block (the library's form:
+    `- src: x.png` then `reason: ...`; a capture also has `type`, `poster`,
+    `source` and `embed` lines)."""
     out = []
     in_block = False
     for line in fm.split("\n"):
@@ -933,10 +954,34 @@ def _fm_images(fm: str) -> list:
             if m:
                 out.append({"src": m.group(1).strip().strip("'\""), "reason": ""})
                 continue
-            m = re.match(r"^\s*reason:\s*(.+?)\s*$", line)
+            m = re.match(r"^\s*(%s):\s*(.+?)\s*$" % "|".join(IMAGE_KEYS), line)
             if m and out:
-                out[-1]["reason"] = m.group(1).strip().strip("'\"")
+                out[-1][m.group(1)] = m.group(2).strip().strip("'\"")
     return out
+
+
+def _set_fm_images(md: str, images: list) -> str:
+    """Replace an entry's `images:` block with these items."""
+    fm, end = _frontmatter(md)
+    if not end:
+        return md
+    lines, out, skip = fm.split("\n"), [], False
+    for line in lines:
+        if re.match(r"^images:\s*$", line):
+            skip = True
+            continue
+        if skip and (not line or line.startswith(" ") or line.startswith("-")):
+            continue
+        skip = False
+        out.append(line)
+    block = ["images:"]
+    for i in images:
+        block.append("  - src: %s" % i["src"])
+        for k in IMAGE_KEYS:
+            if i.get(k):
+                block.append("    %s: %s" % (k, str(i[k]).replace("\n", " ")))
+    body = "\n".join(out).rstrip("\n")
+    return "---\n" + body + "\n" + "\n".join(block) + "\n---\n" + md[end:]
 
 
 def _fm_list(fm: str, key: str) -> list:
@@ -1071,8 +1116,9 @@ def list_proposals(status: str = "pending", run: str = "") -> list:
         if run and prop.get("runKey") != run:
             continue
         for img in prop.get("images") or []:
-            img["exists"] = os.path.isfile(os.path.join(_prop_dir(pid), img["src"]))
-            img["url"] = "/__caretaker/file/%s/%s" % (pid, urllib.parse.quote(img["src"]))
+            src = img.get("src") or ""
+            img["exists"] = bool(img.get("embed")) or bool(src and os.path.isfile(os.path.join(_prop_dir(pid), src)))
+            img["url"] = "/__caretaker/file/%s/%s" % (pid, urllib.parse.quote(src)) if src else ""
         prop["jobLabel"] = job_label(prop.get("job") or "")
         prop["tasteName"] = _taste_label(prop)
         if prop.get("kind") == "finding":   # the card can open the whole note
@@ -1196,7 +1242,7 @@ def create_proposal(run_key: str, body: dict) -> dict:
         "roster": ({"group": _undash(str(roster.get("group") or "")).strip()[:120],
                     "line": _undash(str(roster.get("line") or "")).strip()[:600]}
                    if roster else None),
-        "images": [{"src": i["src"], "reason": i["reason"], "aspect": i["aspect"]} for i in imgs],
+        "images": [{"src": i["src"], "reason": i["reason"], "aspect": i["aspect"], "kind": "take"} for i in imgs],
     }
     os.makedirs(_prop_dir(pid), exist_ok=True)
     with open(os.path.join(_prop_dir(pid), prop["file"]), "w", encoding="utf-8") as f:
@@ -1204,7 +1250,8 @@ def create_proposal(run_key: str, body: dict) -> dict:
     _save_prop(prop)
     _bump_run(run_key, "proposals")
     return {"ok": True, "id": pid, "status": "draft", "images": prop["images"],
-            "next": "POST one image per entry in `images` to /__caretaker/image"}
+            "next": "add real captures with POST /__caretaker/media, draw each image in `images` with POST "
+                    "/__caretaker/image, and add takes (src \"new\") until it has 4 to %d samples" % SAMPLES_FIRST}
 
 
 def revise_proposal(pid: str, body: dict) -> dict:
@@ -1449,9 +1496,24 @@ def request_image(run_key: str, body: dict) -> dict:
     if not prop or prop.get("status") not in ("draft", "pending"):
         raise ValueError("no draft or waiting proposal %r" % pid)
     src = (body.get("src") or "").strip()
-    img = next((i for i in prop.get("images") or [] if i["src"] == src), None)
+    more = run.get("more") == pid
+    img = next((i for i in prop.get("images") or [] if i.get("src") == src), None)
+    if not img and src in ("", "new") and prop.get("kind") == "entry":
+        _sample_room(prop, run, run_key)
+        n = 1 + sum(1 for i in prop.get("images") or [] if "-take-" in (i.get("src") or ""))
+        src = "%s-take-%d.png" % (prop.get("slug") or pid, n)
+        reason = _undash(str(body.get("reason") or "A different take").strip())[:200]
+        img = {"src": src, "reason": reason, "aspect": body.get("aspect") or "1:1", "kind": "take"}
+        if more:
+            img["new"] = True
+        with _LOCK:
+            fresh = _load_prop(pid) or prop
+            fresh["images"] = (fresh.get("images") or []) + [img]
+            _save_prop(fresh)
     if not img:
-        raise ValueError("src must be one of %s" % ", ".join(i["src"] for i in prop.get("images") or []))
+        raise ValueError("src must be \"new\" or one of %s" % ", ".join(i.get("src") or "" for i in prop.get("images") or []))
+    if more and not img.get("new"):
+        raise ValueError("this run only adds new takes (src \"new\")")
     prompt = body.get("prompt") or ""
     if not prompt and body.get("promptFile"):
         prompt = _read_scratch(body["promptFile"])
@@ -1468,13 +1530,188 @@ def request_image(run_key: str, body: dict) -> dict:
         _generate_png(prompt, aspect, out)
         with _LOCK:
             p = _load_prop(pid) or prop
-            _back_to_draft(p)
+            if not more:      # a take the user asked for lands on the find they are looking at
+                _back_to_draft(p)
             for i in p.get("images") or []:
                 if i["src"] == src:
                     i["prompt"] = prompt[:2000]
             _save_prop(p)
         return {"ok": True, "proposal": pid, "src": src}
     return _image_job(gen)
+
+
+def _sample_key(img: dict) -> str:
+    return img.get("src") or img.get("embed") or ""
+
+
+def _sample_room(prop: dict, run: dict, run_key: str) -> None:
+    """A run may add samples to its own drafts (up to SAMPLES_FIRST), or, as
+    a "more" run, up to MORE_TAKES to the one find it was started for."""
+    n = len(prop.get("images") or [])
+    if run.get("more"):
+        if run["more"] != prop.get("id"):
+            raise ValueError("this run is for %s only" % run["more"])
+        if int(run.get("captures") or 0) + int(run.get("images") or 0) >= MORE_TAKES:
+            raise ValueError("this run already brought %d new samples (the cap)" % MORE_TAKES)
+        if n >= SAMPLES_MAX:
+            raise ValueError("this find already has %d samples (the cap)" % SAMPLES_MAX)
+    else:
+        if prop.get("runKey") != run_key:
+            raise ValueError("that draft is not from this run")
+        if n >= SAMPLES_FIRST:
+            raise ValueError("this draft already has %d samples (the cap)" % SAMPLES_FIRST)
+
+
+def add_media(run_key: str, body: dict) -> dict:
+    """A real capture for a draft: a file from the worker's scratch dir (a
+    screenshot, a downloaded picture or video), a picture or video link, or
+    a YouTube, Vimeo or X post. Kept with the page it came from; a video is
+    trimmed and gets its poster."""
+    d, run = _run_counts(run_key)
+    if not run:
+        raise ValueError("unknown run key %r" % run_key)
+    pid = str(body.get("proposal") or "")
+    prop = _load_prop(pid)
+    if not prop or prop.get("status") not in ("draft", "pending"):
+        raise ValueError("no draft or waiting proposal %r" % pid)
+    _sample_room(prop, run, run_key)
+    source = str(body.get("source") or "").strip()
+    if not re.match(r"^https?://\S+$", source):
+        raise ValueError("source must be the page the capture came from (https://...)")
+    caption = _undash(str(body.get("caption") or "").strip())[:300]
+    if len(caption) < 8:
+        raise ValueError("caption: say what it shows and who made it")
+    url = str(body.get("url") or "").strip()
+    folder = _prop_dir(pid)
+    taken = {i.get("src") for i in prop.get("images") or []}
+    n = next(k for k in range(1, 100) if not any(t and t.startswith("cap-%d." % k) for t in taken))
+    item = {"reason": caption, "source": source[:500], "kind": "capture"}
+
+    def still(data):
+        ext = _media.sniff(data)
+        if ext not in _media.IMAGE_TYPES or len(data) > SAMPLE_MAX_BYTES:
+            raise ValueError("a still must be a picture under %d MB" % (SAMPLE_MAX_BYTES // (1024 * 1024)))
+        name = "cap-%d%s" % (n, ext)
+        with open(os.path.join(folder, name), "wb") as f:
+            f.write(data)
+        return name
+
+    emb = _media.embed_of(url) if url else None
+    if emb:
+        item.update(type="embed", embed=emb["embed"], src="")
+        if body.get("posterPath"):
+            with open(_scratch_path(body["posterPath"]), "rb") as f:
+                item["src"] = still(f.read(SAMPLE_MAX_BYTES + 1))
+        elif emb["thumb"]:
+            try:
+                item["src"] = still(S._taste._fetch(emb["thumb"])[0])
+            except Exception:
+                pass
+    else:
+        if body.get("path"):
+            with open(_scratch_path(body["path"]), "rb") as f:
+                data = f.read(_media.MAX_VIDEO + 1)
+        elif url:
+            data = S._taste._fetch(url, _media.MAX_VIDEO)[0]
+        else:
+            raise ValueError("send `path` (a file in your scratch dir) or `url`")
+        if len(data) > _media.MAX_VIDEO:
+            raise ValueError("that file is too large")
+        ext = _media.sniff(data)
+        if not ext:
+            raise ValueError("that is not a picture or a video (PNG, JPEG, WebP, GIF, MP4, WebM, MOV)")
+        if ext in _media.VIDEO_TYPES:
+            name = "cap-%d%s" % (n, ext)
+            with open(os.path.join(folder, name), "wb") as f:
+                f.write(data)
+            out = _media.prepare_video(os.path.join(folder, name))
+            item.update(type="video", src=out["name"])
+            if not out["poster"] and body.get("posterPath"):
+                with open(_scratch_path(body["posterPath"]), "rb") as f:
+                    shot = f.read(SAMPLE_MAX_BYTES + 1)
+                if _media.sniff(shot) == ".jpg":
+                    with open(os.path.join(folder, _media.poster_name(out["name"])), "wb") as f:
+                        f.write(shot)
+        else:
+            item.update(type="image", src=still(data))
+    if run.get("more") == pid:
+        item["new"] = True
+    with _LOCK:
+        fresh = _load_prop(pid) or prop
+        fresh["images"] = (fresh.get("images") or []) + [item]
+        _save_prop(fresh)
+    _bump_run(run_key, "captures")
+    return {"ok": True, "proposal": pid, "sample": item}
+
+
+def set_sample(pid: str, body: dict) -> dict:
+    """The user keeps (1) or drops (-1) one sample of a find, or clears it
+    (0); the Caretaker's check removes a broken one (`drop`)."""
+    key = str(body.get("sample") or "")
+    with _LOCK:
+        prop = _load_prop(pid)
+        if not prop or prop.get("status") not in ("draft", "pending"):
+            raise ValueError("no draft or waiting proposal %r" % pid)
+        imgs = prop.get("images") or []
+        img = next((i for i in imgs if _sample_key(i) == key), None)
+        if not img:
+            raise ValueError("no sample %r on %s" % (key, pid))
+        if body.get("drop"):
+            for name in (img.get("src"), _media.poster_name(img["src"]) if _media.is_video(img.get("src")) else ""):
+                if name and os.path.isfile(os.path.join(_prop_dir(pid), name)):
+                    os.remove(os.path.join(_prop_dir(pid), name))
+            prop["images"] = [i for i in imgs if i is not img]
+        else:
+            pick = max(-1, min(1, int(body.get("pick") or 0)))
+            img["pick"] = pick
+            img.pop("new", None)
+            _append_jsonl(_p("picks.jsonl"), {
+                "at": time.time(), "id": pid, "sample": key, "family": prop.get("family"),
+                "taste": prop.get("taste") or "mine", "kind": img.get("kind") or "take",
+                "host": urllib.parse.urlparse(img.get("source") or "").netloc.replace("www.", "", 1), "pick": pick})
+        _save_prop(prop)
+    return {"ok": True, "id": pid, "images": prop["images"]}
+
+
+def more_takes(pid: str) -> dict:
+    """The user wants more like the samples they kept: a short Muse run for
+    this one find brings up to MORE_TAKES new samples, straight onto it."""
+    prop = _load_prop(pid)
+    if not prop or prop.get("status") != "pending" or prop.get("kind") != "entry":
+        raise ValueError("more takes are for a waiting catalog find")
+    if not any((i.get("pick") or 0) > 0 for i in prop.get("images") or []):
+        raise ValueError("keep at least one sample first")
+    if len(prop.get("images") or []) >= SAMPLES_MAX:
+        raise ValueError("this find already has %d samples; drop some first" % SAMPLES_MAX)
+    runs = load()["state"]["runs"]
+    if any(r.get("more") == pid and r.get("status") == "running" for r in runs.values()):
+        raise ValueError("Muse is already finding more for this one")
+    av = availability(fresh=True)["muse"]
+    if not av["ok"]:
+        raise ValueError(av["reason"])
+    key = _run_record("muse", "more")
+    with _LOCK:
+        d = load()
+        d["state"]["runs"][key]["more"] = pid
+        save(d)
+        fresh = _load_prop(pid) or prop
+        fresh["moreRun"] = key
+        _save_prop(fresh)
+    try:
+        _spawn_worker(key)
+    except Exception as e:
+        _finish_run(key, "failed", "Could not start Muse: %s" % e)
+        raise ValueError("could not start Muse: %s" % e)
+    return {"ok": True, "runKey": key}
+
+
+def _keepers(prop: dict) -> list:
+    """What accepting a find keeps: the samples kept, or, when none was
+    marked, every sample not dropped."""
+    have = [i for i in prop.get("images") or []
+            if i.get("embed") or (i.get("src") and os.path.isfile(os.path.join(_prop_dir(prop["id"]), i["src"])))]
+    kept = [i for i in have if (i.get("pick") or 0) > 0]
+    return kept or [i for i in have if (i.get("pick") or 0) >= 0]
 
 
 # ── accept / reject ────────────────────────────────────────────────────────
@@ -1570,18 +1807,43 @@ def accept(pid: str) -> dict:
             dest = os.path.join(lib, prop["file"])
             if os.path.exists(dest):
                 raise ValueError("%s already exists in the library" % prop["file"])
-            files = [prop["file"]] + [i["src"] for i in prop.get("images") or []
-                                     if os.path.isfile(os.path.join(src_dir, i["src"]))]
+            # Only the samples the user kept. Generated takes sit beside the
+            # entry; captures of other people's work go to catalog/captured/
+            # (kept out of the repo), each with the page it came from.
+            files, items, cap = [], [], "captured/%s" % os.path.splitext(prop["file"])[0]
+            for i in _keepers(prop):
+                it = {k: i[k] for k in IMAGE_KEYS if i.get(k)}
+                if i.get("kind") != "capture":
+                    files.append((i["src"], i["src"]))
+                    it["src"] = i["src"]
+                elif i.get("src"):
+                    files.append((i["src"], cap + "/" + i["src"]))
+                    it["src"] = "catalog/%s/%s" % (cap, i["src"])
+                    poster = _media.poster_name(i["src"]) if _media.is_video(i["src"]) else ""
+                    if poster and os.path.isfile(os.path.join(src_dir, poster)):
+                        files.append((poster, cap + "/" + poster))
+                        it["poster"] = "catalog/%s/%s" % (cap, poster)
+                else:
+                    continue      # an embed with no still stays a link on the find
+                items.append(it)
+            with open(os.path.join(src_dir, prop["file"]), encoding="utf-8") as f:
+                md = _set_fm_images(f.read(), items)
+            for folder in (lib, keep):
+                with open(os.path.join(folder, prop["file"]), "w", encoding="utf-8") as f:
+                    f.write(md)
+            copied.append(prop["file"])
         else:
             files = [i["src"] for i in prop.get("images") or []
                      if os.path.isfile(os.path.join(src_dir, i["src"]))
                      and not os.path.exists(os.path.join(lib, i["src"]))]
             if not files:
                 raise ValueError("no generated image to accept")
-        for name in files:
-            shutil.copy2(os.path.join(src_dir, name), os.path.join(lib, name))
-            shutil.copy2(os.path.join(src_dir, name), os.path.join(keep, name))
-            copied.append(name)
+            files = [(n, n) for n in files]
+        for name, rel in files:
+            for folder in (lib, keep):
+                os.makedirs(os.path.dirname(os.path.join(folder, rel)), exist_ok=True)
+                shutil.copy2(os.path.join(src_dir, name), os.path.join(folder, rel))
+            copied.append(rel)
         family = prop.get("family") or prop["file"].split("-", 1)[0]
         if prop["kind"] == "entry" and _catalog.indexed(family):
             err = _rebuild_indexes()
@@ -1784,12 +2046,15 @@ def reinstall_accepted() -> None:
     for keep in (_p("accepted", "catalog"), _p("accepted", "design-library")):
         if not os.path.isdir(keep):
             continue
-        for name in os.listdir(keep):
-            if not os.path.exists(os.path.join(lib, name)):
-                shutil.copy2(os.path.join(keep, name), os.path.join(lib, name))
-                restored.append(name)
-                if name.endswith(".md") and _catalog.indexed(name.split("-", 1)[0]):
-                    reindex = True
+        for folder, _dirs, names in os.walk(keep):     # captured media sit in captured/<slug>/
+            for name in names:
+                rel = os.path.relpath(os.path.join(folder, name), keep)
+                if not os.path.exists(os.path.join(lib, rel)):
+                    os.makedirs(os.path.dirname(os.path.join(lib, rel)), exist_ok=True)
+                    shutil.copy2(os.path.join(folder, name), os.path.join(lib, rel))
+                    restored.append(rel)
+                    if folder == keep and name.endswith(".md") and _catalog.indexed(name.split("-", 1)[0]):
+                        reindex = True
     if reindex:
         _rebuild_indexes()
     for row in _read_jsonl(_p("accepted", "roster.jsonl")):
@@ -1968,8 +2233,36 @@ def _memory_blocks(for_worker: bool = False) -> list:
                    "them back)\n%s\n" % "\n".join("- %s (%s)" % (r.get("slug") or r.get("title") or "?",
                                                                 r.get("family") or r.get("kind") or "")
                                                    for r in dismissed))
+    picks = _picks_summary()
+    if picks:
+        out.append(picks)
     out.append(_taste_block())
     return out
+
+
+def _picks_summary() -> str:
+    """What the user keeps and drops among a find's samples (their latest
+    pick per sample), by kind and by source site."""
+    last = {}
+    for r in _read_jsonl(_p("picks.jsonl"))[-600:]:
+        last[(r.get("id"), r.get("sample"))] = r
+    rows = [r for r in last.values() if r.get("pick")]
+    if not rows:
+        return ""
+
+    def tally(key):
+        t = {}
+        for r in rows:
+            k = key(r)
+            if k:
+                t.setdefault(k, [0, 0])[0 if r["pick"] > 0 else 1] += 1
+        return t
+    kinds = tally(lambda r: "Real captures" if r.get("kind") == "capture" else "Generated takes")
+    hosts = sorted(tally(lambda r: r.get("host")).items(), key=lambda kv: -sum(kv[1]))[:8]
+    out = ["## Samples the user kept and dropped (lean toward what they keep)"]
+    out += ["- %s: kept %d, dropped %d" % (k, a[0], a[1]) for k, a in sorted(kinds.items())]
+    out += ["- From %s: kept %d, dropped %d" % (k, a[0], a[1]) for k, a in hosts]
+    return "\n".join(out) + "\n"
 
 
 TASTE_BRAND_CHARS = 700        # each brand's digest in the Caretaker's context
@@ -2082,9 +2375,13 @@ DELIVERABLES = {
         "existing entry, nor of anything waiting, rejected or dropped); it is specific enough for a build "
         "agent (concrete palette, type, materials, composition, references, not mood words); its sources "
         "are real and current (WebFetch one when unsure); an aesthetic or style carries a roster line in "
-        "the same format as its PROTOTYPE.md neighbours.")},
+        "the same format as its PROTOTYPE.md neighbours. Its samples: each capture names the page it came "
+        "from and shows real work that fits the entry; drop a broken, off-brief or duplicate sample with POST "
+        "`{\"sample\": \"<its src, or embed link>\", \"drop\": true}` to `<URL>/__caretaker/proposals/<id>/samples` "
+        "rather than sending the whole draft back, and keep at least 3.")},
     "image": {"label": "sample images", "button": "Add image", "done": "Image added", "check": (
-        "Images: dispatch the image checker ONCE with every image path from the packet and, per image, "
+        "Images: dispatch the image checker ONCE with every sample path from the packet (a video's is its "
+        "poster) and, per image, "
         "what must be true: it shows its entry's own visual signatures (name 3 or 4 from the entry), a UI "
         "mockup reads as a real screen in that style, an isolated motif sits alone on a plain ground, no "
         "garbled text, no logos, no watermark. Ask for PASS or FAIL per image with the reason. You may "
@@ -2290,6 +2587,8 @@ def worker_text(run_key: str) -> str:
     run = d["state"]["runs"].get(run_key) or {}
     if _is_worker(run.get("job")):
         return custom_worker_text(run_key, run)
+    if run.get("more"):
+        return more_text(run_key, run)
     cfg = d["config"]["muse"]
     fams = [f for f in cfg.get("families") or [] if f in FAMILIES] or ["aesthetic"]
     per, imgs = int(cfg.get("perRun") or 5), int(cfg.get("maxImages") or 8)
@@ -2368,15 +2667,79 @@ def worker_text(run_key: str) -> str:
         "{\"group\": \"...\", \"line\": \"...\"}}`\n"
         "   then `curl -sS -X POST \"%s/__caretaker/proposals?run=%s\" -H 'Content-Type: application/json' "
         "-d @%s/<slug>.json`. The reply gives the draft `id` and its `images`.\n"
-        "3. For each image: write a detailed prompt (palette, materials, light, composition, typography "
-        "treatment; a UI mockup is a realistic screen with short placeholder copy; an isolated motif sits "
-        "alone on a plain ground; no logos, no real people) to `%s/<src>.txt` and POST `{\"proposal\": "
-        "\"<id>\", \"src\": \"<src>\", \"promptFile\": \"%s/<src>.txt\"}` to `%s/__caretaker/image?run=%s`. "
-        "It answers when the image is done, or with `pending` and a job id: then `curl -sS "
-        "\"%s/__caretaker/image?job=<id>&wait=100\"` until done.\n"
-        "4. Report to the Caretaker (your final message, not to the user): one line per draft (id, slug, what "
-        "it adds, anything you are unsure about), and what you considered but skipped.\n" % (
-            per, scratch, scratch, scratch, URL, run_key, scratch, scratch, scratch, URL, run_key, URL))
+        "3. Samples: each draft shows the user 4 to %d samples side by side, to keep or drop one by one, so "
+        "make them different from each other. Real work first: for each draft capture 2 to 4 pieces from "
+        "the sources that show it best (the work's own picture or video file, a screenshot of it, or a "
+        "YouTube, Vimeo or X post), then POST `{\"proposal\": \"<id>\", \"path\": \"%s/<file>\" or \"url\": "
+        "\"<picture, video or post link>\", \"source\": \"<the page it came from>\", \"caption\": \"what it "
+        "shows and who made it\"}` to `%s/__caretaker/media?run=%s`. For an X post, add `\"posterPath\"` "
+        "(a screenshot of the post) so its card has a still. Motion work: capture the video, not a still.\n"
+        "4. Generated takes fill the rest: draw each image the reply named, then, while a draft has fewer "
+        "than 4 samples, add takes (`\"src\": \"new\"`) in clearly different directions (palette, "
+        "composition, medium). Per image write a detailed prompt (palette, materials, light, composition, "
+        "typography treatment; a UI mockup is a realistic screen with short placeholder copy; an isolated "
+        "motif sits alone on a plain ground; no logos, no real people) to `%s/<src>.txt` and POST "
+        "`{\"proposal\": \"<id>\", \"src\": \"<src>\", \"promptFile\": \"%s/<src>.txt\"}` to "
+        "`%s/__caretaker/image?run=%s`. It answers when the image is done, or with `pending` and a job id: "
+        "then `curl -sS \"%s/__caretaker/image?job=<id>&wait=100\"` until done.\n"
+        "5. Report to the Caretaker (your final message, not to the user): one line per draft (id, slug, what "
+        "it adds, its samples and the sources they came from, anything you are unsure about), and what you "
+        "considered but skipped.\n" % (
+            per, scratch, scratch, scratch, URL, run_key, scratch, SAMPLES_FIRST, scratch, URL, run_key,
+            scratch, scratch, URL, run_key, URL))
+    return "\n".join(out)
+
+
+def more_text(run_key: str, run: dict) -> str:
+    """The brief of a "more" run: up to MORE_TAKES new samples for one find,
+    like the ones the user kept, unlike the ones they dropped."""
+    pid = run.get("more") or ""
+    prop = _load_prop(pid) or {}
+    scratch = _scratch(run_key)
+    os.makedirs(scratch, exist_ok=True)
+    folder = _prop_dir(pid) if pid else ""
+
+    def line(i):
+        path = os.path.join(folder, _media.poster_name(i["src"]) if _media.is_video(i.get("src")) else i.get("src") or "")
+        what = ("%s capture from %s" % (i.get("type") or "image", i.get("source"))) if i.get("kind") == "capture" \
+            else "generated take"
+        return "- %s: %s (%s)%s" % (i.get("reason") or "sample", path if i.get("src") else i.get("embed"), what,
+                                   "" if not i.get("embed") else " embed " + i["embed"])
+    imgs = prop.get("images") or []
+    kept = [i for i in imgs if (i.get("pick") or 0) > 0]
+    dropped = [i for i in imgs if (i.get("pick") or 0) < 0]
+    note = {}
+    try:
+        note = S._taste.load_note("p:" + pid, S._taste.taste_name(prop.get("taste"))) or {}
+    except Exception:
+        pass
+    boxes = ["- on %s: #%s %s%s" % (os.path.basename(r.get("img") or ""), r.get("tag") or "",
+                                    {1: "(liked)", -1: "(not my taste)"}.get(r.get("pol") or 0, ""),
+                                    (": " + r["note"]) if r.get("note") else "") for r in note.get("regions") or []]
+    out = ["# Muse brief: more takes, run %s\n" % run_key,
+           "You are Muse, a research worker for the Caretaker. The user is choosing samples for one waiting find "
+           "and asked for more like the ones they kept. Add up to %d NEW samples that carry what they kept and "
+           "avoid what they dropped. Do not change the entry text. Your final message is a short report to the "
+           "Caretaker.\n" % MORE_TAKES,
+           "## The find `%s`\n%s (%s). %s\n%s\nSources:\n%s\n" % (
+               pid, prop.get("title"), prop.get("family"), prop.get("summary") or "", prop.get("why") or "",
+               "\n".join("- %s %s" % (x.get("title"), x.get("url")) for x in prop.get("sources") or []) or "(none)"),
+           "## Kept (more like these)\n%s\n" % ("\n".join(line(i) for i in kept) or "(none)"),
+           "## Dropped (avoid)\n%s\n" % ("\n".join(line(i) for i in dropped) or "(none)"),
+           "## Boxes and notes the user left on it\n%s\n%s\n" % ("\n".join(boxes) or "(no boxes)",
+                                                                 (note.get("notes") or "").strip() or "(no notes)"),
+           _browsing_block(scratch),
+           "## How\n"
+           "1. Look at the kept samples (Read the files) and say to yourself what they share: palette, "
+           "composition, medium, motion, type.\n"
+           "2. Real work first: find pieces like the keepers in the find's sources or close to them, and POST "
+           "`{\"proposal\": \"%s\", \"path\" or \"url\", \"source\", \"caption\"}` to `%s/__caretaker/media?run=%s` "
+           "(a picture, a video, or a YouTube, Vimeo or X post; for an X post add `\"posterPath\"`).\n"
+           "3. Or a generated take that mixes what was kept (name in the prompt which quality comes from which "
+           "kept sample): write the prompt to `%s/<n>.txt` and POST `{\"proposal\": \"%s\", \"src\": \"new\", "
+           "\"promptFile\": \"%s/<n>.txt\"}` to `%s/__caretaker/image?run=%s`, then wait on the job as it says.\n"
+           "4. Report: one line per new sample, and what it takes from which keeper.\n" % (
+               pid, URL, run_key, scratch, pid, scratch, URL, run_key)]
     return "\n".join(out)
 
 
@@ -2445,9 +2808,14 @@ def drafts_text(run_key: str = "", ids=None, status: str = "draft", limit: int =
             if p.get("roster"):
                 lines.append("Roster: group %r, line %s" % (p["roster"].get("group"), p["roster"].get("line")))
         for img in p.get("images") or []:
-            path = os.path.join(_prop_dir(p["id"]), img["src"])
-            lines.append("Image %s: %s (%s, %s)" % (img["src"], path, img.get("reason") or "sample",
-                                                    "drawn" if os.path.isfile(path) else "NOT DRAWN"))
+            src = img.get("src") or ""
+            path = os.path.join(_prop_dir(p["id"]), src) if src else ""
+            look = _media.poster_name(path) if _media.is_video(src) else path
+            kind = ("%s capture from %s" % (img.get("type") or "image", img.get("source"))
+                    if img.get("kind") == "capture" else "generated take")
+            lines.append("Sample %s: %s (%s; %s; %s)" % (
+                src or img.get("embed"), look or img.get("embed"), img.get("reason") or "sample", kind,
+                "ready" if img.get("embed") or (path and os.path.isfile(path)) else "NOT DRAWN"))
         if p.get("revisionNote"):
             lines.append("Sent back once: %s (%s)" % (p["revisionNote"],
                          "revised" if (p.get("revisedAt") or 0) > (p.get("revisionAt") or 0) else "not revised yet"))
@@ -3707,11 +4075,13 @@ def handle_get(h, path: str, qs):
         m = re.match(r"^/__caretaker/file/([a-z0-9-]+)/([^/]+)$", path)
         if m:
             name = urllib.parse.unquote(m.group(2))
-            if "/" in name or name.startswith(".") or not re.search(r"\.(png|md|woff2|woff|otf|ttf|jpe?g|webp|gif)$", name):
+            if "/" in name or name.startswith(".") or not re.search(r"\.(png|md|woff2|woff|otf|ttf|jpe?g|webp|gif|mp4|webm|mov)$", name):
                 return h._reply(400, {"error": "bad file"})
             fp = os.path.join(_prop_dir(m.group(1)), name)
             if not os.path.isfile(fp):
                 return h._reply(404, {"error": "not found"})
+            if _media.is_video(name):
+                return _media.send_file(h, fp)
             with open(fp, "rb") as f:
                 data = f.read()
             ext = os.path.splitext(name)[1]
@@ -3749,6 +4119,8 @@ def handle_post(h, path: str, qs):
             return h._reply(200, create_proposal(_q(qs, "run"), body))
         if path == "/__caretaker/image":
             return h._reply(200, request_image(_q(qs, "run"), body))
+        if path == "/__caretaker/media":
+            return h._reply(200, add_media(_q(qs, "run"), body))
         if path == "/__caretaker/workers":
             return h._reply(200, draft_worker(body))
         m = re.match(r"^/__caretaker/workers/([a-z0-9-]+)/(approve|reject|remove|config)$", path)
@@ -3773,6 +4145,16 @@ def handle_post(h, path: str, qs):
                 return h._reply(400, {"error": "unknown run key"})
             _finish_run(key, "done", body.get("summary") or "")
             return h._reply(200, {"ok": True})
+        m = re.match(r"^/__caretaker/proposals/([a-z0-9-]+)/samples$", path)
+        if m:
+            if "pick" in body and not _from_page(h):
+                return h._reply(403, {"error": "only the user keeps or drops samples, on the page"})
+            return h._reply(200, set_sample(m.group(1), body))
+        m = re.match(r"^/__caretaker/proposals/([a-z0-9-]+)/more$", path)
+        if m:
+            if not _from_page(h):
+                return h._reply(403, {"error": "the user asks for more, on the page"})
+            return h._reply(200, more_takes(m.group(1)))
         m = re.match(r"^/__caretaker/proposals/([a-z0-9-]+)/(take|again)$", path)
         if m:
             if not _from_page(h):

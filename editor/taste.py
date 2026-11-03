@@ -1157,8 +1157,16 @@ def board(taste: str = MINE) -> dict:
         fam = "font" if p.get("font") else (p.get("family") or "")
         if fam not in _catalog.BY_PREFIX:
             fam = ""
-        imgs = [_media_item(i.get("url") or "", i.get("reason"), i.get("source") or "", i.get("embed") or "")
-                for i in p.get("images") or [] if i.get("exists") or i.get("embed")]
+        imgs = []
+        for i in p.get("images") or []:
+            if not (i.get("exists") or i.get("embed")):
+                continue
+            # a find's samples: the user keeps or drops each; keepers lead
+            m = _media_item(i.get("url") or "", i.get("reason"), i.get("source") or "", i.get("embed") or "")
+            m.update(key=i.get("src") or i.get("embed") or "", pick=i.get("pick") or 0,
+                     kind=i.get("kind") or "take", new=bool(i.get("new")))
+            imgs.append(m)
+        imgs.sort(key=lambda m: -m["pick"])
         items.append({"id": "p:" + p["id"], "source": "proposal", "family": fam,
                       "kind": _catalog.kind_of(fam) if fam else "vibe",
                       "title": ("New image: " if p.get("kind") == "image" else "")
@@ -1168,7 +1176,7 @@ def board(taste: str = MINE) -> dict:
                       "jobLabel": p.get("jobLabel") or "", "button": p.get("button") or "",
                       "deliverable": p.get("deliverable") or "", "createdAt": p.get("createdAt") or 0,
                       "font": p.get("font") or None, "labels": [], "reason": p.get("reason") or "",
-                      "decidedAt": p.get("decidedAt") or 0,
+                      "decidedAt": p.get("decidedAt") or 0, "moreRun": p.get("moreRun") or "",
                       "forTaste": p["taste"] if brand_exists(p.get("taste")) else MINE})
     try:
         fonts = S._list_global_fonts()

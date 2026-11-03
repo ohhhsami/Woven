@@ -45,6 +45,14 @@ async function caretakerOpenInBrowser(url) {
   window.open(url, "_blank", "noopener");
 }
 
+/* A sample's still for a small preview: the picture, a video's poster, an
+   embed's still; "" when it has none. */
+function caretakerStill(im) {
+  const url = im.url || "";
+  if (/\.(mp4|webm|mov)$/i.test(url)) return url.replace(/\.(mp4|webm|mov)$/i, ".poster.jpg");
+  return url;
+}
+
 function caretakerHost(url) {
   try { return new URL(url).host.replace(/^www\./, ""); } catch { return url; }
 }
@@ -942,13 +950,13 @@ function CaretakerWorkPopup() {
                         <button className="sysadd-btn-cancel" disabled=${busyId === p.id} onClick=${() => overrule(p, "again")}
                           style=${{ padding: "3px 10px", borderRadius: "6px", fontSize: "12px", cursor: "pointer", whiteSpace: "nowrap" }}>Ask Caretaker again</button>`}
                     </span>`}
-                  ${(p.images || []).some(im => im.exists) && html`
+                  ${(p.images || []).some(im => im.exists && caretakerStill(im)) && html`
                     <div style=${{ display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "4px" }}>
-                      ${p.images.filter(im => im.exists).map(im => html`
+                      ${p.images.filter(im => im.exists && caretakerStill(im)).map(im => html`
                         <button key=${im.src} type="button" title="Preview image"
-                          onClick=${() => typeof dispatchChatImageZoom === "function" && dispatchChatImageZoom(apiUrl(im.url), im.reason || p.title)}
+                          onClick=${() => typeof dispatchChatImageZoom === "function" && dispatchChatImageZoom(apiUrl(caretakerStill(im)), im.reason || p.title)}
                           style=${{ padding: 0, border: 0, background: "none", cursor: "zoom-in" }}>
-                          <img src=${apiUrl(im.url)} alt=${im.reason || p.title} loading="lazy"
+                          <img src=${apiUrl(caretakerStill(im))} alt=${im.reason || p.title} loading="lazy"
                             style=${{ width: hasChat ? "88px" : "140px", height: hasChat ? "66px" : "105px", objectFit: "cover", display: "block",
                                       borderRadius: "6px", border: "1px solid var(--border)" }}/>
                         </button>`)}
@@ -1009,7 +1017,7 @@ function CaretakerRunCard({ run }) {
         Checked by Caretaker · ${shown.length} passed${dropped ? ` · ${dropped} dropped` : ""}
       </div>
       ${shown.map((p, i) => {
-        const imgs = (p.images || []).filter(im => im.exists);
+        const imgs = (p.images || []).filter(im => im.exists && caretakerStill(im));
         const L = caretakerLabels(p);
         const decided = p.status === "accepted" || p.status === "rejected";
         return html`
@@ -1028,9 +1036,9 @@ function CaretakerRunCard({ run }) {
                   ${p.font && html`<${CaretakerFontThumb} p=${p}/>`}
                   ${imgs.map(im => html`
                     <button key=${im.src} type="button" title="Preview image"
-                      onClick=${(e) => { e.stopPropagation(); dispatchChatImageZoom(apiUrl(im.url), im.reason || p.title); }}
+                      onClick=${(e) => { e.stopPropagation(); dispatchChatImageZoom(apiUrl(caretakerStill(im)), im.reason || p.title); }}
                       style=${{ flex: "0 0 auto", padding: 0, border: 0, background: "none", cursor: "zoom-in" }}>
-                      <img src=${apiUrl(im.url)} alt=${im.reason || p.title} loading="lazy"
+                      <img src=${apiUrl(caretakerStill(im))} alt=${im.reason || p.title} loading="lazy"
                         style=${{ width: "75px", height: "56px", objectFit: "cover", borderRadius: "6px", display: "block",
                                   border: "1px solid var(--border)" }}/></button>`)}
                 </div>`}
