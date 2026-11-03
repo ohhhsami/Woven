@@ -1463,6 +1463,14 @@ def _roster_insert(prefix: str, group: str, line: str, file: str) -> str:
     return ""
 
 
+def _carry_marks(pid: str, new_id: str) -> None:
+    """The user's marks on a waiting find follow it into the catalog."""
+    try:
+        S._taste.rename_card("p:" + pid, new_id)
+    except Exception:
+        pass
+
+
 def accept(pid: str) -> dict:
     with _LOCK:
         prop = _load_prop(pid)
@@ -1479,6 +1487,8 @@ def accept(pid: str) -> dict:
             if installed:
                 prop["installed"] = installed
             _save_prop(prop)
+            if prop.get("font"):
+                _carry_marks(pid, "f:" + S._font_slug(prop["font"].get("family")))
             return {"ok": True, "id": pid, "copied": [], "notes": notes, "installed": installed}
         lib, src_dir = _lib_dir(), _prop_dir(pid)
         keep = _p("accepted", "catalog")
@@ -1518,6 +1528,8 @@ def accept(pid: str) -> dict:
         prop["decidedAt"] = time.time()
         prop["acceptedFiles"] = copied
         _save_prop(prop)
+    if prop["kind"] == "entry":
+        _carry_marks(pid, "e:" + os.path.splitext(prop["file"])[0])
     return {"ok": True, "id": pid, "copied": copied, "notes": notes}
 
 
@@ -1891,7 +1903,7 @@ _MANAGER_ROLE = (
     "the background as its own agent. You decide which worker a request belongs to and start it, check what "
     "it brings back, and present only what passes. The user never talks to a worker. A worker's results "
     "reach you as DRAFTS the user cannot see: you check every one, send weak ones back once, drop bad ones, "
-    "and only what passes reaches the user as cards on the catalog board (under New), where they add or "
+    "and only what passes reaches the user as cards on the board (under Suggestions), where they add or "
     "turn them down.\n\n"
     "Never do a worker's job yourself. You have no web search and cannot edit files, on purpose: material "
     "you wrote into the chat could not be checked, kept or accepted.\n\n"

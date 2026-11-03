@@ -67,6 +67,7 @@ IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
 MAX_IMAGE = 20 * 1024 * 1024
 MAX_BODY = 30 * 1024 * 1024
 THUMB_WIDTHS = (240, 480, 960)
+TURNED_DOWN_SHOWN = 300                        # finds the user turned down, kept on My taste
 ID_RE = re.compile(r"^(e|p|f|g|o):[A-Za-z0-9._ +-]{1,120}$")
 TAG_RE = re.compile(r"(?<![\w&/#])#([A-Za-z][\w/-]{0,39})")
 LINK_RE = re.compile(r"\[\[([^\]|#\n]{1,120})(?:\|[^\]\n]*)?\]\]")
@@ -1000,10 +1001,14 @@ def board() -> dict:
             items.append({"id": "e:" + it["slug"], "source": "entry", "family": fam, "kind": g.get("kind") or "vibe",
                           "title": it["title"], "summary": it["summary"], "file": it["file"], "images": imgs,
                           "labels": roster.get(it["file"]) or index.get(it["file"]) or []})
+    props = []
     try:
         props = S._caretaker.list_proposals("pending")
+        # Finds the user turned down stay on My taste as a "no", newest first.
+        turned = sorted(S._caretaker.list_proposals("rejected"), key=lambda p: -(p.get("decidedAt") or 0))
+        props += turned[:TURNED_DOWN_SHOWN]
     except Exception:
-        props = []
+        pass
     for p in props:
         fam = "font" if p.get("font") else (p.get("family") or "")
         if fam not in _catalog.BY_PREFIX:
@@ -1017,7 +1022,8 @@ def board() -> dict:
                       "images": imgs, "status": p.get("status"), "runKey": p.get("runKey") or "",
                       "jobLabel": p.get("jobLabel") or "", "button": p.get("button") or "",
                       "deliverable": p.get("deliverable") or "", "createdAt": p.get("createdAt") or 0,
-                      "font": p.get("font") or None, "labels": []})
+                      "font": p.get("font") or None, "labels": [], "reason": p.get("reason") or "",
+                      "decidedAt": p.get("decidedAt") or 0})
     try:
         fonts = S._list_global_fonts()
     except Exception:
@@ -1033,7 +1039,13 @@ def board() -> dict:
         if nid.startswith("o:"):
             items.append(_own_item(note))
     for it in items:
-        it["taste"] = _taste_view(notes.get(it["id"]) or {})
+        note = notes.get(it["id"]) or {}
+        it["taste"] = _taste_view(note)
+        if it.get("status") == "rejected" and "pol" not in note:
+            # turned down with no mark of its own (before the board kept
+            # marks, or only tagged since): a "no" all the same
+            it["taste"] = dict(it["taste"] or {"tags": [], "regions": 0, "notes": False, "suggested": None},
+                               pol=-1, updatedAt=(it["taste"] or {}).get("updatedAt") or it.get("decidedAt") or 0)
     tags = {}
     for it in items:
         for t in (it["taste"] or {}).get("tags") or []:
@@ -1046,6 +1058,11 @@ def board() -> dict:
     removed = [{"id": "e:" + r["slug"], "title": r["slug"], "at": r.get("at") or 0} for r in removed_entries()]
     removed += [dict(r, id=r["id"]) for r in trashed_own() if r.get("id")]
     removed += [{"id": "g:" + f, "title": f, "at": 0} for f in hidden_gfonts()]
+    try:
+        removed += [{"id": "p:" + p["id"], "title": p.get("title") or (p.get("font") or {}).get("family") or "Untitled",
+                     "at": p.get("decidedAt") or 0} for p in S._caretaker.list_proposals("dismissed")]
+    except Exception:
+        pass
     # Marks on Google Fonts cards (those cards are listed by the page, not here).
     gtaste = {nid: _taste_view(n) for nid, n in notes.items() if nid.startswith("g:")}
     return {"ok": True, "kinds": list(_catalog.KINDS), "gtaste": gtaste, "regions": regions(),

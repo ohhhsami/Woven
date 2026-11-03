@@ -36188,7 +36188,7 @@ function ProjectsLanding({ info, projects, onReload }) {
             <div className="landing-tabs">
               ${[
                 // Icon-only tabs: the label lives in the tooltip and for screen readers.
-                ["catalog", "Catalog", "Catalog - vibes, patterns, fonts and your own pins", Icon.Image, typeof CatalogBoard === "function"],
+                ["catalog", "Board", "Board - the Caretaker's suggestions, your taste and the catalog", Icon.Image, typeof CatalogBoard === "function"],
                 ["projects", "Projects", "Projects - your projects in this workspace", Icon.Folder, true],
                 ["shares", "Shares", "Shares - shared prototypes, links and review comments", Icon.Share, true],
                 ["designsystems", "Design systems", "Design systems - global design systems, shared across projects", Icon.Palette,

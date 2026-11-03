@@ -1,5 +1,5 @@
 /* Caretaker UI. The Caretaker works in the background: its finds show on the
-   catalog board (editor/board.js, "New"), its chat slides in from the side
+   board (editor/board.js, the Suggestions list), its chat slides in from the side
    when asked for (the landing's system chat drawer), and its technical page
    (Now, Jobs, Recent runs, settings) lives in Capabilities > Caretaker. This
    file holds that page and the review card and bar in its chat.
@@ -77,10 +77,10 @@ function caretakerFocusChat(detail) {
   try { window.dispatchEvent(new Event("th:caretaker-focus-chat")); } catch {}
 }
 
-/* Waiting finds live on the catalog board, under New. */
+/* Waiting finds live on the board, in the Suggestions list. */
 function caretakerShowReview() {
   try { window.dispatchEvent(new CustomEvent("th:landing-tab", { detail: "catalog" })); } catch {}
-  if (typeof boardFocus === "function") boardFocus({ scope: "new", kind: "", query: "" });
+  if (typeof boardFocus === "function") boardFocus({ list: "suggest" });
 }
 
 /* The open Caretaker chat in the slide-in drawer (never the read-only copies
@@ -168,7 +168,7 @@ function CaretakerChatBar({ onShow, onJobs }) {
   return html`
     <div className="chat-target ck-chatbar">
       ${n > 0 && html`<button className="sysadd-bar-btn" style=${{ ...ckBtn, padding: "3px 10px", fontSize: "12px" }} onClick=${onShow}>
-        <span>${n} new on the board</span>
+        <span>${n} ${n === 1 ? "suggestion" : "suggestions"} on the board</span>
       </button>`}
       ${onJobs && html`<button className="ck-chatbar-link" onClick=${onJobs}>Jobs and runs</button>`}
     </div>`;
@@ -590,7 +590,7 @@ function CaretakerLanding({ onOpenThread }) {
     <div className="ref-root">
       <${SystemSectionHead}
         name="Caretaker"
-        desc="Your background agents. You talk to Caretaker: it runs its workers on their schedules, checks what they bring back, and only what passes shows on the catalog board, under New."
+        desc="Your background agents. You talk to Caretaker: it runs its workers on their schedules, checks what they bring back, and only what passes shows on the board, under Suggestions."
         action=${html`
           <span style=${{ display: "inline-flex", gap: "6px" }}>
             <button className="sysadd-bar-btn" style=${av.caretaker && !av.caretaker.ok ? { ...ckBtn, ...ckOff } : ckBtn}

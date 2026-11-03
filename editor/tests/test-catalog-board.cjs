@@ -2,12 +2,16 @@
    taste.board() from the repo's own catalog (a temp workspace, so no user
    data), plus a waiting Caretaker find, a font and an own pin with neutral
    names. A stub serves it and keeps taste notes in memory; every POST is
-   captured. Checks: masonry in several columns that does not move when more
-   cards load; Vibes / Patterns and family chips; #tag search; like from the
-   card; the pin detail (tag added, cycled and scoped; notes with #tag and
-   [[link]] completion; a box drawn on the image); remove with undo (never a
-   dislike); an image added from a file; the first-visit taste strip; no
-   overflow at 1280 and 760 wide; dark mode renders. Set SHOTS=<dir> to save
+   captured. Checks: the board opens on Suggestions (the Caretaker's find,
+   with its Add action); My taste holds the own pin and the first-visit taste
+   strip; the Catalog list's masonry in several columns that does not move
+   when more cards load; Vibes / Patterns and family chips; like from the
+   card, and the liked card then on My taste; the pin detail (tag added,
+   cycled and scoped; notes with #tag and [[link]] completion; a box drawn on
+   the image); remove with undo (never a dislike); an image added from a file;
+   "Not my taste" on the find turns it down, it moves to My taste, and the
+   empty Suggestions list can start the Caretaker; no overflow at 1280 and 760
+   wide; dark mode renders. Set SHOTS=<dir> to save
    screenshots, BOARD_FIXTURE=<file> to use another payload. */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -32,7 +36,10 @@ print(json.dumps(taste.board()))`;
   data.items.unshift(
     { id: 'p:aesthetic-sample-signal', source: 'proposal', family: 'aesthetic', kind: 'vibe', title: 'Sample signal noise',
       summary: 'Found on three recent studio sites: hairline grids broken by one loud scanned texture per page.',
-      images: [img], status: 'pending', runKey: 'muse-1', button: 'Add to catalog', createdAt: Date.now() / 1000, labels: [] },
+      images: [img], status: 'pending', runKey: 'muse-1', button: 'Add to catalog', deliverable: 'entry', createdAt: Date.now() / 1000, labels: [] },
+    { id: 'p:photo-sample-dawn-img', source: 'proposal', family: 'photo', kind: 'vibe', title: 'New image: Sample dawn',
+      summary: 'Sample image this entry declares but never had.', images: [img], status: 'pending', runKey: 'backfill-1',
+      button: 'Add image', deliverable: 'image', createdAt: Date.now() / 1000 - 60, labels: [] },
     { id: 'f:sample-sans', source: 'font', family: 'font', kind: 'vibe', title: 'Sample Sans', summary: 'A test family.',
       images: [], font: { family: 'Georgia', cssUrl: '', cat: 'serif', roles: ['display'], weights: [400, 700], hasItalic: true },
       labels: ['serif', 'display'] },
@@ -89,6 +96,13 @@ const server = http.createServer((req, res) => {
         board.items = [...back, ...board.items];
         board.removed = (board.removed || []).filter(r => !b.ids.includes(r.id));
         return json({ ok: true, restored: b.ids, errors: [] });
+      }
+      const pm = u.pathname.match(/^\/__caretaker\/proposals\/([a-z0-9-]+)\/(reject|accept)$/);
+      if (pm) {
+        const it = board.items.find(i => i.id === 'p:' + pm[1]);
+        if (it && pm[2] === 'reject') Object.assign(it, { status: 'rejected', reason: b.reason || '' });
+        if (it && pm[2] === 'accept') board.items = board.items.filter(i => i !== it);
+        return json({ ok: true, id: pm[1] });
       }
       if (u.pathname === '/__taste/region') {
         board.regions = b.delete ? (board.regions || []).filter(r => r.name !== b.name)
@@ -161,40 +175,63 @@ function BoardHarness() {
     await page.locator('.bd-card').first().waitFor();
     const shot = async (name) => { if (shots) { await page.waitForTimeout(300); await page.screenshot({ path: path.join(shots, name + '.png') }); } };
     const lastPin = () => posts.filter(p => p.path === '/__taste/pin').slice(-1)[0];
+    const toList = async (label) => {
+      await page.locator('.bd-lists .bd-list', { hasText: label }).click();
+      await page.waitForFunction((l) => document.querySelector('.bd-list.is-active').textContent.includes(l), label);
+    };
+    const cardIds = () => page.evaluate(() => [...document.querySelectorAll('.bd-card')].map(c => c.dataset.cardId));
 
-    // 0. First visit: the taste strip and a several-column masonry.
-    assert.equal(await page.locator('.bd-starter').count(), 1, 'first visit shows the taste strip');
-    const cols = await page.locator('.bd-col').count();
-    assert.ok(cols >= 4, `several columns at 1280 wide (got ${cols})`);
-    await shot('board-first-visit');
     if (process.env.SHOTS_ONLY) {
-      // Another payload (BOARD_FIXTURE): screenshots and the overflow audit only.
-      for (const w of [1440, 1100, 760]) {
-        await page.setViewportSize({ width: w, height: 1000 });
-        await page.waitForTimeout(400);
-        const over = await page.evaluate(() => {
-          const rootR = document.querySelector('.bd-root').getBoundingClientRect();
-          return [...document.querySelectorAll('.bd-root *')].filter(e => { const r = e.getBoundingClientRect();
-            return r.width && (r.right > rootR.right + 1 || r.left < rootR.left - 1) && !e.closest('.bd-starter-row'); })
-            .slice(0, 5).map(e => e.className);
-        });
-        console.log(w, 'overflow:', JSON.stringify(over));
-        await shot('real-' + w);
+      // Another payload (BOARD_FIXTURE): each list at three widths, with the
+      // overflow audit, then a find's detail, Vibes and Fonts.
+      for (const l of ['Suggestions', 'My taste', 'Catalog']) {
+        await toList(l);
+        for (const w of [1440, 1100, 760]) {
+          await page.setViewportSize({ width: w, height: 1000 });
+          await page.waitForTimeout(400);
+          const over = await page.evaluate(() => {
+            const rootR = document.querySelector('.bd-root').getBoundingClientRect();
+            return [...document.querySelectorAll('.bd-root *')].filter(e => { const r = e.getBoundingClientRect();
+              return r.width && (r.right > rootR.right + 1 || r.left < rootR.left - 1) && !e.closest('.bd-starter-row'); })
+              .slice(0, 5).map(e => e.className);
+          });
+          console.log(l, w, (await cardIds()).length, 'cards, overflow:', JSON.stringify(over));
+          await shot('real-' + l.replace(' ', '-').toLowerCase() + '-' + w);
+        }
+        await page.setViewportSize({ width: 1440, height: 1000 });
+        const p = page.locator('.bd-card[data-card-id^="p:"]').first();
+        if (await p.count()) { await p.click(); await page.locator('.bd-detail').waitFor(); await shot('real-detail-' + l.replace(' ', '-').toLowerCase()); await page.keyboard.press('Escape'); }
       }
-      await page.setViewportSize({ width: 1440, height: 1000 });
-      for (const scope of ['New', 'Vibes']) {
-        const chip = page.locator('.bd-filters .ref-filter-chip', { hasText: scope });
-        if (await chip.count()) { await chip.first().click(); await shot('real-' + scope.toLowerCase()); await chip.first().click(); }
-      }
+      const vibes = page.locator('.bd-filters .ref-filter-chip', { hasText: 'Vibes' });
+      if (await vibes.count()) { await vibes.first().click(); await shot('real-vibes'); await vibes.first().click(); }
       const fontCard = page.locator('.bd-card[data-card-id^="f:"]').first();
       if (await fontCard.count()) { await page.locator('.bd-filters-sub .ref-filter-chip').filter({ hasText: /^Fonts$/ }).click(); await shot('real-fonts'); await page.locator('.bd-filters-sub .ref-filter-chip').filter({ hasText: /^Fonts$/ }).click(); }
-      const p = page.locator('.bd-card[data-card-id^="p:"]').first();
-      if (await p.count()) { await p.click(); await page.locator('.bd-detail').waitFor(); await shot('real-detail-find'); await page.keyboard.press('Escape'); }
       assert.deepEqual(errors, [], 'no page errors');
       console.log('ok - shots only');
       return;
     }
 
+    // 0. First visit opens on Suggestions: only the Caretaker's find, with Add.
+    assert.match(await page.locator('.bd-list.is-active').textContent(), /Suggestions/, 'opens on Suggestions');
+    assert.deepEqual((await cardIds()).sort(), ['p:aesthetic-sample-signal', 'p:photo-sample-dawn-img'], 'Suggestions holds only waiting finds');
+    assert.equal(await page.locator('.bd-card[data-card-id="p:aesthetic-sample-signal"] .bd-act[aria-label="Add to catalog"]').count(), 1, 'a find can be added from its card');
+    await page.locator('.bd-filters .ref-filter-chip', { hasText: 'Sample images' }).click();
+    assert.deepEqual(await cardIds(), ['p:photo-sample-dawn-img'], 'chip narrows to sample images for entries already in the catalog');
+    await page.locator('.bd-filters .ref-filter-chip', { hasText: 'All' }).click();
+    await shot('board-suggestions');
+
+    // My taste: the own pin, and the strip that asks for a first yes or no.
+    await toList('My taste');
+    assert.deepEqual(await cardIds(), ['o:sample000001'], 'My taste holds own pins');
+    assert.equal(await page.locator('.bd-starter').count(), 1, 'first visit shows the taste strip');
+    await shot('board-first-visit');
+
+    // The Catalog: a several-column masonry.
+    await toList('Catalog');
+    const ids0 = await cardIds();
+    assert.ok(ids0.length > 20 && ids0.every(id => /^[ef]:/.test(id)), 'Catalog holds entries and fonts');
+    const cols = await page.locator('.bd-col').count();
+    assert.ok(cols >= 4, `several columns at 1280 wide (got ${cols})`);
     // 1. Masonry does not move when the next batch loads.
     const where = (ids) => page.evaluate((ids) => {
       const cards = ids ? ids.map(id => document.querySelector(`.bd-card[data-card-id="${CSS.escape(id)}"]`))
@@ -221,7 +258,6 @@ function BoardHarness() {
     await firstEntry.locator('.bd-act[aria-label="Like"]').click();
     await page.waitForFunction((id) => document.querySelector(`.bd-card[data-card-id="${id}"] .bd-pol.is-like`), firstId);
     assert.equal(lastPin().body.pol, 1, 'like saved');
-    assert.equal(await page.locator('.bd-starter').count(), 0, 'strip hides once something is marked');
 
     // 4. Pin detail: tags, scope, notes completion, a box on the image.
     await page.locator(`.bd-card[data-card-id="${firstId}"]`).click();
@@ -290,16 +326,38 @@ function BoardHarness() {
     assert.match(own.image, /^data:image\/png;base64,/);
     assert.equal(own.title, 'sample-moodboard');
 
-    // 7. A waiting find: "Not my taste" turns it down at the Caretaker with the reason.
-    await page.locator('.bd-filters .ref-filter-chip', { hasText: 'New' }).click();
+    // 7. My taste now has the liked card and the new pin; the strip is gone.
+    await toList('My taste');
+    const mine = await cardIds();
+    assert.ok(mine.includes(firstId) && mine.includes('o:sample000001') && mine.some(id => id.startsWith('o:new')), 'My taste: liked card and pins ' + mine);
+    assert.equal(await page.locator('.bd-starter').count(), 0, 'strip hides once something is marked');
+
+    // 8. A waiting find: "Not my taste" turns it down at the Caretaker, the find
+    //    moves to My taste as a "no", and the empty Suggestions list can start
+    //    the Caretaker.
+    await toList('Suggestions');
+    const imgFind = page.locator('.bd-card[data-card-id="p:photo-sample-dawn-img"]');
+    await imgFind.hover();
+    await imgFind.locator('.bd-act[aria-label="Add image"]').click();
+    await page.locator('.bd-toast', { hasText: 'Image added to Sample dawn' }).waitFor();
+    assert.ok(posts.some(p => p.path === '/__caretaker/proposals/photo-sample-dawn-img/accept'), 'image find added from its card');
+    await page.waitForFunction(() => !document.querySelector('.bd-card[data-card-id="p:photo-sample-dawn-img"]'));
     const find = page.locator('.bd-card[data-card-id="p:aesthetic-sample-signal"]');
     await find.hover();
     await find.locator('.bd-act[aria-label="Not my taste"]').click();
-    await page.waitForTimeout(200);
+    await page.locator('.bd-suggest-empty').waitFor();
     assert.ok(posts.some(p => p.path === '/__caretaker/proposals/aesthetic-sample-signal/reject'), 'find rejected at the Caretaker');
-    await page.locator('.bd-filters .ref-filter-chip', { hasText: 'All' }).click();
+    await page.locator('.bd-suggest-empty .bd-btn', { hasText: 'Find new references' }).click();
+    await page.waitForTimeout(150);
+    assert.ok(posts.some(p => p.path === '/__caretaker/run'), 'empty Suggestions starts the Caretaker');
+    await shot('board-suggestions-empty');
+    await toList('My taste');
+    await page.locator('.bd-filters .ref-filter-chip', { hasText: 'Not my taste' }).click();
+    assert.deepEqual(await cardIds(), ['p:aesthetic-sample-signal'], 'the turned-down find is a "no" on My taste');
+    assert.equal(await page.locator('.bd-card[data-card-id="p:aesthetic-sample-signal"] .bd-act[aria-label="Remove"]').count(), 0, 'a turned-down find has no Remove');
+    await toList('Catalog');
 
-    // 8. Fonts: the Google Fonts chip lists families you do not have; one is added
+    // 9. Fonts: the Google Fonts chip lists families you do not have; one is added
     //    from its card, and an installed family keeps its library fields.
     await page.locator('.bd-filters-sub .ref-filter-chip').filter({ hasText: /^Fonts$/ }).click();
     await page.locator('.bd-filters-sub .ref-filter-chip', { hasText: 'Google Fonts' }).click();
@@ -317,7 +375,7 @@ function BoardHarness() {
     await page.keyboard.press('Escape');
     await page.locator('.bd-filters-sub .ref-filter-chip').filter({ hasText: /^Fonts$/ }).click();
 
-    // 9. Taste map (a fake embedder stands in for CLIP): cards placed, marks
+    // 10. Taste map (a fake embedder stands in for CLIP): cards placed, marks
     //    coloured, a lassoed group saved as a named region, tag poles asked
     //    of the text model.
     await page.evaluate(() => {
@@ -350,7 +408,7 @@ function BoardHarness() {
     await shot('board-map');
     await page.locator('.bd-view-switch button[aria-label="Board"]').click();
 
-    // 10. No overflow at two widths; dark renders.
+    // 11. No overflow at two widths, on Catalog and on the empty Suggestions; dark renders.
     for (const w of [1280, 760]) {
       await page.setViewportSize({ width: w, height: 1000 });
       await page.waitForTimeout(250);
@@ -364,6 +422,16 @@ function BoardHarness() {
       assert.deepEqual(over, [], `nothing overflows at ${w}px`);
       await shot('board-' + w);
     }
+    await toList('Suggestions');
+    const overS = await page.evaluate(() => {
+      const rootR = document.querySelector('.bd-root').getBoundingClientRect();
+      return [...document.querySelectorAll('.bd-root *')].filter(e => { const r = e.getBoundingClientRect();
+        return r.width && (r.right > rootR.right + 1 || r.left < rootR.left - 1) && !e.closest('.bd-starter-row, .bd-toast, .bd-dropzone'); })
+        .slice(0, 5).map(e => e.className);
+    });
+    assert.deepEqual(overS, [], 'empty Suggestions fits at 760px');
+    await shot('board-suggestions-760');
+    await toList('Catalog');
     await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
     await shot('board-dark');
 

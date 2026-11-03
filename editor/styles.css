@@ -38480,6 +38480,26 @@ button.critique-row:hover .critique-row-go { color: var(--text-muted); }
 .bd-selbar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--accent); border-radius: var(--radius-lg); background: var(--accent-soft); font-size: 12px; color: var(--accent-text); }
 .bd-selbar > span { flex: 1; font-weight: 600; }
 .bd-busy { font-size: 12px; color: var(--text-muted); }
+/* The three lists (Suggestions, My taste, Catalog): a segmented track. */
+.bd-lists { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); flex: none; }
+.bd-list { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border: 0; border-radius: calc(var(--radius) - 2px); background: transparent; font: inherit; font-size: 13px; font-weight: 500; color: var(--text-muted); cursor: pointer; white-space: nowrap; }
+.bd-list:hover { color: var(--text); }
+.bd-list.is-active { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08); }
+/* Dark: panels sit lighter than the base, so the raised pill is the lighter one. */
+:root[data-theme="dark"] .bd-lists { background: var(--bg); }
+:root[data-theme="dark"] .bd-list.is-active { background: var(--surface-3); box-shadow: none; }
+:root[data-theme="dark"] .bd-view-switch { background: var(--bg); border: 1px solid var(--border); }
+:root[data-theme="dark"] .bd-view-switch .dscz-scheme-opt.is-active { background: var(--surface-3); box-shadow: none; }
+/* Sort and the view switch stay together at the right end, also when the row wraps. */
+.bd-filters-end { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; flex: none; }
+.bd-filters-end .bd-sort { margin-left: 0; }
+.bd-detail-reason { margin: 0; padding: 8px 16px 0; font-size: 12px; line-height: 1.5; color: var(--text-faint); }
+.bd-detail-reason + .bd-side-sec { margin-top: 12px; }
+.bd-list-count { font-size: 11px; font-weight: 500; color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.bd-empty-list { display: flex; flex-direction: column; gap: 12px; }
+.bd-suggest-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 18px 16px; border: 1px dashed var(--border-strong); border-radius: var(--radius-lg); font-size: 13px; color: var(--text-muted); }
+.bd-suggest-empty strong { font-size: 14px; color: var(--text); }
+.bd-suggest-empty .bd-detail-actions { margin-top: 6px; padding: 0; }
 
 .bd-masonry { display: flex; align-items: flex-start; }
 .bd-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; }
@@ -38613,6 +38633,7 @@ button.critique-row:hover .critique-row-go { color: var(--text-muted); }
 .bd-map { display: flex; flex-direction: column; gap: 8px; }
 .bd-map-bar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .bd-map-axis { display: inline-flex; align-items: center; gap: 6px; }
+.bd-map-axis .bd-scope { max-width: 200px; padding-right: 18px; }
 .bd-map-status { margin-left: auto; }
 .bd-map-regions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12px; }
 .bd-map-region { display: inline-flex; align-items: center; gap: 4px; }

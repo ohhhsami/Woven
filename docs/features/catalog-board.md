@@ -1,21 +1,34 @@
-# Catalog board
+# Board
 
-The home screen's first tab. Every reference the user and Woven care about,
-in one masonry board: catalog entries (the vocabulary every build draws on,
-split into **Vibes** and **Patterns**), the Caretaker's new finds, installed
-fonts, Google Fonts to discover, and the user's own pins. On each card the
-user records taste: what they like, what is not their taste and why. Agents
-read that taste when they pick a direction, imagery or type.
+The home screen's first tab: a masonry board in three lists.
+
+- **Suggestions** (the first screen): the Caretaker's finds waiting for a
+  yes or no. Add to catalog (the + on the card, or the detail) puts one into
+  use; Not my taste turns it down and tells the Caretaker why; Remove only
+  hides it. After a yes or no in the detail, the next find opens. Chips
+  split finds by what they add (New entries, Sample images for entries
+  already in the catalog, Notes) when more than one kind waits.
+- **My taste**: the user's own pins and every card they liked, turned down,
+  tagged, boxed or wrote a note on, from any list. Finds turned down stay
+  here as a "no" (with the reason given). Chips: Everything, Liked, Not my
+  taste, My pins, Removed.
+- **Catalog**: the entries every build draws on, split into **Vibes** and
+  **Patterns**, plus installed fonts and Google Fonts to discover. Chips:
+  All, Not marked yet, Vibes or Patterns, Removed.
+
+On each card the user records taste: what they like, what is not their taste
+and why. Agents read that taste when they pick a direction, imagery or type.
 
 ## Use
 
-- **Filter** with the chip rows: a scope (All, New from the Caretaker,
-  Mine, Liked, Not my taste, Untagged, Removed), Vibes or Patterns, a family
+- **Filter** each list with its chip rows: the list's own chips, a family
   (Aesthetics, Styles, Photography, Illustration, Materials, Shaders, Sound,
-  Fonts, Shells, Recipes, Motion scenes), and your most used #tags. The
-  search box matches text, or `#tag`. Sort by For you, Newest or A to Z.
-  "For you" lifts families and tags you like and sinks what you turned down;
-  with nothing marked yet it mixes families so the range shows.
+  Fonts, Shells, Recipes, Motion scenes; only families the list holds), and
+  the list's most used #tags. The search box matches text, or `#tag`. Sort
+  by For you, Newest or A to Z (My taste opens on Newest: most recently
+  marked). "For you" ranks by what is marked anywhere on the board: liked
+  families and tags rise, turned-down ones sink; with nothing marked yet it
+  mixes families so the range shows. Switching lists clears the filters.
 - **Pin your own**: drop or paste an image or a link anywhere on the board,
   or use Add in the title bar (images, fonts, or a link; a page link uses the
   page's preview image). A dropped font file installs as a font card. The
@@ -28,15 +41,17 @@ read that taste when they pick a direction, imagery or type.
   where `#tag` and `[[link]]` complete as you type. Arrow keys step through
   the filtered board. Catalog words (roster mood words, index category and
   era) and the Caretaker's suggestions show as one-click tags.
-- **Add to catalog**: a Caretaker find is added as before; an own pin goes to
+- **Add to catalog**: a Caretaker find is added as before, and the marks made
+  on it move to the catalog entry (or the installed font); an own pin goes to
   Muse, which drafts a catalog entry from it, checked like any draft, and
-  comes back as a New card.
+  comes back under Suggestions.
 - **Remove** takes a card off the board. It is never read as a dislike. A
   catalog entry leaves the catalog (builds stop seeing it) and stays out
   after an app update; a Caretaker find is dismissed so it is not brought
   back; an own pin or installed font goes to a trash. Undo, or Restore from
-  the Removed scope. Shift-click selects several cards for Like, Not my
-  taste, a tag or Remove.
+  the Removed chip of the list it was on. A find already turned down has no
+  Remove. Shift-click selects several cards for Like, Not my taste, a tag or
+  Remove.
 - **Fonts**: installed families show a live specimen; their detail keeps
   the library fields (use for display, text or mono, letterform class, the
   note agents read) and opens the design-system preview. Under Fonts, the
@@ -51,9 +66,14 @@ read that taste when they pick a direction, imagery or type.
   Caretaker about this" in a card's detail opens it with the card named.
   Its schedules, jobs and runs are under Capabilities > Caretaker.
 
-A first visit with nothing marked offers twelve varied cards to say yes or
-no to. A first run (setup to finish, or no project yet with the tour to
-come) opens on Projects instead.
+With nothing waiting, Suggestions says what the Caretaker is doing (looking
+now, when it looks next, or why it cannot run) and offers Find new references
+(a Muse run now), Ask Caretaker, Set a schedule (Capabilities > Caretaker) and
+Browse the catalog. With nothing marked yet, Suggestions (when empty) and My
+taste offer twelve varied catalog cards to say yes or no to. The board opens
+on Suggestions on every load and keeps the chosen list while the page is
+open. A first run (setup to finish, or no project yet with the tour to come)
+opens on Projects instead.
 
 ## How it works
 
@@ -65,9 +85,13 @@ come) opens on Projects instead.
   path, URL and `/__prototype_catalog` still answer, and a boot step folds a
   leftover `design-library/` folder into `catalog/`).
 - **Board** (`GET /__catalog/board`, `editor/taste.py`): the catalog
-  payload, pending Caretaker proposals, installed global fonts and own pins,
-  each with its taste, image sizes (read from file headers) and a thumbnail
-  URL. `/__thumb` serves cached downscales made with macOS `sips`.
+  payload, pending Caretaker proposals and the 300 most recent rejected ones
+  (`status`, `reason`; one turned down before the board kept marks reads as
+  a "no"), installed global fonts and own pins, each with its taste, image
+  sizes (read from file headers) and a thumbnail URL; `removed` lists
+  removed entries, trashed pins, hidden Google Fonts and dismissed finds.
+  The page sorts items into the three lists (`bdInList` in `board.js`).
+  `/__thumb` serves cached downscales made with macOS `sips`.
 - **Taste vault** (`<workspace>/taste/`): one note per marked or pinned card,
   `pins/<kind>--<id>.md`, frontmatter values in JSON (valid YAML, so the
   folder opens in Obsidian) and the user's notes as the body. Own pin images
@@ -109,6 +133,7 @@ come) opens on Projects instead.
 
 `editor/tests/test_catalog.py`, `test_taste.py`, `test_gfonts.py` (Python,
 no network) and `test-catalog-board.cjs` (the board against a stub built
-from the repo's catalog: masonry, chips, detail, regions, remove, fonts,
-map with a fake embedder). `SHOTS=<dir>` saves screenshots;
+from the repo's catalog: the three lists, masonry, chips, detail, regions,
+remove, a find turned down, the empty Suggestions, fonts, map with a fake
+embedder). `SHOTS=<dir>` saves screenshots;
 `BOARD_FIXTURE=<file> SHOTS_ONLY=1` renders another payload.

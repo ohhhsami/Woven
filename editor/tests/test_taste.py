@@ -182,8 +182,48 @@ class RemoveTests(Workspace):
         self.assertEqual(caretaker._load_prop("aesthetic-sample-new")["status"], "dismissed")
         self.assertFalse((self.work / ".caretaker" / "rejections.jsonl").exists())
         self.assertTrue((self.work / ".caretaker" / "dismissed.jsonl").exists())
+        self.assertIn("p:aesthetic-sample-new", [r["id"] for r in taste.board()["removed"]])
         taste.restore_cards(["p:aesthetic-sample-new"])
         self.assertEqual(caretaker._load_prop("aesthetic-sample-new")["status"], "pending")
+
+
+class FindListTests(Workspace):
+    """Finds on the board's lists: waiting ones are Suggestions, turned-down
+    ones stay on My taste as a "no", added ones carry their marks along."""
+
+    def _find(self, pid="aesthetic-sample-new"):
+        d = self.work / ".caretaker" / "proposals" / pid
+        d.mkdir(parents=True)
+        (d / "proposal.json").write_text(json.dumps({
+            "id": pid, "kind": "entry", "status": "pending", "family": "aesthetic", "title": "Sample new",
+            "file": pid + ".md", "images": []}), encoding="utf-8")
+        shutil.copy(ROOT / "catalog" / "aesthetic-bauhaus.md", d / (pid + ".md"))
+        return pid
+
+    def test_turned_down_find_stays_on_the_board_as_a_no(self):
+        pid = self._find()
+        caretaker.reject(pid, "too glossy")
+        it = next(i for i in taste.board()["items"] if i["id"] == "p:" + pid)
+        self.assertEqual((it["status"], it["reason"], it["taste"]["pol"]), ("rejected", "too glossy", -1))
+        # Tagging it keeps the "no"; taking the "no" back is the user's own mark.
+        taste.save_marks({"id": "p:" + pid, "family": "aesthetic", "tags": [{"tag": "glossy", "pol": -1}]})
+        it = next(i for i in taste.board()["items"] if i["id"] == "p:" + pid)
+        self.assertEqual((it["taste"]["pol"], [t["tag"] for t in it["taste"]["tags"]]), (-1, ["glossy"]))
+        taste.save_marks({"id": "p:" + pid, "family": "aesthetic", "pol": 1})
+        it = next(i for i in taste.board()["items"] if i["id"] == "p:" + pid)
+        self.assertEqual(it["taste"]["pol"], 1)
+
+    def test_marks_follow_an_added_find_into_the_catalog(self):
+        pid = self._find()
+        taste.save_marks({"id": "p:" + pid, "family": "aesthetic", "title": "Sample new", "pol": 1,
+                          "tags": [{"tag": "hairline", "pol": 1}]})
+        self.assertTrue(caretaker.accept(pid)["ok"])
+        self.assertFalse(taste.load_note("p:" + pid))
+        note = taste.load_note("e:" + pid)
+        self.assertEqual((note["pol"], [t["tag"] for t in note["tags"]]), (1, ["hairline"]))
+        ids = [i["id"] for i in taste.board()["items"]]
+        self.assertIn("e:" + pid, ids)
+        self.assertNotIn("p:" + pid, ids)
 
 
 class ImageTests(Workspace):
