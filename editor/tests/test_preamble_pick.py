@@ -20,6 +20,8 @@ from unittest.mock import patch
 
 EDITOR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(EDITOR))
+sys.path.insert(0, str(EDITOR / "tools" / "ds"))
+import build_ds
 from kinds import capabilities as caps
 from kinds import preamble_checklist as checklist
 import preamble_pick
@@ -38,7 +40,10 @@ def _projects(tmp):
     doc = Path(tmp) / "doc"
     shutil.copytree(EDITOR / "default-design-system", doc / "design-systems" / "default")
     comp = Path(tmp) / "comp"
-    shutil.copytree(EDITOR / "tools" / "ds" / "fixtures" / "mini-project", comp)
+    shutil.copytree(EDITOR / "tools" / "ds" / "fixtures" / "mini-project", comp,
+                    ignore=shutil.ignore_patterns("build"))
+    # build/ is generated and gitignored: build it here, as a release copy has none.
+    build_ds.build(str(comp / "design-systems" / "mini"))
     return {"empty": str(empty), "doc": str(doc), "comp": str(comp)}
 
 
