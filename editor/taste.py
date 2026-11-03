@@ -540,6 +540,11 @@ def pin_brief(card_ids: list) -> str:
             cid, json.dumps(note.get("title") or ""), ", ".join("`%s`" % p for p in imgs) or "(none)",
             note.get("source") or "(dropped or pasted)", tags or "(none)",
             re.sub(r"\s+", " ", (note.get("notes") or "").strip())[:400] or "(none)"))
+        home = note.get("home") or ""
+        if brand_exists(home):
+            out.append("  pinned for the brand %s: suggest tags and closest entries for that brand's eye. %s" % (
+                json.dumps(load_brand(home)["name"]),
+                re.sub(r"\s+", " ", digest("", taste=home, with_mine=False))[:500]))
     return "\n".join(out)
 
 
@@ -1316,7 +1321,7 @@ def _digest_block(family: str, taste: str, title: list, cap: int, near: bool = T
     return out[:cap] + ("\n" if len(out) <= cap else "...\n"), marked
 
 
-def digest(family: str = "", taste: str = MINE, project: str = "") -> str:
+def digest(family: str = "", taste: str = MINE, project: str = "", with_mine: bool = True) -> str:
     """A short plain-text summary of taste for agents. A project that follows
     a brand (or an explicit brand taste) gets the brand first, then the
     user's own taste for where the brand says nothing; otherwise the user's
@@ -1339,6 +1344,8 @@ def digest(family: str = "", taste: str = MINE, project: str = "") -> str:
     btext, marked = _digest_block(family, brand, title, 1500, gone=False, empty=empty)
     if family and not marked and empty not in btext:
         btext = btext.rstrip("\n") + "\n" + empty + "\n"
+    if not with_mine:
+        return btext
     mtext, _ = _digest_block(family, MINE, ["# The user's own taste (use only where the brand is silent)"], 900,
                              near=False)
     return btext + mtext
@@ -1410,6 +1417,12 @@ def _read_brand_file(root: str) -> str:
     except Exception:
         return ""
     return b if brand_exists(b) else ""
+
+
+def brand_at(root: str) -> dict:
+    """{"brand", "brandName"} for a project folder that follows a brand, else {}."""
+    slug = _read_brand_file(root)
+    return {"brand": slug, "brandName": load_brand(slug).get("name") or slug} if slug else {}
 
 
 def write_brand_file(root: str, brand: str) -> None:

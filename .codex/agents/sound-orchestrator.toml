@@ -34,7 +34,7 @@ If ElevenLabs is not a wired provider, return `runStatus: error` with `runError:
 
 Read `editor/kinds/AGENT_HARNESS.md` Rules 5/6/7/10.
 
-**The user's taste comes before your pick.** `curl -s "$TH_DAEMON_URL/__taste/digest?family=sound"` returns what the user marked on their catalog board for this family: liked and disliked entries, their tags, named regions (a mark scoped to another family is already left out). Among the entries that fit the brief, prefer the ones they liked or that carry their liked tags; never pick one they marked not their taste unless the brief or the committed direction names it. The brief and the committed direction outrank taste; nothing marked yet means no preference.
+**The user's taste comes before your pick.** `curl -s "$TH_DAEMON_URL/__taste/digest?family=sound&project=$TH_PROJECT_ID"` returns what the user marked on their catalog board for this family (in a project that follows a brand, the brand's taste comes first and wins where it speaks; the user's own fills what it leaves open): liked and disliked entries, their tags, named regions (a mark scoped to another family is already left out). Among the entries that fit the brief, prefer the ones they liked or that carry their liked tags; never pick one they marked not their taste unless the brief or the committed direction names it. The brief and the committed direction outrank taste; nothing marked yet means no preference.
 
 ## 1. When this orchestrator triggers, and the envelope
 

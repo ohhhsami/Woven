@@ -65,6 +65,19 @@ and why. Agents read that taste when they pick a direction, imagery or type.
 - **Caretaker**: the spark button in the title bar slides its chat in; "Ask
   Caretaker about this" in a card's detail opens it with the card named.
   Its schedules, jobs and runs are under Capabilities > Caretaker.
+- **Brands**: the taste picker at the left of the first row ("Mine") switches
+  whose taste the board marks: the user's own or a brand (a client's or a
+  product's eye). New brand… creates one. With a brand shown, likes, tags,
+  boxes, notes and regions are saved for the brand, images dropped are its
+  pins, the My taste tab reads the brand's name and opens with its header
+  (description, the projects that follow it, Edit: rename, description,
+  design systems, delete), and For you ranks by the brand, using the user's
+  own marks for families the brand never marked. Suggestions shows a chip per
+  taste the finds were made for, and each brand's find says "for <brand>";
+  turning one down marks it in that brand.
+- **A project's brand**: picked in the new-project wizard (a global design
+  system that names its brand preselects it) or in Settings > Brand. The
+  project card shows it.
 
 With nothing waiting, Suggestions says what the Caretaker is doing (looking
 now, when it looks next, or why it cannot run) and offers Find new references
@@ -92,6 +105,20 @@ opens on Projects instead.
   removed entries, trashed pins, hidden Google Fonts and dismissed finds.
   The page sorts items into the three lists (`bdInList` in `board.js`).
   `/__thumb` serves cached downscales made with macOS `sips`.
+- **Brands** (`taste.py`): a brand is a folder of its own,
+  `taste/brands/<slug>/` with `_brand.md` (name; the description as body),
+  `pins/` (its marks, the same note format) and `regions/`. The vault root is
+  the user's own taste ("mine"). Own pin records and images always stay in
+  `taste/pins/`; `home` names the taste a pin was pinned for, and another
+  taste's marks on it are a marks-only note in that taste. Marks, regions,
+  `/__catalog/board` and `/__taste/pin` take `taste`; a brand's board also
+  sends the user's own marks per card (`mine`). `GET|POST /__taste/brands`
+  lists them (with the projects and global design systems that name each)
+  and creates, renames, describes, deletes (to `taste/.trash/brands/`,
+  restorable), restores and links design systems (`meta.json` `brand`, kept
+  on push). A project follows one brand through `<project>/.brand.json`
+  (`/__taste/project-brand`, `/__projects/new` `brand`); `/__projects` rows
+  carry `brand` and `brandName`.
 - **Taste vault** (`<workspace>/taste/`): one note per marked or pinned card,
   `pins/<kind>--<id>.md`, frontmatter values in JSON (valid YAML, so the
   folder opens in Obsidian) and the user's notes as the body. Own pin images
@@ -100,18 +127,32 @@ opens on Projects instead.
   entries wait in `<workspace>/.catalog-removed/` and are taken out again at
   boot after an update. Every write under `/__taste/*` is page-only (Origin
   or editor Referer); agents only read.
-- **Digest** (`GET /__taste/digest?family=`): plain text for agents. Liked
-  and disliked tags and cards, recent notes, named regions, what was removed,
-  and (with embeddings) unmarked cards nearest to what is liked. With a
-  family, only marks whose scope covers it.
+- **Digest** (`GET /__taste/digest?family=&project=`): plain text for
+  agents. Liked and disliked tags and cards, recent notes, named regions,
+  what was removed, and (with embeddings) unmarked cards nearest to what is
+  liked. With a family, only marks whose scope covers it. A project that
+  follows a brand gets the brand first (its description, then its marks;
+  where the brand says something it wins, and a family it never marked says
+  so) and the user's own taste below it for the gaps, about 2400 characters
+  in all. No project, or one with no brand, reads exactly as before; an
+  unknown project falls back to the user's taste, never an error.
+  `&taste=<brand>` reads one brand.
 - **Who reads taste**: the spawn preamble points every build at the digest
   when it chooses a direction, imagery or type; Step -1's direction options
   lean one option into it; the photography, illustration, shader, material,
-  sound and motion pickers read their family's digest; `GET /__fonts`
-  carries each family's taste and filters by `&pol=` or `&tag=`. The
-  Caretaker's memory and every worker's brief carry it too, with a standing
-  rule to search near what is liked, keep one find just outside, and never
-  bring back what is disliked, removed or dismissed.
+  sound and motion pickers read their family's digest, all with
+  `&project=$TH_PROJECT_ID`; `GET /__fonts` carries each family's taste
+  (with `&project=`, the brand's once it has marked a font) and filters by
+  `&pol=` or `&tag=`. The Caretaker's memory and every worker's brief carry
+  the user's digest and a short one per brand (most recently marked first,
+  about 4000 characters in all), with a standing rule to search near each
+  taste's likes, keep one find just outside, and never bring back what is
+  disliked, removed or dismissed. Muse spreads a run's drafts across the
+  user's taste and every brand (at least one per brand when the cap allows;
+  the cap stays the run's total) and tags each with `taste`; custom workers
+  tag findings the same way. Rejections and dismissals record the taste, so
+  a brand's no never steers another taste. Pins pinned for a brand are
+  assessed with that brand's digest.
 - **Pin assessor**: a shipped Caretaker worker
   (`editor/caretaker-workers/pin-assessor/`). New own pins queue for two
   minutes, then up to twelve go to one run; it posts
@@ -131,9 +172,10 @@ opens on Projects instead.
 
 ## Tests
 
-`editor/tests/test_catalog.py`, `test_taste.py`, `test_gfonts.py` (Python,
+`editor/tests/test_catalog.py`, `test_taste.py`, `test_brand_taste.py`, `test_gfonts.py` (Python,
 no network) and `test-catalog-board.cjs` (the board against a stub built
 from the repo's catalog: the three lists, masonry, chips, detail, regions,
-remove, a find turned down, the empty Suggestions, fonts, map with a fake
+remove, a find turned down, the empty Suggestions, a brand made from the
+picker with its own marks and pins, finds per taste, fonts, map with a fake
 embedder). `SHOTS=<dir>` saves screenshots;
 `BOARD_FIXTURE=<file> SHOTS_ONLY=1` renders another payload.

@@ -161,6 +161,71 @@ class DigestTests(BrandWorkspace):
         self.assertEqual(taste.fonts_taste("other"), "mine")
 
 
+class CaretakerBrandTests(BrandWorkspace):
+    """The Caretaker searches for every brand: each brand's digest in its
+    context, drafts and findings tagged with the taste they are for, and a
+    brand's no kept apart from the user's own."""
+
+    def setUp(self):
+        super().setUp()
+        import caretaker
+        self.ck = caretaker
+        taste.save_marks({"id": "e:aesthetic-sample-loud", "family": "aesthetic", "taste": self.brand,
+                          "tags": [{"tag": "hairline", "pol": 1}]})
+        self.second = taste.brand_op({"op": "create", "name": "Bolt"})["brand"]["slug"]
+
+    def test_every_brand_reaches_the_manager_within_the_cap(self):
+        block = self.ck._taste_block()
+        self.assertTrue(block.startswith("## The user's taste"))
+        self.assertIn("### Brand `%s`" % self.brand, block)
+        self.assertIn("### Brand `%s`" % self.second, block)
+        self.assertIn("hairline", block.split("### Brand `%s`" % self.brand)[1])
+        self.assertLessEqual(len(block), self.ck.TASTE_BLOCK_CHARS + 400)
+        self.assertIn("each brand", self.ck.manager_prompt())
+
+    def test_drafts_say_which_taste_they_are_for(self):
+        self.assertEqual(self.ck._taste_slug({}), "mine")
+        self.assertEqual(self.ck._taste_slug({"taste": self.brand}), self.brand)
+        with self.assertRaises(ValueError):
+            self.ck._taste_slug({"taste": "nope"})
+
+    def test_waiting_find_names_its_brand(self):
+        d = self.work / ".caretaker" / "proposals" / "aesthetic-sample-for"
+        d.mkdir(parents=True)
+        (d / "proposal.json").write_text(json.dumps({"id": "aesthetic-sample-for", "kind": "entry", "status": "pending",
+                                                     "family": "aesthetic", "title": "Sample signage", "taste": self.brand}))
+        p = next(x for x in self.ck.list_proposals("pending") if x["id"] == "aesthetic-sample-for")
+        self.assertEqual(p["tasteName"], "Sample")
+        item = next(i for i in taste.board()["items"] if i["id"] == "p:aesthetic-sample-for")
+        self.assertEqual(item["forTaste"], self.brand)
+        self.ck.reject("aesthetic-sample-for", "too loud")
+        rows = (self.work / ".caretaker" / "rejections.jsonl").read_text()
+        self.assertEqual(json.loads(rows.strip().splitlines()[-1])["taste"], self.brand)
+        self.assertIn("for brand `%s`: too loud" % self.brand, "\n".join(self.ck._memory_blocks()))
+        # a brand's turned-down find reads as a no for that brand, not for the user
+        self.assertEqual(next(i for i in taste.board()["items"] if i["id"] == "p:aesthetic-sample-for")["taste"], {})
+        self.assertEqual(next(i for i in taste.board(self.brand)["items"]
+                              if i["id"] == "p:aesthetic-sample-for")["taste"]["pol"], -1)
+
+    def test_muse_spreads_a_run_across_tastes(self):
+        with self.ck._LOCK:
+            d = self.ck.load()
+            d["state"]["runs"]["muse-1"] = {"key": "muse-1", "job": "muse", "status": "running"}
+            self.ck.save(d)
+        text = self.ck.worker_text("muse-1")
+        self.assertIn("## Tastes this run", text)
+        self.assertIn("`%s`" % self.brand, text.split("## Tastes this run")[1])
+        self.assertIn('"taste": "mine"', text)
+
+    def test_pin_for_a_brand_is_assessed_for_that_brand(self):
+        data_url = "data:image/png;base64," + base64.b64encode(PNG_1x1).decode()
+        with patch.object(serve._caretaker, "pins_added", create=True):
+            pid = taste.create_own({"image": data_url, "taste": self.brand})["item"]["id"]
+        brief = taste.pin_brief([pid])
+        self.assertIn('pinned for the brand "Sample"', brief)
+        self.assertIn("hairline", brief)
+
+
 class GuardTests(BrandWorkspace):
     def test_brand_writes_need_the_page(self):
         import io

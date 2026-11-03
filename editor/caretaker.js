@@ -666,10 +666,12 @@ function caretakerTitle(p) { return (p.font && p.font.family) || p.title; }
 
 function caretakerChip(p) {
   const k = caretakerKind(p);
-  if (k === "entry") return p.slug;
-  if (k === "image") return `${p.target} · new image${(p.images || []).length === 1 ? "" : "s"}`;
-  if (p.font) return ["font", p.font.cat].filter(Boolean).join(" · ");
-  return p.about || "note";
+  const base = k === "entry" ? p.slug
+    : k === "image" ? `${p.target} · new image${(p.images || []).length === 1 ? "" : "s"}`
+    : p.font ? ["font", p.font.cat].filter(Boolean).join(" · ")
+    : p.about || "note";
+  // found for one of the user's brands, not their own taste
+  return p.tasteName ? `${base} · for ${p.tasteName}` : base;
 }
 
 function caretakerFrom(p) {

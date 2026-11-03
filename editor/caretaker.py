@@ -1004,6 +1004,7 @@ def list_proposals(status: str = "pending", run: str = "") -> list:
             img["exists"] = os.path.isfile(os.path.join(_prop_dir(pid), img["src"]))
             img["url"] = "/__caretaker/file/%s/%s" % (pid, urllib.parse.quote(img["src"]))
         prop["jobLabel"] = job_label(prop.get("job") or "")
+        prop["tasteName"] = _taste_label(prop)
         if prop.get("kind") == "finding":   # the card can open the whole note
             prop["body"] = _finding_body(pid)[:8000]
             if prop.get("font"):
@@ -1110,10 +1111,11 @@ def create_proposal(run_key: str, body: dict) -> dict:
     roster = body.get("roster") if isinstance(body.get("roster"), dict) else None
     if FAMILIES[family].get("roster") and not roster:
         raise ValueError("%s entries need roster {group, line} for PROTOTYPE.md" % family)
+    taste = _taste_slug(body)
     pid = slug + "-" + uuid.uuid4().hex[:4]
     sources = [s for s in (body.get("sources") or []) if isinstance(s, dict) and s.get("url")][:8]
     prop = {
-        "id": pid, "kind": "entry", "runKey": run_key, "job": "muse", "status": "draft",
+        "id": pid, "kind": "entry", "runKey": run_key, "job": "muse", "status": "draft", "taste": taste,
         "createdAt": time.time(), "family": family, "slug": slug, "file": slug + ".md",
         "title": _undash((body.get("title") or _title_of(md, slug)).strip())[:120],
         "summary": _undash((body.get("summary") or "").strip())[:400],
@@ -1660,6 +1662,7 @@ def dismiss(pid: str) -> dict:
         _save_prop(prop)
     _append_jsonl(_p("dismissed.jsonl"), {
         "at": time.time(), "id": pid, "kind": prop.get("kind"), "family": prop.get("family"),
+        "taste": prop.get("taste") or "mine",
         "slug": prop.get("slug") or prop.get("target"), "title": prop.get("title")})
     return {"ok": True, "id": pid}
 
@@ -1687,6 +1690,7 @@ def reject(pid: str, reason: str) -> dict:
     _append_jsonl(_p("rejections.jsonl"), {
         "at": time.time(), "kind": prop.get("kind"), "slug": prop.get("slug") or prop.get("target"),
         "family": prop.get("family"), "title": prop.get("title"), "reason": prop["reason"],
+        "taste": prop.get("taste") or "mine",
         "images": [i["src"] for i in prop.get("images") or []] if prop.get("kind") == "image" else None,
     })
     return {"ok": True, "id": pid}
@@ -1859,9 +1863,10 @@ def _memory_blocks(for_worker: bool = False) -> list:
     runs = _read_jsonl(_p("runs.jsonl"))[-4:]
     waiting = list_proposals("pending")
     out = ["## Taste brief (the user's lasting direction)\n%s\n" % brief]
-    out.append("## The user rejected before\n%s\n" % ("\n".join(
-        "- %s (%s): %s" % (r.get("slug") or "?", r.get("family") or r.get("kind") or "",
-                           r.get("reason") or "no reason given") for r in rej) or "(none)"))
+    out.append("## The user rejected before (a no for a brand holds for that brand only)\n%s\n" % ("\n".join(
+        "- %s (%s)%s: %s" % (r.get("slug") or "?", r.get("family") or r.get("kind") or "",
+                             (" for brand `%s`" % r["taste"]) if r.get("taste") not in (None, "", "mine") else "",
+                             r.get("reason") or "no reason given") for r in rej) or "(none)"))
     out.append("## %s dropped before (quality)\n%s\n" % ("Caretaker" if for_worker else "You", "\n".join(
         "- %s (%s): %s" % (r.get("slug") or "?", r.get("family") or r.get("kind") or "",
                            r.get("reason") or "") for r in drops) or "(none)"))
@@ -1888,13 +1893,71 @@ def _memory_blocks(for_worker: bool = False) -> list:
     return out
 
 
-def _taste_block() -> str:
-    """The user's taste board, as the digest agents read (scoped marks)."""
+TASTE_BRAND_CHARS = 700        # each brand's digest in the Caretaker's context
+TASTE_BLOCK_CHARS = 4000       # the user's own taste plus every brand
+
+
+def _brand_order() -> list:
+    """The user's brands, the most recently marked first."""
     try:
-        text = S._taste.digest()
+        slugs = S._taste.brand_slugs()
+    except Exception:
+        return []
+    def touched(slug):
+        d = os.path.join(S._taste._brand_dir(slug), "pins")
+        return os.path.getmtime(d) if os.path.isdir(d) else 0
+    return sorted(slugs, key=touched, reverse=True)
+
+
+def _taste_block() -> str:
+    """The user's own taste board and one short digest per brand they keep,
+    as agents read them (scoped marks). Every run searches for each."""
+    try:
+        text = "#" + S._taste.digest().strip() + "\n"
     except Exception:
         return ""
-    return "#" + text.strip() + "\n"
+    brands = _brand_order()
+    if not brands:
+        return text
+    out = [text, "## Brands the user keeps (a separate taste each: search for these too, and tag each draft or "
+                 "finding with the taste it is for)\n"]
+    used = len(text)
+    for slug in brands:
+        try:
+            d = S._taste.digest("", taste=slug, with_mine=False).strip()
+        except Exception:
+            continue
+        part = "### Brand `%s`\n%s\n" % (slug, d[:TASTE_BRAND_CHARS])
+        if used + len(part) > TASTE_BLOCK_CHARS:
+            out.append("(%d more brands not shown)\n" % (len(brands) - brands.index(slug)))
+            break
+        out.append(part)
+        used += len(part)
+    return "\n".join(out)
+
+
+def _taste_slug(body: dict) -> str:
+    """The taste a draft or finding was found for: "mine" or one of the brands."""
+    t = str(body.get("taste") or "mine").strip().lower()
+    if t == "mine":
+        return t
+    try:
+        if S._taste.brand_exists(t):
+            return t
+        names = S._taste.brand_slugs()
+    except Exception:
+        names = []
+    raise ValueError("taste must be \"mine\" or one of the brands: %s" % (", ".join(names) or "(none)"))
+
+
+def _taste_label(prop: dict) -> str:
+    t = prop.get("taste") or "mine"
+    if t == "mine":
+        return ""
+    try:
+        return S._taste.load_brand(t).get("name") or t
+    except Exception:
+        return t
 
 
 _MANAGER_ROLE = (
@@ -1924,7 +1987,10 @@ _MANAGER_RULES = (
     "- The user's taste board (in your context: liked and disliked tags, cards and notes) is the strongest "
     "signal of what to look for. Steer workers toward what is liked, keep one exploratory find per run just "
     "outside it, and never bring back what is disliked, removed or dismissed. A mark scoped to one family "
-    "holds for that family only.\n")
+    "holds for that family only.\n"
+    "- The user also keeps brands, each a taste of its own (in your context under Brands). Every run searches "
+    "for the user's own taste and for each brand, each near its own likes; every draft says which taste it is "
+    "for. A brand's no never steers the user's own taste or another brand, and the other way round.\n")
 
 # What a worker can deliver. Each kind has what Accept does with it (accept(),
 # named by `button` on the user's card) and how the Caretaker checks it. A run is checked by the kinds its worker
@@ -2141,6 +2207,12 @@ def worker_text(run_key: str) -> str:
             out.append("`pairsPrototypes` must list real slugs (aesthetic-*, recipe-*, style-*); the daemon checks.")
         rows = _library_slugs(f)
         out.append("Existing (%d):\n%s\n" % (len(rows), "\n".join("%s: %s" % r for r in rows)))
+    brands = _brand_order()
+    if brands:
+        out.append("## Tastes this run\nSpread this run's drafts across the user's own taste and each brand "
+                   "(%s), at least one draft per brand when the cap allows. A draft for a brand fits that brand's "
+                   "taste (under Brands above) and need not fit the user's own. Put `\"taste\": \"mine\"` or the "
+                   "brand's slug in each draft's JSON.\n" % ", ".join("`%s`" % b for b in brands))
     out.append(
         "## Procedure\n"
         "1. Research with WebSearch and WebFetch: movements, revivals, studios, campaigns and tools from the "
@@ -2148,7 +2220,7 @@ def worker_text(run_key: str) -> str:
         "distinct ideas across the families above (fewer is fine; quality over count).\n"
         "2. For each idea: read the exemplar and the closest existing entry, write the full entry to "
         "`%s/<slug>.md` and its metadata to `%s/<slug>.json`:\n"
-        "   `{\"family\": \"aesthetic\", \"slug\": \"aesthetic-<id>\", \"title\": \"...\", \"summary\": \"one "
+        "   `{\"family\": \"aesthetic\", \"taste\": \"mine\", \"slug\": \"aesthetic-<id>\", \"title\": \"...\", \"summary\": \"one "
         "line\", \"why\": \"one or two sentences: why now\", \"sources\": [{\"title\": \"...\", \"url\": "
         "\"https://...\"}], \"closest\": \"<existing slug>\", \"markdownFile\": \"%s/<slug>.md\", \"roster\": "
         "{\"group\": \"...\", \"line\": \"...\"}}`\n"
@@ -2529,9 +2601,11 @@ def create_finding(run_key: str, body: dict) -> dict:
     text = _undash(str(text).strip())
     if len(title) < 4 or len(text) < 40:
         raise ValueError("a finding needs a title and a body (40+ characters) saying what was found and why it matters")
+    taste = _taste_slug(body)
     pid = "%s-f-%s" % (w["id"], uuid.uuid4().hex[:6])
     prop = {
         "id": pid, "kind": "finding", "runKey": run_key, "job": w["id"], "family": w["id"], "status": "draft",
+        "taste": taste,
         "createdAt": time.time(), "title": title, "file": "finding.md",
         "summary": _undash(str(body.get("summary") or "").strip())[:400],
         "about": _undash(str(body.get("about") or "").strip())[:120],
@@ -2812,8 +2886,9 @@ def custom_worker_text(run_key: str, run: dict) -> str:
         "## Delivering a finding\n`title` names it in a few words (a name, not a sentence; a font is its family "
         "name); the pitch goes in `summary`. Write the body (markdown: what you found, where, why it matters, evidence) to "
         "`%s/<n>.md`, then POST `{\"title\": \"...\", \"summary\": \"one line\", \"about\": \"project or area it "
-        "concerns\", \"bodyFile\": \"%s/<n>.md\", \"sources\": [{\"title\": \"...\", \"url\": \"...\"}]}` to "
-        "`%s/__caretaker/findings?run=%s`.\n\n"
+        "concerns\", \"taste\": \"mine\", \"bodyFile\": \"%s/<n>.md\", \"sources\": [{\"title\": \"...\", \"url\": \"...\"}]}` to "
+        "`%s/__caretaker/findings?run=%s`. `taste` is `mine` for the user's own taste, or a brand's slug when you "
+        "found it for one of the user's brands (listed under Brands above, if any).\n\n"
         "## Pictures (when your instructions ask for them)\nAdd `\"images\": [{\"path\": \"%s/img/<file>.jpg\", "
         "\"caption\": \"what it shows and who made it\", \"source\": \"<the page it came from>\"}]` to the finding: "
         ".png, .jpg, .webp or .gif files in your scratch dir, at most %d, downloaded with `curl -sSL` from the page's own "

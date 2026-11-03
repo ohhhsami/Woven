@@ -2615,7 +2615,8 @@ the workspace collection (`ds=global`) and per-project faces under `design-syste
 It returns every face with its role, weights, letterform class and a note on what it is for, plus a
 `guidance` array carrying the picking rules (local-first, and the role-fitness rules that override it -
 never set body copy in a `display` face). A face may also carry `taste`, the user's own like or "not my
-taste" and their tags for it (filter with `&pol=liked` or `&tag=<word>`). Prefer a local face that fits the brief over a CDN default;
+taste" and their tags for it (filter with `&pol=liked` or `&tag=<word>`; in a project that follows a brand these
+are the brand's marks once it has marked a font). Prefer a local face that fits the brief over a CDN default;
 fall back to Google/Bunny/Fontsource only when nothing local fits, and say so.
 
 Using one: link the face's `cssUrl` stylesheet in your `source/` page, then `font-family: '<family>'`
@@ -2626,10 +2627,12 @@ Google -> Bunny -> Fontsource). `POST /__upload_font?name=<family>&ds=<id>` adds
 
 The user marks catalog cards (vibes, patterns, fonts and pictures they pinned) as liked or not their
 taste, tags them and names regions of what they like. **When you choose a direction, a style, imagery or
-type, call `GET $TH_DAEMON_URL/__taste/digest?family=<family>`** (aesthetic, style, photo, illust,
-material, shader, sound, font, shell, recipe or motion; no family for the whole picture). Prefer what they
-like when it fits the brief, do not pick what they marked not their taste unless the brief asks for it,
-and treat a mark scoped to one family as holding only there. The brief always outranks taste.
+type, call `GET $TH_DAEMON_URL/__taste/digest?family=<family>&project=$TH_PROJECT_ID`** (aesthetic, style,
+photo, illust, material, shader, sound, font, shell, recipe or motion; no family for the whole picture).
+Prefer what they like when it fits the brief, do not pick what they marked not their taste unless the brief
+asks for it, and treat a mark scoped to one family as holding only there. When the project follows a brand,
+the digest leads with the brand's taste: where the brand says something it wins, and the user's own taste
+below it fills only what the brand leaves open. The brief always outranks taste.
 
 ## Never use em dashes (v3.13 hard rule)
 
