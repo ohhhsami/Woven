@@ -13058,14 +13058,67 @@ function dockSlot(i, count) {
   return [{ gridColumn: "1", gridRow: "1" }, { gridColumn: "2", gridRow: "1" }, { gridColumn: "2", gridRow: "2" }, { gridColumn: "1", gridRow: "2" }][i];
 }
 
-/* Dock tiles that FLOAT over the view instead of reserving width: the tasks &
-   subagents list (plus the subagent / task tiles it drills into) and git.
-   Comments, scratchpads and every other tile still squeeze the view, and a
-   mix of both kinds squeezes too - dockSqueezes() is true when ANY open tile
-   is not an overlay kind (false for an empty dock). */
-const DOCK_OVERLAY_KINDS = new Set(["tasks", "subagent", "task", "git"]);
-function dockSqueezes(windows) {
-  return (windows || []).some(w => !DOCK_OVERLAY_KINDS.has(w.kind));
+/* Dock pins. Every dock tile FLOATS over the view by default and closes on a
+   click outside the dock; the pin beside a tile's × makes the dock reserve its
+   width and squeeze the view instead. Pins are kept per tile KIND under
+   settings.dock.pinned, so a pinned panel opens pinned next time. The three
+   dock hosts share them through th:dock-pins. dockSqueezes() is true when ANY
+   open tile is pinned (false for an empty dock). */
+function loadDockPins() {
+  const p = loadDock().pinned;
+  return Array.isArray(p) ? p : [];
+}
+function useDockPins() {
+  const [pins, setPins] = useState(loadDockPins);
+  useEffect(() => {
+    const on = () => setPins(loadDockPins());
+    window.addEventListener("th:dock-pins", on);
+    return () => window.removeEventListener("th:dock-pins", on);
+  }, []);
+  const togglePin = useCallback((kind) => {
+    const cur = loadDockPins();
+    saveDock({ pinned: cur.includes(kind) ? cur.filter(k => k !== kind) : [...cur, kind] });
+    try { window.dispatchEvent(new CustomEvent("th:dock-pins")); } catch {}
+  }, []);
+  return [pins, togglePin];
+}
+function dockSqueezes(windows, pins) {
+  return (windows || []).some(w => (pins || []).includes(w.kind));
+}
+
+/* useDockDismiss - close the unpinned dock tiles on a pointerdown outside the
+   dock and the right rail (the rail toggles tiles itself). The decision waits
+   until the event has passed through React, because a tile's menus and
+   dialogs portal to <body> yet still bubble through the dock's React tree;
+   onPointerDownCapture on the dock root marks those as inside. Modals (the
+   uiConfirm a tile awaits mounts in its own host) never dismiss. A click into
+   an iframe never reaches this document, so focus moving to an iframe outside
+   the dock counts as an outside click too. */
+function useDockDismiss(ids, onDismiss, off) {
+  const insideRef = useRef(false);
+  const live = useRef({ ids, onDismiss }); live.current = { ids, onDismiss };
+  const armed = !off && ids.length > 0;
+  useEffect(() => {
+    if (!armed) return;
+    const dismiss = () => { const { ids, onDismiss } = live.current; if (ids.length) onDismiss(ids); };
+    const onDown = (e) => {
+      const t = e.target;
+      if (t instanceof Element && t.closest(".right-dock, .th-right-rail, .modal-scrim, [aria-modal='true']")) return;
+      insideRef.current = false;
+      setTimeout(() => { if (!insideRef.current) dismiss(); }, 0);
+    };
+    const onBlur = () => setTimeout(() => {
+      const a = document.activeElement;
+      if (a && a.tagName === "IFRAME" && !a.closest(".right-dock")) dismiss();
+    }, 0);
+    window.addEventListener("pointerdown", onDown, true);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("pointerdown", onDown, true);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [armed]);
+  return () => { insideRef.current = true; };
 }
 
 /* RightDock - the tiling pane dock (max 4 windows). Lives in the .app grid
@@ -13098,6 +13151,18 @@ function RightDock({ windows, renderThread, onOpenRun, onOpenSubagent, onOpenTas
     const t = setInterval(load, 4000);
     return () => { cancelled = true; clearInterval(t); };
   }, [needRuns]);
+
+  const [pins, togglePin] = useDockPins();
+  const unpinned = windows.filter(w => !pins.includes(w.kind));
+  const markInside = useDockDismiss(unpinned.map(w => w.id), (ids) => {
+    for (const w of windows) if (ids.includes(w.id)) onClose(w.id, w.kind === "thread" ? w.run : undefined);
+  }, hidden);
+  const pinBtn = (w, cls) => {
+    const on = pins.includes(w.kind);
+    return html`<button type="button" className=${cls + (on ? " is-on" : "")} aria-pressed=${on ? "true" : "false"}
+      title=${on ? "Unpin - float again" : "Pin - squeeze the view"} aria-label=${on ? "Unpin panel" : "Pin panel"}
+      onClick=${() => togglePin(w.kind)}><${Icon.Pin}/></button>`;
+  };
 
   // Grip mousedown → begin a swap drag. Snapshot every tile's rect once, then
   // hit-test the pointer against them on move; on drop, swap the two windows.
@@ -13134,7 +13199,7 @@ function RightDock({ windows, renderThread, onOpenRun, onOpenSubagent, onOpenTas
   const count = windows.length;
 
   const tileBody = (w) => {
-    if (w.kind === "thread")   return renderThread(w);
+    if (w.kind === "thread")   return renderThread(w, pinBtn(w, "chat-action chat-action-pin"));
     if (w.kind === "subagent") return html`<${SubagentPanel} agent=${w.agent} runId=${w.runId} runTitle=${w.runTitle} />`;
     if (w.kind === "task")     return html`<${TaskPanel} task=${w.task} runTitle=${w.runTitle} />`;
     if (w.kind === "critique") return html`<${CritiquePanel} id=${w.critiqueId} runTitle=${w.runTitle} />`;
@@ -13150,8 +13215,9 @@ function RightDock({ windows, renderThread, onOpenRun, onOpenSubagent, onOpenTas
   const rowDividerStyle = count === 3 ? { left: "var(--dock-col-split, 50%)", right: "0" } : null;
 
   return html`
-    <div className=${"right-dock" + (floating ? " right-dock-floating" : "") + (dockSqueezes(windows) ? "" : " right-dock-overlay")}
-      style=${hidden ? { display: "none" } : null} aria-hidden=${hidden ? "true" : null}>
+    <div className=${"right-dock" + (floating ? " right-dock-floating" : "") + (dockSqueezes(windows, pins) ? "" : " right-dock-overlay")}
+      style=${hidden ? { display: "none" } : null} aria-hidden=${hidden ? "true" : null}
+      onPointerDownCapture=${markInside}>
       <div className="dock-resize-edge" onMouseDown=${onResizeStart} title="Drag to resize the dock"/>
       <div className="dock-grid" data-count=${count}>
         ${windows.map((w, i) => {
@@ -13166,8 +13232,11 @@ function RightDock({ windows, renderThread, onOpenRun, onOpenSubagent, onOpenTas
                   onMouseDown=${startSwap(w.id)}><${Icon.Grip}/></button>
               `}
               ${w.kind !== "thread" && html`
-                <button className="dock-tile-close" title="Close panel" aria-label="Close panel"
-                  onClick=${() => onClose(w.id)}><${Icon.X}/></button>
+                <div className="dock-tile-actions">
+                  ${pinBtn(w, "dock-tile-btn")}
+                  <button type="button" className="dock-tile-btn" title="Close panel" aria-label="Close panel"
+                    onClick=${() => onClose(w.id)}><${Icon.X}/></button>
+                </div>
               `}
               ${tileBody(w)}
             </div>
@@ -14644,6 +14713,7 @@ function RightRailDock({ mode }) {
 
   // ── Right tiling dock (same model as the editor App / workflow canvas) ──
   const [dockWindows, setDockWindows]   = useState([]);
+  const [dockPins] = useDockPins();
   const [dockColSplit, setDockColSplit] = useState(() => Number(loadDock().colSplit) || 50);
   const [dockRowSplit, setDockRowSplit] = useState(() => Number(loadDock().rowSplit) || 50);
   const dockColRef = useRef(dockColSplit); dockColRef.current = dockColSplit;
@@ -14790,9 +14860,9 @@ function RightRailDock({ mode }) {
   }, [chatWidth, dockTotalWidth]);
   // Reserve-width signal for full-page surfaces (Development / User testing) so
   // their content shrinks beside the dock instead of sitting under it. 0 when no
-  // dock window is open or only overlay tiles are (tasks / git float over the
-  // content), the live dock width otherwise (tracks resize).
-  const dockSqueeze = dockSqueezes(dockWindows);
+  // dock tile is pinned (unpinned tiles float over the content), the live dock
+  // width otherwise (tracks resize).
+  const dockSqueeze = dockSqueezes(dockWindows, dockPins);
   useEffect(() => {
     const root = document.documentElement;
     root.style.setProperty("--dev-dock-w", (dockSqueeze ? dockTotalWidth : 0) + "px");
@@ -15020,8 +15090,9 @@ function RightRailDock({ mode }) {
       onOpenRun=${reopenRun}
       onOpenSubagent=${(agent, run) => openWindow({ kind: "subagent", agent, runId: run?.runId, runTitle: run?.title || run?.kind })}
       onOpenTask=${(task, run) => openWindow({ kind: "task", task, runTitle: run?.title || run?.kind })}
-      renderThread=${(w) => html`<${ChatDrawer}
+      renderThread=${(w, pin) => html`<${ChatDrawer}
         key=${w.id}
+        headerExtra=${pin}
         run=${w.run}
         variant="tile"
         onOpenRun=${goToRun}
@@ -18606,7 +18677,7 @@ function chatStatusReducer(prev, ev) {
 // `variant` (optional) adds a `chat-drawer-<variant>` class to the root for
 // surface-specific layout. Workflow mode passes "dock" so the panel docks
 // BELOW the workflow bar instead of overlaying the full viewport height.
-function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permissionMode, onStartNewChat, preamble, selectionCount, onResizeStart, variant, targetBar, pointTool, onOpenRun, embedded, readOnly }) {
+function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permissionMode, onStartNewChat, preamble, selectionCount, onResizeStart, variant, targetBar, pointTool, onOpenRun, embedded, readOnly, headerExtra }) {
   // Plan / Split n/N / Plan check, the same mark as the runs list row.
   const planBadge = planRoleBadge(run);
   // Publish WHICH thread is open, so the runs list can mark that row as the one
@@ -19949,6 +20020,7 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
         <div className="chat-status-group">
           ${!isNew && html`<${ChatContextGauge} run=${run} events=${events} runModel=${runModel}/>`}
           ${!isNew && html`<${ChatStatusChip} status=${status} error=${error}/>`}
+          ${headerExtra || null}
           ${!embedded && html`<button className="chat-action chat-action-close" onClick=${handleClose} title="Close (run keeps going)"><${Icon.X}/></button>`}
         </div>
       </div>
@@ -37206,6 +37278,7 @@ function WorkflowCanvas() {
   // --workflow-dock-width slot + canvas-shrink margin). chatRun is
   // the focused thread; a sync effect mirrors it into a thread window.
   const [dockWindows, setDockWindows]   = useState([]);
+  const [dockPins] = useDockPins();
   // Fullscreen canvas mode lives HERE (not inside WorkflowSurface) so the
   // sibling RightDock can hide with it - the dock is rendered by WorkflowCanvas,
   // not WorkflowSurface, so it never saw the surface-local fullscreen flag.
@@ -38816,7 +38889,7 @@ function WorkflowCanvas() {
       onOpenHistory=${() => { history.refresh(); setHistoryOpen(true); }}
       onCloseHistory=${() => setHistoryOpen(false)}
       chatActive=${dockWindows.length > 0}
-      dockSqueeze=${dockSqueezes(dockWindows)}
+      dockSqueeze=${dockSqueezes(dockWindows, dockPins)}
       chatBusy=${!!chatRun && !chatRunFinished}
       chatExists=${!!chatRun}
       chatOpenTick=${chatOpenTick}
@@ -38887,8 +38960,9 @@ function WorkflowCanvas() {
       onOpenRun=${reopenWorkflowRun}
       onOpenSubagent=${(agent, run) => openWindow({ kind: "subagent", agent, runId: run?.runId, runTitle: run?.title || run?.kind })}
       onOpenTask=${(task, run) => openWindow({ kind: "task", task, runTitle: run?.title || run?.kind })}
-      renderThread=${(w) => html`<${ChatDrawer}
+      renderThread=${(w, pin) => html`<${ChatDrawer}
         key=${w.id}
+        headerExtra=${pin}
         run=${w.run}
         variant="tile"
         onOpenRun=${reopenWorkflowRun}
@@ -119407,6 +119481,7 @@ function App() {
   // effect mirrors every chat-open into a thread window so existing open paths
   // (spawnFromComposer, openNewChat, reopen) all tile automatically.
   const [dockWindows, setDockWindows]   = useState([]);
+  const [dockPins] = useDockPins();
   const [dockWidth, setDockWidth]       = useState(() => Number(loadDock().width) || 720);
   const [dockColSplit, setDockColSplit] = useState(() => Number(loadDock().colSplit) || 50);
   const [dockRowSplit, setDockRowSplit] = useState(() => Number(loadDock().rowSplit) || 50);
@@ -119543,10 +119618,10 @@ function App() {
 
   // Publish dock geometry as CSS custom properties for the .app grid + dock.
   // Embed mode pins the dock track to 0: RightDock never renders there, so a
-  // non-zero width would just carve an empty column out of the view. Overlay-
-  // only docks (tasks / git) also keep the track at 0 and float over the view
-  // at --th-dock-panel-w instead.
-  const dockSqueeze = dockSqueezes(dockWindows);
+  // non-zero width would just carve an empty column out of the view. A dock
+  // with no pinned tile also keeps the track at 0 and floats over the view at
+  // --th-dock-panel-w instead.
+  const dockSqueeze = dockSqueezes(dockWindows, dockPins);
   const dockSqueezeRef = useRef(dockSqueeze); dockSqueezeRef.current = dockSqueeze;
   useEffect(() => {
     const root = document.documentElement;
@@ -120343,8 +120418,9 @@ function App() {
         }}
         onOpenSubagent=${(agent, run) => openWindow({ kind: "subagent", agent, runId: run?.runId, runTitle: run?.title || run?.kind })}
       onOpenTask=${(task, run) => openWindow({ kind: "task", task, runTitle: run?.title || run?.kind })}
-        renderThread=${(w) => html`<${ChatDrawer}
+        renderThread=${(w, pin) => html`<${ChatDrawer}
           key=${w.id}
+          headerExtra=${pin}
           run=${w.run}
           variant="tile"
           onOpenRun=${goToRun}

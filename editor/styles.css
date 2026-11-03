@@ -4637,10 +4637,10 @@ select.sysadd-input {
   max-width: calc(100vw - var(--th-right-rail-w, 44px));
   z-index: 60;
 }
-/* Overlay variant: only tasks / subagent / git tiles are open, so the view
-   keeps its full width and the dock floats over its right edge (comments and
-   scratchpads, alone or mixed in, squeeze instead). In the .app grid the dock
-   track stays 0 and the panel hangs left out of it by its own width. */
+/* Overlay variant: no open tile is pinned, so the view keeps its full width
+   and the dock floats over its right edge (pinning any tile squeezes instead).
+   In the .app grid the dock track stays 0 and the panel hangs left out of it
+   by its own width. */
 .right-dock-overlay {
   box-shadow: -4px 0 16px rgba(0, 0, 0, 0.08);
 }
@@ -4700,11 +4700,16 @@ body[data-panel-resizing="true"] .dock-resize-edge::after {
   flex-direction: column;
   overflow: hidden;
 }
-/* Close (×) for non-thread tiles - thread tiles use ChatDrawer's own header. */
-.dock-tile-close {
+/* Pin + close (×) for non-thread tiles - thread tiles carry the pin in
+   ChatDrawer's own header, beside its ×. A pinned tile's pin reads active. */
+.dock-tile-actions {
   position: absolute;
   top: 8px; right: 10px;
   z-index: 3;
+  display: flex;
+  gap: 4px;
+}
+.dock-tile-btn {
   width: 22px; height: 22px;
   display: inline-flex; align-items: center; justify-content: center;
   border: 1px solid var(--border);
@@ -4713,8 +4718,11 @@ body[data-panel-resizing="true"] .dock-resize-edge::after {
   color: var(--text-muted);
   cursor: pointer;
 }
-.dock-tile-close svg { width: 13px; height: 13px; display: block; }
-.dock-tile-close:hover { background: var(--surface-2); color: var(--text); }
+.dock-tile-btn svg { width: 13px; height: 13px; display: block; }
+.dock-tile-btn:hover { background: var(--surface-2); color: var(--text); }
+.dock-tile-btn.is-on,
+.chat-action-pin.is-on { color: var(--accent, oklch(72% 0.16 50)); }
+.chat-action-pin svg { display: block; width: 14px; height: 14px; }
 
 /* Drag-to-swap grip (top-left of each tile when 2+ windows are open). */
 .dock-tile-grip {
@@ -4748,7 +4756,7 @@ body[data-panel-resizing="true"] .dock-tile-grip { cursor: grabbing; }
   background: color-mix(in oklab, var(--accent, oklch(72% 0.16 50)) 12%, transparent);
 }
 
-/* Reserve room in the embedded panel's header so the × (right, always present)
+/* Reserve room in the embedded panel's header so the pin + × (right, always present)
    and the grip (left, only when 2+ tiles) never cover the title / refresh /
    count chrome. Thread tiles use ChatDrawer's own header, padded only when a
    grip is present (count ≥ 2). */
@@ -4758,7 +4766,7 @@ body[data-panel-resizing="true"] .dock-tile-grip { cursor: grabbing; }
 .dock-tile .th-rail-panel-embedded .th-subagent-head {
   min-height: 38px;
   align-items: center;
-  padding-right: 40px;
+  padding-right: 66px;
   /* Zero the vertical padding the base .th-rail-panel head carries (10px 12px):
      otherwise the head grows to ~48px and its content centre drops BELOW the
      grip/close (absolute, top:8px + 22px = 19px centre). With no v-padding the
@@ -4768,6 +4776,8 @@ body[data-panel-resizing="true"] .dock-tile-grip { cursor: grabbing; }
 }
 .dock-grid:not([data-count="1"]) .dock-tile .th-rail-panel-embedded .runs-panel-head { padding-left: 40px; }
 .dock-grid:not([data-count="1"]) .dock-tile[data-kind="thread"] .chat-header { padding-left: 38px; }
+.dock-tile .scratch-panel-head { padding-right: 66px; }
+.dock-grid:not([data-count="1"]) .dock-tile .scratch-panel-head { padding-left: 40px; }
 
 /* Divider handles (absolute, above tiles). */
 .dock-divider {
