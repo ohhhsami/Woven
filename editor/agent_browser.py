@@ -229,19 +229,25 @@ def write_spawn_config(servers: dict, path=None):
         return None
 
 
-def caretaker_spawn_args():
-    """The args that give a Caretaker worker the Woven browser: its own config
-    with only `reference_browser`. Empty unless the mode is `woven` (then the
-    browser is started when it is down). Deny caretaker_denied_tools() too."""
+def caretaker_servers():
+    """The MCP servers a Caretaker worker gets on any CLI: only
+    `reference_browser`, read only (the server itself leaves out click, fill,
+    ...). Empty unless the mode is `woven`; then the browser is started when
+    it is down."""
     if load_mode() != "woven":
-        return []
+        return {}
     spec = mcp_server_spec("woven")
-    spec["args"] = spec["args"] + ["--no-category-input"]     # the server leaves out click, fill, ...
-    path = write_spawn_config({SERVER_ID: spec}, CARETAKER_CONFIG_PATH)
-    if not path:
-        return []
+    spec["args"] = spec["args"] + ["--no-category-input"]
     ensure_running()
-    return ["--mcp-config", path]
+    return {SERVER_ID: spec}
+
+
+def caretaker_spawn_args():
+    """Claude's args for caretaker_servers(): their own `--mcp-config`. Deny
+    caretaker_denied_tools() too."""
+    servers = caretaker_servers()
+    path = write_spawn_config(servers, CARETAKER_CONFIG_PATH) if servers else None
+    return ["--mcp-config", path] if path else []
 
 
 def caretaker_denied_tools():

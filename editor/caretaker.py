@@ -417,16 +417,41 @@ def _self_post(path: str, body: dict, timeout: int = 120):
         return 0, {"error": str(e)}
 
 
+RUNTIME_NAMES = {"claude": "Claude Code", "codex": "Codex", "opencode": "OpenCode", "gemini": "Gemini CLI"}
+
+
+def runtime() -> str:
+    """The agent CLI the Caretaker and its team run on: the user's agent CLI
+    (Settings > Default models > Chat/agent), the one builds use too."""
+    rt = S._agent_default_runtime()
+    return rt if rt in S.AGENT_DEFS else "claude"
+
+
 def _agent_model():
-    """The Settings agent default, when it is a Claude model (system threads
-    are Claude-only); otherwise let the CLI pick."""
+    """The Settings agent default model (it belongs to runtime()'s provider);
+    None lets the CLI pick."""
     try:
-        agent = (S._default_providers_get() or {}).get("agent") or {}
-        if (agent.get("provider") or "").lower() == "anthropic":
-            return S._agent_default_model() or None
+        return S._agent_default_model() or None
     except Exception:
-        pass
-    return None
+        return None
+
+
+def _thread():
+    """(id, state) of the Caretaker's thread on the current CLI. A session
+    cannot move between CLIs, so when the user switched agent CLIs in
+    Settings the old thread is set aside (once it is idle) and the next
+    message starts a new one."""
+    tid = load()["state"].get("threadRunId")
+    st = _state_for(tid) if tid else None
+    if st is None or getattr(st, "agent_id", None) in (None, runtime()) or _thread_busy(st):
+        return (tid if st is not None else None), st
+    with _LOCK:
+        d = load()
+        if d["state"].get("threadRunId") == tid:
+            d["state"]["threadRunId"] = None
+            d["state"]["resumeQueue"] = [k for k in (d["state"].get("resumeQueue") or []) if k != "chat"]
+            save(d)
+    return None, None
 
 
 THREAD_TITLE = "Caretaker"
@@ -537,9 +562,7 @@ def _title_thread(tid: str, st=None) -> None:
 def ensure_thread(intro: bool = True):
     """The Caretaker thread id, creating the thread (with a short intro turn)
     when there is none yet. Returns (runId, error)."""
-    d = load()
-    tid = d["state"].get("threadRunId")
-    st = _state_for(tid) if tid else None
+    tid, st = _thread()
     if st is not None:
         _title_thread(tid, st)
         return tid, None
@@ -555,7 +578,7 @@ def ensure_thread(intro: bool = True):
 def _create_thread(text: str):
     code, body = _self_post("/__run", {
         "scope": "system", "section": "caretaker", "prompt": text, "title": THREAD_TITLE,
-        "agentId": "claude", "kind": "freeform", "permissionMode": "bypassPermissions",
+        "agentId": runtime(), "kind": "freeform", "permissionMode": "bypassPermissions",
         "auto": "caretaker", **({"model": _agent_model()} if _agent_model() else {}),
     })
     rid = body.get("runId") if 200 <= code < 300 else None
@@ -569,15 +592,13 @@ def _create_thread(text: str):
 
 
 def _manager_busy() -> bool:
-    tid = load()["state"].get("threadRunId")
-    return _thread_busy(_state_for(tid) if tid else None)
+    return _thread_busy(_thread()[1])
 
 
 def _wake_manager(key: str, text: str, label: str) -> dict:
     """Hand a run to the manager: a fresh session in the one Caretaker thread
     (or the thread itself, the first time) whose first message is `text`."""
-    tid = load()["state"].get("threadRunId")
-    st = _state_for(tid) if tid else None
+    tid, st = _thread()
     if _thread_busy(st):
         return {"ok": False, "error": "Caretaker is busy in its thread; try again when it is idle", "busy": True}
     with _LOCK:
@@ -685,15 +706,18 @@ def _worker_prompt(key: str, why: str = "start") -> str:
             "to the Caretaker." % (key, brief))
 
 
-def _worker_args(spec: str, model: str) -> list:
+def _worker_args(spec: str, model: str, worker: bool = True) -> list:
     """A worker's claude args: no subagents or edits, its spec as the system
-    prompt, the workspace and install readable."""
+    prompt, the workspace and install readable. worker=False is the image
+    checker: it only reads, never the browser or the web."""
     defs = S.AGENT_DEFS["claude"]
     args = list(defs["args"])
     _deny(args, ("Task", "Agent", "Edit", "MultiEdit", "NotebookEdit"))
+    if not worker:
+        _deny(args, ("Write", "WebSearch", "WebFetch"))
     # With the Woven browser on, workers research in it, signed in, and only
     # read there (agent_browser.py): no input tools.
-    browser = S._agent_browser.caretaker_spawn_args()
+    browser = S._agent_browser.caretaker_spawn_args() if worker else []
     if browser:
         args += browser
         _deny(args, S._agent_browser.caretaker_denied_tools())
@@ -706,38 +730,70 @@ def _worker_args(spec: str, model: str) -> list:
     return args
 
 
-def _spawn_worker(key: str, why: str = "start") -> str:
-    """Start the run's worker as its own background agent."""
-    run = load()["state"]["runs"][key]
-    member = _member(run["job"]) or {}
-    agent = member.get("agent") or "caretaker-worker"
+def _agent_spec(agent: str) -> str:
     with open(os.path.join(S.INSTALL_ROOT, ".claude", "agents", agent + ".md"), encoding="utf-8") as f:
-        spec = re.sub(r"^---\n.*?\n---\n", "", f.read(), count=1, flags=re.S).strip()
-    bin_path = S.detect_agent_bin("claude")
+        return re.sub(r"^---\n.*?\n---\n", "", f.read(), count=1, flags=re.S).strip()
+
+
+def _spawn_agent(spec: str, text: str, title: str, worker: bool = True):
+    """Start one of the Caretaker's background agents on runtime(), its spec
+    as the system prompt and `text` its one message: a worker, or (worker=
+    False) the image checker. On codex, opencode and gemini the spec goes in
+    front of the message and the limits Claude gets from --disallowedTools
+    come from serve.py's restricted spawn. Returns (run_id, state)."""
+    rt = runtime()
+    defs = S.AGENT_DEFS[rt]
+    bin_path = S.detect_agent_bin(rt)
     if not bin_path:
-        raise RuntimeError("Claude Code is not installed")
-    profile = S.model_routing.resolve(_agent_model() or "inherit", "claude", config=S._compact_config())
-    args = _worker_args(spec, profile["model"])
+        raise RuntimeError("%s is not installed" % RUNTIME_NAMES.get(rt, rt))
+    profile = S.model_routing.resolve(_agent_model() or "inherit", rt, config=S._compact_config())
     root = S.WORKSPACE_DIR or S.INSTALL_ROOT
+    restrict = None
+    if rt == "claude":
+        args = _worker_args(spec, profile["model"], worker)
+    else:
+        restrict = {"id": "caretaker-worker" if worker else "caretaker-checker",
+                    "servers": S._agent_browser.caretaker_servers() if worker else {},
+                    "off": list(WORKER_OFF if worker else MANAGER_OFF)}
+        args = list(defs["args"]) + S._agent_model_spawn_args(rt, defs, profile["model"], resolved=True)
+        args.append("===== HARNESS PREAMBLE =====\n" + spec + "\n\n" + _ARGV_TOOLS_NOTE
+                    + "\n===== END HARNESS PREAMBLE =====\n\n===== YOUR TASK =====\n" + text)
     run_id = uuid.uuid4().hex[:16]
-    env = S._build_child_env("claude", run_id, project_root=root, project_id="__system")
-    # A worker is one short turn in its own context and cannot start the image
-    # checker (Task is denied): looking at pictures is part of its job.
+    env = S._build_child_env(rt, run_id, project_root=root, project_id="__system")
+    # One short turn in its own context that cannot start the image checker
+    # (no subagents): looking at pictures is part of its job.
     env["TH_VISUAL_GUARD"] = "0"
-    proc = S._spawn_runtime_process("claude", [bin_path, *args], cwd=root, stdin=subprocess.PIPE,
+    proc = S._spawn_runtime_process(rt, [bin_path, *args], restrict=restrict, cwd=root,
+                                    stdin=subprocess.PIPE if defs["prompt_via_stdin"] else subprocess.DEVNULL,
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, bufsize=1,
                                     start_new_session=True)
-    st = S.RunState(run_id, proc, "claude", "main", "freeform",
-                    "%s, run %s" % (member.get("name") or run["job"], key), project_id="__system", project_root=root)
+    st = S.RunState(run_id, proc, rt, "main", "freeform", title, project_id="__system", project_root=root)
     st.scope, st.section, st.bin_path = "system", WORKER_SECTION, bin_path
     st.model, st.execution_profile, st.permission_mode = profile["model"], profile, "bypassPermissions"
-    text = _worker_prompt(key, why)
-    st.append("status", {"label": "spawned", "agentId": "claude", "binPath": bin_path, "branch": "main",
+    st.append("status", {"label": "spawned", "agentId": rt, "binPath": bin_path, "branch": "main",
                          "kind": "freeform", "scope": "system", "section": WORKER_SECTION,
                          "permissionMode": "bypassPermissions", "promptPreview": text[:240]})
     st.append("user_message", {"text": text, "auto": "caretaker"})
     with S.RUNS_LOCK:
         S.RUNS[run_id] = st
+    if defs["prompt_via_stdin"]:
+        try:
+            proc.stdin.write(S._claude_user_frame(text))
+            proc.stdin.flush()
+        except Exception as e:
+            st.append("error", {"message": "failed to write prompt to stdin: %s" % e})
+    threading.Thread(target=S._drain_stdout, args=(st,), daemon=True, name="run-%s-stdout" % run_id).start()
+    threading.Thread(target=S._drain_stderr, args=(st,), daemon=True, name="run-%s-stderr" % run_id).start()
+    return run_id, st
+
+
+def _spawn_worker(key: str, why: str = "start") -> str:
+    """Start the run's worker as its own background agent."""
+    run = load()["state"]["runs"][key]
+    member = _member(run["job"]) or {}
+    spec = _agent_spec(member.get("agent") or "caretaker-worker")
+    run_id, _st = _spawn_agent(spec, _worker_prompt(key, why),
+                               "%s, run %s" % (member.get("name") or run["job"], key))
     with _LOCK:
         d = load()
         r = d["state"]["runs"].get(key)
@@ -746,15 +802,70 @@ def _spawn_worker(key: str, why: str = "start") -> str:
             # every round's chat (first pass, fixes), for the user to look through
             r["workerRuns"] = (r.get("workerRuns") or []) + [run_id]
             save(d)
-    try:
-        proc.stdin.write(S._claude_user_frame(text))
-        proc.stdin.flush()
-    except Exception as e:
-        st.append("error", {"message": "failed to write prompt to stdin: %s" % e})
-    threading.Thread(target=S._drain_stdout, args=(st,), daemon=True, name="run-%s-stdout" % run_id).start()
-    threading.Thread(target=S._drain_stderr, args=(st,), daemon=True, name="run-%s-stderr" % run_id).start()
     threading.Thread(target=_watch_worker, args=(key, run_id), daemon=True, name="caretaker-%s" % key).start()
     return run_id
+
+
+# The image checker on codex, opencode and gemini, whose subagents the daemon
+# cannot see into: the Caretaker POSTs the pictures, the daemon runs the
+# visual-verifier as one of its background agents and hands back its text.
+LOOK_MAX = 24
+LOOK_WAIT_S = 55
+_LOOKS: dict = {}   # job id -> {"runId", "at"}
+
+
+def start_look(body: dict) -> dict:
+    paths = body.get("paths")
+    if not isinstance(paths, list) or not paths:
+        raise ValueError("send `paths`: absolute paths of the pictures to check")
+    if len(paths) > LOOK_MAX:
+        raise ValueError("at most %d pictures per check" % LOOK_MAX)
+    roots = [os.path.realpath(r) for r in (_root(), _lib_dir(), tempfile.gettempdir())]
+    real = []
+    for p in paths:
+        rp = os.path.realpath(str(p))
+        if not os.path.isfile(rp) or not any(rp.startswith(r + os.sep) for r in roots):
+            raise ValueError("not a picture the Caretaker keeps: %s" % p)
+        real.append(rp)
+    question = _undash(str(body.get("question") or "Does each picture show what its caption says?"))[:2000]
+    run = str(body.get("run") or "")[:80]
+    brief = ("Check these pictures for the Caretaker. Open every one (a video's still is its .poster.jpg) "
+             "and judge it with your own eyes. Answer in text only, one line per picture: its path, PASS or "
+             "FAIL, and why in a few words. Never use em or en dashes.\n\nWhat each must show: %s\n\n"
+             "Pictures:\n%s\n" % (question, "\n".join(real)))
+    run_id, _st = _spawn_agent(_agent_spec("visual-verifier"), brief,
+                               "Image check%s" % (", run %s" % run if run else ""), worker=False)
+    jid = uuid.uuid4().hex[:12]
+    for k in [k for k, v in _LOOKS.items() if time.time() - v["at"] > 3600]:
+        _LOOKS.pop(k, None)
+    _LOOKS[jid] = {"runId": run_id, "at": time.time()}
+    return {"ok": True, "job": jid, "done": False,
+            "next": "GET /__caretaker/look?job=%s&wait=50 until done is true" % jid}
+
+
+def look_wait(jid: str, wait: float) -> dict:
+    job = _LOOKS.get(jid)
+    if not job:
+        return {"ok": False, "error": "unknown image check"}
+    deadline = time.time() + max(0.0, min(wait, LOOK_WAIT_S))
+    while True:
+        with S.RUNS_LOCK:
+            st = S.RUNS.get(job["runId"])
+        if st is None or getattr(st, "turn_done", False) or getattr(st, "done", False):
+            break
+        if time.time() >= deadline:
+            return {"ok": True, "done": False, "job": jid,
+                    "next": "GET /__caretaker/look?job=%s&wait=50 until done is true" % jid}
+        time.sleep(1)
+    report, failed = _worker_report(st) if st is not None else ("", True)
+    try:
+        if st is not None and st.proc is not None and st.proc.stdin:
+            st.proc.stdin.close()      # one turn: let a claude checker exit
+    except Exception:
+        pass
+    return {"ok": True, "done": True, "failed": bool(failed and not report),
+            "verdict": report or "The image checker returned nothing: check again once, or say the pictures "
+                                 "could not be checked."}
 
 
 def _watch_worker(key: str, run_id: str) -> None:
@@ -1401,24 +1512,26 @@ _AVAIL = {"at": 0.0, "val": None}
 
 
 def availability(fresh: bool = False) -> dict:
-    """Can each job run on this install, and if not, why. Cached for a minute:
-    the Claude sign-in check can touch the keychain."""
+    """Can each job run on this install, and if not, why. Every job runs on
+    runtime(). Cached for a minute: a sign-in check can touch the keychain."""
     if not fresh and _AVAIL["val"] and time.time() - _AVAIL["at"] < 60:
         return _AVAIL["val"]
     images = _image_route()
-    if not S.detect_agent_bin("claude"):
-        manager = {"ok": False, "reason": "Caretaker runs as a Claude Code thread, and the Claude Code CLI is not installed."}
-    elif S._agent_logged_in("claude") is False:
-        manager = {"ok": False, "reason": "Caretaker runs as a Claude Code thread: sign in to Claude Code first."}
+    rt = runtime()
+    name = RUNTIME_NAMES.get(rt, rt)
+    if not S.detect_agent_bin(rt):
+        manager = {"ok": False, "reason": "Caretaker runs on your agent CLI (%s, set in Settings), and %s is not "
+                                          "installed." % (name, name)}
+    elif S._agent_logged_in(rt) is False:
+        manager = {"ok": False, "reason": "Caretaker runs on your agent CLI (%s, set in Settings): sign in to %s "
+                                          "first." % (name, name)}
     else:
         manager = {"ok": True}
-    runtime = S._agent_default_runtime()
+    manager["runtime"] = rt
     if not manager["ok"]:
         backfill = {"ok": False, "reason": "Caretaker reviews every image before you see it. " + manager["reason"]}
     elif not images["ok"]:
         backfill = {"ok": False, "reason": images["reason"]}
-    elif not S.detect_agent_bin(runtime):
-        backfill = {"ok": False, "reason": "Needs an agent CLI (Claude Code, Codex or OpenCode) to write the image prompts."}
     else:
         backfill = {"ok": True}
     # Muse is the manager's worker, so it can run exactly when the manager can.
@@ -2078,8 +2191,7 @@ _PROMPT_SYSTEM = (
 
 
 def _write_prompt(entry_text: str, src: str, reason: str, avoid: list) -> str:
-    runtime = S._agent_default_runtime()
-    profile = S.model_routing.resolve("fast", runtime, None, S._compact_config(), role="summary")
+    profile = S.model_routing.resolve("fast", runtime(), None, S._compact_config(), role="summary")
     ask = ("Image file: %s\nPurpose: %s\n%s\nLibrary entry:\n%s" % (
         src, reason or "sample image",
         ("The user rejected earlier images for this entry: %s\n" % "; ".join(avoid)) if avoid else "",
@@ -2350,9 +2462,7 @@ _MANAGER_RULES = (
     "## Hard rules\n"
     "- You act through the Caretaker endpoints (curl), Read (to check files) and WebFetch (to check a "
     "page). Never write files, the library or PROTOTYPE.md.\n"
-    "- Never Read an image yourself (images break your context cache). Image checks go to the "
-    "`woven:visual-verifier` subagent (or `visual-verifier`, whichever your agent list shows), which "
-    "returns text.\n"
+    "{images}"
     "- A run can be sent back once. After that: approve or drop.\n"
     "- Never use em or en dashes. Hyphen, comma or colon instead.\n"
     "- The user reads your card and a few lines, not your transcript. Keep messages short.\n"
@@ -2473,7 +2583,7 @@ def context_text(run_key: str, chat: bool = False) -> str:
     out.append(_team_block())
     waiting = len(list_proposals("pending"))
     out.append("%d approved item%s waiting for the user.\n" % (waiting, "" if waiting == 1 else "s"))
-    out.append(_MANAGER_RULES)
+    out.append(_MANAGER_RULES.replace("{images}", _IMAGES_CLAUDE if runtime() == "claude" else _IMAGES_ARGV))
     route = _image_route()
     if not route["ok"]:
         out.append("## Sample images are OFF on this install\n%s Entries can pass without images; "
@@ -2937,8 +3047,7 @@ def _norm_words(s: str) -> str:
 def _latest_user_text() -> str:
     """The user's own latest message in the Caretaker thread (never one the
     daemon sent for them)."""
-    tid = load()["state"].get("threadRunId")
-    st = _state_for(tid) if tid else None
+    st = _thread()[1]
     if st is None:
         return ""
     with st.lock:
@@ -3501,23 +3610,75 @@ CARETAKER_SYSTEM_PROMPT = (
 FRESH_AFTER_IDLE_S = 3 * 3600
 
 
-def manager_prompt() -> str:
+_IMAGES_CLAUDE = (
+    "- Never Read an image yourself (images break your context cache). Image checks go to the "
+    "`woven:visual-verifier` subagent (or `visual-verifier`, whichever your agent list shows), which "
+    "returns text.\n")
+# Other CLIs have no subagent tool the daemon can see into: the daemon runs the
+# image checker for them (/__caretaker/look).
+_IMAGES_ARGV = (
+    "- Never look at an image yourself (images break your context cache). Image checks go to the image "
+    "checker, which looks and returns text. Start it with `curl -sS -X POST \"%s/__caretaker/look\" -H "
+    "'content-type: application/json' -d '{\"run\": \"<run key>\", \"paths\": [\"<absolute path>\", ...], "
+    "\"question\": \"<what each picture must show>\"}'`, then `curl -sS \"%s/__caretaker/look?job=<job>&wait=50\"` "
+    "until `done` is true and use its `verdict`.\n" % (URL, URL))
+
+
+def manager_prompt(agent_id: str = "claude") -> str:
     """The Caretaker's system prompt, rebuilt from the current team every time
     its thread starts or resumes."""
-    return "\n".join([CARETAKER_SYSTEM_PROMPT, _MANAGER_ROLE, _team_block(live=False), _MANAGER_RULES,
+    rules = _MANAGER_RULES.replace("{images}", _IMAGES_CLAUDE if agent_id == "claude" else _IMAGES_ARGV)
+    return "\n".join([CARETAKER_SYSTEM_PROMPT, _MANAGER_ROLE, _team_block(live=False), rules,
                       _conversation_rules(), _WORKER_RULES])
 
 
 def _manager_signature() -> str:
-    return hashlib.sha1(manager_prompt().encode("utf-8")).hexdigest()[:12]
+    # the CLI too: a new thread starts on another one, the rules differ
+    return hashlib.sha1(argv_preamble(runtime()).encode("utf-8")).hexdigest()[:12]
+
+
+# What the Caretaker's agents must not do, on any CLI (serve.py's restricted
+# spawn; Claude gets the same through --disallowedTools): the manager neither
+# edits, searches nor starts subagents, a worker starts no subagents, and none
+# of them uses a CLI's own browser, computer use or image generation (research
+# reads only in the Woven browser, pictures go through /__caretaker/image).
+MANAGER_OFF = ("edit", "websearch", "subagents", "browser", "images")
+WORKER_OFF = ("subagents", "browser", "images")
+
+# Prefixed to the system prompt on codex, opencode and gemini, whose tools
+# have other names than the ones the Caretaker's instructions use.
+_ARGV_TOOLS_NOTE = (
+    "## Your tools on this CLI\n"
+    "These instructions name Claude Code's tools. Use your own: Bash or curl means your shell tool, Read "
+    "your file reader, WebFetch and WebSearch your web tools when you have them, Write a file write in your "
+    "scratch folder only. To look at a picture, open the file with your image tool (`view_image` on Codex) "
+    "or file reader. MCP tool names (`mcp__<server>__<tool>`) may be spelled differently on this CLI: "
+    "use the names your tool list shows. `$TH_DAEMON_URL` and the other `$TH_*` values are set in your "
+    "shell. You have no subagents.\n")
+
+
+def argv_preamble(agent_id: str) -> str:
+    """The Caretaker's system prompt for codex, opencode or gemini, which take
+    it in front of the prompt text (serve.py frames it)."""
+    if agent_id == "claude":
+        return manager_prompt("claude")
+    return manager_prompt(agent_id) + "\n" + _ARGV_TOOLS_NOTE
+
+
+def spawn_restrict(section: str):
+    """serve.py's restricted spawn for the Caretaker's thread on codex,
+    opencode or gemini: no MCP servers, nothing in MANAGER_OFF. None for any
+    other thread."""
+    if section != "caretaker":
+        return None
+    return {"id": "caretaker", "servers": {}, "off": list(MANAGER_OFF)}
 
 
 def _refresh_manager() -> None:
     d = load()
     sig = _manager_signature()
     changed = d["state"].get("managerSignature") != sig
-    tid = d["state"].get("threadRunId")
-    st = _state_for(tid) if tid else None
+    st = _thread()[1]
     idle = st is not None and time.time() - float(getattr(st, "updated_at", 0) or 0) > FRESH_AFTER_IDLE_S
     if not changed and not idle:
         return
@@ -3550,28 +3711,41 @@ def spawn_profile(section: str, spawn_args: list):
 
 # ── what is happening right now ────────────────────────────────────────────
 
+_TOOL_NEEDLES = (
+    ("/__caretaker/worker", "Reading its brief"), ("/__caretaker/findings", "Saving a finding"),
+    ("/__caretaker/runs/", "Sending drafts back"), ("/__caretaker/run", "Starting a worker"),
+    ("/__caretaker/drafts", "Reading the review packet"), ("/__caretaker/look", "Checking the images"),
+    ("/review", "Recording a verdict"), ("/__caretaker/report", "Writing the run summary"),
+    ("/__caretaker/image", "Drawing an image"), ("/__caretaker/media", "Saving a capture"),
+    ("/__caretaker/proposals", "Saving a draft"), ("/__caretaker/context", "Reading its run context"),
+    ("/__caretaker/brief", "Updating the taste brief"))
+
+
 def _tool_line(d) -> str:
-    """One short line for a tool call the Caretaker is making."""
+    """One short line for a tool call the Caretaker is making. Tool names
+    differ per CLI (Bash, exec, bash, run_shell_command...), so a shell call
+    is recognised by the Caretaker endpoint it names."""
     if not d:
         return ""
     name, inp = d.get("name") or "", d.get("input") or {}
-    if name == "WebSearch":
+    low = name.lower()
+    if not isinstance(inp, dict):
+        inp = {"text": str(inp)}
+    if low in ("websearch", "web_search", "google_web_search"):
         return "Searching: %s" % str(inp.get("query") or "")[:90]
-    if name == "WebFetch":
+    if low in ("webfetch", "web_fetch"):
         return "Reading %s" % (urllib.parse.urlparse(str(inp.get("url") or "")).netloc or "a page")
-    if name == "Read":
-        return "Reading %s" % os.path.basename(str(inp.get("file_path") or "a file"))
-    if name == "Bash":
-        cmd = str(inp.get("command") or "")
-        for needle, line in (("/__caretaker/worker", "Reading its brief"), ("/__caretaker/findings", "Saving a finding"),
-                             ("/__caretaker/runs/", "Sending drafts back"), ("/__caretaker/run", "Starting a worker"),
-                             ("/__caretaker/drafts", "Reading the review packet"),
-                             ("/review", "Recording a verdict"), ("/__caretaker/report", "Writing the run summary"),
-                             ("/__caretaker/image", "Drawing an image"), ("/__caretaker/proposals", "Saving a draft"),
-                             ("/__caretaker/context", "Reading its run context"),
-                             ("/__caretaker/brief", "Updating the taste brief")):
-            if needle in cmd:
-                return line
+    if low in ("read", "read_file", "view_image"):
+        path = inp.get("file_path") or inp.get("filePath") or inp.get("absolute_path") or inp.get("path")
+        return "Reading %s" % os.path.basename(str(path or "a file"))
+    if "reference_browser" in low:   # mcp__reference_browser__x, reference_browser_x, ...
+        host = urllib.parse.urlparse(str(inp.get("url") or "")).netloc
+        return "Browsing %s" % host if host else "Reading in the browser"
+    blob = json.dumps(inp)
+    for needle, line in _TOOL_NEEDLES:
+        if needle in blob:
+            return line
+    if low in ("bash", "exec", "shell", "run_shell_command"):
         return "Running a command"
     return name
 
@@ -3626,7 +3800,8 @@ def _thread_phase(st):
         elif d.get("type") == "tool_result":
             checker.pop(d.get("toolUseId"), None)
     key = _turn_run_key(events)
-    if checker:
+    # Claude starts the checker as a subagent; other CLIs ask the daemon for it
+    if checker or _tool_line(_last_tool(st)) == "Checking the images":
         return {"phase": "Checking the images", "detail": "", "runKey": key}
     return {"phase": "Caretaker is checking" if key else "Caretaker is working",
             "detail": _tool_line(_last_tool(st)), "runKey": key}
@@ -3647,8 +3822,7 @@ def live(d=None) -> dict:
     plus a conversation the user is having with the Caretaker."""
     d = d or load()
     runs = d["state"]["runs"]
-    tid = d["state"].get("threadRunId")
-    st = _state_for(tid) if tid else None
+    st = _thread()[1]
     phase = _thread_phase(st)
     queue = d["state"].get("reviewQueue") or []
     resuming = d["state"].get("resumeQueue") or []
@@ -3727,8 +3901,7 @@ def _boot_recover() -> None:
     resumed in its thread as soon as the thread is free."""
     d = load()
     runs = d["state"]["runs"]
-    tid = d["state"].get("threadRunId")
-    st = _state_for(tid) if tid else None
+    tid, st = _thread()
     # A turn still running (the user wrote right after the restart) is live, not cut off;
     # the review the restart did cut off then resumes after it.
     busy = st is not None and _thread_busy(st)
@@ -3806,7 +3979,7 @@ def _try_resumes() -> None:
     if not queue or _manager_busy() or not availability()["muse"]["ok"]:
         return
     key = queue[0]
-    tid = d["state"].get("threadRunId")
+    tid = _thread()[0]
     run = d["state"]["runs"].get(key)
     with _LOCK:
         d2 = load()
@@ -3874,7 +4047,8 @@ def status(lite: bool = False) -> dict:
     out.update(live(d))
     out.update({
         "availability": availability(),
-        "jobs": jobs, "threadRunId": d["state"].get("threadRunId"), "brief": _brief(),
+        "jobs": jobs, "threadRunId": _thread()[0], "runtime": runtime(), "runtimeName": RUNTIME_NAMES.get(runtime()),
+        "brief": _brief(),
         "recentRuns": runs, "missingImages": len(missing_images()),
         "families": [{"id": k, "label": v["label"]} for k, v in FAMILIES.items()],
         "pendingByJob": {j: sum(1 for p in pending if p.get("job") == j) for j in DEFAULT_CONFIG},
@@ -4072,6 +4246,8 @@ def handle_get(h, path: str, qs):
                                     limit=int(_q(qs, "limit") or 50)))
         if path == "/__caretaker/image":
             return h._reply(200, _image_wait(_q(qs, "job"), float(_q(qs, "wait") or 0)))
+        if path == "/__caretaker/look":
+            return h._reply(200, look_wait(_q(qs, "job"), float(_q(qs, "wait") or 0)))
         m = re.match(r"^/__caretaker/file/([a-z0-9-]+)/([^/]+)$", path)
         if m:
             name = urllib.parse.unquote(m.group(2))
@@ -4121,6 +4297,8 @@ def handle_post(h, path: str, qs):
             return h._reply(200, request_image(_q(qs, "run"), body))
         if path == "/__caretaker/media":
             return h._reply(200, add_media(_q(qs, "run"), body))
+        if path == "/__caretaker/look":
+            return h._reply(200, start_look(body))
         if path == "/__caretaker/workers":
             return h._reply(200, draft_worker(body))
         m = re.match(r"^/__caretaker/workers/([a-z0-9-]+)/(approve|reject|remove|config)$", path)

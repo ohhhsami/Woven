@@ -167,6 +167,16 @@ secret values in OpenCode configuration. This follows OpenCode's documented
 [config substitution](https://opencode.ai/docs/config/#env-vars) and
 [remote MCP options](https://opencode.ai/docs/mcp-servers/#remote).
 
+Codex server ids go into `-c` keys bare (`mcp_servers.<id>.command`): its
+`-c` parser keeps quote marks as part of the name, and a server named
+`"<id>"` loads but its tools never reach the model. Codex 0.166 prints
+"Reading additional input from stdin..." before its banner, and a "tokens
+used" count after the reply; `_CodexStderrParser` keeps both out of the
+chat. It also prints MCP calls and web searches as one-line events
+("mcp: <server>/<tool> started", "(completed)", "web search: <query>"), which
+the parser turns into tool calls of their own (`mcp__<server>__<tool>`,
+`web_search`) instead of folding them into the previous shell output.
+
 Unsupported transport or policy fields fail explicitly: for example, legacy
 SSE for Codex, or per-server tool timeouts and tool filters for OpenCode. OAuth
 authentication still belongs to the runtime; this change does not add Woven
@@ -181,6 +191,31 @@ frame references, and a before/after hash of the reviewed source directory.
 Changes during review make the receipt stale. Hashing currently covers that
 directory's regular files, not dependencies outside it or symlink targets.
 There is no universal image-capability probe or later receipt-reuse service.
+
+## Restricted spawns
+
+`_spawn_runtime_process(..., restrict={"id", "servers", "off"})` gives a run
+only the MCP servers it names and switches off the built-in tools in `off`
+(`edit`, `websearch`, `subagents`, `browser`, `images`), on each CLI:
+
+- **Codex:** `--skip-git-repo-check`, the servers in full as `-c mcp_servers.*`
+  (Codex refuses an entry that has only an env table), the user's own
+  config.toml servers `enabled=false`, `-c features.<x>=false` for plugins
+  and apps (they bring Codex's own Chrome, browser, computer use and a few
+  hundred app tools), multi_agent, its own browser and computer use,
+  image_generation, and `-c web_search="disabled"`. File edits cannot be
+  switched off under danger-full-access; that stays a rule in the prompt.
+- **OpenCode:** its own `.opencode-config-<id>.json` (the user's global config
+  with their servers switched off, only the given servers, and `edit`,
+  `websearch` or `task` denied, which `--auto` never approves).
+- **Gemini:** its own home `.gemini-home-<id>` (only the given servers,
+  `tools.exclude` for write_file, replace, google_web_search), plus
+  `--extensions none` and `--allowed-mcp-server-names` naming only its
+  servers. It always runs headless (the ACP driver would drop those flags).
+
+Claude spawns say the same with `--disallowedTools` and `--mcp-config`. The
+Caretaker uses this for its thread, workers and image checker
+(docs/features/catalog-board.md).
 
 ## Validation and CLI upgrades
 

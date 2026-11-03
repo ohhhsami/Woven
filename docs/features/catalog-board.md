@@ -203,6 +203,20 @@ opens on Projects instead.
   with `evaluate_script`, screenshots saved to files, never type, post, like
   or accept. In "My Chrome" or Off they research without logins (an
   unattended run never raises Chrome's allow prompt).
+- **Any agent CLI** (`caretaker.runtime()`): the Caretaker's thread, its
+  workers and its image checker run on the user's agent CLI (Settings >
+  Default models > Chat/agent), with its model. On Codex, OpenCode and Gemini
+  the spec goes in front of the message (with a note on that CLI's tool
+  names) and the limits come from a restricted spawn
+  (docs/features/runtime-portability.md): the thread gets no MCP servers and
+  no file edits, web search or subagents; workers get only the read-only
+  browser and no subagents; none gets the CLI's own browser, computer use or
+  image generation. There the Caretaker checks pictures through `POST
+  /__caretaker/look {run, paths, question}` (then `GET
+  /__caretaker/look?job=&wait=50` until `done`), which runs the
+  visual-verifier as a background agent; on Claude it keeps its subagent. A
+  session cannot move between CLIs, so after a switch the old thread is set
+  aside once idle and the next message starts a new one.
 - **Sources** (Capabilities > Caretaker, below Jobs): the user's sites, each
   in one or more areas (Vibe and motion, Layout and patterns, Brand and
   image, mapped to families in `SOURCE_AREAS`), on or off, and marked
@@ -231,7 +245,7 @@ opens on Projects instead.
 
 ## Tests
 
-`editor/tests/test_catalog.py`, `test_taste.py`, `test_brand_taste.py`, `test_caretaker_research.py`, `test_gfonts.py` (Python,
+`editor/tests/test_catalog.py`, `test_taste.py`, `test_brand_taste.py`, `test_caretaker_research.py`, `test_caretaker_runtimes.py`, `test_gfonts.py` (Python,
 no network) and `test-catalog-board.cjs` (the board against a stub built
 from the repo's catalog: the three lists, masonry, chips, detail, regions,
 remove, a find turned down, the empty Suggestions, a brand made from the

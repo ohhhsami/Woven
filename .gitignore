@@ -26,13 +26,15 @@ __pycache__/
 
 # Daemon-managed opencode config (mcp-config.json translated to opencode's
 # shape, pointed at via OPENCODE_CONFIG on opencode spawns). Generated.
-# The -chat variant is the main-chat spawn's visual-deny copy.
+# The -chat variant is the main-chat spawn's visual-deny copy; other -<id>
+# variants are restricted spawns (the Caretaker's agents).
 .opencode-config.json
-.opencode-config-chat.json
+.opencode-config-*.json
 # Daemon-managed Gemini CLI system-defaults (mcp-config.json translated to its
 # mcpServers shape, pointed at via GEMINI_CLI_SYSTEM_DEFAULTS_PATH). Generated.
 .gemini-system-defaults*.json
 .gemini-home/
+.gemini-home-*/
 
 # Vendored figma-cli (external MIT tool; install per editor/tools/figma-bridge/USING-FIGMA-CLI.md)
 editor/tools/figma-cli/

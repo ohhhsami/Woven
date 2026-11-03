@@ -8483,7 +8483,75 @@ def _codex_mcp_spawn_args(visual_deny=False, project_root=None) -> list:
     for sid, spec in _mcp_servers_for_spawn(project_root).items():
         translated = mcp_routing.translate(spec, "codex", _mcp_server_env(spec, visual_deny=visual_deny))
         for key, value in translated.items():
-            args += ["-c", "mcp_servers.%s.%s=%s" % (json.dumps(sid), key, mcp_routing.toml(value))]
+            args += ["-c", "mcp_servers.%s.%s=%s" % (_codex_key(sid), key, mcp_routing.toml(value))]
+    return args
+
+
+# A restricted spawn (`restrict=` on _spawn_runtime_process) gets ONLY the MCP
+# servers it names and has the built-in tools in `off` switched off, on every
+# CLI: {"id": "<config variant>", "servers": {sid: spec}, "off": [...]}. Used
+# for the Caretaker's agents, which must not reach the user's other servers or
+# do a job they were not given. Claude spawns express the same thing with
+# their own flags, so a restricted spawn is for codex, opencode and gemini.
+# The parts of `off` a CLI cannot switch off stay a rule in the prompt (codex
+# has no way to turn off file edits under danger-full-access).
+_RESTRICT_CODEX_FEATURES = {
+    "subagents": ("multi_agent",),
+    "browser": ("browser_use", "browser_use_external", "in_app_browser", "computer_use"),
+    "images": ("image_generation",),
+}
+_RESTRICT_OPENCODE_PERMISSIONS = {"edit": "edit", "websearch": "websearch", "subagents": "task"}
+_RESTRICT_GEMINI_TOOLS = {"edit": ("write_file", "replace"), "websearch": ("google_web_search",)}
+
+
+def _restrict_id(restrict) -> str:
+    rid = str((restrict or {}).get("id") or "restricted")
+    return rid if re.fullmatch(r"[a-z0-9-]{1,40}", rid) else "restricted"
+
+
+def _codex_key(sid) -> str:
+    """An MCP server id as a codex `-c` path segment. The -c parser splits on
+    dots and keeps quote marks in the name (codex 0.166: `mcp_servers."x"`
+    registers a server literally named `"x"`, whose tools never reach the
+    model), so ids are written bare. Woven's ids are all bare-key safe."""
+    return sid if re.fullmatch(r"[A-Za-z0-9_-]+", sid) else json.dumps(sid)
+
+
+def _codex_own_servers(env) -> list:
+    """The MCP servers in the user's own codex config.toml (CODEX_HOME, or
+    ~/.codex), which every codex run also loads."""
+    home = (env or {}).get("CODEX_HOME") or os.path.join(os.path.expanduser("~"), ".codex")
+    try:
+        with open(os.path.join(home, "config.toml"), encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return []
+    return sorted(set(re.findall(r"^\s*\[mcp_servers\.([A-Za-z0-9_-]+)\]\s*$", text, re.M)))
+
+
+def _restrict_codex_args(restrict, env) -> list:
+    """codex `-c` overrides for a restricted spawn: its servers in full (codex
+    refuses a server entry that has only an env table), the run's TH_* values
+    in each server's env, the user's own servers, plugins and apps switched
+    off (they bring codex's own browser, computer use and hundreds of app
+    tools), and the switched-off features. `-c` rather than `--disable`, so
+    the app-server driver (which keeps only -c) gets them too."""
+    off = set(restrict.get("off") or ())
+    servers = restrict.get("servers") or {}
+    args = ["-c", "features.plugins=false", "-c", "features.apps=false"]
+    if "websearch" in off:
+        args += ["-c", 'web_search="disabled"']
+    for key in sorted(off):
+        for feature in _RESTRICT_CODEX_FEATURES.get(key, ()):
+            args += ["-c", "features.%s=false" % feature]
+    for name in _codex_own_servers(env):
+        if name not in servers:
+            args += ["-c", "mcp_servers.%s.enabled=false" % name]
+    values = {k: env[k] for k in ("TH_PROJECT_ROOT", "TH_PROJECT_ID", "TH_RUN_ID", "TH_VISUAL_GUARD") if k in env}
+    for sid, spec in servers.items():
+        translated = mcp_routing.translate(spec, "codex", {**_mcp_server_env(spec), **values})
+        for key, value in translated.items():
+            args += ["-c", "mcp_servers.%s.%s=%s" % (_codex_key(sid), key, mcp_routing.toml(value))]
     return args
 
 
@@ -8615,7 +8683,7 @@ def _opencode_apply_anthropic_cache(merged: dict, model_ids) -> None:
     merged["provider"] = {**prov, "anthropic": anth}
 
 
-def _ensure_opencode_mcp_config(visual_deny=False):
+def _ensure_opencode_mcp_config(visual_deny=False, restrict=None):
     """Build the managed opencode config that carries AGENT_MCP_CONFIG's
     servers in opencode's `"mcp"` shape PLUS the harness permission grants,
     and return its absolute path (None when the write failed). Passed to
@@ -8629,8 +8697,12 @@ def _ensure_opencode_mcp_config(visual_deny=False):
     visual_deny=True (MAIN CHAT spawns - see _mcp_server_env) writes a
     SEPARATE file (.opencode-config-chat.json) so a concurrent subagent
     spawn using the permissive variant never races the chat's deny variant
-    on the same path."""
-    servers = _mcp_servers_for_spawn()
+    on the same path.
+
+    restrict (see _RESTRICT_CODEX_FEATURES) writes its own variant file with
+    only its servers (the user's own are switched off, since opencode also
+    loads their global config) and its switched-off tools denied."""
+    servers = _mcp_servers_for_spawn() if restrict is None else (restrict.get("servers") or {})
     merged = {"$schema": "https://opencode.ai/config.json"}
     for cand in ("~/.config/opencode/opencode.json",
                  "~/.config/opencode/opencode.jsonc"):
@@ -8643,6 +8715,9 @@ def _ensure_opencode_mcp_config(visual_deny=False):
         except Exception:
             continue  # missing, or jsonc comments - harness entries only
     mcp = merged.get("mcp") if isinstance(merged.get("mcp"), dict) else {}
+    if restrict is not None:
+        mcp = {sid: {**entry, "enabled": False} for sid, entry in mcp.items()
+               if isinstance(entry, dict) and sid not in servers}
     for sid, spec in servers.items():
         if sid in mcp:
             continue  # a user-defined server with the same id wins
@@ -8675,12 +8750,19 @@ def _ensure_opencode_mcp_config(visual_deny=False):
             merged["permission"] = perm
     except Exception:
         pass
+    if restrict is not None:
+        perm = merged.get("permission") if isinstance(merged.get("permission"), dict) else {}
+        for key in restrict.get("off") or ():
+            if key in _RESTRICT_OPENCODE_PERMISSIONS:
+                perm[_RESTRICT_OPENCODE_PERMISSIONS[key]] = "deny"   # --auto approves all but a deny
+        merged["permission"] = perm
     try:
         _opencode_apply_anthropic_cache(merged, _opencode_anthropic_models())
     except Exception:
         pass
     path = os.path.join(INSTALL_ROOT,
-                        ".opencode-config-chat.json" if visual_deny
+                        ".opencode-config-%s.json" % _restrict_id(restrict) if restrict is not None
+                        else ".opencode-config-chat.json" if visual_deny
                         else ".opencode-config.json")
     # Skip-if-same to avoid disk churn at every spawn (mirrors
     # _ensure_harness_settings).
@@ -8820,7 +8902,7 @@ def _gemini_home_links(real_dir, managed_dir, skip=("settings.json",)):
             os.unlink(path)
 
 
-def _ensure_gemini_home():
+def _ensure_gemini_home(restrict=None):
     """Build Woven's managed Gemini CLI home and return it for GEMINI_CLI_HOME
     (None when it could not be written). Its .gemini/settings.json is the
     user's own settings plus the harness MCP servers (the user's same-named
@@ -8831,11 +8913,16 @@ def _ensure_gemini_home():
     unless their folder is root-owned. TH_VISUAL_DENY is NOT baked in: the
     CLI hands its own environment to stdio servers, so the per-spawn value
     set by _build_child_env reaches them directly (one home serves chat and
-    nodes)."""
+    nodes).
+
+    restrict (see _RESTRICT_CODEX_FEATURES) gets a home of its own,
+    .gemini-home-<id>, holding only its servers and its switched-off tools
+    excluded."""
     merged = dict(_gemini_user_settings())
-    servers = dict(merged.get("mcpServers") or {})
+    servers = dict(merged.get("mcpServers") or {}) if restrict is None else {}
     allowed = []
-    for sid, spec in _mcp_servers_for_spawn().items():
+    wanted = _mcp_servers_for_spawn() if restrict is None else (restrict.get("servers") or {})
+    for sid, spec in wanted.items():
         if sid in servers or (isinstance(spec, dict) and spec.get("enabled") is False):
             continue
         try:
@@ -8852,6 +8939,11 @@ def _ensure_gemini_home():
     shell_cfg = dict(tools_cfg.get("shell") or {})
     shell_cfg.setdefault("inactivityTimeout", 1800)
     tools_cfg["shell"] = shell_cfg
+    if restrict is not None:
+        exclude = [t for t in (tools_cfg.get("exclude") or []) if isinstance(t, str)]
+        for key in restrict.get("off") or ():
+            exclude += [t for t in _RESTRICT_GEMINI_TOOLS.get(key, ()) if t not in exclude]
+        tools_cfg["exclude"] = exclude
     merged["tools"] = tools_cfg
     if allowed:
         sec = dict(merged.get("security") or {})
@@ -8860,7 +8952,7 @@ def _ensure_gemini_home():
         sec["environmentVariableRedaction"] = red
         merged["security"] = sec
     real = _gemini_real_home()
-    root = os.path.join(INSTALL_ROOT, ".gemini-home")
+    root = os.path.join(INSTALL_ROOT, ".gemini-home" if restrict is None else ".gemini-home-" + _restrict_id(restrict))
     managed = os.path.join(root, ".gemini")
     path = os.path.join(managed, "settings.json")
     with _GEMINI_HOME_LOCK:
@@ -9057,8 +9149,9 @@ def _agent_model_spawn_args(agent_id, defs, model, resolved=False):
     return model_routing.spawn_model(agent_id, model, _compact_config())
 
 
-def _spawn_runtime_process(agent_id, argv, resume_id=None, driver_mode=None, **kwargs):
-    """Choose once before any prompt is sent. Never fall back after a send."""
+def _spawn_runtime_process(agent_id, argv, resume_id=None, driver_mode=None, restrict=None, **kwargs):
+    """Choose once before any prompt is sent. Never fall back after a send.
+    `restrict`: see _RESTRICT_CODEX_FEATURES (codex, opencode and gemini)."""
     runtime = agent_id
     env = dict(kwargs.get("env") or os.environ)
     configured = _compact_config().get("runtimeDrivers", {})
@@ -9066,7 +9159,10 @@ def _spawn_runtime_process(agent_id, argv, resume_id=None, driver_mode=None, **k
     if runtime == "codex" and "resume" in argv[1:3]:
         resume_id = resume_id or argv[-2]
     # Correct project/run scope and guard policy reach every managed MCP process.
-    if runtime == "codex":
+    if runtime == "codex" and restrict is not None:
+        # Its cwd is the workspace, not a project repo codex already trusts.
+        argv = argv[:-1] + ["--skip-git-repo-check"] + _restrict_codex_args(restrict, env) + argv[-1:]
+    elif runtime == "codex":
         additions = []
         for sid, spec in _mcp_servers_for_spawn().items():
             if not spec.get("command"):
@@ -9075,12 +9171,16 @@ def _spawn_runtime_process(agent_id, argv, resume_id=None, driver_mode=None, **k
             if env.get("TH_VISUAL_GUARD") == "0":
                 values["TH_VISUAL_DENY"] = "0"
             for key, value in values.items():
-                additions += ["-c", "mcp_servers.%s.env.%s=%s" % (json.dumps(sid), key, json.dumps(value))]
+                additions += ["-c", "mcp_servers.%s.env.%s=%s" % (_codex_key(sid), key, json.dumps(value))]
         argv = argv[:-1] + additions + argv[-1:]
     elif runtime == "opencode":
         patch = {}
         existing = json.loads(env.get("OPENCODE_CONFIG_CONTENT") or "{}")
         effective = {}
+        if restrict is not None:
+            # A user-exported OPENCODE_CONFIG loses here: the variant already
+            # folds in the user's global config, with their servers switched off.
+            env["OPENCODE_CONFIG"] = _ensure_opencode_mcp_config(restrict=restrict) or env.get("OPENCODE_CONFIG", "")
         config_path = env.get("OPENCODE_CONFIG")
         if config_path:
             try:
@@ -9089,7 +9189,8 @@ def _spawn_runtime_process(agent_id, argv, resume_id=None, driver_mode=None, **k
             except (OSError, ValueError):
                 pass
         effective = {**effective, **existing.get("mcp", {})}
-        for sid, spec in _mcp_servers_for_spawn().items():
+        servers = _mcp_servers_for_spawn() if restrict is None else (restrict.get("servers") or {})
+        for sid, spec in servers.items():
             base = effective.get(sid) or mcp_routing.translate(spec, "opencode", _mcp_server_env(spec))
             if base.get("type") == "local":
                 values = {k: env[k] for k in ("TH_PROJECT_ROOT", "TH_PROJECT_ID", "TH_RUN_ID", "TH_VISUAL_GUARD", "TH_VISUAL_DENY") if k in env}
@@ -9116,11 +9217,16 @@ def _spawn_runtime_process(agent_id, argv, resume_id=None, driver_mode=None, **k
         woven_key = mode == "acp" and not had_key and bool(env.get("GEMINI_API_KEY"))
         if woven_key:
             env.setdefault("GEMINI_CLI_AUTH_OVERRIDE", "gemini-api-key")
-        home = _ensure_gemini_home()
+        home = _ensure_gemini_home(restrict)
         if home:
             env["GEMINI_CLI_HOME"] = home
         kwargs["env"] = env
-        if mode == "acp":
+        if restrict is not None:
+            # Extensions bring servers and tools of their own; the allow-list
+            # names only this spawn's servers (a name no server has when none).
+            names = sorted(restrict.get("servers") or {}) or ["woven_no_mcp"]
+            argv = argv[:-1] + ["--extensions", "none", "--allowed-mcp-server-names", *names] + argv[-1:]
+        if mode == "acp" and restrict is None:   # a restricted spawn runs headless, its flags intact
             return _gemini_acp_driver(argv, resume_id, kwargs["cwd"], env)
         # The CLI reads piped stdin as prompt text; an inherited daemon stdin
         # must never be that (or a TTY that flips it to the interactive UI).
@@ -9185,8 +9291,9 @@ def _gemini_session_file_exists(session_id):
         return False
     # Woven's managed home links tmp/ to the real one, but a CLI that ran
     # before the real folder had a tmp/ wrote its own there: look in both.
-    for home in (_gemini_real_home(), os.path.join(INSTALL_ROOT, ".gemini-home")):
-        pattern = os.path.join(home, ".gemini", "tmp", "*", "chats", "session-*" + session_id[:8] + ".json*")
+    # Restricted spawns have homes of their own (.gemini-home-<id>).
+    for home in [_gemini_real_home()] + glob.glob(os.path.join(glob.escape(INSTALL_ROOT), ".gemini-home*")):
+        pattern = os.path.join(glob.escape(home), ".gemini", "tmp", "*", "chats", "session-*" + session_id[:8] + ".json*")
         if glob.glob(pattern):
             return True
     return False
@@ -15918,6 +16025,7 @@ class _CodexStderrParser:
         # instead of the transcript-rebuild fallback. Banner-only capture -
         # assistant text mentioning "session id:" can never overwrite it.
         self.session_id = None
+        self._mcp_open: dict = {}   # "<server>/<tool>" -> its open tool_use id
 
     def _flush_tool(self) -> dict:
         """Emit a tool_result event for the currently-open tool call, if any.
@@ -15957,6 +16065,8 @@ class _CodexStderrParser:
     _SESSION_ID_RX = re.compile(
         r"^session id:\s*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$",
         re.IGNORECASE)
+    _MCP_RX = re.compile(r"^mcp: ([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+) (started|\((?:completed|failed|error)\))$")
+    _WEB_SEARCH_RX = re.compile(r"^web search:(.*)$")
 
     def feed(self, line: str):
         events: list = []
@@ -15975,6 +16085,10 @@ class _CodexStderrParser:
         # separators (inclusive of header + dashes), then switch to content.
         if self.state == "pre_banner":
             if not line.strip():
+                return events, raw
+            # codex 0.166+ says this first whenever stdin is not a terminal
+            # (always, for Woven's spawns); it is not "a version with no header".
+            if line.startswith("Reading additional input from stdin"):
                 return events, raw
             if line.startswith("OpenAI Codex"):
                 return events, raw
@@ -16001,6 +16115,43 @@ class _CodexStderrParser:
                 # lines are tool output (continued). If not, the tool is
                 # done; we wait for the next role marker to flush.
                 return events, raw
+        # codex 0.166 prints MCP calls and web searches as one-line events
+        # ("mcp: <server>/<tool> started", "... (completed)", "web search:
+        # <query>"), often right after a shell call's output. Each becomes a
+        # tool call of its own, named the way Claude names MCP tools.
+        if self.state != "user":
+            m_mcp = self._MCP_RX.match(stripped)
+            if m_mcp:
+                ev = self._flush_tool()
+                if ev:
+                    events.append(ev)
+                key = m_mcp.group(1) + "/" + m_mcp.group(2)
+                if m_mcp.group(3) == "started":
+                    self.tool_counter += 1
+                    tid = f"codex-mcp-{self.tool_counter}"
+                    self._mcp_open[key] = tid
+                    events.append({"type": "tool_use", "id": tid, "input": {},
+                                   "name": "mcp__%s__%s" % (m_mcp.group(1), m_mcp.group(2))})
+                elif key in self._mcp_open:
+                    events.append({"type": "tool_result", "id": self._mcp_open.pop(key),
+                                   "content": [{"type": "text", "text": m_mcp.group(3).strip("()")}],
+                                   "is_error": m_mcp.group(3) != "(completed)"})
+                self.state = "codex"
+                return events, raw
+            m_ws = self._WEB_SEARCH_RX.match(stripped)
+            if m_ws:
+                ev = self._flush_tool()
+                if ev:
+                    events.append(ev)
+                self.state = "codex"
+                if m_ws.group(1).strip():
+                    self.tool_counter += 1
+                    tid = f"codex-web_search-{self.tool_counter}"
+                    events += [{"type": "tool_use", "id": tid, "name": "web_search",
+                                "input": {"query": m_ws.group(1).strip()}},
+                               {"type": "tool_result", "id": tid, "is_error": False,
+                                "content": [{"type": "text", "text": "searched"}]}]
+                return events, raw
         # Role / tool markers - bare lowercase tokens on their own line.
         # A marker flushes any open tool first (so its output ends up in
         # the right tool_result and doesn't bleed into the next event).
@@ -16025,6 +16176,15 @@ class _CodexStderrParser:
                 self.current_tool_id = f"codex-{stripped}-{self.tool_counter}"
                 self._pending_tool_name = stripped
                 self.state = "tool_pending_input"
+                return events, raw
+        # The run's closing usage footer ("tokens used" then the count) is
+        # not part of the reply.
+        if stripped == "tokens used" and self.state not in ("user", "tool_body", "tool_pending_input"):
+            self.state = "tokens_footer"
+            return events, raw
+        if self.state == "tokens_footer":
+            self.state = "codex"
+            if re.fullmatch(r"[\d,]+", stripped):
                 return events, raw
         # Per-state content handling.
         if self.state == "user":
@@ -17303,13 +17463,17 @@ def _rebuild_resume_prompt(state, message):
     burns turns rediscovering them (or violating them). Raises ValueError for
     a malformed planner kind and OSError when its spec cannot be read."""
     transcript = _transcript_from_run_events(state)
-    preamble = _codex_chat_preamble(
-        state.agent_id, state.project_root, state.project_id,
-        state.branch,
-        _normalize_chat_tier(getattr(state, "tier", None)),
-        (getattr(state, "prototype", None) or state.branch or "main"),
-        guards=_normalize_chat_guards(getattr(state, "guards", None)),
-        pick=_resume_preamble_pick(state, fresh_session=True))
+    if _caretaker.spawn_restrict(getattr(state, "section", None) or "") and getattr(state, "scope", None) == "system":
+        # The Caretaker's own rules, rebuilt from its current team.
+        preamble = _caretaker.argv_preamble(state.agent_id)
+    else:
+        preamble = _codex_chat_preamble(
+            state.agent_id, state.project_root, state.project_id,
+            state.branch,
+            _normalize_chat_tier(getattr(state, "tier", None)),
+            (getattr(state, "prototype", None) or state.branch or "main"),
+            guards=_normalize_chat_guards(getattr(state, "guards", None)),
+            pick=_resume_preamble_pick(state, fresh_session=True))
     if (state.kind or "").startswith("planner:"):
         planner_type = state.kind.split(":", 1)[1].removeprefix("woven:")
         if not re.fullmatch(r"[A-Za-z0-9_-]+", planner_type):
@@ -38958,6 +39122,57 @@ class H(http.server.SimpleHTTPRequestHandler):
         except Exception as e:
             raise ValueError(f"invalid JSON body: {e}")
 
+    def _run_create_system_argv(self, body, agent_id):
+        """The Caretaker's thread on codex, opencode or gemini. Those CLIs
+        take the system prompt in front of the prompt text and the
+        Caretaker's limits as a restricted spawn (no MCP servers, no file
+        edits or web search where the CLI can switch them off); resumes go
+        through _run_resume_codex like any argv thread."""
+        defs = AGENT_DEFS[agent_id]
+        bin_path = detect_agent_bin(agent_id)
+        if not bin_path:
+            return self._reply(400, {"error": f"agent {agent_id!r} is not on PATH"})
+        user_prompt = (body.get("prompt") or "").strip()
+        if not user_prompt:
+            return self._reply(400, {"error": "system threads require a prompt"})
+        section = "caretaker"
+        title = (body.get("title") or "Caretaker").strip()
+        try:
+            profile = model_routing.resolve((body.get("model") or "").strip() or "inherit", agent_id,
+                                            config=_compact_config())
+        except ValueError as error:
+            return self._reply(400, {"error": str(error)})
+        if profile["runtime"] != agent_id:
+            return self._reply(400, {"error": "the model belongs to another agent CLI"})
+        prompt = ("===== HARNESS PREAMBLE =====\n" + _caretaker.argv_preamble(agent_id)
+                  + "\n===== END HARNESS PREAMBLE =====\n\n===== USER REQUEST =====\n" + user_prompt)
+        spawn_args = (list(defs["args"]) + _agent_model_spawn_args(agent_id, defs, profile["model"], resolved=True)
+                      + [prompt])
+        root = INSTALL_ROOT
+        run_id = uuid.uuid4().hex[:16]
+        env = _build_child_env(agent_id, run_id, project_root=root, project_id="__system")
+        try:
+            proc = _spawn_runtime_process(agent_id, [bin_path, *spawn_args], restrict=_caretaker.spawn_restrict(section),
+                                          cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                          stderr=subprocess.PIPE, env=env, bufsize=1, start_new_session=True)
+        except Exception as e:
+            return self._reply(500, {"error": f"spawn failed: {type(e).__name__}: {e}"})
+        state = RunState(run_id, proc, agent_id, "main", "freeform", title, project_id="__system", project_root=root)
+        state.scope, state.section, state.bin_path = "system", section, bin_path
+        state.model, state.execution_profile = profile["model"], profile
+        state.permission_mode = "bypassPermissions"
+        state.append("status", {"label": "spawned", "agentId": agent_id, "binPath": bin_path, "branch": "main",
+                                "kind": "freeform", "scope": "system", "section": section,
+                                "permissionMode": "bypassPermissions", "promptPreview": user_prompt[:240]})
+        _auto = str(body.get("auto") or "").strip()[:40]
+        state.append("user_message", {"text": user_prompt, **({"auto": _auto} if _auto else {})})
+        with RUNS_LOCK:
+            RUNS[run_id] = state
+        threading.Thread(target=_drain_stdout, args=(state,), daemon=True, name=f"run-{run_id}-stdout").start()
+        threading.Thread(target=_drain_stderr, args=(state,), daemon=True, name=f"run-{run_id}-stderr").start()
+        return self._reply(200, {"runId": run_id, "agentId": agent_id, "branch": "main", "kind": "freeform",
+                                 "scope": "system", "section": section, "title": title})
+
     # POST /__run  body: { branch, agentId?, kind?, prompt?, title?, meta? }
     def _run_create_system(self, body):
         """v3.12 - POST /__run with body {scope:"system", section, prompt,
@@ -38968,6 +39183,10 @@ class H(http.server.SimpleHTTPRequestHandler):
         land in <workspace>/.system-chats/<section>.jsonl."""
         agent_id = (body.get("agentId") or "claude").strip().lower()
         if agent_id != "claude":
+            # The Caretaker follows the user's agent CLI; it has no elevated
+            # config to carry (see _run_create_system_argv).
+            if (body.get("section") or "").strip().lower() == "caretaker" and agent_id in AGENT_DEFS:
+                return self._run_create_system_argv(body, agent_id)
             return self._reply(400, {"error": "system threads are claude-only",
                                       "hint": "the elevated spawn config (append-system-prompt, --resume) is Claude-CLI-specific"})
         bin_path = detect_agent_bin("claude")
@@ -40615,6 +40834,10 @@ class H(http.server.SimpleHTTPRequestHandler):
         # BEFORE the spawn: these runtimes take the prompt in argv and start
         # editing as soon as they are up, unlike claude's stdin frame.
         _history_open_for_respawn(state)
+        # The Caretaker resumes with the limits it started with.
+        restrict = (_caretaker.spawn_restrict(getattr(state, "section", None) or "")
+                    if getattr(state, "scope", None) == "system" else None)
+        rkw = {"restrict": restrict} if restrict else {}   # every other resume spawns as before
         if frozen_mode in ("app-server", "http", "acp"):
             if (state.agent_id == "gemini" and state.session_id
                     and (os.environ.get("WOVEN_GEMINI_RESUME", "").lower() in ("0", "off", "false")
@@ -40623,7 +40846,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                 # the transcript in a new session and record that one's id.
                 state.session_id = None
             spawn_args = list(defs["args"]) + _agent_model_spawn_args(state.agent_id, defs, state.model, resolved=bool(state.execution_profile))
-            if state.agent_id == "codex":
+            if state.agent_id == "codex" and restrict is None:
                 spawn_args += _codex_mcp_spawn_args(visual_deny=_main_thread, project_root=state.project_root)
             # A recorded session already holds the preamble; a new one gets it
             # rebuilt like the transcript path below.
@@ -40638,7 +40861,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                     return self._reply(500, {"error": "could not restore planner spec: " + str(e)})
             try:
                 proc = _spawn_runtime_process(state.agent_id, [bin_path, *spawn_args, prompt],
-                    resume_id=state.session_id, driver_mode=frozen_mode, cwd=state.project_root, env=env)
+                    resume_id=state.session_id, driver_mode=frozen_mode, **rkw,
+                    cwd=state.project_root, env=env)
             except Exception as error:
                 return self._reply(502, {"error": str(error)[:500]})
             state.proc, state.done, state.exit_code, state.turn_done, state.stop_reason = proc, False, None, False, None
@@ -40665,12 +40889,13 @@ class H(http.server.SimpleHTTPRequestHandler):
             # `codex exec resume [OPTIONS] [SESSION_ID] [PROMPT]`.
             spawn_args = (["exec", "resume",
                            "-c", 'sandbox_mode="danger-full-access"']
-                          + _codex_mcp_spawn_args(visual_deny=_main_thread, project_root=state.project_root)
+                          + (_codex_mcp_spawn_args(visual_deny=_main_thread, project_root=state.project_root)
+                             if restrict is None else [])
                           + _agent_model_spawn_args(state.agent_id, defs, state.model, resolved=bool(state.execution_profile))
                           + [resume_sid, send or text])
             try:
                 proc = _spawn_runtime_process(state.agent_id,
-                    [bin_path, *spawn_args],
+                    [bin_path, *spawn_args], **rkw,
                     cwd=state.project_root,
                     stdin=subprocess.DEVNULL,
                     stdout=subprocess.PIPE,
@@ -40710,7 +40935,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                           + _agent_model_spawn_args(state.agent_id, defs, state.model, resolved=bool(state.execution_profile))
                           + [send or text])
             try:
-                proc = _spawn_runtime_process(state.agent_id, [bin_path, *spawn_args],
+                proc = _spawn_runtime_process(state.agent_id, [bin_path, *spawn_args], **rkw,
                     cwd=state.project_root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE, env=env, bufsize=1, start_new_session=True)
             except Exception as e:
@@ -40741,14 +40966,14 @@ class H(http.server.SimpleHTTPRequestHandler):
         # them every resumed codex chat silently lost its MCP servers.
         # visual_deny/main_thread: a resume IS the long-lived chat thread.
         _resume_mcp = (_codex_mcp_spawn_args(visual_deny=_main_thread, project_root=state.project_root)
-                       if state.agent_id == "codex" else [])
+                       if state.agent_id == "codex" and restrict is None else [])
         spawn_args = (list(defs["args"])
                       + _resume_mcp
                       + _agent_model_spawn_args(state.agent_id, defs, state.model, resolved=bool(state.execution_profile))
                       + [new_prompt])
         try:
             proc = _spawn_runtime_process(state.agent_id,
-                [bin_path, *spawn_args],
+                [bin_path, *spawn_args], **rkw,
                 cwd=state.project_root,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,

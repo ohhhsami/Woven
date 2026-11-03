@@ -699,7 +699,8 @@ function CaretakerLanding({ onOpenThread }) {
     <div className="ref-root">
       <${SystemSectionHead}
         name="Caretaker"
-        desc="Your background agents. You talk to Caretaker: it runs its workers on their schedules, checks what they bring back, and only what passes shows on the board, under Suggestions."
+        desc=${"Your background agents. You talk to Caretaker: it runs its workers on their schedules, checks what they bring back, and only what passes shows on the board, under Suggestions."
+          + (st.runtimeName ? ` They run on ${st.runtimeName}, your agent CLI in Settings.` : "")}
         action=${html`
           <span style=${{ display: "inline-flex", gap: "6px" }}>
             <button className="sysadd-bar-btn" style=${av.caretaker && !av.caretaker.ok ? { ...ckBtn, ...ckOff } : ckBtn}
