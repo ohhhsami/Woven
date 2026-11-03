@@ -8,6 +8,10 @@ Project-agent protocol lives in [AGENTS.md](AGENTS.md); this file is for session
 
 > **No plans, studies or history in the repo.** `docs/features/` holds reference for how a shipped feature works now. Plans, phase lists, open questions, rollout notes, verification logs, incident write-ups and research studies stay out of the repo (chat, or a gitignored scratch file). When a feature ships, update its reference doc and delete the plan, never append a log.
 
+## Preamble checklist rule
+
+Every `## ` section of the capabilities preamble (`editor/kinds/capabilities.py`) and every bold-titled block of its App capabilities section has a row in `editor/kinds/preamble_checklist.py`: `ALWAYS`, or a question the typed judge asks before a spawn to decide whether that part is loaded (`docs/features/preamble-pick.md`). When you add, rename or split one, add or update its row in the same change; `editor/tests/test_preamble_pick.py` fails otherwise. Hard rules and role stubs stay `ALWAYS`.
+
 ## Canvas rule: two object families, always
 
 The workflow canvas renders two separate families with PARALLEL code paths:

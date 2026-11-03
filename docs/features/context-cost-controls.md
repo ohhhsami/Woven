@@ -91,6 +91,10 @@ conversation remains in its original event log.
 - Full bound `DESIGN.md` appears once during generation and QA when DS QA is on,
   with no size cutoff. DS QA off omits the full catalog and automatic DS drift
   gate; the DS binding and vocabulary still apply.
+- With typed judgment on, a thread or node run starts with only the preamble
+  parts and design-system components its first message needs, picked by a
+  fixed checklist (`docs/features/preamble-pick.md`). Later messages get the
+  parts they need added to the message, never to the system prompt.
 - Normal chat uses the smaller existing model, endpoint, and node catalogs.
   Setup retains the routing rules needed for judgment.
 - Delegated drawers use leaf context. Orchestrators retain setup context.

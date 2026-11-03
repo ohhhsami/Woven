@@ -99,6 +99,7 @@ Provider capabilities live in `editor/judges.json`. `null` means unpublished and
 - **Animated sprites.** `_typed_fields` beside `_vision_judge` in `editor/serve.py`: facing on every frame, `endState` on the last, same character first vs last, up to 4 frames per request. Results go in the node run's `typedChecks`; the describe gate stays the only thing that rejects a sheet.
 - **Asset generation.** `expect: {...}` on `POST /__asset_generate` builds checks from fields the caller already has.
 - **Preamble.** `typed_judgment_block` in `editor/kinds/capabilities.py` names the text judge, the image judge or "none", and which checks each covers. With both switches off the block is absent.
+- **Preamble pick.** Before a chat thread or node run starts, the text judge answers a fixed checklist about its first message, and the preamble parts and design-system components it confidently does not need are left out (`docs/features/preamble-pick.md`). It removes context, not findings: with no judge, or no answer, the preamble is the full one.
 
 ## Not used for
 
@@ -133,3 +134,4 @@ Provider capabilities live in `editor/judges.json`. `null` means unpublished and
 | DS contract and judgment | `editor/tools/qa/ds_contract.py`, `off_system_units` and `run_jev_pass` in `editor/tools/qa/ds_lint.py` |
 | thresholds, calibration | `editor/tools/qa/jev_thresholds.json`, `editor/tools/qa/jev_calibrate.py` |
 | preamble block | `typed_judgment_block`, `_typed_judgment_state` in `editor/kinds/capabilities.py` |
+| preamble pick | `editor/kinds/preamble_checklist.py`, `editor/preamble_pick.py` |

@@ -12469,6 +12469,8 @@ def _rehydrate_run_from_jsonl(run_id: str, project_root: str,
                 state.split = data["split"]
             if data.get("label") == "spawned" and isinstance(data.get("splitCheck"), dict):
                 state.split_check = data["splitCheck"]
+            if data.get("label") == "spawned" and isinstance(data.get("preamblePick"), dict):
+                state.preamble_pick = data["preamblePick"]
         for job in state.jobs.values():
             if job.get("status") not in run_jobs.TERMINAL:
                 job["status"] = "unknown"
@@ -12773,6 +12775,10 @@ class RunState:
                  # {group, parent} on the plan-check thread a settled split
                  # group opens; None elsewhere. Drives its runs-list badge.
                  "split_check",
+                 # {skip, judge}: the preamble parts the checklist left out at
+                 # spawn (editor/preamble_pick.py). None = the full preamble.
+                 # Re-used on resume so the prompt is byte-identical.
+                 "preamble_pick",
                  # A planning thread's latest plan check (plan_split.check_feed):
                  # the runs list's done / ongoing mark on the plan row.
                  "plan_check",
@@ -12811,6 +12817,7 @@ class RunState:
         self.split = None   # plan-mode split group; set by _run_create
         self.stopped_after_turn = False   # set by _run_stop
         self.split_check = None   # set on a plan-check thread by _run_create
+        self.preamble_pick = None   # set at spawn by _preamble_pick_for
         # A planning thread's latest plan check (plan_split.check_feed), for
         # the runs list's done / ongoing mark on the plan row.
         self.plan_check = None
@@ -16723,7 +16730,7 @@ def _chat_ds_scope_note(project_root: str, branch: str) -> str:
 
 
 def _chat_system_prompt(project_root: str, branch: str, tier: str, prototype: str,
-                        guards: dict = None) -> str:
+                        guards: dict = None, pick: dict = None) -> str:
     """System prompt for an interactive project chat on the claude runtime.
 
     Used by BOTH the initial spawn (_run_create) and /resume (_run_resume) so
@@ -16759,7 +16766,7 @@ def _chat_system_prompt(project_root: str, branch: str, tier: str, prototype: st
     # features that ARE integrated. See kinds/capabilities.py.
     try:
         from kinds.capabilities import capabilities_preamble
-        sys_prompt = sys_prompt + "\n\n" + capabilities_preamble(project_root=project_root, tier=tier, prototype=prototype, guards=guards)
+        sys_prompt = sys_prompt + "\n\n" + capabilities_preamble(project_root=project_root, tier=tier, prototype=prototype, guards=guards, pick=pick)
     except Exception:
         pass
     if _mcp_config_spawn_args(project_root):
@@ -16774,7 +16781,7 @@ def _chat_system_prompt(project_root: str, branch: str, tier: str, prototype: st
 
 def _codex_chat_preamble(agent_id: str, project_root: str, project_id: str,
                          branch: str, tier: str, prototype: str,
-                         guards: dict = None) -> str:
+                         guards: dict = None, pick: dict = None) -> str:
     """Harness preamble body for the argv-prompt runtimes (codex / opencode),
     which have no --append-system-prompt flag: the caller prepends this to
     the user prompt. Shared by the initial spawn (_run_create) AND the fake
@@ -16798,7 +16805,7 @@ def _codex_chat_preamble(agent_id: str, project_root: str, project_id: str,
         )
     try:
         from kinds.capabilities import capabilities_preamble
-        bits.append(capabilities_preamble(project_root=project_root, tier=tier, prototype=prototype, guards=guards))
+        bits.append(capabilities_preamble(project_root=project_root, tier=tier, prototype=prototype, guards=guards, pick=pick))
     except Exception:
         pass
     bits.append(
@@ -17114,11 +17121,11 @@ def _auto_context(state):
     return earlier, reply or None, mode
 
 
-def _auto_judge(guards):
-    """typed_judge.judge bound for the Auto pick (text tier, any set-up judge),
-    or None when typed judgment is off for this chat: Auto is offered only
+def _typed_text_judge(guards, kind):
+    """typed_judge.judge bound for a daemon-side text classifier (text tier,
+    any set-up judge), or None when typed judgment is off for this chat: on
     while one of the two switches is on (the thread's own choice, else
-    Settings), and the daemon holds to the same rule."""
+    Settings)."""
     cfg = dict(_compact_config())
     for k, switch in _JUDGE_GUARD_SWITCH.items():
         v = (guards or {}).get(k)
@@ -17127,8 +17134,14 @@ def _auto_judge(guards):
     if not (cfg.get("jevJudge") or cfg.get("typedJudgeVisual")):
         return None
     return lambda state, questions: typed_judge.judge(
-        state, questions, tier="text", kind="auto_mode",
+        state, questions, tier="text", kind=kind,
         resolve_key=_resolve_provider_key, timeout=15, max_retries=1)
+
+
+def _auto_judge(guards):
+    """The judge for the Auto pick: Auto is offered only while one of the two
+    switches is on, and the daemon holds to the same rule."""
+    return _typed_text_judge(guards, "auto_mode")
 
 
 def _mode_fields(pick, text, guards, prev_echo=None, context=None, prev_mode="normal",
@@ -17180,7 +17193,116 @@ def _mode_send(state, text: str, raw_mode, raw_critic=None):
                                 getattr(state, "project_root", None))
         if refs is not None:
             fields = dict(fields, refs=refs)
+    send, added = _preamble_send(state, send, text)
+    if added:
+        fields = dict(fields, preambleAdded=added)
     return send, fields
+
+
+# ── Preamble pick (editor/preamble_pick.py) ───────────────────────────────
+# Before a chat thread or a node run starts, the typed judge reads its first
+# message against the fixed checklist in kinds/preamble_checklist.py, and the
+# parts of the capabilities preamble it confidently says the work does not
+# need are left out of the system prompt. The pick is stored on the run and
+# its spawned banner, so a resume rebuilds the same prompt. A later message
+# that needs a part left out gets that part put in front of it, never into
+# the system prompt (the prompt cache stays warm), and its echo records
+# `preambleAdded` so each part is added once. Typed judgment off, no judge
+# set up, or every call failing = no pick = the full preamble.
+# Planner subagents keep the full preamble: their briefs describe a check,
+# not work, and the DS checks need the whole component vocabulary.
+
+def _preamble_pick_for(project_root, tier, prototype, guards, message):
+    """The pick for a spawn whose first message is `message`, or None (the
+    full preamble)."""
+    judge = _typed_text_judge(guards, "preamble_pick")
+    if judge is None or not (message or "").strip():
+        return None
+    try:
+        import auto_mode
+        import preamble_pick
+        from kinds.capabilities import capabilities_preamble
+        full = capabilities_preamble(project_root=project_root, tier=tier,
+                                     prototype=prototype, guards=guards)
+        r = preamble_pick.judge_units(full, auto_mode.state_for(message), judge)
+    except Exception as e:
+        print(f"[preamble-pick] full preamble kept: {type(e).__name__}: {e}", flush=True)
+        return None
+    return r if r and r.get("skip") else None
+
+
+def _run_preamble_args(state):
+    """(tier, prototype) a run's preamble is built with, as its spawn did."""
+    if getattr(state, "kind", None) == "node-agent":
+        return getattr(state, "tier", None) or "leaf", getattr(state, "prototype", None)
+    return (_normalize_chat_tier(getattr(state, "tier", None)),
+            getattr(state, "prototype", None) or getattr(state, "branch", None) or "main")
+
+
+def _preamble_told(state):
+    """Ids of the left-out parts earlier messages of this thread carried."""
+    told = set()
+    try:
+        with state.lock:
+            evs = list(state.events)
+    except Exception:
+        return told
+    for ev in evs:
+        d = ev.get("data")
+        if ev.get("type") == "user_message" and isinstance(d, dict) and isinstance(d.get("preambleAdded"), list):
+            told.update(x for x in d["preambleAdded"] if isinstance(x, str))
+    return told
+
+
+def _resume_preamble_pick(state, fresh_session):
+    """The pick a resume rebuilds the preamble with. Resuming the same
+    session: the spawn's pick, so the prompt is byte-identical. A fresh
+    session (a compacted run, a codex replay) has only the user's own words,
+    not the parts later messages carried, so those parts go back in."""
+    pick = getattr(state, "preamble_pick", None)
+    if not pick or not fresh_session:
+        return pick
+    told = _preamble_told(state)
+    return dict(pick, skip=[i for i in (pick.get("skip") or []) if i not in told])
+
+
+def _preamble_send(state, send, text):
+    """(`send` with the left-out preamble parts this message needs put in
+    front, the ids added or None). No judge answer (typed judgment turned
+    off since the spawn, a failed call) adds every part still left out."""
+    skip = (getattr(state, "preamble_pick", None) or {}).get("skip") or []
+    if not skip:
+        return send, None
+    left = [i for i in skip if i not in _preamble_told(state)]
+    if not left:
+        return send, None
+    try:
+        import auto_mode
+        import preamble_pick
+        from kinds.capabilities import capabilities_preamble
+        tier, proto = _run_preamble_args(state)
+        guards = getattr(state, "guards", None)
+        full = capabilities_preamble(project_root=state.project_root, tier=tier,
+                                     prototype=proto, guards=guards)
+        judge = _typed_text_judge(guards, "preamble_pick")
+        r = None
+        if judge is not None:
+            earlier, reply, _work = _auto_context(state)
+            r = preamble_pick.judge_units(
+                full, auto_mode.state_for(text, earlier=earlier, last_reply=reply), judge, only=left)
+        need = [i for i in left if i not in set(r["skip"])] if r else left
+        body = preamble_pick.extract(full, need) if need else ""
+    except Exception as e:
+        print(f"[preamble-pick] no parts added: {type(e).__name__}: {e}", flush=True)
+        return send, None
+    if not need:
+        return send, None
+    if not body.strip():
+        return send, need   # those parts are gone from the preamble now
+    return ("<harness-rules-added>\n"
+            "These parts of your harness rules were left out when this thread started, and this "
+            "message needs them. They hold like the rest of your system prompt.\n\n"
+            + body + "\n</harness-rules-added>\n\n" + send), need
 
 
 # ── Project references (editor/references.py) ─────────────────────────────
@@ -20632,6 +20754,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         _node_context = _delegated_context(project_root, {"parent": getattr(self, "_parent_run_id", None)}, {})
         _node_context["prototype"] = _node_context.get("prototype") or branch
         _node_tier = None
+        _node_pick = None
         if not bare:
             try:
                 from kinds.capabilities import capabilities_preamble
@@ -20639,10 +20762,15 @@ class H(http.server.SimpleHTTPRequestHandler):
                 # an orchestrator; the leaf tier is ~25K tokens slimmer.
                 _tier = "setup" if "orchestrator" in (node_id or "").lower() else "leaf"
                 _node_tier = _tier   # recorded on the RunState below for resume weight
+                # A node run is a child thread: the checklist reads its own brief.
+                _node_pick = _preamble_pick_for(project_root, _tier, _node_context.get("prototype"),
+                                                _node_context.get("guards"), prompt_text)
                 sys_prompt += "\n\n" + capabilities_preamble(project_root=project_root, tier=_tier,
-                    prototype=_node_context.get("prototype"), guards=_node_context.get("guards"))
+                    prototype=_node_context.get("prototype"), guards=_node_context.get("guards"),
+                    pick=_node_pick)
             except Exception:
                 _node_tier = None
+                _node_pick = None
         sys_prompt += "\n\n" + system_prompt
         # Delivery differs per runtime (mirrors _run_create): claude takes the
         # preamble via --append-system-prompt + an explicit --add-dir write grant;
@@ -20701,6 +20829,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         state.tier = _node_tier
         state.guards = _node_context.get("guards")
         state.prototype = _node_context.get("prototype")
+        state.preamble_pick = _node_pick
         state.model = _omodel
         state.execution_profile = profile
         state.modifying = True
@@ -20733,6 +20862,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             "nodeId": node_id,
             "tier": _node_tier,
             "prototype": state.prototype, "guards": state.guards, "model": state.model,
+            **({"preamblePick": _node_pick} if _node_pick else {}),
             # remaining build-chain at spawn: persisted so a daemon restart
             # mid-chain is at least VISIBLE after rehydrate (the in-memory
             # chain_rest dies with the process table).
@@ -35105,6 +35235,36 @@ class H(http.server.SimpleHTTPRequestHandler):
         in capabilities.py.
         `?project=<id>` scopes it to that project's orchestrator disable list."""
         section = _qs_get(qs or {}, "section")
+        if section == "part":
+            # A part of the preamble the checklist left out at spawn
+            # (editor/preamble_pick.py), fetched by the agent itself: built
+            # the way that run's preamble was. `id` may list several, comma
+            # separated, as the "not loaded yet" index names them.
+            rid = _qs_get(qs or {}, "run") or ""
+            with RUNS_LOCK:
+                state = RUNS.get(rid)
+            if state is None:
+                return self._reply(404, {"error": "unknown run - pass run=$TH_RUN_ID"})
+            ids = [i.strip() for i in (_qs_get(qs or {}, "id") or "").split(",") if i.strip()]
+            try:
+                import preamble_pick
+                from kinds.capabilities import capabilities_preamble
+                tier, proto = _run_preamble_args(state)
+                full = capabilities_preamble(project_root=state.project_root, tier=tier, prototype=proto,
+                                             guards=getattr(state, "guards", None))
+                text = preamble_pick.extract(full, ids)
+            except Exception as e:
+                return self._reply(500, {"error": f"part load failed: {e}"})
+            if not text:
+                return self._reply(404, {"error": "no such part", "id": ids,
+                                         "parts": (getattr(state, "preamble_pick", None) or {}).get("skip") or []})
+            body = text.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/markdown; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if section == "orchestrators":
             try:
                 from kinds.capabilities import orchestrator_routing_text
@@ -39146,11 +39306,16 @@ class H(http.server.SimpleHTTPRequestHandler):
         wants_discovery     = False
         wants_orchestration = False
         include_views       = False
+        # The checklist pick (see _preamble_pick_for): the parts of the
+        # preamble this thread's first message does not need. Fixed at spawn
+        # like the tier, persisted on the banner, re-used on resume.
+        _chat_preamble_pick = (_preamble_pick_for(project_root, _chat_tier, _chat_proto, _chat_guards, user_prompt)
+                               if kind == "freeform" else None)
         if agent_id == "claude":
             # Shared with /resume via _chat_system_prompt so a resumed chat
             # rebuilds this byte-identically (see that helper's docstring).
             sys_prompt = _chat_system_prompt(project_root, branch, _chat_tier, _chat_proto,
-                                             guards=_chat_guards)
+                                             guards=_chat_guards, pick=_chat_preamble_pick)
             spawn_args += ["--append-system-prompt", sys_prompt]
         elif agent_id in ("codex", "opencode", "gemini"):
             # Codex chats get the SAME capabilities preamble as Claude
@@ -39172,7 +39337,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             # via _codex_chat_preamble (a resume without it loses every rule).
             codex_preamble = _codex_chat_preamble(
                 agent_id, project_root, project_id, branch, _chat_tier, _chat_proto,
-                guards=_chat_guards)
+                guards=_chat_guards, pick=_chat_preamble_pick)
             prompt_text = (
                 "===== HARNESS PREAMBLE =====\n"
                 + codex_preamble
@@ -39237,6 +39402,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         state.tier = _chat_tier   # "setup" | "normal" | "scoped"
         state.prototype = _chat_proto   # scoped-preamble target; re-used on resume
         state.guards = _chat_guards     # per-thread check toggles; re-used on resume
+        state.preamble_pick = _chat_preamble_pick   # re-used on resume
         state.model = agent_model or None   # Settings > Agent model; re-applied on resume
         state.execution_profile = profile
         state.split = _split            # plan-mode split group, or None
@@ -39280,6 +39446,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             "prototype": _chat_proto,
             "guards": _chat_guards,
             "model": agent_model or None,
+            **({"preamblePick": _chat_preamble_pick} if _chat_preamble_pick else {}),
             # the split group survives a restart through this field alone
             **({"split": _split} if _split else {}),
             **({"splitCheck": _split_check} if _split_check else {}),
@@ -40485,7 +40652,8 @@ class H(http.server.SimpleHTTPRequestHandler):
             state.branch,
             _normalize_chat_tier(getattr(state, "tier", None)),
             (getattr(state, "prototype", None) or state.branch or "main"),
-            guards=_normalize_chat_guards(getattr(state, "guards", None)))
+            guards=_normalize_chat_guards(getattr(state, "guards", None)),
+            pick=_resume_preamble_pick(state, fresh_session=True))
         if (state.kind or "").startswith("planner:"):
             planner_type = state.kind.split(":", 1)[1].removeprefix("woven:")
             if not re.fullmatch(r"[A-Za-z0-9_-]+", planner_type):
@@ -40774,7 +40942,8 @@ class H(http.server.SimpleHTTPRequestHandler):
             _proto = (getattr(state, "prototype", None) or state.branch or "main")
             _guards = _normalize_chat_guards(getattr(state, "guards", None))
             sys_prompt = _chat_system_prompt(state.project_root, state.branch, _tier, _proto,
-                                             guards=_guards)
+                                             guards=_guards,
+                                             pick=_resume_preamble_pick(state, fresh_session=not state.session_id))
             spawn_args += ["--append-system-prompt", sys_prompt]
         if state.session_id:
             spawn_args += ["--resume", state.session_id]

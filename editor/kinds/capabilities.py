@@ -1951,7 +1951,22 @@ class _SkipCatalog(Exception):
 
 
 def capabilities_preamble(project_root: Optional[str] = None, tier: str = "full", prototype: Optional[str] = None,
-                          guards: Optional[dict] = None, jev: Any = None) -> str:
+                          guards: Optional[dict] = None, jev: Any = None, pick: Optional[dict] = None) -> str:
+    """The preamble below, cut to a spawn's `pick` (editor/preamble_pick.py):
+    the parts the typed judge, reading the fixed checklist in
+    kinds/preamble_checklist.py, said the spawn's first message does not
+    need. No pick = the full preamble, byte-identical."""
+    text = _capabilities_preamble_full(project_root, tier=tier, prototype=prototype, guards=guards, jev=jev)
+    if not pick:
+        return text
+    try:
+        return _editor_import("preamble_pick").apply(text, pick)
+    except Exception:
+        return text
+
+
+def _capabilities_preamble_full(project_root: Optional[str] = None, tier: str = "full", prototype: Optional[str] = None,
+                                guards: Optional[dict] = None, jev: Any = None) -> str:
     """A compact summary to inject into every spawn's system prompt. Includes
     the names + one-line purposes - not the full catalog - so the agent
     knows what EXISTS without burning 3KB of tokens. For details the agent
