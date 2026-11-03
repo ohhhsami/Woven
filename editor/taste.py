@@ -19,6 +19,18 @@ Taste lives in the workspace as plain notes the user can open in any Markdown ed
                               roster line they had (restorable; applied again
                               after an app update)
 
+Several tastes: the vault root above is the user's own ("mine"). A brand is a
+folder of its own with the same layout for marks:
+
+  taste/brands/<slug>/_brand.md       name, and the brand's description as body
+  taste/brands/<slug>/pins/<card>.md  that brand's marks
+  taste/brands/<slug>/regions/        that brand's named map regions
+
+Own pin records and images always stay in taste/pins/; a pin's "home" names
+the taste it was pinned for. A project follows one brand, named in
+<project>/.brand.json; its builds read the brand first and the user's own
+taste where the brand says nothing (digest(project=...)).
+
 Every mark has a scope: "global", a kind ("vibe" / "pattern") or one family
 prefix ("photo", "material", "font", ...). A no that holds for materials
 only never leaks into photography.
@@ -60,7 +72,7 @@ def bind(serve_module) -> None:
 _LOCK = threading.RLock()
 
 FIELDS = ("id", "ref", "family", "title", "pol", "tags", "regions", "suggested", "source",
-          "images", "proposal", "createdAt", "updatedAt")
+          "images", "proposal", "home", "createdAt", "updatedAt")
 CLIP_MODEL = "Xenova/clip-vit-base-patch32"   # the page's embedding model (board.js BD_CLIP_MODEL)
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
                ".webp": "image/webp", ".gif": "image/gif"}
@@ -71,6 +83,9 @@ TURNED_DOWN_SHOWN = 300                        # finds the user turned down, kep
 ID_RE = re.compile(r"^(e|p|f|g|o):[A-Za-z0-9._ +-]{1,120}$")
 TAG_RE = re.compile(r"(?<![\w&/#])#([A-Za-z][\w/-]{0,39})")
 LINK_RE = re.compile(r"\[\[([^\]|#\n]{1,120})(?:\|[^\]\n]*)?\]\]")
+MINE = "mine"                                  # the user's own taste: the vault root
+BRAND_SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
+BRAND_FILE = ".brand.json"                     # per project, at its root: {"brand": "<slug>"}
 
 
 # ── paths ──────────────────────────────────────────────────────────────────
@@ -93,6 +108,31 @@ def _removed_root() -> str:
 
 def _lib() -> str:
     return os.path.join(S.INSTALL_ROOT, "catalog")
+
+
+def _brand_dir(slug: str) -> str:
+    return _p("brands", slug)
+
+
+def brand_exists(slug) -> bool:
+    slug = str(slug or "")
+    return slug != MINE and bool(BRAND_SLUG.match(slug)) \
+        and os.path.isfile(os.path.join(_brand_dir(slug), "_brand.md"))
+
+
+def taste_name(taste) -> str:
+    """A valid taste: "mine" when empty, or an existing brand (else ValueError)."""
+    t = str(taste or "").strip().lower()
+    if not t or t == MINE:
+        return MINE
+    if not brand_exists(t):
+        raise ValueError("no brand %r" % t)
+    return t
+
+
+def _tp(taste, *parts) -> str:
+    """A path inside one taste: the vault root for mine, the brand's folder otherwise."""
+    return _p(*parts) if taste in (None, "", MINE) else os.path.join(_brand_dir(taste), *parts)
 
 
 def fname(card_id: str) -> str:
@@ -142,13 +182,13 @@ def _parse(text: str) -> dict:
     return note
 
 
-def _note_path(card_id: str) -> str:
-    return _p("pins", fname(card_id) + ".md")
+def _note_path(card_id: str, taste: str = MINE) -> str:
+    return _tp(taste, "pins", fname(card_id) + ".md")
 
 
-def load_note(card_id: str) -> dict:
+def load_note(card_id: str, taste: str = MINE) -> dict:
     try:
-        with open(_note_path(card_id), encoding="utf-8") as f:
+        with open(_note_path(card_id, taste), encoding="utf-8") as f:
             note = _parse(f.read())
     except FileNotFoundError:
         return {}
@@ -156,8 +196,8 @@ def load_note(card_id: str) -> dict:
     return note
 
 
-def _save_note(note: dict) -> None:
-    path = _note_path(note["id"])
+def _save_note(note: dict, taste: str = MINE) -> None:
+    path = _note_path(note["id"], taste)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -165,10 +205,10 @@ def _save_note(note: dict) -> None:
     os.replace(tmp, path)
 
 
-def all_notes() -> dict:
-    """{card id: note} for every note in taste/pins/."""
+def all_notes(taste: str = MINE) -> dict:
+    """{card id: note} for every note in one taste's pins/."""
     out = {}
-    d = _p("pins")
+    d = _tp(taste, "pins")
     try:
         names = os.listdir(d)
     except FileNotFoundError:
@@ -256,15 +296,18 @@ def _pol(v) -> int:
 
 
 def _is_empty(note: dict) -> bool:
+    # an own pin's record (ref "own") stays even with no marks; another
+    # taste's marks-only note on that pin goes like any other
     return (not note.get("pol") and not note.get("tags") and not note.get("regions")
-            and not (note.get("notes") or "").strip() and not note["id"].startswith("o:"))
+            and not (note.get("notes") or "").strip() and note.get("ref") != "own")
 
 
 def save_marks(body: dict) -> dict:
     """Create or update a card's note from the page. Only the fields sent change."""
     card_id = _check_id(body.get("id"))
+    taste = taste_name(body.get("taste"))
     with _LOCK:
-        note = load_note(card_id) or {"id": card_id, "ref": card_id, "createdAt": time.time()}
+        note = load_note(card_id, taste) or {"id": card_id, "ref": card_id, "createdAt": time.time()}
         family = str(body.get("family") or note.get("family") or "")
         if family:
             note["family"] = family if family in _catalog.BY_PREFIX or card_id.startswith("o:") else note.get("family", "")
@@ -283,11 +326,11 @@ def save_marks(body: dict) -> dict:
         note["updatedAt"] = time.time()
         if _is_empty(note):
             try:
-                os.remove(_note_path(card_id))
+                os.remove(_note_path(card_id, taste))
             except FileNotFoundError:
                 pass
             return {"ok": True, "note": {"id": card_id}, "deleted": True}
-        _save_note(note)
+        _save_note(note, taste)
     return {"ok": True, "note": note_view(note)}
 
 
@@ -391,6 +434,7 @@ def create_own(body: dict) -> dict:
         raise ValueError("only PNG, JPEG, WebP or GIF images can be pinned")
     if len(data) > MAX_IMAGE:
         raise ValueError("that image is too large (over 20 MB)")
+    home = taste_name(body.get("taste"))
     card_id = "o:" + uuid.uuid4().hex[:10]
     with _LOCK:
         d = _p("pins", fname(card_id))
@@ -401,7 +445,7 @@ def create_own(body: dict) -> dict:
         now = time.time()
         note = {"id": card_id, "ref": "own", "title": title or "Untitled pin", "source": source,
                 "images": [name], "createdAt": now, "updatedAt": now,
-                "notes": str(body.get("notes") or "")[:20000]}
+                "home": "" if home == MINE else home, "notes": str(body.get("notes") or "")[:20000]}
         _save_note(note)
     try:
         if S is not None and getattr(S, "_caretaker", None) and hasattr(S._caretaker, "pins_added"):
@@ -418,7 +462,9 @@ def _own_item(note: dict) -> dict:
     return {"id": note["id"], "source": "own", "family": fam if fam in _catalog.BY_PREFIX else "",
             "kind": _catalog.kind_of(fam) if fam in _catalog.BY_PREFIX else "",
             "title": note.get("title") or "Untitled pin", "summary": "", "sourceUrl": note.get("source") or "",
-            "images": imgs, "createdAt": note.get("createdAt") or 0, "proposal": note.get("proposal") or ""}
+            "images": imgs, "createdAt": note.get("createdAt") or 0, "proposal": note.get("proposal") or "",
+            # a pin pinned for a brand that was since deleted counts as the user's own
+            "home": note["home"] if brand_exists(note.get("home")) else MINE}
 
 
 def _own_url(f: str, name: str) -> str:
@@ -448,20 +494,22 @@ def set_suggested(card_id: str, data: dict) -> dict:
 
 
 def rename_card(old: str, new: str) -> None:
-    """Marks follow a card that changes id (a Google Fonts family once installed)."""
+    """Marks follow a card that changes id (a Google Fonts family once
+    installed, a find added to the catalog), in every taste."""
     old, new = _check_id(old), _check_id(new)
     with _LOCK:
-        note = load_note(old)
-        if not note or load_note(new):
-            return
-        note["id"], note["ref"] = new, new
-        _save_note(note)
-        os.remove(_note_path(old))
+        for taste in [MINE] + brand_slugs():
+            note = load_note(old, taste)
+            if not note or load_note(new, taste):
+                continue
+            note["id"], note["ref"] = new, new
+            _save_note(note, taste)
+            os.remove(_note_path(old, taste))
 
 
-def font_taste(slug: str) -> dict:
-    """The user's marks on an installed font family, for GET /__fonts."""
-    note = load_note("f:" + slug)
+def font_taste(slug: str, taste: str = MINE) -> dict:
+    """One taste's marks on an installed font family, for GET /__fonts."""
+    note = load_note("f:" + slug, taste)
     if not note:
         return {}
     return {"pol": note.get("pol") or 0, "tags": [{"tag": t["tag"], "pol": t.get("pol") or 0}
@@ -989,9 +1037,16 @@ def _taste_view(note: dict) -> dict:
             "suggested": note.get("suggested") or None}
 
 
-def board() -> dict:
+def board(taste: str = MINE) -> dict:
+    """Every card, with one taste's marks on it (a brand also sends the
+    user's own marks as `mine`, for the gaps the brand leaves)."""
+    try:
+        taste = taste_name(taste)
+    except ValueError:
+        taste = MINE          # a brand deleted since the page remembered it
     payload = S.H.catalog_payload()
-    notes = all_notes()
+    mine = all_notes(MINE)
+    notes = mine if taste == MINE else all_notes(taste)
     roster, index = _roster_labels(), _index_labels()
     items = []
     for g in payload.get("groups") or []:
@@ -1023,7 +1078,8 @@ def board() -> dict:
                       "jobLabel": p.get("jobLabel") or "", "button": p.get("button") or "",
                       "deliverable": p.get("deliverable") or "", "createdAt": p.get("createdAt") or 0,
                       "font": p.get("font") or None, "labels": [], "reason": p.get("reason") or "",
-                      "decidedAt": p.get("decidedAt") or 0})
+                      "decidedAt": p.get("decidedAt") or 0,
+                      "forTaste": p["taste"] if brand_exists(p.get("taste")) else MINE})
     try:
         fonts = S._list_global_fonts()
     except Exception:
@@ -1035,17 +1091,23 @@ def board() -> dict:
                                "roles": ft.get("roles") or [], "weights": ft.get("weights") or [],
                                "hasItalic": bool(ft.get("hasItalic")), "faceCount": ft.get("faceCount") or 1},
                       "labels": [x for x in [norm_tag(ft.get("cat"))] + [norm_tag(r) for r in ft.get("roles") or []] if x]})
-    for nid, note in notes.items():
-        if nid.startswith("o:"):
+    for nid, note in mine.items():
+        if nid.startswith("o:") and note.get("ref") == "own":
             items.append(_own_item(note))
     for it in items:
         note = notes.get(it["id"]) or {}
         it["taste"] = _taste_view(note)
-        if it.get("status") == "rejected" and "pol" not in note:
+        if it.get("status") == "rejected" and it.get("forTaste") == taste and "pol" not in note:
             # turned down with no mark of its own (before the board kept
             # marks, or only tagged since): a "no" all the same
             it["taste"] = dict(it["taste"] or {"tags": [], "regions": 0, "notes": False, "suggested": None},
                                pol=-1, updatedAt=(it["taste"] or {}).get("updatedAt") or it.get("decidedAt") or 0)
+        if taste != MINE:
+            m = mine.get(it["id"]) or {}
+            if m.get("pol") or m.get("tags"):
+                it["mine"] = {"pol": m.get("pol") or 0, "tags": [{"tag": t["tag"], "pol": t.get("pol") or 0,
+                                                                  "scope": t.get("scope") or "global"}
+                                                                 for t in m.get("tags") or []]}
     tags = {}
     for it in items:
         for t in (it["taste"] or {}).get("tags") or []:
@@ -1065,7 +1127,8 @@ def board() -> dict:
         pass
     # Marks on Google Fonts cards (those cards are listed by the page, not here).
     gtaste = {nid: _taste_view(n) for nid, n in notes.items() if nid.startswith("g:")}
-    return {"ok": True, "kinds": list(_catalog.KINDS), "gtaste": gtaste, "regions": regions(),
+    return {"ok": True, "kinds": list(_catalog.KINDS), "gtaste": gtaste, "regions": regions(taste),
+            "active": taste, "tastes": list_tastes(),
             "families": [{"key": f["prefix"], "label": f["label"], "kind": f["kind"]} for f in _catalog.FAMILIES],
             "items": items, "tags": sorted(tags.values(), key=lambda r: -r["count"]), "removed": removed}
 
@@ -1113,16 +1176,16 @@ def _vec(b64: str) -> list:
     return list(struct.unpack("<%df" % (len(raw) // 4), raw))
 
 
-def _region_path(name: str) -> str:
+def _region_path(name: str, taste: str = MINE) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", (name or "").lower()).strip("-")[:60]
     if not slug:
         raise ValueError("name the region")
-    return _p("regions", slug + ".md")
+    return _tp(taste, "regions", slug + ".md")
 
 
-def regions() -> list:
+def regions(taste: str = MINE) -> list:
     out = []
-    d = _p("regions")
+    d = _tp(taste, "regions")
     for n in sorted(os.listdir(d)) if os.path.isdir(d) else []:
         if n.endswith(".md"):
             try:
@@ -1138,7 +1201,7 @@ def regions() -> list:
 
 def save_region(body: dict) -> dict:
     name = str(body.get("name") or "").strip()[:80]
-    path = _region_path(name)
+    path = _region_path(name, taste_name(body.get("taste")))
     if body.get("delete"):
         try:
             os.remove(path)
@@ -1187,11 +1250,12 @@ def _covers(scope: str, family: str) -> bool:
     return scope == family or scope == _catalog.kind_of(family)
 
 
-def digest(family: str = "") -> str:
-    """A short plain-text summary of the user's taste for agents. With a
-    family, only marks whose scope covers it (global, its kind, itself)."""
-    family = family if family in _catalog.BY_PREFIX else ""
-    notes = all_notes()
+def _digest_block(family: str, taste: str, title: list, cap: int, near: bool = True,
+                  gone: bool = True, empty: str = "Nothing marked yet."):
+    """One taste's marks as plain text, and whether it has any that cover the
+    family. With a family, only marks whose scope covers it (global, its
+    kind, itself)."""
+    notes = all_notes(taste)
     tag_score = {}
     liked, disliked, recent = [], [], []
     for nid, n in notes.items():
@@ -1213,8 +1277,8 @@ def digest(family: str = "") -> str:
         return ", ".join("%s%s" % (t, "" if s == "global" else " (%s)" % s) for (t, s), _ in pairs)
     likes = sorted([kv for kv in tag_score.items() if kv[1] > 0], key=lambda kv: -kv[1])[:20]
     dislikes = sorted([kv for kv in tag_score.items() if kv[1] < 0], key=lambda kv: kv[1])[:20]
-    lines = ["# The user's taste%s" % (" for %s" % _catalog.BY_PREFIX[family]["label"] if family else ""),
-             "Marks are scoped: (photo) means it holds for that family only; no scope means everywhere."]
+    lines = list(title) + ["Marks are scoped: (photo) means it holds for that family only; no scope means everywhere."]
+    head = len(lines)
     if likes:
         lines.append("Liked tags: " + fmt(likes))
     if dislikes:
@@ -1223,9 +1287,10 @@ def digest(family: str = "") -> str:
         lines.append("Liked cards: " + ", ".join(sorted(liked)[:30]))
     if disliked:
         lines.append("Disliked cards: " + ", ".join(sorted(disliked)[:30]))
-    for _, title, text in sorted(recent, reverse=True)[:5]:
-        lines.append("Note on %s: %s" % (title, re.sub(r"\s+", " ", text)[:200]))
-    for r in regions()[:6]:
+    marked = len(lines) > head
+    for _, name, text in sorted(recent, reverse=True)[:5]:
+        lines.append("Note on %s: %s" % (name, re.sub(r"\s+", " ", text)[:200]))
+    for r in regions(taste)[:6]:
         tags = {}
         for m in r["members"]:
             for t in (notes.get(m) or {}).get("tags") or []:
@@ -1237,18 +1302,254 @@ def digest(family: str = "") -> str:
             r["name"], mood, len(r["members"]), "; tags " + top if top else "",
             ", ".join(m.split(":", 1)[1] for m in r["members"][:4])))
     try:
-        near = _near_liked(board()["items"], CLIP_MODEL) if not family else []
+        near_ids = _near_liked(board(taste)["items"], CLIP_MODEL) if near and not family else []
     except Exception:
-        near = []
-    if near:
-        lines.append("Near what they like, not marked yet (worth showing them): " + ", ".join(near))
-    gone = [r["slug"] for r in removed_entries()]
-    if gone:
-        lines.append("Removed from the catalog (not a dislike, just not wanted): " + ", ".join(gone[:30]))
-    if len(lines) == 2:
-        lines.append("Nothing marked yet.")
+        near_ids = []
+    if near_ids:
+        lines.append("Near what they like, not marked yet (worth showing them): " + ", ".join(near_ids))
+    removed = [r["slug"] for r in removed_entries()] if gone else []
+    if removed:
+        lines.append("Removed from the catalog (not a dislike, just not wanted): " + ", ".join(removed[:30]))
+    if len(lines) == head:
+        lines.append(empty)
     out = "\n".join(lines)
-    return out[:1500] + ("\n" if len(out) <= 1500 else "...\n")
+    return out[:cap] + ("\n" if len(out) <= cap else "...\n"), marked
+
+
+def digest(family: str = "", taste: str = MINE, project: str = "") -> str:
+    """A short plain-text summary of taste for agents. A project that follows
+    a brand (or an explicit brand taste) gets the brand first, then the
+    user's own taste for where the brand says nothing; otherwise the user's
+    own taste alone, as it always was."""
+    family = family if family in _catalog.BY_PREFIX else ""
+    label = _catalog.BY_PREFIX[family]["label"] if family else ""
+    brand = project_brand(project) if project else ""
+    if not brand and brand_exists(taste):
+        brand = taste
+    if not brand:
+        return _digest_block(family, MINE, ["# The user's taste%s" % (" for %s" % label if family else "")], 1500)[0]
+    b = load_brand(brand)
+    title = ["# Brand taste: %s%s (%s)" % (b["name"], " for %s" % label if family else "",
+                                          "this project follows it" if project else "a brand")]
+    if b["description"].strip():
+        title.append("About the brand: " + re.sub(r"\s+", " ", b["description"]).strip()[:400])
+    title.append("Where the brand says something below, it wins over the user's own taste.")
+    empty = ("The brand has no marks for %s yet: lean on the user's own taste below." % label if family
+             else "The brand has nothing marked yet: lean on the user's own taste below.")
+    btext, marked = _digest_block(family, brand, title, 1500, gone=False, empty=empty)
+    if family and not marked and empty not in btext:
+        btext = btext.rstrip("\n") + "\n" + empty + "\n"
+    mtext, _ = _digest_block(family, MINE, ["# The user's own taste (use only where the brand is silent)"], 900,
+                             near=False)
+    return btext + mtext
+
+
+# ── brands ─────────────────────────────────────────────────────────────────
+# A brand is a named taste: a client's or product's eye, apart from the
+# user's own. A project follows at most one (<project>/.brand.json); a global
+# design system may name the brand it belongs to (meta.json "brand"), which
+# the new-project wizard uses to preselect it.
+
+def brand_slugs() -> list:
+    d = _p("brands")
+    return [n for n in sorted(os.listdir(d)) if brand_exists(n)] if os.path.isdir(d) else []
+
+
+def load_brand(slug: str) -> dict:
+    try:
+        with open(os.path.join(_brand_dir(slug), "_brand.md"), encoding="utf-8") as f:
+            b = _parse(f.read())
+    except FileNotFoundError:
+        return {}
+    return {"slug": slug, "name": str(b.get("name") or slug), "description": b.get("notes") or "",
+            "createdAt": b.get("createdAt") or 0}
+
+
+def _save_brand(slug: str, name: str, description: str, created: float) -> None:
+    d = _brand_dir(slug)
+    os.makedirs(os.path.join(d, "pins"), exist_ok=True)
+    desc = (description or "").strip()
+    text = "---\nname: %s\ncreatedAt: %s\n---\n%s" % (json.dumps(name, ensure_ascii=False), json.dumps(created),
+                                                    desc + "\n" if desc else "")
+    path = os.path.join(d, "_brand.md")
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(path + ".tmp", path)
+
+
+def _count_notes(taste: str) -> int:
+    d = _tp(taste, "pins")
+    return sum(1 for n in os.listdir(d) if n.endswith(".md")) if os.path.isdir(d) else 0
+
+
+def _global_ds_metas() -> list:
+    try:
+        root = S._global_ds_root()
+    except Exception:
+        return []
+    out = []
+    for gid in sorted(os.listdir(root)) if os.path.isdir(root) else []:
+        if gid.startswith("."):
+            continue
+        try:
+            with open(os.path.join(root, gid, "meta.json"), encoding="utf-8") as f:
+                meta = json.load(f)
+        except Exception:
+            continue
+        if isinstance(meta, dict):
+            out.append((gid, meta))
+    return out
+
+
+def _read_brand_file(root: str) -> str:
+    if not root:
+        return ""
+    try:
+        with open(os.path.join(root, BRAND_FILE), encoding="utf-8") as f:
+            b = str((json.load(f) or {}).get("brand") or "")
+    except Exception:
+        return ""
+    return b if brand_exists(b) else ""
+
+
+def write_brand_file(root: str, brand: str) -> None:
+    """Point a project folder at a brand ("" or "mine" clears it)."""
+    path = os.path.join(root, BRAND_FILE)
+    if not brand or brand == MINE:
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+        return
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        json.dump({"brand": brand}, f, indent=2)
+        f.write("\n")
+    os.replace(path + ".tmp", path)
+
+
+def _project_dir(project: str) -> str:
+    if not project:
+        return ""
+    try:
+        return S.resolve_project_root({"project": project})
+    except Exception:
+        return ""
+
+
+def project_brand(project: str) -> str:
+    """The brand a project follows, or "" (the user's own taste only)."""
+    return _read_brand_file(_project_dir(project))
+
+
+def set_project_brand(project: str, brand) -> dict:
+    root = _project_dir(project)
+    if not root:
+        raise ValueError("no such project %r" % project)
+    brand = taste_name(brand)
+    write_brand_file(root, brand)
+    return {"ok": True, "project": project, "brand": "" if brand == MINE else brand}
+
+
+def _brand_usage() -> dict:
+    """{brand: {"projects": [...], "designSystems": [...]}} that name it."""
+    out = {}
+    try:
+        projects = S._list_projects()
+    except Exception:
+        projects = []
+    for pr in projects:
+        b = _read_brand_file(pr.get("path") or "")
+        if b:
+            out.setdefault(b, {"projects": [], "designSystems": []})["projects"].append(
+                {"id": pr["id"], "label": pr.get("label") or pr["id"]})
+    for gid, meta in _global_ds_metas():
+        b = str(meta.get("brand") or "")
+        if brand_exists(b):
+            out.setdefault(b, {"projects": [], "designSystems": []})["designSystems"].append(
+                {"id": gid, "label": meta.get("label") or gid})
+    return out
+
+
+def list_tastes() -> list:
+    usage = _brand_usage()
+    out = [{"slug": MINE, "name": "Mine", "brand": False, "description": "", "marks": _count_notes(MINE)}]
+    for slug in brand_slugs():
+        u = usage.get(slug) or {}
+        out.append(dict(load_brand(slug), brand=True, marks=_count_notes(slug),
+                        projects=u.get("projects") or [], designSystems=u.get("designSystems") or []))
+    return out
+
+
+def brand_op(body: dict) -> dict:
+    """create / rename / describe / delete / restore / link-ds, from the page."""
+    op = str(body.get("op") or "")
+    with _LOCK:
+        if op == "create":
+            name = re.sub(r"\s+", " ", str(body.get("name") or "")).strip()[:80]
+            if not name:
+                raise ValueError("name the brand")
+            base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:36] or "brand"
+            slug, i = base, 2
+            while slug == MINE or os.path.exists(_brand_dir(slug)):
+                slug, i = "%s-%d" % (base, i), i + 1
+            _save_brand(slug, name, str(body.get("description") or "")[:4000], time.time())
+            return {"ok": True, "brand": load_brand(slug)}
+        if op == "restore":
+            slug = str(body.get("slug") or "")
+            tdir = _p(".trash", "brands")
+            cands = sorted(n for n in os.listdir(tdir) if n.rsplit("-", 1)[0] == slug) if os.path.isdir(tdir) else []
+            if not cands or os.path.exists(_brand_dir(slug)):
+                raise ValueError("nothing to restore for brand %r" % slug)
+            os.makedirs(_p("brands"), exist_ok=True)
+            shutil.move(os.path.join(tdir, cands[-1]), _brand_dir(slug))
+            return {"ok": True, "brand": load_brand(slug)}
+        slug = taste_name(body.get("slug"))
+        if slug == MINE:
+            raise ValueError("that is your own taste, not a brand")
+        b = load_brand(slug)
+        if op == "rename":
+            name = re.sub(r"\s+", " ", str(body.get("name") or "")).strip()[:80]
+            if not name:
+                raise ValueError("name the brand")
+            _save_brand(slug, name, b["description"], b["createdAt"])
+        elif op == "describe":
+            _save_brand(slug, b["name"], str(body.get("description") or "")[:4000], b["createdAt"])
+        elif op == "delete":
+            dest = _p(".trash", "brands", "%s-%d" % (slug, int(time.time() * 1000)))
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            shutil.move(_brand_dir(slug), dest)
+            return {"ok": True, "deleted": slug}
+        elif op == "link-ds":
+            want = {str(x) for x in body.get("designSystems") or []}
+            for gid, meta in _global_ds_metas():
+                if (gid in want) == (meta.get("brand") == slug):
+                    continue
+                if gid in want:
+                    meta["brand"] = slug
+                else:
+                    meta.pop("brand", None)
+                path = os.path.join(S._global_ds_root(), gid, "meta.json")
+                with open(path + ".tmp", "w", encoding="utf-8") as f:
+                    json.dump(meta, f, indent=2, ensure_ascii=False)
+                    f.write("\n")
+                os.replace(path + ".tmp", path)
+        else:
+            raise ValueError("unknown brand op %r" % op)
+    return {"ok": True, "brand": load_brand(slug)}
+
+
+def fonts_taste(project: str = "") -> str:
+    """Which taste GET /__fonts reads for a project: its brand once the brand
+    has marked any font, else the user's own (brand first, mine for the gaps)."""
+    brand = project_brand(project) if project else ""
+    if not brand:
+        return MINE
+    for nid, n in all_notes(brand).items():
+        if nid[:2] in ("f:", "g:") and (n.get("pol") or n.get("tags")):
+            return brand
+        if any(t.get("pol") and t.get("scope") == "font" for t in n.get("tags") or []):
+            return brand
+    return MINE
 
 
 # ── HTTP ───────────────────────────────────────────────────────────────────
@@ -1287,7 +1588,7 @@ def _from_page(h) -> bool:
 def handle_get(h, path: str, qs):
     try:
         if path == "/__catalog/board":
-            return h._reply(200, board())
+            return h._reply(200, board(_q(qs, "taste")))
         if path == "/__thumb":
             p = thumb(_q(qs, "src"), int(_q(qs, "w") or 480))
             if not p:
@@ -1295,14 +1596,21 @@ def handle_get(h, path: str, qs):
             return _send_file(h, p)
         if path == "/__taste/pin":
             card_id = _check_id(_q(qs, "id"))
-            note = load_note(card_id)
+            taste = taste_name(_q(qs, "taste"))
+            note = load_note(card_id, taste)
             view = note_view(note) if note else {"id": card_id, "tagsAll": [], "links": []}
-            view["backlinks"] = backlinks(card_id, note.get("title") or "")
+            view["backlinks"] = backlinks(card_id, note.get("title") or "", all_notes(taste))
             return h._reply(200, {"ok": True, "note": view})
+        if path == "/__taste/brands":
+            return h._reply(200, {"ok": True, "tastes": list_tastes()})
+        if path == "/__taste/project-brand":
+            b = project_brand(_q(qs, "project"))
+            return h._reply(200, {"ok": True, "brand": b, "name": load_brand(b).get("name") if b else ""})
         if path == "/__taste/embeddings":
             return h._reply(200, {"ok": True, "vectors": load_embeddings(_q(qs, "model"))})
         if path == "/__taste/digest":
-            data = digest(_q(qs, "family")).encode("utf-8")
+            # never a 400: Caretaker workers and older docs send no project
+            data = digest(_q(qs, "family"), _q(qs, "taste"), _q(qs, "project")).encode("utf-8")
             h.send_response(200)
             h.send_header("Content-Type", "text/plain; charset=utf-8")
             h.send_header("Content-Length", str(len(data)))
@@ -1341,6 +1649,11 @@ def handle_post(h, path: str, qs):
             return h._reply(200, save_embeddings(body))
         if path == "/__taste/region":
             return h._reply(200, save_region(body))
+        if path == "/__taste/brands":
+            return h._reply(200, brand_op(body))
+        if path == "/__taste/project-brand":
+            return h._reply(200, set_project_brand(_q(qs, "project") or str(body.get("project") or ""),
+                                                   body.get("brand")))
         return h._reply(404, {"error": "unknown taste endpoint"})
     except ValueError as e:
         return h._reply(400, {"error": str(e)})

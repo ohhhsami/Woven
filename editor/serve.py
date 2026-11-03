@@ -24610,10 +24610,16 @@ class H(http.server.SimpleHTTPRequestHandler):
                 return self._reply(400, {"error": str(e)})
             items = _list_local_fonts(project_root)
         # The user's taste on each family (marks made on its catalog board card).
+        # With ?project=, a project that follows a brand reads the brand's
+        # marks once the brand has marked any font (else the user's own).
+        try:
+            font_taste_of = _taste.fonts_taste((qs.get("project") or [""])[0].strip())
+        except Exception:
+            font_taste_of = "mine"
         for it in items:
             if it.get("ds") == "global":
                 try:
-                    t = _taste.font_taste(it.get("slug") or "")
+                    t = _taste.font_taste(it.get("slug") or "", font_taste_of)
                 except Exception:
                     t = {}
                 if t:
@@ -36151,6 +36157,14 @@ class H(http.server.SimpleHTTPRequestHandler):
                 _mcp_toggles.seed_project(dest, WORKSPACE_DIR,
                                           raw_mcp if isinstance(raw_mcp, list) or raw_mcp == "all" else None,
                                           known)
+            except Exception:
+                pass
+            # The brand this project's builds follow (the form's pick; the
+            # wizard preselects the chosen global DS's brand). Best-effort.
+            try:
+                brand = str(body.get("brand") or "").strip().lower()
+                if _taste.brand_exists(brand):
+                    _taste.write_brand_file(dest, brand)
             except Exception:
                 pass
         except OSError as e:
