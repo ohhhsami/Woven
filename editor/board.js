@@ -53,6 +53,7 @@ const BD_GAP = 12;
 const BD_BATCH = 48;
 const BD_STARTER_KEY = "th.board.starter.v1";
 const BD_IMAGE_RE = /\.(png|jpe?g|webp|gif)$/i;
+const BD_VIDEO_RE = /\.(mp4|webm|mov)$/i;
 const BD_FONT_RE = /\.(woff2?|ttf|otf)$/i;
 
 function boardChanged() {
@@ -102,10 +103,50 @@ function bdPending(item) {
   return item.source === "proposal" && item.status === "pending";
 }
 
-/* A find the user already turned down stays under My taste as a "no"; it is
-   not on the board to remove. */
+/* Every card can be removed. A find already turned down only leaves the
+   board; its "no" stays with the Caretaker. */
 function bdCanRemove(item) {
-  return item.source !== "proposal" || item.status === "pending";
+  return !!item;
+}
+
+/* Videos play silently while on screen and pause off it, or while the tab
+   is hidden: one observer for every card. */
+let bdVideoIO = null;
+const bdVideos = new Set();
+function bdVideoSync(v) {
+  if (v.__inView && !document.hidden) { const p = v.play(); if (p && p.catch) p.catch(() => {}); }
+  else v.pause();
+}
+function bdVideoObserver() {
+  if (bdVideoIO || typeof IntersectionObserver === "undefined") return bdVideoIO;
+  bdVideoIO = new IntersectionObserver((es) => {
+    for (const e of es) { e.target.__inView = e.isIntersecting; bdVideoSync(e.target); }
+  }, { threshold: 0.2 });
+  document.addEventListener("visibilitychange", () => bdVideos.forEach(bdVideoSync));
+  return bdVideoIO;
+}
+function BoardVideo({ m }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const v = ref.current, io = bdVideoObserver();
+    if (!v) return;
+    v.muted = true;
+    if (!io) return;
+    bdVideos.add(v); io.observe(v);
+    return () => { io.unobserve(v); bdVideos.delete(v); v.pause(); };
+  }, [m.src]);
+  return html`<video ref=${ref} src=${apiUrl(m.src)} poster=${m.thumb ? bdThumb(m, 480) : undefined}
+    muted loop playsInline preload="metadata"/>`;
+}
+
+function bdHost(url) {
+  try { return new URL(url).host.replace(/^www\./, ""); } catch { return ""; }
+}
+
+/* An embed's name for a card with no still: the provider of its player. */
+function bdEmbedName(m) {
+  const h = bdHost(m.embed || "");
+  return /youtube/.test(h) ? "YouTube" : /vimeo/.test(h) ? "Vimeo" : /twitter|x\.com/.test(h) ? "X post" : "Video";
 }
 
 function bdMarked(item) {
@@ -260,6 +301,13 @@ async function bdUploadFiles(files) {
       if (!r.ok) throw new Error(`${file.name}: ${j.error || `HTTP ${r.status}`}`);
       try { window.dispatchEvent(new CustomEvent("th:fonts-changed")); } catch {}
       added.push(family);
+    } else if (BD_VIDEO_RE.test(file.name) || /^video\//.test(file.type || "")) {
+      // raw bytes: a video as a data URL would be a third larger and held whole
+      const r = await fetch(apiUrl(`/__taste/own-file?name=${encodeURIComponent(file.name)}&taste=${encodeURIComponent(bdActiveTaste)}`),
+        { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || j.ok === false) throw new Error(`${file.name}: ${j.error || `HTTP ${r.status}`}`);
+      added.push(j.item);
     } else if (BD_IMAGE_RE.test(file.name) || /^image\//.test(file.type || "")) {
       const dataUrl = await new Promise((res, rej) => {
         const fr = new FileReader();
@@ -451,7 +499,8 @@ function CatalogBoard({ onOpenCaretaker, setupNeeded, onFinishSetup }) {
     const h = Array(cols).fill(0);
     for (const it of shown) {
       const img = it.images[0];
-      const ratio = img && img.w && img.h ? Math.min(1.8, Math.max(0.5, img.h / img.w)) : (it.font ? 0.5 : 0.42);
+      const ratio = img && img.w && img.h ? Math.min(1.8, Math.max(0.5, img.h / img.w))
+        : img && img.type && img.type !== "image" ? 0.5625 : (it.font ? 0.5 : 0.42);
       let c = 0;
       for (let i = 1; i < cols; i++) if (h[i] < h[c] - 1) c = i;
       out[c].push(it);
@@ -512,7 +561,8 @@ function CatalogBoard({ onOpenCaretaker, setupNeeded, onFinishSetup }) {
 
   // ── adding own pins ──
   const addFiles = useCallback(async (files) => {
-    const list = [...files].filter(f => BD_IMAGE_RE.test(f.name) || BD_FONT_RE.test(f.name) || /^(image|font)\//.test(f.type || ""));
+    const list = [...files].filter(f => BD_IMAGE_RE.test(f.name) || BD_VIDEO_RE.test(f.name) || BD_FONT_RE.test(f.name)
+      || /^(image|video|font)\//.test(f.type || ""));
     if (!list.length) return;
     setBusy(`Adding ${list.length}…`);
     try {
@@ -535,7 +585,7 @@ function CatalogBoard({ onOpenCaretaker, setupNeeded, onFinishSetup }) {
       const d = e.detail || {};
       if (d.files) return addFiles(d.files);
       if (d.link) {
-        const url = await uiPrompt("Paste a link to an image, or to a page with a preview image.", "",
+        const url = await uiPrompt("Paste a link to an image or a video (a file, YouTube, Vimeo or an X post), or to a page with a preview.", "",
           { title: "Add from a link", okLabel: "Add", placeholder: "https://" });
         if (url && url.trim()) addLink(url.trim());
       }
@@ -770,7 +820,7 @@ function CatalogBoard({ onOpenCaretaker, setupNeeded, onFinishSetup }) {
           <span className="proto-catalog-sentinel-spinner"></span>Loading more… ${shown.length} of ${filtered.length}</div>`}
       `}
 
-      ${dropping && html`<div className="bd-dropzone">Drop images, fonts or a link to pin them</div>`}
+      ${dropping && html`<div className="bd-dropzone">Drop images, videos, fonts or a link to pin them</div>`}
       ${toast && html`<div className="bd-toast" role="status">
         <span>${toast.text}</span>
         ${toast.undo && html`<button onClick=${() => { const u = toast.undo; setToast(null); u(); }}>Undo</button>`}
@@ -806,8 +856,12 @@ function BoardCard({ item, data, selected, onOpen, onPol, onAccept, onRemove, fo
       data-card-id=${item.id} onClick=${onOpen} role="button" tabIndex="0"
       onKeyDown=${(e) => { if (e.key === "Enter") onOpen(e); }}>
       ${img ? html`
-        <div className="bd-card-media" style=${ratio ? { aspectRatio: `${img.w} / ${img.h}` } : null}>
-          <img src=${bdThumb(img, 480)} alt=${item.title} loading="lazy" decoding="async" draggable=${false}/>
+        <div className=${"bd-card-media" + (img.type === "video" ? " is-video" : img.type === "embed" ? " is-embed" : "")}
+          style=${ratio ? { aspectRatio: `${img.w} / ${img.h}` } : img.type && img.type !== "image" ? { aspectRatio: "16 / 9" } : null}>
+          ${img.type === "video" ? html`<${BoardVideo} m=${img}/>`
+            : img.thumb ? html`<img src=${bdThumb(img, 480)} alt=${item.title} loading="lazy" decoding="async" draggable=${false}/>`
+            : html`<span className="bd-card-embed-name">${bdEmbedName(img)}</span>`}
+          ${img.type === "embed" && html`<span className="bd-card-play" aria-hidden="true"><${Icon.Play}/></span>`}
         </div>`
       : item.font ? html`
         <div className="bd-card-font" style=${{ fontFamily: `"${item.font.family}", var(--font-sans)` }}>
@@ -843,7 +897,7 @@ function BoardCard({ item, data, selected, onOpen, onPol, onAccept, onRemove, fo
 /* First visit, nothing marked yet: twelve varied cards to say yes or no to. */
 function BoardStarter({ items, onMark, onDone }) {
   const pick = useMemo(() => {
-    const withImg = items.filter(it => it.images.length && it.source === "entry");
+    const withImg = items.filter(it => it.images.length && it.images[0].thumb && it.source === "entry");
     const byFam = {};
     for (const it of withImg) (byFam[it.family] = byFam[it.family] || []).push(it);
     const out = [];
@@ -1189,7 +1243,17 @@ function BoardPinDetail({ item, data, order, vocab, tastes, canPick, onTastesCha
         </header>
         <div className="bd-detail-body">
           <div className="bd-detail-stage">
-            ${img ? html`
+            ${img && img.type === "video" ? html`
+              <div className="bd-detail-player">
+                <video key=${img.src} src=${apiUrl(img.src)} poster=${img.thumb ? bdThumb(img, 960) : undefined}
+                  controls autoPlay muted loop playsInline/>
+              </div>`
+            : img && img.type === "embed" ? html`
+              <div className=${"bd-detail-player is-embed" + (/platform\.twitter\.com/.test(img.embed) ? " is-tall" : "")}>
+                <iframe key=${img.embed} src=${img.embed} title=${item.title} referrerPolicy="strict-origin-when-cross-origin"
+                  allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowFullScreen=${true}></iframe>
+              </div>`
+            : img ? html`
               <${BoardRegionStage} img=${img} regions=${regions.filter(r => !r.img || r.img === img.src)}
                 allRegions=${regions} drawing=${drawing} selected=${selRegion}
                 onSelect=${setSelRegion}
@@ -1205,13 +1269,18 @@ function BoardPinDetail({ item, data, order, vocab, tastes, canPick, onTastesCha
                 <div className="bd-detail-font-small">0123456789 · ${(item.font.weights || []).join(" ") || "one weight"}${item.font.hasItalic ? " · italics" : ""}</div>
               </div>`
             : html`<div className="bd-detail-text">${bdPlain(item.summary)}</div>`}
-            ${img && html`<div className="bd-stage-tools">
-              <button className=${"bd-btn" + (drawing ? " is-active" : "")} onClick=${() => { setDrawing(d => !d); setSelRegion(-1); }}>
-                <${Icon.SquareTool}/> ${drawing ? "Drag on the image" : "Mark a part"}</button>
+            ${img && ((img.type || "image") === "image" || item.images.length > 1 || (img.source && img.source !== item.sourceUrl)) && html`<div className="bd-stage-tools">
+              ${(img.type || "image") === "image" && html`<button className=${"bd-btn" + (drawing ? " is-active" : "")} onClick=${() => { setDrawing(d => !d); setSelRegion(-1); }}>
+                <${Icon.SquareTool}/> ${drawing ? "Drag on the image" : "Mark a part"}</button>`}
               ${item.images.length > 1 && item.images.map((im, i) => html`
-                <button key=${im.src} className=${"bd-stage-thumb" + (i === imgIdx ? " is-active" : "")} onClick=${() => { setImgIdx(i); setSelRegion(-1); }}
-                  title=${im.reason || "Image " + (i + 1)} aria-label=${"Image " + (i + 1)}>
-                  <img src=${bdThumb(im, 240)} alt=""/></button>`)}
+                <button key=${im.src + "|" + (im.embed || "")} className=${"bd-stage-thumb" + (i === imgIdx ? " is-active" : "")}
+                  onClick=${() => { setImgIdx(i); setSelRegion(-1); setDrawing(false); }}
+                  title=${im.reason || (im.type === "video" ? "Video " : "Image ") + (i + 1)} aria-label=${(im.type === "video" ? "Video " : "Image ") + (i + 1)}>
+                  ${im.thumb ? html`<img src=${bdThumb(im, 240)} alt=""/>` : html`<span className="bd-stage-thumb-blank"></span>`}
+                  ${im.type && im.type !== "image" && html`<span className="bd-stage-thumb-play" aria-hidden="true"><${Icon.Play}/></span>`}
+                </button>`)}
+              ${img.source && img.source !== item.sourceUrl && html`<a className="bd-link bd-stage-source" href=${img.source} target="_blank" rel="noopener"
+                title=${img.source}>From ${bdHost(img.source)} <${Icon.External}/></a>`}
             </div>`}
             ${selRegion >= 0 && regions[selRegion] && html`<${BoardRegionEditor} region=${regions[selRegion]} scopes=${scopes}
               onChange=${(r) => setRegions(regions.map((x, i) => i === selRegion ? r : x))}
@@ -1574,7 +1643,7 @@ function bdUnB64(s) {
 /* The embedding key of a card: its first picture (the thumbnail URL carries
    the file's mtime) or, for a font, the family. */
 function bdEmbedKey(it) {
-  if (it.images && it.images[0]) return it.images[0].thumb || it.images[0].src;
+  if (it.images && it.images[0] && it.images[0].thumb) return it.images[0].thumb;
   if (it.font) return "font:" + it.font.family;
   return "";
 }
@@ -1634,7 +1703,7 @@ function useBoardEmbeddings() {
     setStatus({ state: "loading", text: "Loading the image model (about 90 MB, once)…" });
     const payload = [];
     for (const it of todo) {
-      if (it.images && it.images[0]) payload.push({ key: bdEmbedKey(it), url: new URL(apiUrl(`${it.images[0].thumb}&w=240`), location.href).href });
+      if (it.images && it.images[0] && it.images[0].thumb) payload.push({ key: bdEmbedKey(it), url: new URL(apiUrl(`${it.images[0].thumb}&w=240`), location.href).href });
       else if (it.font) payload.push({ key: bdEmbedKey(it), ...(await bdSpecimen(it)) });
     }
     let done = 0, failed = 0;
@@ -1882,7 +1951,7 @@ function BoardMap({ items, data, vocab, onOpen, onChanged }) {
           ${lasso && html`<polyline className="bd-map-lasso" points=${lasso.map(p => p.join(",")).join(" ")}/>`}
         </svg>
         ${hover && html`<div className="bd-map-tip" style=${{ left: Math.min(hover.x + 12, 9999) + "px", top: hover.y + 12 + "px" }}>
-          ${hover.it.images[0] ? html`<img src=${bdThumb(hover.it.images[0], 240)} alt=""/>`
+          ${hover.it.images[0] && hover.it.images[0].thumb ? html`<img src=${bdThumb(hover.it.images[0], 240)} alt=""/>`
             : hover.it.font ? html`<div className="bd-map-tip-font" style=${{ fontFamily: `"${hover.it.font.family}", var(--font-sans)` }}>Aa</div>` : null}
           <span>${hover.it.title}</span>
         </div>`}

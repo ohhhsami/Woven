@@ -57,8 +57,16 @@ const notesBy = { mine: {} };           // marks per taste
 const notes = notesBy.mine;
 const tasteOf = (t) => (board.tastes.some(x => x.slug === t) ? t : 'mine');
 const posts = [];
+const os = require('node:os');
+let VIDEO = '';
+try {
+  VIDEO = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'board-video-')), 'video-1.webm');
+  execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=10', '-t', '2',
+                          '-c:v', 'libvpx-vp9', '-b:v', '200k', VIDEO]);
+} catch { VIDEO = ''; }
 const fileFor = (src) => {
   const p = decodeURIComponent(src.split('?')[0]);
+  if (VIDEO && /\.webm$/.test(p)) return VIDEO;
   if (p.startsWith('/catalog/')) return path.join(repo, p);
   if (p.startsWith('/__taste/file/')) return path.join(repo, 'catalog', board.items.find(i => i.images.length && i.source === 'entry').images[0].src.slice('/catalog/'.length));
   if (p.startsWith('/__caretaker/file/') && process.env.CARETAKER_DIR) return path.join(process.env.CARETAKER_DIR, 'proposals', ...p.split('/').slice(3));
@@ -74,9 +82,19 @@ const server = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://fixture');
   const json = (o, code = 200) => { res.statusCode = code; res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(o)); };
   if (req.method !== 'GET') {
-    let body = '';
-    req.on('data', c => { body += c; });
+    const chunks = [];
+    req.on('data', c => { chunks.push(c); });
     req.on('end', () => {
+      const raw = Buffer.concat(chunks);
+      if (u.pathname === '/__taste/own-file') {
+        posts.push({ path: u.pathname, body: { name: u.searchParams.get('name'), taste: u.searchParams.get('taste'), bytes: raw.length } });
+        const item = { id: 'o:upv' + posts.length, source: 'own', family: '', kind: '', title: u.searchParams.get('name'), summary: '',
+                       images: [{ src: '/__taste/file/o--upv/video-1.webm', type: 'video', thumb: '', w: 320, h: 180, exists: true }],
+                       createdAt: Date.now() / 1000, taste: {}, home: tasteOf(u.searchParams.get('taste')) };
+        board.items.unshift(item);
+        return json({ ok: true, item });
+      }
+      const body = raw.toString('utf8');
       const b = body ? JSON.parse(body) : {};
       posts.push({ path: u.pathname, body: b });
       if (u.pathname === '/__taste/pin') {
@@ -154,7 +172,7 @@ const server = http.createServer((req, res) => {
   }
   if (u.pathname === '/__thumb' || u.pathname.startsWith('/catalog/') || u.pathname.startsWith('/__taste/file/') || u.pathname.startsWith('/__caretaker/file/')) {
     const f = fileFor(u.pathname === '/__thumb' ? u.searchParams.get('src') : u.pathname);
-    if (f && fs.existsSync(f)) { res.setHeader('content-type', 'image/png'); return res.end(fs.readFileSync(f)); }
+    if (f && fs.existsSync(f)) { res.setHeader('content-type', /\.webm$/.test(f) ? 'video/webm' : 'image/png'); return res.end(fs.readFileSync(f)); }
     res.statusCode = 404; return res.end();
   }
   if (u.pathname === '/__gfonts/meta') return json({ ok: true, families: [
@@ -194,6 +212,10 @@ function BoardHarness() {
     await page.locator('.bd-card').first().waitFor();
     const shot = async (name) => { if (shots) { await page.waitForTimeout(300); await page.screenshot({ path: path.join(shots, name + '.png') }); } };
     const lastPin = () => posts.filter(p => p.path === '/__taste/pin').slice(-1)[0];
+    const waitPost = async (where, since = 0) => {
+      for (let i = 0; i < 100 && posts.filter(p => p.path === where).length <= since; i++) await page.waitForTimeout(50);
+      return posts.filter(p => p.path === where).slice(-1)[0];
+    };
     const toList = async (label) => {
       await page.locator('.bd-lists .bd-list', { hasText: label }).click();
       await page.waitForFunction((l) => document.querySelector('.bd-list.is-active').textContent.includes(l), label);
@@ -373,7 +395,14 @@ function BoardHarness() {
     await toList('My taste');
     await page.locator('.bd-filters .ref-filter-chip', { hasText: 'Not my taste' }).click();
     assert.deepEqual(await cardIds(), ['p:aesthetic-sample-signal'], 'the turned-down find is a "no" on My taste');
-    assert.equal(await page.locator('.bd-card[data-card-id="p:aesthetic-sample-signal"] .bd-act[aria-label="Remove"]').count(), 0, 'a turned-down find has no Remove');
+    const turned = page.locator('.bd-card[data-card-id="p:aesthetic-sample-signal"]');
+    const removesBefore = posts.filter(p => p.path === '/__taste/remove').length;
+    await turned.hover();
+    await turned.locator('.bd-act[aria-label="Remove"]').click();
+    await page.waitForFunction(() => !document.querySelector('.bd-card[data-card-id="p:aesthetic-sample-signal"]'));
+    assert.deepEqual((await waitPost('/__taste/remove', removesBefore)).body.ids, ['p:aesthetic-sample-signal'], 'a turned-down find can be removed');
+    await page.locator('.bd-toast button', { hasText: 'Undo' }).click();
+    await page.locator('.bd-card[data-card-id="p:aesthetic-sample-signal"]').waitFor();
     await toList('Catalog');
 
     // 8b. Brands: a new brand from the picker; marks and pins go to it and stay
@@ -458,6 +487,47 @@ function BoardHarness() {
     await page.waitForTimeout(200);
     assert.equal(posts.filter(p => p.path === '/__taste/pin').slice(-1)[0].body.taste, 'sample-co', 'a find is turned down in the taste it was found for');
     await toList('Catalog');
+
+    // 8c. Video and embeds: a video card plays while on screen and pauses off
+    //     it; an embed opens its player in the detail; a dropped video file is
+    //     sent as raw bytes.
+    if (VIDEO) {
+      await page.route('https://www.youtube-nocookie.com/**', route => route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>player</title>' }));
+      board.items.unshift(
+        { id: 'o:vid0000001', source: 'own', family: '', kind: '', title: 'Sample reel', summary: '', createdAt: Date.now() / 1000, home: 'mine',
+          images: [{ src: '/__taste/file/o--vid0000001/video-1.webm', type: 'video', thumb: '', w: 320, h: 180, exists: true }] },
+        { id: 'o:emb0000001', source: 'own', family: '', kind: '', title: 'Sample talk', summary: '', createdAt: Date.now() / 1000 - 1, home: 'mine',
+          sourceUrl: 'https://youtu.be/xyzxyzxyzxy',
+          images: [{ src: '', type: 'embed', embed: 'https://www.youtube-nocookie.com/embed/xyzxyzxyzxy', thumb: '', w: 0, h: 0, exists: true }] });
+      await page.evaluate(() => window.dispatchEvent(new Event('th:catalog-changed')));
+      await toList('My taste');
+      const vid = '.bd-card[data-card-id="o:vid0000001"] video';
+      await page.locator(vid).waitFor();
+      await page.waitForFunction((sel) => { const v = document.querySelector(sel); return v && !v.paused && v.muted; }, vid);
+      await shot('board-video');
+      await page.evaluate((sel) => { document.querySelector(sel).closest('.bd-card').style.marginTop = '6000px'; }, vid);
+      await page.waitForFunction((sel) => document.querySelector(sel).paused, vid);
+      await page.evaluate((sel) => { document.querySelector(sel).closest('.bd-card').style.marginTop = ''; }, vid);
+      await page.waitForFunction((sel) => !document.querySelector(sel).paused, vid);
+      assert.equal(await page.locator('.bd-card[data-card-id="o:emb0000001"] .bd-card-embed-name').textContent(), 'YouTube');
+      await page.locator('.bd-card[data-card-id="o:emb0000001"]').click();
+      await page.locator('.bd-detail-player iframe[src^="https://www.youtube-nocookie.com/embed/"]').waitFor();
+      await shot('board-embed-detail');
+      await page.keyboard.press('Escape');
+      await page.locator('.bd-card[data-card-id="o:vid0000001"]').click();
+      await page.locator('.bd-detail-player video[controls]').waitFor();
+      assert.equal(await page.locator('.bd-detail .bd-btn', { hasText: 'Mark a part' }).count(), 0, 'boxes are for pictures');
+      await page.keyboard.press('Escape');
+      const clip = fs.readFileSync(VIDEO).toString('base64');
+      await page.waitForFunction(() => !document.querySelector('.bd-toast'), null, { timeout: 8000 }).catch(() => {});
+      await page.evaluate(async (b64) => {
+        const file = new File([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], 'sample-reel.webm', { type: 'video/webm' });
+        window.dispatchEvent(new CustomEvent('th:board-add', { detail: { files: [file] } }));
+      }, clip);
+      const up = (await waitPost('/__taste/own-file')).body;
+      assert.deepEqual([up.name, up.taste, up.bytes], ['sample-reel.webm', 'mine', fs.statSync(VIDEO).size], 'a video goes up as raw bytes');
+      await toList('Catalog');
+    } else console.log('# skipped video checks: no ffmpeg');
 
     // 9. Fonts: the Google Fonts chip lists families you do not have; one is added
     //    from its card, and an installed family keeps its library fields.

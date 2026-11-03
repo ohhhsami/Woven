@@ -57,6 +57,7 @@ import urllib.request
 import uuid
 
 import catalog as _catalog
+import media as _media
 
 S = None  # the serve module
 
@@ -72,7 +73,7 @@ def bind(serve_module) -> None:
 _LOCK = threading.RLock()
 
 FIELDS = ("id", "ref", "family", "title", "pol", "tags", "regions", "suggested", "source",
-          "images", "proposal", "home", "createdAt", "updatedAt")
+          "images", "embed", "proposal", "home", "createdAt", "updatedAt")
 CLIP_MODEL = "Xenova/clip-vit-base-patch32"   # the page's embedding model (board.js BD_CLIP_MODEL)
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
                ".webp": "image/webp", ".gif": "image/gif"}
@@ -401,51 +402,102 @@ def _page_title(html_text: str) -> str:
     return re.sub(r"\s+", " ", m.group(1)).strip()[:120] if m else ""
 
 
+def _page_video(html_text: str, base: str) -> str:
+    """A page's own video (og:video), when it is a file a card can play."""
+    for pat in (r'<meta[^>]+property=["\']og:video(?::secure_url|:url)?["\'][^>]+content=["\']([^"\']+)',
+                r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:video'):
+        m = re.search(pat, html_text, re.I)
+        if m and _media.is_video(m.group(1)):
+            return urllib.parse.urljoin(base, m.group(1).strip())
+    return ""
+
+
 def create_own(body: dict) -> dict:
-    """A pin the user saved: an image (data URL) or a link (an image URL, or a
-    page whose preview image is used)."""
+    """A pin the user saved: an image (data URL) or a link (an image or video
+    URL, a YouTube, Vimeo or X post, or a page whose own video or preview
+    image is used)."""
     url = str(body.get("url") or "").strip()
     data_url = str(body.get("image") or "")
     title = str(body.get("title") or "").strip()[:200]
-    source = ""
     if data_url:
         m = re.match(r"^data:image/[a-z+.-]+;base64,(.+)$", data_url, re.S)
         if not m:
             raise ValueError("send the image as a data URL")
-        data = base64.b64decode(m.group(1))
-    elif url:
-        if not re.match(r"^https?://", url, re.I):
-            raise ValueError("a link must start with http:// or https://")
-        data, ctype = _fetch(url)
-        source = url
-        if not _image_ext(data):
-            if "html" not in ctype and not data[:200].lstrip().lower().startswith((b"<!doctype", b"<html")):
-                raise ValueError("that link is not an image or a web page")
-            page = data.decode("utf-8", "replace")
-            title = title or _page_title(page)
-            img = _page_image(page, url)
-            if not img:
-                raise ValueError("that page has no preview image; drop a screenshot instead")
-            data, _ = _fetch(img)
-    else:
+        return _save_own(base64.b64decode(m.group(1)), title, "", body)
+    if not url:
         raise ValueError("send an image or a link")
-    ext = _image_ext(data)
-    if not ext:
-        raise ValueError("only PNG, JPEG, WebP or GIF images can be pinned")
-    if len(data) > MAX_IMAGE:
+    if not re.match(r"^https?://", url, re.I):
+        raise ValueError("a link must start with http:// or https://")
+    emb = _media.embed_of(url)
+    if emb:
+        still = b""
+        if emb["thumb"]:
+            try:
+                still, _ = _fetch(emb["thumb"])
+            except Exception:
+                still = b""
+        return _save_own(still, title or "%s post" % emb["provider"], url, body, embed=emb["embed"])
+    data, ctype = _fetch(url, _media.MAX_VIDEO)
+    if not _media.sniff(data):
+        if "html" not in ctype and not data[:200].lstrip().lower().startswith((b"<!doctype", b"<html")):
+            raise ValueError("that link is not an image, a video or a web page")
+        page = data.decode("utf-8", "replace")
+        title = title or _page_title(page)
+        found = _page_video(page, url) or _page_image(page, url)
+        if not found:
+            raise ValueError("that page has no preview image; drop a screenshot instead")
+        data, _ = _fetch(found, _media.MAX_VIDEO)
+    return _save_own(data, title, url, body)
+
+
+def create_own_file(h, qs) -> dict:
+    """A dropped file sent as raw bytes (`?name=&taste=`): a picture or a
+    video, which a data URL would make too large."""
+    try:
+        n = int(h.headers.get("Content-Length") or 0)
+    except Exception:
+        n = 0
+    if n <= 0:
+        raise ValueError("send the file as the request body")
+    if n > _media.MAX_VIDEO:
+        raise ValueError("that file is too large (over %d MB)" % (_media.MAX_VIDEO // (1024 * 1024)))
+    data = h.rfile.read(n)
+    title = re.sub(r"\.[A-Za-z0-9]{2,5}$", "", _q(qs, "name") or "")[:200]
+    return _save_own(data, title, "", {"taste": _q(qs, "taste")})
+
+
+def _save_own(data: bytes, title: str, source: str, body: dict, embed: str = "") -> dict:
+    """Store a pin: a picture, a video (trimmed, with its poster) or an embed
+    (its still, when it has one, as the picture)."""
+    ext = _media.sniff(data) if data else ""
+    video = ext in _media.VIDEO_TYPES
+    if data and not ext:
+        raise ValueError("only PNG, JPEG, WebP or GIF images and MP4, WebM or MOV videos can be pinned")
+    if video and embed:
+        raise ValueError("an embed's still must be a picture")
+    if not video and len(data) > MAX_IMAGE:
         raise ValueError("that image is too large (over 20 MB)")
+    if not data and not embed:
+        raise ValueError("nothing to pin")
     home = taste_name(body.get("taste"))
     card_id = "o:" + uuid.uuid4().hex[:10]
     with _LOCK:
         d = _p("pins", fname(card_id))
         os.makedirs(d, exist_ok=True)
-        name = "image-1" + ext
-        with open(os.path.join(d, name), "wb") as f:
-            f.write(data)
+        names = []
+        if data:
+            name = ("video-1" if video else "image-1") + ext
+            with open(os.path.join(d, name), "wb") as f:
+                f.write(data)
+            if video:
+                name = _media.prepare_video(os.path.join(d, name))["name"]
+            names.append(name)
         now = time.time()
         note = {"id": card_id, "ref": "own", "title": title or "Untitled pin", "source": source,
-                "images": [name], "createdAt": now, "updatedAt": now,
+                "images": names, "createdAt": now, "updatedAt": now,
                 "home": "" if home == MINE else home, "notes": str(body.get("notes") or "")[:20000]}
+        if embed:
+            note["embed"] = embed
         _save_note(note)
     try:
         if S is not None and getattr(S, "_caretaker", None) and hasattr(S._caretaker, "pins_added"):
@@ -457,7 +509,11 @@ def create_own(body: dict) -> dict:
 
 def _own_item(note: dict) -> dict:
     f = fname(note["id"])
-    imgs = [_image(_own_url(f, n), "") for n in note.get("images") or []]
+    names = [n for n in note.get("images") or [] if not n.endswith(_media.POSTER)]
+    if note.get("embed"):
+        imgs = [_media_item(_own_url(f, names[0]) if names else "", "", note.get("source") or "", note["embed"])]
+    else:
+        imgs = [_media_item(_own_url(f, n), "") for n in names]
     fam = note.get("family") or (note.get("suggested") or {}).get("family") or ""
     return {"id": note["id"], "source": "own", "family": fam if fam in _catalog.BY_PREFIX else "",
             "kind": _catalog.kind_of(fam) if fam in _catalog.BY_PREFIX else "",
@@ -957,7 +1013,8 @@ def resolve_src(src: str) -> str:
             return ""
     else:
         return ""
-    return p if os.path.splitext(p)[1].lower() in IMAGE_TYPES and os.path.isfile(p) else ""
+    ext = os.path.splitext(p)[1].lower()
+    return p if (ext in IMAGE_TYPES or ext in _media.VIDEO_TYPES) and os.path.isfile(p) else ""
 
 
 def _image(src: str, reason: str) -> dict:
@@ -968,8 +1025,32 @@ def _image(src: str, reason: str) -> dict:
             if path else ""}
 
 
+def _media_item(src: str, reason: str = "", source: str = "", embed: str = "") -> dict:
+    """A card's picture, video or embed. A video's still is its poster beside
+    it; an embed's is `src` (a picture), when it has one."""
+    embed = _media.safe_embed(embed)
+    if embed:
+        it = _image(src, reason) if src else {"src": "", "reason": reason or "", "w": 0, "h": 0, "exists": True,
+                                               "thumb": ""}
+        it.update(type="embed", embed=embed, exists=True)
+    elif _media.is_video(src):
+        path, poster = resolve_src(src), _media.poster_name(src)
+        still = _image(poster, reason) if resolve_src(poster) else {}
+        it = {"src": src, "type": "video", "reason": reason or "", "w": still.get("w") or 0,
+              "h": still.get("h") or 0, "exists": bool(path), "poster": poster if still else "",
+              "thumb": still.get("thumb") or ""}
+    else:
+        it = dict(_image(src, reason), type="image")
+    if source:
+        it["source"] = source
+    return it
+
+
 def thumb(src: str, width: int) -> str:
-    """A cached downscaled copy of the image (macOS sips), or the original."""
+    """A cached downscaled copy of the image (macOS sips), or the original. A
+    video's thumbnail is its poster's."""
+    if _media.is_video(src):
+        src = _media.poster_name(src)
     path = resolve_src(src)
     if not path:
         return ""
@@ -1059,7 +1140,8 @@ def board(taste: str = MINE) -> dict:
     for g in payload.get("groups") or []:
         fam = g["key"]
         for it in g["items"]:
-            imgs = [_image(i["src"], i.get("reason")) for i in it.get("images") or [] if i.get("exists")]
+            imgs = [_media_item(i["src"], i.get("reason"), i.get("source") or "", i.get("embed") or "")
+                    for i in it.get("images") or [] if i.get("exists")]
             items.append({"id": "e:" + it["slug"], "source": "entry", "family": fam, "kind": g.get("kind") or "vibe",
                           "title": it["title"], "summary": it["summary"], "file": it["file"], "images": imgs,
                           "labels": roster.get(it["file"]) or index.get(it["file"]) or []})
@@ -1068,14 +1150,15 @@ def board(taste: str = MINE) -> dict:
         props = S._caretaker.list_proposals("pending")
         # Finds the user turned down stay on My taste as a "no", newest first.
         turned = sorted(S._caretaker.list_proposals("rejected"), key=lambda p: -(p.get("decidedAt") or 0))
-        props += turned[:TURNED_DOWN_SHOWN]
+        props += [p for p in turned if not p.get("hidden")][:TURNED_DOWN_SHOWN]
     except Exception:
         pass
     for p in props:
         fam = "font" if p.get("font") else (p.get("family") or "")
         if fam not in _catalog.BY_PREFIX:
             fam = ""
-        imgs = [_image(i.get("url") or "", i.get("reason")) for i in p.get("images") or [] if i.get("exists")]
+        imgs = [_media_item(i.get("url") or "", i.get("reason"), i.get("source") or "", i.get("embed") or "")
+                for i in p.get("images") or [] if i.get("exists") or i.get("embed")]
         items.append({"id": "p:" + p["id"], "source": "proposal", "family": fam,
                       "kind": _catalog.kind_of(fam) if fam else "vibe",
                       "title": ("New image: " if p.get("kind") == "image" else "")
@@ -1124,8 +1207,10 @@ def board(taste: str = MINE) -> dict:
     removed += [dict(r, id=r["id"]) for r in trashed_own() if r.get("id")]
     removed += [{"id": "g:" + f, "title": f, "at": 0} for f in hidden_gfonts()]
     try:
+        gone = S._caretaker.list_proposals("dismissed") + [
+            p for p in S._caretaker.list_proposals("rejected") if p.get("hidden")]
         removed += [{"id": "p:" + p["id"], "title": p.get("title") or (p.get("font") or {}).get("family") or "Untitled",
-                     "at": p.get("decidedAt") or 0} for p in S._caretaker.list_proposals("dismissed")]
+                     "at": p.get("hidden") or p.get("decidedAt") or 0} for p in gone]
     except Exception:
         pass
     # Marks on Google Fonts cards (those cards are listed by the page, not here).
@@ -1587,13 +1672,7 @@ def _body(h) -> dict:
 
 
 def _send_file(h, path: str) -> None:
-    with open(path, "rb") as f:
-        data = f.read()
-    h.send_response(200)
-    h.send_header("Content-Type", IMAGE_TYPES.get(os.path.splitext(path)[1].lower(), "application/octet-stream"))
-    h.send_header("Content-Length", str(len(data)))
-    h.end_headers()
-    h.wfile.write(data)
+    _media.send_file(h, path)
 
 
 def _from_page(h) -> bool:
@@ -1649,11 +1728,13 @@ def handle_post(h, path: str, qs):
     try:
         if not _from_page(h):
             return h._reply(403, {"error": "taste is changed from the editor page only"})
-        body = _body(h)
+        body = {} if path == "/__taste/own-file" else _body(h)
         if path == "/__taste/pin":
             return h._reply(200, save_marks(body))
         if path == "/__taste/own":
             return h._reply(200, create_own(body))
+        if path == "/__taste/own-file":
+            return h._reply(200, create_own_file(h, qs))
         if path == "/__taste/remove":
             return h._reply(200, remove_cards(body.get("ids") or []))
         if path == "/__taste/restore":

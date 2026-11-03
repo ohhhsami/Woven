@@ -1722,9 +1722,14 @@ def promote_pin(card_id: str) -> dict:
 def dismiss(pid: str) -> dict:
     """The user removed a waiting find from the board. Not a taste signal:
     it never reaches the rejection feed, it is only kept out of the next
-    runs so it is not brought back."""
+    runs so it is not brought back. A find already turned down only leaves
+    the board (`hidden`); its "no" stays in the Caretaker's memory."""
     with _LOCK:
         prop = _load_prop(pid)
+        if prop and prop.get("status") == "rejected":
+            prop["hidden"] = time.time()
+            _save_prop(prop)
+            return {"ok": True, "id": pid}
         if not prop or prop.get("status") != "pending":
             raise ValueError("no pending proposal %r" % pid)
         prop["status"] = "dismissed"
@@ -1740,6 +1745,10 @@ def dismiss(pid: str) -> dict:
 def undismiss(pid: str) -> dict:
     with _LOCK:
         prop = _load_prop(pid)
+        if prop and prop.get("status") == "rejected" and prop.get("hidden"):
+            prop.pop("hidden", None)
+            _save_prop(prop)
+            return {"ok": True, "id": pid}
         if not prop or prop.get("status") != "dismissed":
             raise ValueError("no removed proposal %r" % pid)
         prop["status"] = "pending"

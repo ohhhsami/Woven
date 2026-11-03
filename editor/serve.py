@@ -60,6 +60,7 @@ import side_chat as _side
 import caretaker as _caretaker
 import catalog as _catalog
 import taste as _taste
+import media as _media  # board and catalog videos: posters, embeds, byte ranges
 import gfonts as _gfonts
 _caretaker.bind(_sys.modules[__name__])   # reads serve's globals lazily, at call time
 _taste.bind(_sys.modules[__name__])
@@ -18601,6 +18602,12 @@ class H(http.server.SimpleHTTPRequestHandler):
             return _caretaker.handle_get(self, url_path, urllib.parse.parse_qs(parsed.query))
         if url_path in ("/__catalog/board", "/__thumb") or url_path.startswith("/__taste/"):
             return _taste.handle_get(self, url_path, urllib.parse.parse_qs(parsed.query))
+        if url_path.startswith("/catalog/") and _media.is_video(url_path):
+            # catalog sample videos seek with byte ranges (the static handler sends whole files)
+            vp = _taste.resolve_src(url_path)
+            if not vp:
+                return self._reply(404, {"error": "not found"})
+            return _media.send_file(self, vp, cache="public, max-age=86400")
         if url_path.startswith("/__gfonts/"):
             return _gfonts.handle_get(self, url_path, urllib.parse.parse_qs(parsed.query))
         if url_path == "/__mcp_catalog":

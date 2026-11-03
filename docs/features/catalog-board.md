@@ -29,9 +29,15 @@ and why. Agents read that taste when they pick a direction, imagery or type.
   marked). "For you" ranks by what is marked anywhere on the board: liked
   families and tags rise, turned-down ones sink; with nothing marked yet it
   mixes families so the range shows. Switching lists clears the filters.
-- **Pin your own**: drop or paste an image or a link anywhere on the board,
-  or use Add in the title bar (images, fonts, or a link; a page link uses the
-  page's preview image). A dropped font file installs as a font card. The
+- **Pin your own**: drop or paste an image, a video or a link anywhere on
+  the board, or use Add in the title bar (images, videos, fonts, or a link: a
+  video file, YouTube, Vimeo or an X post plays as an embed, and a page link
+  uses the page's own video or preview image). A dropped font file installs
+  as a font card.
+- **Video**: a video card plays silently while it is on screen and pauses
+  off it or while the tab is hidden; an embed card shows its still (or the
+  player's name) with a play mark. The detail plays the video with controls,
+  or the embed's player; boxes ("Mark a part") are for pictures. The
   Caretaker's Pin assessor gives each new pin a first look (family, tags,
   closest entries, a short name) as suggestions you take one by one.
 - **Open a card** for its detail: Like or Not my taste for the card; tags
@@ -49,9 +55,9 @@ and why. Agents read that taste when they pick a direction, imagery or type.
   catalog entry leaves the catalog (builds stop seeing it) and stays out
   after an app update; a Caretaker find is dismissed so it is not brought
   back; an own pin or installed font goes to a trash. Undo, or Restore from
-  the Removed chip of the list it was on. A find already turned down has no
-  Remove. Shift-click selects several cards for Like, Not my taste, a tag or
-  Remove.
+  the Removed chip of the list it was on. A find already turned down leaves
+  the board, and its "no" stays in the Caretaker's memory. Shift-click
+  selects several cards for Like, Not my taste, a tag or Remove.
 - **Fonts**: installed families show a live specimen; their detail keeps
   the library fields (use for display, text or mono, letterform class, the
   note agents read) and opens the design-system preview. Under Fonts, the
@@ -159,6 +165,15 @@ opens on Projects instead.
   tag findings the same way. Rejections and dismissals record the taste, so
   a brand's no never steers another taste. Pins pinned for a brand are
   assessed with that brand's digest.
+- **Media** (`editor/media.py`): a card's `images` are pictures, videos or
+  embeds (`type`, a video's `poster`, an embed's `embed` player URL, a
+  capture's `source`). Files are recognised by their bytes. With ffmpeg a
+  video is cut to 15 s, at most 720 px tall and silent (H.264 .mp4), and its
+  first frame saved beside it as `<name>.poster.jpg` (thumbnails, size and
+  the map use the poster); without ffmpeg it is kept as sent, up to 40 MB.
+  Embeds are made only for YouTube (youtube-nocookie), Vimeo and X post
+  links. Videos are sent with byte ranges (`/__taste/file`, `/catalog/`).
+  `POST /__taste/own-file?name=&taste=` takes a dropped file as raw bytes.
 - **Research in the Woven browser** (`agent_browser.py`, Capabilities >
   Browser; References has one line and a Browser settings window with the
   same panel): in the `woven` mode, Caretaker workers get a config holding
