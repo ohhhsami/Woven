@@ -91,6 +91,9 @@ conversation remains in its original event log.
 - Full bound `DESIGN.md` appears once during generation and QA when DS QA is on,
   with no size cutoff. DS QA off omits the full catalog and automatic DS drift
   gate; the DS binding and vocabulary still apply.
+- The DS drift gate is one deterministic lint the thread runs itself
+  (`ds_lint.py --summary`, one line). The ds-guardian subagent starts only
+  when that line shows errors or warns to fix, not for every edit.
 - With typed judgment on, a thread or node run starts with only the preamble
   parts and design-system components its first message needs, picked by a
   fixed checklist (`docs/features/preamble-pick.md`). Later messages get the

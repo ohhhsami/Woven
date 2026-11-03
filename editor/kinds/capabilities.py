@@ -826,7 +826,7 @@ def end_checks_block(slug: Optional[str] = None, ds_subagents: bool = False,
         rows += ["  - `woven:visual-qa` - the screenshot QA. Its brief and how to act on its `VISUAL-QA` verdict: \"Verify your visual work\" above.",
                  "  - `woven:visual-verifier` - the look-loop for what this change must show, with a self-contained brief (the block above; name the group anything new was added into)."]
     if ds_subagents:
-        rows.append("  - `woven:ds-guardian` and `woven:ds-compare` - the design-system gate (DS GUARD above).")
+        rows.append("  - `woven:ds-compare`, plus the DS lint you run yourself in that same message - the design-system gate (DS GUARD above). `woven:ds-guardian` follows only when the lint line is not `errors=0 warns=0`.")
     if req_qa:
         rows.append("  - requirement QA, a general-purpose subagent (REQUIREMENT QA above) - when the change was driven by a requirement source.")
     if impact_qa:
@@ -1699,10 +1699,12 @@ def _ds_guard_stub(project_root: Optional[str] = None,
     open (redefining an EXISTING DS class in a page <style> is technically
     "not inventing a name", so agents did it freely - sample-portal's form pages
     shadowed .input/.kv-grid/.field__hint with bespoke chrome and every page
-    drifted apart), and the mandatory POST-EDIT dispatch of a throwaway
-    subagent that runs the deterministic linter (editor/tools/qa/ds_lint.py),
-    autofixes, and returns a one-line verdict - same delegation shape as
-    VISUAL_DELEGATION_DISCIPLINE, so the main thread's context stays clean."""
+    drifted apart), and the mandatory POST-EDIT run of the deterministic
+    linter (editor/tools/qa/ds_lint.py --summary, one line). The thread runs
+    it itself: the ds-guardian subagent used to start for every edit and, on
+    clean pages (most of them), only ran this one script on the thread's
+    model. It is dispatched now only when the line shows drift to fix, so
+    the fixing, not the checking, stays out of the main thread's context."""
     ds = _resolve_ds_binding(project_root, prototype)
     if not ds:
         return ""
@@ -1724,8 +1726,11 @@ def _ds_guard_stub(project_root: Optional[str] = None,
 
 ### DS GUARD - mandatory drift gate (this project is bound to design system `{ds['id']}`){_paste}
 - NEVER redefine a class the DS defines inside a page `<style>` block - not as a "small tweak", not with extra context selectors that change its skin. Vary a component ONLY via its custom-property knobs (e.g. `style="--kv-cols:2"` - the DS rule + `DESIGN.md` name them), or a NEW page-namespaced class composed alongside (`class="kv-grid fa-kv"` + `.fa-kv{{...}}`) carrying a layout/placement delta only. If the DS genuinely lacks a pattern, extend the DS itself (`styles.css` + `gallery.html` + `DESIGN.md`, all three in sync) - never fork it locally in a page.
-- AFTER any edit that touches the markup or CSS of a page under `source/{slug}/`, and BEFORE you tell the user the change is done: dispatch ONE `ds-guardian` `Task` subagent (subagent_type="ds-guardian") with this self-contained brief (it does not see this preamble): "Project root: <absolute cwd>. Prototype: {slug}. Pages: <the exact page files you touched>." It runs the deterministic DS-drift linter, AUTOFIXES violations (the DS wins over local forks), re-lints until clean, render-checks the pages, and returns a compact `DS-GUARD` verdict. Its scope is exactly those pages: an edit that simply USES the bound DS costs one lint and returns clean, and it reaches into a sibling page only when your edit forked a class that sibling already defines. It is a gate on your edit, never a whole-prototype audit. Relay that verdict line to the user; if it reports FAILED, or that it dropped a divergence the page needed, surface that instead of claiming done. This dispatch is unconditional for style/markup edits on DS-bound pages - your own screenshots do NOT substitute (drift is invisible in a single-page screenshot; the linter sees it deterministically). Batch one dispatch per reply, covering every page that reply touched, not one per file.
-- In the SAME message, dispatch ONE `ds-compare` subagent with the visual-qa brief (Project root, Prototype, Pages, Changed, States). Code written with the DS's classes is correct by construction and is not looked at; it checks only what the design system does not recognise where your change reaches: elements styled by page CSS or inline styles that carry no DS class. It shortlists, from the DS catalog, which components each may be a hand-made copy of, has the image judge compare each pair, and returns a `DS-COMPARE` verdict: copies to replace with the component, new patterns to standardise (in the DS, never locally). Act on it like the DS-GUARD verdict. A `DS-COMPARE` verdict that says `NOT RUN`, or carries no `report <id>`, did not run: never relay it as passed; dispatch it once more, and if that one does not run either, tell the user the DS comparison did not run. Name every `NOT CHECKED` line to the user."""
+- AFTER any edit that touches the markup or CSS of a page under `source/{slug}/`, and BEFORE you tell the user the change is done: run the DS-drift linter YOURSELF, in the same message as the check subagents: `python3 "$TH_PROTOCOL_ROOT/editor/tools/qa/ds_lint.py" --project-root "$TH_PROJECT_ROOT" --prototype {slug} --pages <every page file you touched, comma-separated> --jev --summary`. It is deterministic and prints ONE line. This run is unconditional for style/markup edits on DS-bound pages - your own screenshots do NOT substitute (drift is invisible in a single-page screenshot; the linter sees it). One run per reply, covering every page that reply touched. Act on its line:
+  - `errors=0 warns=0`: the gate passed. Relay that line to the user as the DS guard result. No subagent.
+  - `page not found`: correct the page names and run it again.
+  - Anything else (an error or warn above 0, or no such line): dispatch ONE `ds-guardian` `Task` subagent (subagent_type="ds-guardian") with this self-contained brief (it does not see this preamble): "Project root: <absolute cwd>. Prototype: {slug}. Pages: <the exact page files you touched>. Lint: <the line>." It AUTOFIXES the drift (the DS wins over local forks), re-lints until clean, render-checks the pages, and returns a compact `DS-GUARD` verdict. Its scope is exactly those pages: it keeps drift a page already had before your edit, and it reaches into a sibling page only when your edit forked a class that sibling already defines. It is a gate on your edit, never a whole-prototype audit. Relay that verdict line to the user; if it reports FAILED, or that it dropped a divergence the page needed, surface that instead of claiming done.
+- With the other check subagents, whatever the lint says, dispatch ONE `ds-compare` subagent with the visual-qa brief (Project root, Prototype, Pages, Changed, States). Code written with the DS's classes is correct by construction and is not looked at; it checks only what the design system does not recognise where your change reaches: elements styled by page CSS or inline styles that carry no DS class. It shortlists, from the DS catalog, which components each may be a hand-made copy of, has the image judge compare each pair, and returns a `DS-COMPARE` verdict: copies to replace with the component, new patterns to standardise (in the DS, never locally). Act on it like the DS-GUARD verdict. A `DS-COMPARE` verdict that says `NOT RUN`, or carries no `report <id>`, did not run: never relay it as passed; dispatch it once more, and if that one does not run either, tell the user the DS comparison did not run. Name every `NOT CHECKED` line to the user."""
 
 
 def _normal_general_stub() -> str:

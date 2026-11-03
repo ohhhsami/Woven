@@ -12,11 +12,12 @@ Stdlib only, Python 3.9-safe (the daemon's fresh-install floor). No daemon
 required - runs anywhere:
 
     python3 editor/tools/qa/ds_lint.py --project-root <abs path> \
-        --prototype <slug> [--pages a.html,b.html] [--json] [--strict]
+        --prototype <slug> [--pages a.html,b.html] [--json | --summary] [--strict]
 
 Exit codes: 0 = clean (no error-severity findings; warns listed but pass,
 unless --strict), 1 = findings at gating severity, 2 = no design system
-bound (lint not applicable - the caller should skip, not fail).
+bound (lint not applicable - the caller should skip, not fail), 3 = a page
+named in --pages is not under source/<slug>/.
 
 DS resolution mirrors editor/kinds/capabilities.py:_resolve_ds_binding
 (meta.dsRef in editor/<prototype>.data.js else editor/data.js, falling back
@@ -1236,6 +1237,21 @@ def visual_plan(project_root, proto, page_path, max_off=12, max_comp=400):
             "components": documented, "maxOff": max_off, "maxComp": max_comp}
 
 
+def _page_in_prototype(entry, proto, proto_dir):
+    # type: (str, str, str) -> str
+    """A --pages entry as a path under source/<proto>/. Callers name a page
+    the way they hold it: `x.html`, `source/<proto>/x.html`, `<proto>/x.html`
+    or an absolute path; all of them are the same page."""
+    if os.path.isabs(entry):
+        return os.path.normpath(entry)
+    rel = os.path.normpath(entry)
+    for prefix in (os.path.join("source", proto), proto):
+        if rel.startswith(prefix + os.sep):
+            rel = rel[len(prefix) + len(os.sep):]
+            break
+    return os.path.join(proto_dir, rel)
+
+
 def main(argv=None):
     # type: (Optional[List[str]]) -> int
     ap = argparse.ArgumentParser(description="Woven design-system drift linter")
@@ -1247,6 +1263,9 @@ def main(argv=None):
                          "Scoped: findings come only from these pages; siblings are read "
                          "solely to spot a fork of a class THESE pages define")
     ap.add_argument("--json", action="store_true", dest="as_json")
+    ap.add_argument("--summary", action="store_true",
+                    help="print only the one counts line, naming the pages linted "
+                         "(the chat thread's own DS gate reads it)")
     ap.add_argument("--strict", action="store_true",
                     help="warns also gate (exit 1)")
     ap.add_argument("--jev", action="store_true",
@@ -1292,7 +1311,7 @@ def main(argv=None):
                       encoding="utf-8") as f:
                 json.dump(contract, f, indent=2, ensure_ascii=False)
     except Exception as exc:
-        if not args.as_json:
+        if not args.as_json and not args.summary:
             print("note: could not derive the DS contract (%s); "
                   "contract-aware rules are skipped" % exc)
     index = contract_index(contract)
@@ -1305,7 +1324,17 @@ def main(argv=None):
                 shared_classes |= classes_in_selector(sel)
 
     if args.pages:
-        pages = [os.path.join(proto_dir, p.strip()) for p in args.pages.split(",") if p.strip()]
+        pages = [_page_in_prototype(p.strip(), proto, proto_dir)
+                 for p in args.pages.split(",") if p.strip()]
+        # A page that is not there is an error, never a clean lint of nothing:
+        # a caller that gates on "errors=0" would pass an edit nobody checked.
+        missing = [p for p in pages if not os.path.isfile(p)]
+        if missing:
+            out = {"status": "error",
+                   "error": "page not found under source/%s/: %s"
+                            % (proto, ", ".join(os.path.relpath(p, proto_dir) for p in missing))}
+            print(json.dumps(out) if args.as_json else "DS lint - error: " + out["error"])
+            return 3
     else:
         pages = [os.path.join(proto_dir, f) for f in sorted(os.listdir(proto_dir))
                  if f.endswith(".html")]
@@ -1413,6 +1442,10 @@ def main(argv=None):
         report["jev"] = jev_status
     if args.as_json:
         print(json.dumps(report, indent=2))
+    elif args.summary:
+        print("DS lint - ds=%s prototype=%s pages=%s  errors=%d warns=%d infos=%d"
+              % (ds["id"], proto, ",".join(os.path.relpath(p, proto_dir) for p in pages),
+                 len(errors), len(warns), len(infos)))
     else:
         print("DS lint - ds=%s prototype=%s pages=%d  errors=%d warns=%d infos=%d"
               % (ds["id"], proto, len(pages), len(errors), len(warns), len(infos)))

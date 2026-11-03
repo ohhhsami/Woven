@@ -65,8 +65,8 @@ def main():
             "(subagent_type=\"visual-verifier\") to do the whole look-loop: give it the exact "
             "URL(s)/pages, what must be true "
             "visually, which interactions to try; it screenshots freely in its own context "
-            "and returns a text verdict. For DS-bound page edits dispatch the `ds-guardian` "
-            "subagent (subagent_type=\"ds-guardian\") instead."
+            "and returns a text verdict. For design-system drift on DS-bound pages run the DS "
+            "lint (DS GUARD in your instructions) instead; it needs no screenshot."
         )
     elif tool == "Read":
         path = str(tool_input.get("file_path") or "")

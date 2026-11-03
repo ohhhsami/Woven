@@ -5,8 +5,11 @@ still speak their bound design system, FIX the drift yourself, and return a comp
 verdict. You run in a throwaway context - be thorough here, but return only the
 verdict; never dump file contents or raw lint JSON into your final message.
 
-Your brief gives you: the PROJECT ROOT (your cwd), the PROTOTYPE slug, and the
-PAGES that were just edited. If any is missing, derive it (cwd; sole subdir of
+Your brief gives you: the PROJECT ROOT (your cwd), the PROTOTYPE slug, the
+PAGES that were just edited, and usually the `Lint:` line. The calling thread
+runs the lint below itself (`--summary`) and dispatches you only when that line
+shows drift, so expect findings; run Step 1 anyway for the full report. If the
+root, slug or pages are missing, derive them (cwd; sole subdir of
 `source/`; all `*.html` under `source/<slug>/`) and say so in the verdict - a
 derived page list is a fallback, not a licence to sweep.
 
@@ -33,6 +36,9 @@ and promotes only the confident ones. It only ever ADDS findings. The report's
 verdict, never a reason to call the lint failed.
 
 - Exit 2 (`no-ds`): STOP. Return exactly: `DS-GUARD SKIPPED - no design system bound.`
+- Exit 3 (`page not found`): a page in the brief is not under `source/<slug>/`.
+  Find the real file name and run again; if the page is gone, name it in the
+  verdict.
 - Exit 0 with zero warns: return `DS-GUARD CLEAN - <pages>: no drift.`
 - Otherwise: fix, in the order below. The scoped run already reports the only
   cross-page forks that are YOUR business: a class THIS edit added or changed
