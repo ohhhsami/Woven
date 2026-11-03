@@ -30694,6 +30694,11 @@ function NewProjectWizard({ workspaceProjects, onClose, onCreated }) {
   // loaded, so the daemon copies the default itself.
   const [mcpServers, setMcpServers] = useState(null);
   const [mcpPick, setMcpPick] = useState("all");
+  // The brand the project follows ("" = the user's own taste). A global
+  // design system that names its brand fills it in, unless the user picked.
+  const [brands, setBrands] = useState(null);
+  const [brandPick, setBrandPick] = useState("");
+  const brandTouched = useRef(false);
 
   // Workspace scope on purpose (no ?project=): the default, not whichever
   // project happens to be open.
@@ -30724,6 +30729,35 @@ function NewProjectWizard({ workspaceProjects, onClose, onCreated }) {
       .catch(() => {});
     return () => { dead = true; };
   }, []);
+
+  useEffect(() => {
+    let dead = false;
+    fetch("/__taste/brands")
+      .then(r => (r.ok ? r.json() : null))
+      .then(j => { if (!dead && j) setBrands((j.tastes || []).filter(t => t.brand)); })
+      .catch(() => {});
+    return () => { dead = true; };
+  }, []);
+  useEffect(() => {
+    if (brandTouched.current || dsMode !== "global") return;
+    const g = (globalDsList || []).find(x => x.id === globalDsId);
+    if (g && g.brand && (brands || []).some(b => b.slug === g.brand)) setBrandPick(g.brand);
+  }, [globalDsId, dsMode, globalDsList, brands]);
+  const pickBrand = async (v) => {
+    brandTouched.current = true;
+    if (v !== "__new") { setBrandPick(v); return; }
+    const name = await uiPrompt("A brand keeps its own taste apart from yours. Builds lean on it first.", "",
+      { title: "New brand", okLabel: "Create", placeholder: "Brand name" });
+    if (!name || !name.trim()) return;
+    try {
+      const r = await fetch("/__taste/brands", { method: "POST", headers: { "Content-Type": "application/json" },
+                                                  body: JSON.stringify({ op: "create", name: name.trim() }) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      setBrands(bs => [...(bs || []), { slug: j.brand.slug, name: j.brand.name, brand: true }]);
+      setBrandPick(j.brand.slug);
+    } catch (e) { uiAlert(String((e && e.message) || e), { title: "Could not create the brand" }); }
+  };
 
   // Global DS library - the option row only renders when the workspace has
   // promoted design systems (single-project daemons 400 → empty list).
@@ -30787,6 +30821,7 @@ function NewProjectWizard({ workspaceProjects, onClose, onCreated }) {
       const payload = { id: slugId, label: name.trim() };
       if (orchFamilies) payload.orchestrators = orchPick;
       if (mcpServers) payload.mcp = mcpPick;
+      if (brandPick) payload.brand = brandPick;
       if (useDefaultDs) {
         const dsLabel = name.trim() ? (name.trim() + " - design system")
           : (dsKind === "component" ? "Template Component System" : "Template Design System");
@@ -30872,6 +30907,7 @@ function NewProjectWizard({ workspaceProjects, onClose, onCreated }) {
       globalDsId=${globalDsId}
       setGlobalDsId=${setGlobalDsId}
       projectLabel=${name.trim()}
+      brandName=${brandPick ? ((brands || []).find(b => b.slug === brandPick) || {}).name || "" : ""}
       busy=${busy}
       err=${err}
       onBack=${() => setStep(1)}
@@ -30952,6 +30988,17 @@ function NewProjectWizard({ workspaceProjects, onClose, onCreated }) {
                 : "None in this workspace yet. Promote a project's design system first."}/>
           </div>
 
+          ${brands && html`
+            <div className="newproj-ds-choice" role="group" aria-label="Brand">
+              <span className="newproj-ds-choice-label">Brand</span>
+              <select className="newproj-brand" value=${brandPick} disabled=${busy} onChange=${(e) => pickBrand(e.target.value)}>
+                <option value="">None - your own taste</option>
+                ${brands.map(b => html`<option key=${b.slug} value=${b.slug}>${b.name}</option>`)}
+                <option value="__new">New brand…</option>
+              </select>
+              <span className="newproj-hint">Builds lean on the brand's taste first, and on yours where it says nothing.</span>
+            </div>`}
+
           ${orchFamilies && orchFamilies.length > 0 && html`
             <div className="newproj-ds-choice" role="group" aria-label="Orchestrators">
               <span className="newproj-ds-choice-label">Orchestrators</span>
@@ -30984,7 +31031,7 @@ function NewProjectWizard({ workspaceProjects, onClose, onCreated }) {
    systems listed on the left, the selected one's LIVE gallery filling the
    rest. The old inline listbox + 220px iframe crammed into the small
    new-project card is gone - picking a design system deserves seeing it. */
-function GlobalDsPickStep({ list, globalDsId, setGlobalDsId, projectLabel, busy, err, onBack, onClose, onCreate }) {
+function GlobalDsPickStep({ list, globalDsId, setGlobalDsId, projectLabel, busy, err, onBack, onClose, onCreate, brandName }) {
   const sel = (list || []).find((g) => g.id === globalDsId) || null;
   // One promoted system → preselect it; the user just confirms.
   useEffect(() => {
@@ -31038,6 +31085,7 @@ function GlobalDsPickStep({ list, globalDsId, setGlobalDsId, projectLabel, busy,
         <footer className="dscz-foot">
           <div className="dscz-foot-nav">
             <button type="button" className="newproj-cancel" onClick=${onBack} disabled=${busy}>← Back</button>
+            ${brandName && html`<span className="gdspick-brand" title="The brand this project follows">Brand: ${brandName}</span>`}
             <button type="button" className="newproj-create" onClick=${onCreate} disabled=${busy || !globalDsId}>
               ${busy ? "Creating…" : "Create with " + (sel ? (sel.label || sel.id) : "…")}
             </button>
@@ -36407,6 +36455,7 @@ function ProjectsLanding({ info, projects, onReload }) {
                 <div className="landing-card-head">
                   <span className="landing-card-anchor" aria-hidden="true"></span>
                   <div className="landing-card-label">${p.label || p.id}</div>
+                  ${p.brandName && html`<span className="landing-card-age landing-card-brand" title=${"Follows the brand " + p.brandName}>${p.brandName}</span>`}
                   <span className="landing-card-age" title=${"Last edited " + fmtActivity(p.lastActivity)}>${fmtActivity(p.lastActivity)}</span>
                   <div className="landing-card-actions">
                     <${HoverTip}
@@ -109547,7 +109596,7 @@ function WorkflowSettingsDialog({ onClose }) {
     { id: "figma", label: "Send to Figma" },
     { id: "orchestrators", label: "Orchestrators" },
     { id: "mcp", label: "MCP servers" },
-    ...(activeProject ? [{ id: "exports", label: "Exports" }] : []),
+    ...(activeProject ? [{ id: "exports", label: "Exports" }, { id: "brand", label: "Brand" }] : []),
     { id: "sendkey", label: "Preferences" },
   ];
   const MODEL_SUBTABS = [
@@ -109568,6 +109617,7 @@ function WorkflowSettingsDialog({ onClose }) {
       ? "Which MCP servers this project's agents get"
       : "Which MCP servers new projects start with",
     exports: "Per-asset export destination · workspace.json · per-project",
+    brand: "Whose taste this project's builds lean on first",
     sendkey: "Editor preferences · saved in this browser, applies live",
   };
 
@@ -109636,6 +109686,8 @@ function WorkflowSettingsDialog({ onClose }) {
             <${McpToggleList}/>
           ` : tab === "exports" && activeProject ? html`
             <${WorkflowExportsSection} activeProjectId=${activeProject}/>
+          ` : tab === "brand" && activeProject ? html`
+            <${WorkflowBrandSection} projectId=${activeProject}/>
           ` : html`
             <${WorkflowSendKeySection}/>
           `}
@@ -110118,6 +110170,54 @@ const LOCAL_PACKAGES = [
    (the tab hides on the landing, where no project is active).
    Reads/writes /__export_config?project=<id>. The per-asset Export
    button on a node POSTs to /__export_asset using this stored folder. */
+/* Settings > Brand: the brand a project follows. Its builds read the brand's
+   taste first and the user's own where the brand says nothing. Brands are
+   made and edited on the board (taste picker); this only picks one. */
+function WorkflowBrandSection({ projectId }) {
+  const [tastes, setTastes] = useState(null);
+  const [brand, setBrand] = useState("");
+  const [busy, setBusy] = useState(false);
+  const reload = useCallback(async () => {
+    try {
+      const [t, b] = await Promise.all([
+        fetch("/__taste/brands").then(r => r.json()),
+        fetch("/__taste/project-brand?project=" + encodeURIComponent(projectId)).then(r => r.json()),
+      ]);
+      setTastes((t.tastes || []).filter(x => x.brand));
+      setBrand(b.brand || "");
+    } catch { setTastes([]); }
+  }, [projectId]);
+  useEffect(() => { reload(); }, [reload]);
+  const pick = async (next) => {
+    setBusy(true);
+    try {
+      const r = await fetch("/__taste/project-brand?project=" + encodeURIComponent(projectId), {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ brand: next }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      setBrand(j.brand || "");
+    } catch (e) { uiAlert(`Save failed: ${e.message || e}`); }
+    finally { setBusy(false); }
+  };
+  return html`
+    <div className="workflow-settings-section-group-sub">
+      Builds read the brand's taste first, and your own where the brand says nothing. Make and edit brands on the board, from the taste picker.
+    </div>
+    <div className="workflow-settings-section">
+      ${tastes === null ? html`<span className="workflow-settings-localhint">loading brands…</span>` : html`
+        <div className="workflow-settings-row" style=${{ gap: "8px", alignItems: "center" }}>
+          <select className="brand-select" value=${brand}
+            disabled=${busy} onChange=${(e) => pick(e.target.value)} aria-label="Brand">
+            <option value="">None - your own taste</option>
+            ${tastes.map(t => html`<option key=${t.slug} value=${t.slug}>${t.name}</option>`)}
+          </select>
+          ${tastes.length === 0 && html`<span className="workflow-settings-localhint">No brands yet.</span>`}
+        </div>`}
+    </div>
+  `;
+}
+
 function WorkflowExportsSection({ activeProjectId: activePid }) {
   const [projects, setProjects] = useState(null);
   const [busy, setBusy] = useState({});

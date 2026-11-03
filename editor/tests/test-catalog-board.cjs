@@ -46,11 +46,16 @@ print(json.dumps(taste.board()))`;
     { id: 'o:sample000001', source: 'own', family: '', kind: '', title: 'Sample reference shot', summary: '',
       images: [{ ...img, src: '/__taste/file/o--sample000001/image-1.png' }], createdAt: Date.now() / 1000 });
   for (const it of data.items) it.taste = {};
+  data.tastes = [{ slug: 'mine', name: 'Mine', brand: false, marks: 0 },
+                 { slug: 'sample-co', name: 'Sample Co', brand: true, marks: 0, description: 'A calm portal brand.', projects: [{ id: 'sample-portal', label: 'Sample portal' }], designSystems: [] }];
   return data;
 }
 
 const board = buildFixture();
-const notes = {};
+board.tastes = board.tastes || [{ slug: 'mine', name: 'Mine', brand: false, marks: 0 }];
+const notesBy = { mine: {} };           // marks per taste
+const notes = notesBy.mine;
+const tasteOf = (t) => (board.tastes.some(x => x.slug === t) ? t : 'mine');
 const posts = [];
 const fileFor = (src) => {
   const p = decodeURIComponent(src.split('?')[0]);
@@ -75,14 +80,19 @@ const server = http.createServer((req, res) => {
       const b = body ? JSON.parse(body) : {};
       posts.push({ path: u.pathname, body: b });
       if (u.pathname === '/__taste/pin') {
-        const n = notes[b.id] || { id: b.id, family: b.family, title: b.title };
+        const t = tasteOf(b.taste);
+        const bucket = (notesBy[t] = notesBy[t] || {});
+        const n = bucket[b.id] || { id: b.id, family: b.family, title: b.title };
         for (const k of ['pol', 'tags', 'regions', 'notes']) if (k in b) n[k] = b[k];
         if (b.tags) n.tags = b.tags.map(t => ({ tag: String(t.tag).toLowerCase(), pol: t.pol || 0, scope: t.scope || n.family || 'global' }));
-        notes[b.id] = n;
+        bucket[b.id] = n;
         const view = { ...n, tagsAll: tagsAll(n), links: [...((n.notes || '').matchAll(/\[\[([^\]]+)\]\]/g))].map(m => m[1]) };
-        const it = board.items.find(i => i.id === b.id);
-        if (it) it.taste = { pol: n.pol || 0, tags: view.tagsAll, regions: (n.regions || []).length };
         return json({ ok: true, note: view });
+      }
+      if (u.pathname === '/__taste/brands' && b.op === 'create') {
+        const slug = b.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+        board.tastes.push({ slug, name: b.name, brand: true, marks: 0, description: '', projects: [], designSystems: [] });
+        return json({ ok: true, brand: { slug, name: b.name } });
       }
       if (u.pathname === '/__taste/remove') {
         const gone = board.items.filter(i => b.ids.includes(i.id));
@@ -112,7 +122,7 @@ const server = http.createServer((req, res) => {
       if (u.pathname === '/__taste/own') {
         const src = board.items.find(i => i.images.length && i.source === 'entry').images[0];
         const item = { id: 'o:new' + posts.length, source: 'own', family: '', kind: '', title: b.title || 'Untitled pin',
-                       summary: '', images: [src], createdAt: Date.now() / 1000, taste: {} };
+                       summary: '', images: [src], createdAt: Date.now() / 1000, taste: {}, home: tasteOf(b.taste) };
         board.items.unshift(item);
         return json({ ok: true, item });
       }
@@ -122,11 +132,20 @@ const server = http.createServer((req, res) => {
   }
   if (u.pathname === '/__catalog/board') {
     const { __trash, ...out } = board;
+    const t = tasteOf(u.searchParams.get('taste'));
+    const view = (n) => (n ? { pol: n.pol || 0, tags: tagsAll(n), regions: (n.regions || []).length } : null);
+    out.active = t;
+    out.items = board.items.map(it => {
+      const own = view((notesBy[t] || {})[it.id]);
+      const row = { ...it, taste: own || (t === 'mine' && it.status === 'rejected' && (it.forTaste || 'mine') === 'mine' ? it.taste : {}) };
+      if (t !== 'mine' && notes[it.id]) row.mine = view(notes[it.id]);
+      return row;
+    });
     return json(out);
   }
   if (u.pathname === '/__taste/pin') {
     const id = u.searchParams.get('id');
-    const n = notes[id] || { id };
+    const n = (notesBy[tasteOf(u.searchParams.get('taste'))] || {})[id] || { id };
     return json({ ok: true, note: { ...n, tagsAll: tagsAll(n), links: [], backlinks: [] } });
   }
   if (u.pathname.startsWith('/__global_fonts/') && process.env.FONTS_DIR) {
@@ -355,6 +374,62 @@ function BoardHarness() {
     await page.locator('.bd-filters .ref-filter-chip', { hasText: 'Not my taste' }).click();
     assert.deepEqual(await cardIds(), ['p:aesthetic-sample-signal'], 'the turned-down find is a "no" on My taste');
     assert.equal(await page.locator('.bd-card[data-card-id="p:aesthetic-sample-signal"] .bd-act[aria-label="Remove"]').count(), 0, 'a turned-down find has no Remove');
+    await toList('Catalog');
+
+    // 8b. Brands: a new brand from the picker; marks and pins go to it and stay
+    //     apart from the user's own; finds per taste in Suggestions.
+    await page.locator('.bd-taste-btn').click();
+    assert.deepEqual(await page.locator('.bd-taste-menu .bd-taste-item').allTextContents(), ['Mine', 'Sample Co']);
+    await page.locator('.bd-taste-menu .popover-item', { hasText: 'New brand' }).click();
+    await page.locator('.modal input').first().fill('Bolt');
+    await page.locator('.modal button', { hasText: 'Create' }).click();
+    await page.waitForFunction(() => /Bolt/.test(document.querySelector('.bd-taste-btn').textContent));
+    assert.match(await page.locator('.bd-list', { hasText: 'Bolt' }).textContent(), /Bolt/, 'My taste reads the brand');
+    const brandCard = page.locator('.bd-card[data-card-id^="e:"]').nth(2);
+    const brandCardId = await brandCard.getAttribute('data-card-id');
+    await brandCard.hover();
+    await brandCard.locator('.bd-act[aria-label="Like"]').click();
+    await page.waitForFunction((id) => document.querySelector(`.bd-card[data-card-id="${id}"] .bd-pol.is-like`), brandCardId);
+    assert.equal(lastPin().body.taste, 'bolt', 'the like is saved in the brand');
+    await page.evaluate(async () => {
+      const b64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+      const file = new File([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], 'bolt-mood.png', { type: 'image/png' });
+      window.dispatchEvent(new CustomEvent('th:board-add', { detail: { files: [file] } }));
+    });
+    await page.waitForFunction(() => document.querySelector('.bd-toast') && /Added 1/.test(document.querySelector('.bd-toast').textContent));
+    assert.equal(posts.filter(p => p.path === '/__taste/own').slice(-1)[0].body.taste, 'bolt', 'a pin dropped under a brand is the brand\'s');
+    await toList('Bolt');
+    await page.waitForFunction((id) => document.querySelector(`.bd-card[data-card-id="${id}"]`), brandCardId);
+    const boltIds = await cardIds();
+    assert.ok(boltIds.includes(brandCardId) && boltIds.some(id => id.startsWith('o:new')), 'brand list: its like and its pin ' + boltIds);
+    assert.ok(!boltIds.includes(firstId) && !boltIds.includes('o:sample000001'), 'the user\'s own marks and pins stay out');
+    await page.locator('.bd-brand-head', { hasText: 'Bolt' }).waitFor();
+    await shot('board-brand');
+    await page.locator('.bd-taste-btn').click();
+    await page.locator('.bd-taste-menu .popover-item', { hasText: 'Mine' }).click();
+    await page.waitForFunction(() => /My taste/.test(document.querySelector('.bd-list.is-active').textContent));
+    await page.waitForFunction((id) => document.querySelector(`.bd-card[data-card-id="${id}"]`), firstId);
+    const mineIds = await cardIds();
+    assert.ok(mineIds.includes(firstId) && !mineIds.includes(brandCardId), 'back on Mine: the brand\'s like is not the user\'s');
+    assert.ok(!mineIds.some(id => id.startsWith('o:new' ) && boltIds.includes(id)), 'the brand\'s pin is not on Mine');
+    // Finds for two tastes: a chip each, the brand's labelled.
+    board.items.unshift(
+      { id: 'p:aesthetic-sample-mine2', source: 'proposal', family: 'aesthetic', kind: 'vibe', title: 'Sample quiet grid', summary: 'For you.',
+        images: board.items.find(i => i.images.length).images, status: 'pending', deliverable: 'entry', button: 'Add to catalog', forTaste: 'mine', createdAt: Date.now() / 1000, labels: [] },
+      { id: 'p:aesthetic-sample-brand', source: 'proposal', family: 'aesthetic', kind: 'vibe', title: 'Sample Co signage', summary: 'For the brand.',
+        images: board.items.find(i => i.images.length).images, status: 'pending', deliverable: 'entry', button: 'Add to catalog', forTaste: 'sample-co', createdAt: Date.now() / 1000, labels: [] });
+    await page.evaluate(() => window.dispatchEvent(new Event('th:caretaker-changed')));
+    await toList('Suggestions');
+    await page.locator('.bd-filters .ref-filter-chip', { hasText: 'For Sample Co' }).waitFor();
+    assert.equal(await page.locator('.bd-card[data-card-id="p:aesthetic-sample-brand"] .bd-card-for').textContent(), 'for Sample Co');
+    await page.locator('.bd-filters .ref-filter-chip', { hasText: 'For Sample Co' }).click();
+    assert.deepEqual(await cardIds(), ['p:aesthetic-sample-brand'], 'a chip per taste');
+    await shot('board-suggestions-tastes');
+    const brandFind = page.locator('.bd-card[data-card-id="p:aesthetic-sample-brand"]');
+    await brandFind.hover();
+    await brandFind.locator('.bd-act[aria-label="Not my taste"]').click();
+    await page.waitForTimeout(200);
+    assert.equal(posts.filter(p => p.path === '/__taste/pin').slice(-1)[0].body.taste, 'sample-co', 'a find is turned down in the taste it was found for');
     await toList('Catalog');
 
     // 9. Fonts: the Google Fonts chip lists families you do not have; one is added

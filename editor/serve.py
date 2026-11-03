@@ -7039,6 +7039,14 @@ def _spawn_thumbnail_screenshot(project_root: str, project_id: str, tp: str) -> 
     ).start()
 
 
+def _project_brand_at(root: str) -> dict:
+    """The brand a project folder follows, for its card ({} when none)."""
+    try:
+        return _taste.brand_at(root)
+    except Exception:
+        return {}
+
+
 def _list_projects() -> list:
     """In workspace mode: subdirs of WORKSPACE_DIR/projects/ (or WORKSPACE_DIR
     itself as a fallback) with a source/ folder, augmented + ordered by
@@ -7125,6 +7133,8 @@ def _list_projects() -> list:
         if wt:
             entry["worktreeOf"] = wt["worktreeOf"]
             entry["worktreeBranch"] = wt["branch"]
+        # The brand the project follows (its card shows it).
+        entry.update(_project_brand_at(entry.get("path") or ""))
     return out
 
 
@@ -24869,6 +24879,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                     "version": meta.get("version") or "",
                     "defaultStyle": meta.get("defaultStyle") or "",
                     "origin": meta.get("origin") or None,
+                    "brand": meta.get("brand") or "",
                     "updatedAt": updated,
                     # Cheap chip only in list mode - a full git status is a
                     # subprocess per DS; the detail view pays that price.
@@ -25253,6 +25264,8 @@ class H(http.server.SimpleHTTPRequestHandler):
             new_gmeta["id"] = gid
             new_gmeta.pop("globalRef", None)
             new_gmeta["origin"] = gmeta.get("origin") or {"project": pid, "dsId": ds_id, "promotedAt": now}
+            if gmeta.get("brand"):   # the brand it belongs to is set on the global side only
+                new_gmeta["brand"] = gmeta["brand"]
             # The global keeps its OWN updates history (the project's history
             # is not this library's history) - append one entry per push.
             new_gmeta["updates"] = list(gmeta.get("updates") or [])

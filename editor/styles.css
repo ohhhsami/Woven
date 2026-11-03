@@ -1039,6 +1039,21 @@ button {
 .newproj-ds-choice { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
 .newproj-ds-choice .newproj-ds-toggle { margin-top: 0; }
 .newproj-ds-choice-label { font: 600 11px/1.3 var(--font-sans); letter-spacing: 0.04em; text-transform: uppercase; opacity: 0.6; }
+.newproj-brand { font: 400 14px/1.4 var(--font-sans); height: 42px; padding: 0 34px 0 12px; border: 1px solid var(--border, rgba(0,0,0,0.18)); border-radius: 4px; background-color: var(--surface-2); color: var(--text); }
+.newproj-brand:focus { outline: 2px solid var(--accent, #2c5fff); outline-offset: 1px; }
+/* The brand a new project will follow, before Create in the design-system picker. */
+.gdspick-brand { margin-left: auto; margin-right: 12px; color: var(--text-muted); font: 400 12px/1.4 var(--font-sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Both brand selects: a CSS chevron like select.sysadd-input, so the arrow
+   is not flush to the right edge. */
+.newproj-brand, .brand-select {
+  appearance: none; -webkit-appearance: none; cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-muted) 50%),
+                    linear-gradient(135deg, var(--text-muted) 50%, transparent 50%);
+  background-repeat: no-repeat; background-size: 5px 5px, 5px 5px;
+  background-position: calc(100% - 17px) 50%, calc(100% - 12px) 50%;
+}
+/* Settings > Brand: one compact select. */
+.brand-select { font: inherit; font-size: 13px; height: 32px; padding: 0 28px 0 10px; min-width: 240px; border: 1px solid var(--border); border-radius: var(--radius); background-color: var(--surface); color: var(--text); }
 /* Orchestrators: one input-style box, the picks as small chips, the list
    portalled below it (OrchestratorPickField). */
 .newproj-orch-field {
@@ -3512,6 +3527,8 @@ select.sysadd-input {
   white-space: nowrap;
   transition: opacity 0.1s ease;
 }
+/* The brand a project follows, before its age on the title row. */
+.landing-card-brand { max-width: 40%; overflow: hidden; text-overflow: ellipsis; font-family: var(--font-sans); color: var(--accent-text); }
 .landing-card:hover .landing-card-age,
 .landing-card:focus-within .landing-card-age {
   opacity: 0;
@@ -38495,6 +38512,25 @@ button.critique-row:hover .critique-row-go { color: var(--text-muted); }
 .bd-filters-end .bd-sort { margin-left: 0; }
 .bd-detail-reason { margin: 0; padding: 8px 16px 0; font-size: 12px; line-height: 1.5; color: var(--text-faint); }
 .bd-detail-reason + .bd-side-sec { margin-top: 12px; }
+/* Taste picker (whose taste the board marks) and a brand's header on its list. */
+.bd-taste { position: relative; flex: none; }
+.bd-taste-btn { display: inline-flex; align-items: center; gap: 6px; max-width: 180px; padding: 5px 8px 5px 10px; font: inherit; font-size: 13px; font-weight: 500; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); cursor: pointer; }
+.bd-taste-btn:hover { border-color: var(--border-strong); }
+.bd-taste-btn.is-brand { border-color: var(--accent); color: var(--accent-text); background: var(--accent-soft); }
+.bd-taste-btn svg { width: 12px; height: 12px; flex: none; }
+.bd-taste-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bd-taste-menu { top: calc(100% + 6px); left: 0; min-width: 220px; }
+.bd-taste-item { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bd-menu-sep { height: 1px; margin: 4px 2px; background: var(--border); }
+.bd-menu-note { padding: 6px 8px; max-width: 260px; }
+.bd-brand-head { display: flex; align-items: flex-start; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
+.bd-brand-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; font-size: 13px; }
+.bd-brand-text strong { color: var(--text); }
+.bd-brand-desc { color: var(--text-muted); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.bd-brand-tools { position: relative; flex: none; }
+.bd-brand-tools .bd-btn svg { width: 11px; height: 11px; }
+.bd-brand-menu { top: calc(100% + 6px); right: 0; min-width: 200px; }
+.bd-card-for { margin-left: 6px; padding-left: 6px; border-left: 1px solid var(--border); color: var(--accent-text); white-space: nowrap; }
 .bd-list-count { font-size: 11px; font-weight: 500; color: var(--text-faint); font-variant-numeric: tabular-nums; }
 .bd-empty-list { display: flex; flex-direction: column; gap: 12px; }
 .bd-suggest-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 18px 16px; border: 1px dashed var(--border-strong); border-radius: var(--radius-lg); font-size: 13px; color: var(--text-muted); }
