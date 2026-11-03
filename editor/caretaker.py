@@ -156,6 +156,39 @@ CORE_WORKERS = {
                             "showing blank"},
 }
 JOB_LABELS = {k: v["name"] for k, v in CORE_WORKERS.items()}
+
+# Where Muse starts its research: sites the user trusts, by area, a few per
+# run (least recently used first, so every site comes round). A site marked
+# signIn is read in the Woven browser with the user's logins; without that
+# browser it is skipped. The list is the user's to edit (Capabilities >
+# Caretaker); the seed is used only until they first change it.
+SOURCE_AREAS = {
+    "vibe": {"label": "Vibe and motion", "families": ["aesthetic", "style", "material", "shader", "motion"]},
+    "layout": {"label": "Layout and patterns", "families": ["shell", "recipe", "motion"]},
+    "brand": {"label": "Brand and image", "families": ["aesthetic", "photo", "illust"]},
+}
+DEFAULT_SOURCES = [
+    ("https://noiced.com/", "Noiced", ["vibe"], False),
+    ("https://posts.design/", "Posts", ["vibe"], False),
+    ("https://motionin.design/", "Motion in design", ["vibe"], False),
+    ("https://recent.design/", "Recent", ["vibe", "layout"], False),
+    ("https://www.inspora.design/", "Inspora", ["vibe"], False),
+    ("https://x.com/i/communities/1670368534373777409", "X design community", ["vibe"], True),
+    ("https://vgpu.sh/", "vgpu", ["vibe"], False),
+    ("https://canvasui.dev/components", "Canvas UI", ["vibe", "layout"], False),
+    ("https://mesh3d.gallery/", "Mesh3D gallery", ["vibe", "layout", "brand"], False),
+    ("https://60fps.design/", "60fps", ["vibe", "layout"], False),
+    ("https://refero.design/", "Refero", ["layout"], True),
+    ("https://layers.to/explore", "Layers", ["layout"], False),
+    ("https://www.figma.com/community/feed", "Figma community", ["layout"], True),
+    ("https://collectui.com/", "Collect UI", ["layout"], False),
+    ("https://visualjournal.it/", "Visual Journal", ["brand"], False),
+    ("https://logosystem.co/", "Logo System", ["brand"], False),
+    ("https://www.rebrand.gallery/", "Rebrand gallery", ["brand"], False),
+    ("https://www.deck.gallery/", "Deck gallery", ["brand"], False),
+]
+SOURCES_MAX = 80
+SOURCES_PER_RUN = 6
 SLUG_OK = re.compile(r"^[a-z0-9][a-z0-9-]{2,90}$")
 BRIEF_MAX = 4000
 IMAGE_WAIT_S = 100
@@ -214,7 +247,8 @@ def _read_jsonl(path) -> list:
 
 
 def load() -> dict:
-    """{config: {muse, backfill}, state: {threadRunId, jobs, runs}}"""
+    """{config: {muse, backfill}, state: {threadRunId, jobs, runs, sourceUse},
+    sources: [...]}"""
     d = _read_json(_p("caretaker.json"), {})
     cfg = {}
     for job, dflt in DEFAULT_CONFIG.items():
@@ -227,7 +261,29 @@ def load() -> dict:
     st.setdefault("runs", {})
     for job in DEFAULT_CONFIG:
         st["jobs"].setdefault(job, {})
-    return {"config": cfg, "state": st}
+    st.setdefault("sourceUse", {})
+    sources = d.get("sources")
+    if not isinstance(sources, list):
+        sources = [_source_row({"url": u, "label": lab, "areas": areas, "signIn": sign})
+                   for u, lab, areas, sign in DEFAULT_SOURCES]
+    return {"config": cfg, "state": st, "sources": sources}
+
+
+def _source_id(url: str) -> str:
+    u = urllib.parse.urlparse(url)
+    return re.sub(r"[^a-z0-9]+", "-", (u.netloc + u.path).lower().replace("www.", "", 1)).strip("-")[:80]
+
+
+def _source_row(s: dict) -> dict:
+    """One source, checked: an http(s) link, a short label, at least one area."""
+    url = str(s.get("url") or "").strip()
+    if not re.match(r"^https?://[^\s/]+\.[^\s]+$", url):
+        raise ValueError("A source needs a full link (https://...): %r" % url[:80])
+    areas = [a for a in s.get("areas") or [] if a in SOURCE_AREAS] or ["vibe"]
+    host = urllib.parse.urlparse(url).netloc.replace("www.", "", 1)
+    label = re.sub(r"\s+", " ", str(s.get("label") or "").strip())[:60] or host
+    return {"id": _source_id(url), "url": url, "label": _undash(label), "areas": areas,
+            "signIn": bool(s.get("signIn")), "on": s.get("on") is not False}
 
 
 def save(d: dict) -> None:
@@ -620,6 +676,27 @@ def _worker_prompt(key: str, why: str = "start") -> str:
             "to the Caretaker." % (key, brief))
 
 
+def _worker_args(spec: str, model: str) -> list:
+    """A worker's claude args: no subagents or edits, its spec as the system
+    prompt, the workspace and install readable."""
+    defs = S.AGENT_DEFS["claude"]
+    args = list(defs["args"])
+    _deny(args, ("Task", "Agent", "Edit", "MultiEdit", "NotebookEdit"))
+    # With the Woven browser on, workers research in it, signed in, and only
+    # read there (agent_browser.py): no input tools.
+    browser = S._agent_browser.caretaker_spawn_args()
+    if browser:
+        args += browser
+        _deny(args, S._agent_browser.caretaker_denied_tools())
+    args += S._agent_model_spawn_args("claude", defs, model, resolved=True)
+    args += ["--allow-dangerously-skip-permissions", "--dangerously-skip-permissions",
+             "--append-system-prompt", spec]
+    root = S.WORKSPACE_DIR or S.INSTALL_ROOT
+    for extra in sorted({root, S.INSTALL_ROOT}):
+        args += ["--add-dir", extra]
+    return args
+
+
 def _spawn_worker(key: str, why: str = "start") -> str:
     """Start the run's worker as its own background agent."""
     run = load()["state"]["runs"][key]
@@ -630,16 +707,9 @@ def _spawn_worker(key: str, why: str = "start") -> str:
     bin_path = S.detect_agent_bin("claude")
     if not bin_path:
         raise RuntimeError("Claude Code is not installed")
-    defs = S.AGENT_DEFS["claude"]
-    args = list(defs["args"])
-    _deny(args, ("Task", "Agent", "Edit", "MultiEdit", "NotebookEdit"))
     profile = S.model_routing.resolve(_agent_model() or "inherit", "claude", config=S._compact_config())
-    args += S._agent_model_spawn_args("claude", defs, profile["model"], resolved=True)
-    args += ["--allow-dangerously-skip-permissions", "--dangerously-skip-permissions",
-             "--append-system-prompt", spec]
+    args = _worker_args(spec, profile["model"])
     root = S.WORKSPACE_DIR or S.INSTALL_ROOT
-    for extra in sorted({root, S.INSTALL_ROOT}):
-        args += ["--add-dir", extra]
     run_id = uuid.uuid4().hex[:16]
     env = S._build_child_env("claude", run_id, project_root=root, project_id="__system")
     # A worker is one short turn in its own context and cannot start the image
@@ -2144,6 +2214,66 @@ def _focus_brief(run: dict, what: str) -> str:
             "this brief still applies (format, limits, what to leave alone).\n" % (focus, what))
 
 
+def _browsing_block(scratch: str) -> str:
+    """How a worker uses the Woven browser this run, or that it has none."""
+    if S._agent_browser.load_mode() != "woven":
+        return ("## No signed-in browser this run\nResearch with WebSearch and WebFetch. Skip sources marked "
+                "sign-in: a page behind a login is out of reach.\n")
+    return (
+        "## Browsing\n"
+        "You have the Woven browser, a Chrome window the user signed into: the `mcp__reference_browser__*` "
+        "tools. Use it for galleries and feeds WebFetch cannot see (pages built in the browser, sites behind a "
+        "sign-in). It carries the user's own logins, so:\n"
+        "- Open your own tab with `new_page` and work only there. When done, close only the tabs you opened, "
+        "picked by address from a fresh `list_pages`, never by an id from an earlier list.\n"
+        "- Only read: open pages, wait, read with `evaluate_script`, take screenshots. Never type, post, like, "
+        "follow, comment, save, share, sign in or out, or accept anything. You have no click tool: move by "
+        "`navigate_page` to links you read from the page.\n"
+        "- Read lists with `evaluate_script`, not whole-page snapshots: return compact JSON per item (title, "
+        "link, image src, video src, poster), at most 40 items. When a feed loads more as it scrolls, scroll with "
+        "`window.scrollBy` in a script.\n"
+        "- Save screenshots as files in `%s` (`take_screenshot` with `filePath`, and `uid` for one element), and "
+        "look at only the few you need.\n"
+        "- A sign-in page means the user is not signed in there: skip that site and say so in your report.\n" % scratch)
+
+
+def _run_sources(run_key: str, fams) -> list:
+    """This run's sources, picked once per run (the brief is fetched again on
+    a fix or a resume): switched on, covering the run's families, least
+    recently used first. A site behind a sign-in needs the Woven browser."""
+    with _LOCK:
+        d = load()
+        run = d["state"]["runs"].get(run_key)
+        by_id = {src["id"]: src for src in d["sources"]}
+        if run is not None and isinstance(run.get("sources"), list):
+            return [by_id[i] for i in run["sources"] if i in by_id]
+        browser = S._agent_browser.load_mode() == "woven"
+        want = set(fams)
+        pool = [src for src in d["sources"] if src.get("on") and (browser or not src.get("signIn"))
+                and any(want & set(SOURCE_AREAS[a]["families"]) for a in src["areas"])]
+        use = d["state"]["sourceUse"]
+        pool.sort(key=lambda src: use.get(src["id"]) or 0)
+        pick, now = pool[:SOURCES_PER_RUN], time.time()
+        for src in pick:
+            use[src["id"]] = now
+        if run is not None:
+            run["sources"] = [src["id"] for src in pick]
+        save(d)
+        return pick
+
+
+def _sources_block(picked) -> str:
+    if not picked:
+        return ""
+    return ("## Sources this run\nStart from these sites, picked for this run's families (the others come "
+            "round on later runs). Open each, read its newest work and follow what fits the families above. "
+            "Use WebSearch to follow leads, and confirm each idea in two or more sources.\n" + "\n".join(
+                "- %s: %s (%s)%s" % (src["label"], src["url"],
+                                     ", ".join(SOURCE_AREAS[a]["label"] for a in src["areas"]),
+                                     ", behind a sign-in: open it in the browser" if src.get("signIn") else "")
+                for src in picked) + "\nIn your report, name the sources each draft came from.\n")
+
+
 def worker_text(run_key: str) -> str:
     """The Muse worker's brief: what to research, the format, the endpoints,
     and any drafts the manager sent back."""
@@ -2178,6 +2308,7 @@ def worker_text(run_key: str) -> str:
            "- Read the family's exemplar before drafting and match it: frontmatter keys, sections, order.\n"
            "- Never use em or en dashes. Hyphen, comma or colon instead.\n" % (scratch, per, imgs)]
     out.append(_focus_brief(run, "drafts"))
+    out.append(_browsing_block(scratch))
     if not route["ok"]:
         out.append("## Sample images are OFF on this install\n%s Skip the image step; drafts go without "
                    "images (their frontmatter still names the files) and say so in your report.\n" % route["reason"])
@@ -2207,6 +2338,7 @@ def worker_text(run_key: str) -> str:
             out.append("`pairsPrototypes` must list real slugs (aesthetic-*, recipe-*, style-*); the daemon checks.")
         rows = _library_slugs(f)
         out.append("Existing (%d):\n%s\n" % (len(rows), "\n".join("%s: %s" % r for r in rows)))
+    out.append(_sources_block(_run_sources(run_key, fams)))
     brands = _brand_order()
     if brands:
         out.append("## Tastes this run\nSpread this run's drafts across the user's own taste and each brand "
@@ -2215,7 +2347,8 @@ def worker_text(run_key: str) -> str:
                    "brand's slug in each draft's JSON.\n" % ", ".join("`%s`" % b for b in brands))
     out.append(
         "## Procedure\n"
-        "1. Research with WebSearch and WebFetch: movements, revivals, studios, campaigns and tools from the "
+        "1. Research, starting from the sources above when there are any, with WebSearch, WebFetch and the browser when you "
+        "have it: movements, revivals, studios, campaigns and tools from the "
         "last 12 to 18 months that the library lacks. Weigh the taste brief. Pick the %d strongest, most "
         "distinct ideas across the families above (fewer is fine; quality over count).\n"
         "2. For each idea: read the exemplar and the closest existing entry, write the full entry to "
@@ -2859,7 +2992,8 @@ def custom_worker_text(run_key: str, run: dict) -> str:
            "## Rules\n- At most %d %s this run. Fewer is fine; a run with nothing worth saying "
            "reports that.\n- Only real, checked %s: say what you looked at and how you know. No guesses "
            "presented as facts.\n- Do not repeat anything below unless it changed.\n- Never use em or en dashes.\n"
-           % (int(w.get("maxFindings") or 5), noun, noun)]
+           % (int(w.get("maxFindings") or 5), noun, noun),
+           _browsing_block(_scratch(run_key))]
     if redo:
         out.append("## The Caretaker sent these back: fix ONLY these\n" + "\n".join(
             "- `%s` %s: %s" % (p["id"], p.get("title"), p["revisionNote"]) for p in redo) +
@@ -3379,6 +3513,8 @@ def status(lite: bool = False) -> dict:
                           **{m["id"]: m["name"] for m in team(("active", "draft"))}),
         "team": [dict(m, delivering=[DELIVERABLES[k]["label"] for k in m.get("delivers") or [] if k in DELIVERABLES])
                  for m in team(("active", "draft"))],
+        "sources": [dict(src, lastUsedAt=d["state"]["sourceUse"].get(src["id"])) for src in d["sources"]],
+        "sourceAreas": [{"id": k, "label": v["label"], "families": v["families"]} for k, v in SOURCE_AREAS.items()],
     })
     return out
 
@@ -3413,6 +3549,14 @@ def set_config(body: dict) -> dict:
                 fams = [f for f in patch["families"] if f in FAMILIES]
                 if fams:
                     cur["families"] = fams
+        if isinstance(body.get("sources"), list):
+            rows, seen = [], set()
+            for src in body["sources"][:SOURCES_MAX]:
+                row = _source_row(src if isinstance(src, dict) else {})
+                if row["id"] not in seen:
+                    seen.add(row["id"])
+                    rows.append(row)
+            d["sources"] = rows
         save(d)
     return status()
 

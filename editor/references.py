@@ -396,7 +396,7 @@ _BROWSERS = {
 _NO_BROWSER = (
     "Links behind a sign-in: you have no signed-in browser, so you cannot read them. A link is behind a sign-in only "
     "when WebFetch lands on a sign-in page, so try it first. Say which reference was unreadable, and tell the user "
-    "they can set up a signed-in agent browser under Preview > References."
+    "they can set up a signed-in agent browser under Capabilities > Browser."
 )
 
 

@@ -33215,6 +33215,32 @@ Restate your file plan in one short message; if anything is genuinely ambiguous,
   `, document.body);
 }
 
+// ── Standardized System-tab section header ──
+// One shape for every System content pane: section name + count chip on the
+// left, an optional primary action on the right, a one-line description below,
+// and optional `extra` (filter-relevant prose / category list) beneath that.
+function SystemSectionHead({ name, count, desc, action, extra }) {
+  // desc/extra arrive as htm template results - a multi-child template (text +
+  // <code> + …) is a bare array, which preact flags for missing keys when
+  // rendered directly. Key array children so the console stays clean.
+  const keyed = (x) => Array.isArray(x)
+    ? x.map((c, i) => (c && typeof c === "object" && c.key == null) ? { ...c, key: "k" + i } : c)
+    : x;
+  return html`
+    <header className="sys-shead">
+      <div className="sys-shead-row">
+        <div className="sys-shead-titles">
+          <span className="sys-shead-title">${name}</span>
+          ${count != null && html`<span className="sys-shead-count">${count}</span>`}
+        </div>
+        ${action ? html`<div className="sys-shead-action">${action}</div>` : null}
+      </div>
+      ${desc && html`<div className="sys-shead-desc">${keyed(desc)}</div>`}
+      ${keyed(extra) || null}
+    </header>
+  `;
+}
+
 // ── Per-section action bar - the normal "+ Add" button that opens intake ──
 function SystemAddBar({ kind, onSpawn }) {
   const [open, setOpen] = useState(false);
@@ -33301,6 +33327,20 @@ function ConnectionsLanding() {
     </div>`;
 }
 
+// System landing "Browser" section: the signed-in Woven browser. Agents read
+// references behind a sign-in there and the Caretaker researches its sources
+// there; the user signs in to each site once (agent_browser.py).
+function BrowserLanding() {
+  const [st, setSt] = useAgentBrowser();
+  return html`
+    <div className="system-browser" style=${{ maxWidth: "720px" }}>
+      <h2 style=${{ fontSize: "16px", margin: "0 0 4px" }}>Signed-in browser</h2>
+      <p className="sysadd-hint" style=${{ marginTop: 0 }}>A separate Chrome window you sign into once. Agents use its logins to read your project references behind a sign-in, and the Caretaker researches your sources there. They only read: no typing, posting, liking or changes.</p>
+      <${AgentBrowserSetup} st=${st} setSt=${setSt} full=${true}/>
+      ${typeof CaretakerSignIns === "function" && html`<${CaretakerSignIns} browser=${st}/>`}
+    </div>`;
+}
+
 function SystemLanding({ onSpawnSystemThread, onOpenSystemThread }) {
   const [activeSection, setActiveSection] = useState(() => {
     const s = window.__sysSection; window.__sysSection = null; return s || "default-library";
@@ -33349,9 +33389,11 @@ function SystemLanding({ onSpawnSystemThread, onOpenSystemThread }) {
       hint: "Canvas node types - what each does + how to use it" },
     { id: "mcp",        label: "MCP servers", count: mcpCatalog ? (mcpCatalog.servers || []).length : 2,
       hint: "Optional MCP servers wired into spawned claude subprocesses - escalation paths beyond built-in WebFetch / WebSearch" },
-    // Last: everything above is a CATALOGUE of what the app can do. Connections
-    // is account plumbing you set up once, so it sits below the capabilities
-    // rather than interrupting them.
+    // Last: everything above is a CATALOGUE of what the app can do. The
+    // browser and Connections are plumbing you set up once, so they sit below
+    // the capabilities rather than interrupting them.
+    { id: "browser",    label: "Browser",    count: null,
+      hint: "The signed-in Woven browser - agents read references behind a sign-in there, and the Caretaker researches your sources" },
     { id: "connections", label: "Connections", count: null,
       hint: "Connected accounts publishing uses - GitHub, Supabase, Cloudflare - so publishing stays hands-off" },
   ];
@@ -33379,6 +33421,7 @@ function SystemLanding({ onSpawnSystemThread, onOpenSystemThread }) {
         ${activeSection === "default-library" && html`<${DefaultLibraryLanding}/>`}
         ${activeSection === "orchestrators"   && html`<${OrchestratorsLanding} scopeLabel="workspace" withHead=${true} onSpawnSystemThread=${onSpawnSystemThread}/>`}
         ${activeSection === "connections"     && html`<${ConnectionsLanding}/>`}
+        ${activeSection === "browser"         && html`<${BrowserLanding}/>`}
         ${activeSection === "caretaker"       && typeof CaretakerLanding === "function" && html`<${CaretakerLanding} onOpenThread=${onOpenSystemThread}/>`}
         ${activeSection === "skills"     && html`<${SkillsLanding}/>`}
         ${activeSection === "subagents"  && html`<${SubagentsLanding} caps=${caps}/>`}
@@ -69789,13 +69832,17 @@ function useAgentBrowser() {
   return [st, setSt];
 }
 const AGENT_BROWSER_MODES = [
-  { value: "off",    label: "Off",           hint: "Agents read public links only" },
-  { value: "woven",  label: "Woven browser", hint: "A separate Chrome window you sign into once; agents use its logins" },
-  { value: "chrome", label: "My Chrome",     hint: "Your own Chrome, already signed in; agents attach to it" },
+  { value: "off",    label: "Off",           hint: "Agents read public pages only" },
+  { value: "woven",  label: "Woven browser", hint: "A separate Chrome window you sign into once; agents and the Caretaker use its logins" },
+  { value: "chrome", label: "My Chrome",     hint: "Your own Chrome, already signed in; agents reading references attach to it, the Caretaker does not" },
 ];
-function AgentBrowserSetup({ st, setSt, firstLink }) {
+/* Which browser agents use for pages behind a sign-in. `full` is the
+   Capabilities > Browser page (and its window from References); without it,
+   References shows one line and a Settings button. */
+function AgentBrowserSetup({ st, setSt, firstLink, full }) {
   const [err, setErr] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [settings, setSettings] = useState(false);
   if (!st) return null;
   const run = async (fn) => {
     setBusy(true); setErr(null);
@@ -69807,32 +69854,69 @@ function AgentBrowserSetup({ st, setSt, firstLink }) {
   const line = m !== "off" && !st.installed
     ? "Google Chrome is not installed on this computer."
     : m === "off"
-    ? "Agents read public links only. A link behind a sign-in is reported as unreadable."
+    ? "Agents read public pages only. A link behind a sign-in is reported as unreadable, and the Caretaker researches without your logins."
     : m === "woven"
     ? (st.woven.running
-        ? "The Woven browser is open. Sign in to each reference site there once (the open button on a reference opens it there); agents reuse those logins."
-        : "A separate Chrome window agents attach to; it starts when an agent needs it. Open it once and sign in to your reference sites.")
+        ? "The Woven browser is open. Sign in to each site there once (the open button on a reference opens it there); agents and the Caretaker reuse those logins."
+        : "A separate Chrome window agents attach to; it starts when an agent needs it. Open it once and sign in to your sites.")
     : (st.chrome.debugging
-        ? "Agents attach to your Chrome. Chrome asks you to allow an agent the first time it connects; keep Chrome open."
+        ? "Agents reading references attach to your Chrome. Chrome asks you to allow an agent the first time it connects; keep Chrome open."
         : "In Chrome, open " + st.remoteDebugUrl + " and tick Enable remote debugging, then keep Chrome open.");
   const btn = !st.installed ? null
     : m === "woven" ? (st.woven.running ? "Bring it forward" : "Open Woven browser")
     : m === "chrome" && !st.chrome.debugging ? "Open that Chrome page"
     : null;
-  return html`
+  const ready = m === "woven" ? st.woven.running : st.chrome.debugging;
+  const state = m !== "off" && st.installed && html`<span className="references-browser-state" data-ok=${ready}>
+    ${ready ? "ready" : "not connected"}</span>`;
+  const modeLabel = (AGENT_BROWSER_MODES.find(o => o.value === m) || {}).label || m;
+  if (!full) return html`
     <div className="references-browser">
-      <div className="personas-field-head"><span>Links that need a sign-in</span>
-        ${m !== "off" && st.installed && html`<span className="references-browser-state" data-ok=${m === "woven" ? st.woven.running : st.chrome.debugging}>
-          ${(m === "woven" ? st.woven.running : st.chrome.debugging) ? "ready" : "not connected"}</span>`}
+      <div className="personas-field-head"><span>Links that need a sign-in</span>${state}</div>
+      <div className="personas-actions references-browser-line">
+        <span className="personas-help">${m === "off" ? "Agents read public pages only." : modeLabel + ": agents open them with your logins, and only read."}</span>
+        ${m === "woven" && st.installed && html`<button type="button" className="personas-btn" disabled=${busy} onClick=${open}>${st.woven.running ? "Bring it forward" : "Open"}</button>`}
+        <button type="button" className="personas-btn" onClick=${() => setSettings(true)}>Browser settings</button>
       </div>
-      <div className="th-tasks-filter references-browser-modes" role="radiogroup" aria-label="Browser agents use for links that need a sign-in">
+      ${err && html`<div className="personas-error">${err}</div>`}
+      ${settings && createPortal(html`
+        <div className="sysadd-overlay" onMouseDown=${(e) => { if (e.target === e.currentTarget) setSettings(false); }}>
+          <div className="sysadd-card" role="dialog" aria-modal="true" aria-label="Signed-in browser">
+            <div className="sysadd-head">
+              <h2>Signed-in browser</h2>
+              <button className="sysadd-close" onClick=${() => setSettings(false)} aria-label="Close" title="Close"><${Icon.X}/></button>
+            </div>
+            <div className="sysadd-body">
+              <span className="sysadd-hint">The same settings as Capabilities > Browser.</span>
+              <${AgentBrowserSetup} st=${st} setSt=${setSt} firstLink=${firstLink} full=${true}/>
+              ${typeof CaretakerSignIns === "function" && html`<${CaretakerSignIns} browser=${st}/>`}
+            </div>
+            <div className="sysadd-foot">
+              <span className="sysadd-foot-note">Changes save as you make them.</span>
+              <div className="sysadd-foot-actions">
+                <button className="sysadd-btn-go" onClick=${() => setSettings(false)}>Done</button>
+              </div>
+            </div>
+          </div>
+        </div>`, document.body)}
+    </div>`;
+  return html`
+    <div className="references-browser is-full">
+      <div className="personas-field-head"><span>Which browser agents use</span>${state}</div>
+      <div className="th-tasks-filter references-browser-modes" role="radiogroup" aria-label="Browser agents use for pages that need a sign-in">
         ${AGENT_BROWSER_MODES.map(o => html`
           <button key=${o.value} type="button" role="radio" aria-checked=${m === o.value} title=${o.hint} disabled=${busy}
             className=${"th-tasks-filter-btn" + (m === o.value ? " is-active" : "")} onClick=${() => pick(o.value)}>${o.label}</button>`)}
       </div>
       <div className="personas-help">${line}</div>
       ${err && html`<div className="personas-error">${err}</div>`}
-      ${m !== "off" && html`<div className="personas-help">Agents use your logins there only to read references: no typing, posting or changes.</div>`}
+      <div className="agent-browser-uses">
+        <div><strong>Project references</strong><span>${m === "off" ? "Public links only" : "Opened with your logins in " + modeLabel}</span></div>
+        <div><strong>Caretaker research</strong><span>${m === "woven" ? "Researches your sources signed in, in its own tab"
+          : m === "chrome" ? "Public pages only: the Caretaker uses only the Woven browser, never your own Chrome"
+          : "Public pages only"}</span></div>
+      </div>
+      ${m !== "off" && html`<div className="personas-help">Agents use your logins there only to read: no typing, posting, liking or changes.</div>`}
       ${btn && html`<div className="personas-actions">
         <span className="personas-help"/>
         <button type="button" className="personas-btn" disabled=${busy} onClick=${open}>${btn}</button>

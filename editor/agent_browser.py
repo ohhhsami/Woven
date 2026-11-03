@@ -3,8 +3,8 @@ references behind a login, such as private documents and wikis.
 
 Agents otherwise only have anonymous WebFetch and a Chrome MCP launched
 `--headless --isolated` (a fresh profile, no logins). The user picks one of
-three modes in Preview > References, stored per machine in
-~/.woven/agent-browser.json:
+three modes in Capabilities > Browser (or its window from Preview >
+References), stored per machine in ~/.woven/agent-browser.json:
 
   off     no signed-in browser; a link behind a sign-in is reported unreadable
   woven   a dedicated Chrome profile Woven keeps (~/.woven/agent-browser/
@@ -19,6 +19,12 @@ added only at spawn time (serve.py _mcp_servers_for_spawn): the general
 `chrome` server stays isolated, so ordinary web and page testing never runs
 with the user's logins. What agents may do in it (read references, nothing
 else) is said in the references block (references.agent_block).
+
+The Caretaker's workers research the user's sources in the same browser, in
+`woven` mode only (an unattended run must never raise Chrome's "allow this
+connection" prompt in the user's own Chrome). They get a config holding only
+this server (caretaker_spawn_args) and none of the input tools: they move by
+navigating to links they read, and the brief says they only read.
 
 Nothing here talks CDP: status is a DevToolsActivePort file plus a TCP probe,
 which never triggers Chrome's "allow remote debugging" prompt.
@@ -40,6 +46,9 @@ STATE_DIR = os.path.join(os.path.expanduser("~"), ".woven")
 STATE_PATH = os.path.join(STATE_DIR, "agent-browser.json")
 PROFILE_DIR = os.path.join(STATE_DIR, "agent-browser", "profile")
 SPAWN_CONFIG_PATH = os.path.join(STATE_DIR, "agent-browser", "mcp-config.json")
+CARETAKER_CONFIG_PATH = os.path.join(STATE_DIR, "agent-browser", "mcp-caretaker.json")
+# Tools that act on a page. Caretaker workers never get them.
+INPUT_TOOLS = ("click", "drag", "fill", "fill_form", "handle_dialog", "hover", "press_key", "upload_file")
 REMOTE_DEBUG_URL = "chrome://inspect/#remote-debugging"
 
 _LOCK = threading.Lock()
@@ -196,24 +205,42 @@ def mcp_server_spec(mode=None):
     return {"command": "npx", "args": args}
 
 
-def write_spawn_config(servers: dict):
+def write_spawn_config(servers: dict, path=None):
     """The claude `--mcp-config` file carrying the agent browser next to the
     configured servers. Machine-local (it names this machine's profile path),
     so it lives under ~/.woven, never in the install. Rewritten only when it
     changed. Returns its path, or None when it could not be written."""
+    path = path or SPAWN_CONFIG_PATH
     body = json.dumps({"mcpServers": servers}, indent=2, sort_keys=True)
     try:
-        with open(SPAWN_CONFIG_PATH, "r", encoding="utf-8") as f:
+        with open(path, "r", encoding="utf-8") as f:
             if f.read() == body:
-                return SPAWN_CONFIG_PATH
+                return path
     except OSError:
         pass
     try:
-        os.makedirs(os.path.dirname(SPAWN_CONFIG_PATH), exist_ok=True)
-        tmp = SPAWN_CONFIG_PATH + ".tmp"
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             f.write(body)
-        os.replace(tmp, SPAWN_CONFIG_PATH)
-        return SPAWN_CONFIG_PATH
+        os.replace(tmp, path)
+        return path
     except OSError:
         return None
+
+
+def caretaker_spawn_args():
+    """The args that give a Caretaker worker the Woven browser: its own config
+    with only `reference_browser`. Empty unless the mode is `woven` (then the
+    browser is started when it is down). Deny caretaker_denied_tools() too."""
+    if load_mode() != "woven":
+        return []
+    path = write_spawn_config({SERVER_ID: mcp_server_spec("woven")}, CARETAKER_CONFIG_PATH)
+    if not path:
+        return []
+    ensure_running()
+    return ["--mcp-config", path]
+
+
+def caretaker_denied_tools():
+    return ["mcp__%s__%s" % (SERVER_ID, t) for t in INPUT_TOOLS]

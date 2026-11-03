@@ -22,7 +22,7 @@ read the saved copy.
 1. **Open the link.** `new_page` with the reference's link, exactly as listed.
    If it lands on a Microsoft sign-in or "Pick an account" page, stop: tell the
    user the agent browser is not signed in to that site, ask them to sign in
-   there (Preview > References), and retry after. Otherwise note the new page's
+   there (Capabilities > Browser), and retry after. Otherwise note the new page's
    id from the result.
 
 2. **Ask SharePoint what it is.** `evaluate_script` on that page with this

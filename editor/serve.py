@@ -8401,7 +8401,7 @@ def _mcp_config_spawn_args(project_root=None) -> list:
 def _mcp_servers_for_spawn(project_root=None) -> dict:
     """What a spawned agent gets: the configured servers, plus the signed-in
     agent browser (`reference_browser`) when the user turned it on in
-    Preview > References. Starting the Woven browser when it is down happens
+    Capabilities > Browser. Starting the Woven browser when it is down happens
     here, at spawn, never on a listing. The plain `chrome` server stays
     isolated either way. With a project, its switched-off servers are left
     out (mcp_toggles)."""

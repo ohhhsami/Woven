@@ -35,6 +35,103 @@ async function caretakerPost(path, body) {
   return j;
 }
 
+/* Open a link in the Woven browser when that is the agent browser (so the
+   user signs in where the Caretaker reads), else in a normal tab. */
+async function caretakerOpenInBrowser(url) {
+  try {
+    const st = await fetch(apiUrl("/__agent_browser")).then(r => (r.ok ? r.json() : null));
+    if (st && st.mode === "woven" && st.installed) { await caretakerPost("/__agent_browser/open", { url }); return; }
+  } catch {}
+  window.open(url, "_blank", "noopener");
+}
+
+function caretakerHost(url) {
+  try { return new URL(url).host.replace(/^www\./, ""); } catch { return url; }
+}
+
+/* Where Muse starts its research: the user's sites, a few per run, each in
+   one or more areas; a site behind a sign-in is read in the Woven browser. */
+function CaretakerSources({ st, onSave }) {
+  const [adding, setAdding] = useState("");
+  const [busy, setBusy] = useState(false);
+  const sources = st.sources || [];
+  const areas = st.sourceAreas || [];
+  const save = async (next) => {
+    setBusy(true);
+    try { await onSave(next); } finally { setBusy(false); }
+  };
+  const update = (id, patch) => save(sources.map(x => (x.id === id ? { ...x, ...patch } : x)));
+  const toggleArea = (src, a) => {
+    const has = src.areas.includes(a);
+    if (has && src.areas.length === 1) return;
+    update(src.id, { areas: has ? src.areas.filter(x => x !== a) : [...src.areas, a] });
+  };
+  const add = async () => {
+    let url = adding.trim();
+    if (!url) return;
+    if (!/^https?:\/\//i.test(url)) url = "https://" + url;
+    await save([...sources, { url, areas: ["vibe"], on: true }]);
+    setAdding("");
+  };
+  return html`
+    <div style=${ckSection}>
+      <div className="ref-group-title">Sources <span className="ref-group-count">${sources.length}</span></div>
+      <div style=${{ ...ckMeta, whiteSpace: "normal" }}>Where Muse starts its research, a few sites a run, the least recently used first. Sites marked Sign-in are read in the Woven browser with your logins (Capabilities > Browser).</div>
+      <div className="ck-sources">
+        ${sources.map(src => html`
+          <div key=${src.id} className=${"ck-source" + (src.on ? "" : " is-off")}>
+            <button className="orchestrator-toggle" data-enabled=${src.on ? "true" : "false"} disabled=${busy}
+              onClick=${() => update(src.id, { on: !src.on })} title=${src.on ? "On - Muse starts its research here" : "Off - skipped"}>
+              <span className="orchestrator-toggle-track"><span className="orchestrator-toggle-knob"/></span>
+            </button>
+            <span className="ck-source-name" title=${src.url + (src.lastUsedAt ? " - last used " + caretakerAgo(src.lastUsedAt) : "")}>${src.label}</span>
+            <span className="ck-source-host">${caretakerHost(src.url)}</span>
+            <span className="ck-source-chips">
+              ${areas.map(a => html`<button key=${a.id} className=${"ref-filter-chip" + (src.areas.includes(a.id) ? " is-active" : "")}
+                disabled=${busy} title=${a.label + " - " + a.families.join(", ")} onClick=${() => toggleArea(src, a.id)}>${a.label.split(" ")[0]}</button>`)}
+              <button className=${"ref-filter-chip" + (src.signIn ? " is-active" : "")} disabled=${busy}
+                title=${src.signIn ? "Behind a sign-in - read in the Woven browser" : "Public - no sign-in needed"}
+                onClick=${() => update(src.id, { signIn: !src.signIn })}>Sign-in</button>
+            </span>
+            <button className="ck-source-act" title="Open - in the Woven browser, to sign in or look" aria-label="Open"
+              onClick=${() => caretakerOpenInBrowser(src.url)}><${Icon.External}/></button>
+            <button className="ck-source-act" title="Remove" aria-label="Remove" disabled=${busy}
+              onClick=${() => save(sources.filter(x => x.id !== src.id))}><${Icon.Trash}/></button>
+          </div>`)}
+        <div className="ck-source ck-source-add">
+          <input className="ck-source-input" placeholder="Add a site: https://..." value=${adding} name="th-ck-source"
+            autoComplete="off" spellCheck=${false} onInput=${e => setAdding(e.target.value)}
+            onKeyDown=${e => { if (e.key === "Enter") { e.preventDefault(); add(); } }}/>
+          <button className="th-git-link" disabled=${busy || !adding.trim()} onClick=${add}><${Icon.Plus}/>Add</button>
+        </div>
+      </div>
+    </div>`;
+}
+
+/* Capabilities > Browser: the sources the Caretaker reads behind a sign-in,
+   to open once in the Woven browser and sign in. */
+function CaretakerSignIns({ browser }) {
+  const [sources, setSources] = useState(null);
+  useEffect(() => {
+    fetch(apiUrl("/__caretaker")).then(r => (r.ok ? r.json() : null))
+      .then(j => setSources((j && j.sources) || [])).catch(() => setSources([]));
+  }, []);
+  const need = (sources || []).filter(x => x.signIn && x.on);
+  if (!need.length) return null;
+  const woven = browser && browser.mode === "woven";
+  return html`
+    <div className="ck-signins">
+      <div className="personas-field-head"><span>Sign in to your sources</span></div>
+      <div className="personas-help">${woven ? "Open each once in the Woven browser and sign in; the Caretaker reuses those logins when it researches."
+        : "The Caretaker reads these only in the Woven browser. Pick Woven browser above to use your logins there."}</div>
+      <div className="agent-browser-uses">
+        ${need.map(x => html`<div key=${x.id}><strong>${x.label}</strong><span>${caretakerHost(x.url)}</span>
+          ${woven && html`<button type="button" className="personas-btn" onClick=${() => caretakerOpenInBrowser(x.url)}>Open</button>`}</div>`)}
+      </div>
+      <div className="personas-help">Change the list in Capabilities > Caretaker, under Sources.</div>
+    </div>`;
+}
+
 /* How many passed items wait for the user: all of them, or only the kinds a
    place shows (Catalog: entries and images; Custom fonts: fonts). */
 function useCaretakerPending(kinds) {
@@ -556,6 +653,10 @@ function CaretakerLanding({ onOpenThread }) {
     try { await caretakerPost("/__caretaker/brief", { text }); await load(); }
     catch (e) { await uiAlert(e.message || String(e), { title: "Could not save the brief" }); }
   };
+  const saveSources = async (sources) => {
+    try { setSt(await caretakerPost("/__caretaker/config", { sources })); }
+    catch (e) { await uiAlert(e.message || String(e), { title: "Could not save the sources" }); }
+  };
 
 
   if (err && !st) return html`<div className="orchestrators-error">Caretaker unavailable: ${err}. The daemon may need a restart to pick it up.</div>`;
@@ -623,6 +724,8 @@ function CaretakerLanding({ onOpenThread }) {
         <div style=${ckMeta}>Want another agent? Ask Caretaker in its chat for the specific one you want.</div>
         ${av.images && av.images.ok && html`<div style=${ckMeta}>Images are drawn with ${av.images.label}.</div>`}
       </div>
+
+      ${st.sources && html`<${CaretakerSources} st=${st} onSave=${saveSources}/>`}
 
       <div style=${{ ...ckSection, gap: "4px" }}>
         <div className="ref-group-title">Recent runs <span className="ref-group-count">${st.recentRuns.length}</span></div>

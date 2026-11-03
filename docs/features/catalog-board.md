@@ -159,6 +159,24 @@ opens on Projects instead.
   tag findings the same way. Rejections and dismissals record the taste, so
   a brand's no never steers another taste. Pins pinned for a brand are
   assessed with that brand's digest.
+- **Research in the Woven browser** (`agent_browser.py`, Capabilities >
+  Browser; References has one line and a Browser settings window with the
+  same panel): in the `woven` mode, Caretaker workers get a config holding
+  only `reference_browser` (`~/.woven/agent-browser/mcp-caretaker.json`) and
+  every input tool denied (click, fill, hover, press_key, drag, upload,
+  dialogs). Their brief's Browsing block says how: their own tab, read lists
+  with `evaluate_script`, screenshots saved to files, never type, post, like
+  or accept. In "My Chrome" or Off they research without logins (an
+  unattended run never raises Chrome's allow prompt).
+- **Sources** (Capabilities > Caretaker, below Jobs): the user's sites, each
+  in one or more areas (Vibe and motion, Layout and patterns, Brand and
+  image, mapped to families in `SOURCE_AREAS`), on or off, and marked
+  Sign-in when it is read with the user's logins. Stored as `sources` in
+  `.caretaker/caretaker.json` (seeded until first edited; `POST
+  /__caretaker/config {sources}`). Each Muse run gets up to six that cover
+  its families, least recently used first (`state.sourceUse`), picked once
+  per run; sign-in sites only with the Woven browser. Capabilities > Browser
+  lists the sign-in sources to open and sign in to.
 - **Pin assessor**: a shipped Caretaker worker
   (`editor/caretaker-workers/pin-assessor/`). New own pins queue for two
   minutes, then up to twelve go to one run; it posts
@@ -178,7 +196,7 @@ opens on Projects instead.
 
 ## Tests
 
-`editor/tests/test_catalog.py`, `test_taste.py`, `test_brand_taste.py`, `test_gfonts.py` (Python,
+`editor/tests/test_catalog.py`, `test_taste.py`, `test_brand_taste.py`, `test_caretaker_research.py`, `test_gfonts.py` (Python,
 no network) and `test-catalog-board.cjs` (the board against a stub built
 from the repo's catalog: the three lists, masonry, chips, detail, regions,
 remove, a find turned down, the empty Suggestions, a brand made from the

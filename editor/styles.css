@@ -7257,6 +7257,17 @@ body:has(.workflow-body[data-view="proto"]) .canvas-ctxmenu {
 .references-browser-modes .th-tasks-filter-btn { flex: 0 1 auto; white-space: nowrap; padding: 3px 9px; }
 .references-browser .personas-field-head > .references-browser-state { font-weight: 500; color: var(--text-faint); }
 .references-browser .personas-field-head > .references-browser-state[data-ok="true"] { color: var(--success); }
+.references-browser.is-full { margin: 12px 0 0; padding-top: 0; border-top: 0; gap: 8px; }
+.references-browser.is-full .references-browser-modes { align-self: flex-start; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); }
+:root[data-theme="dark"] .references-browser.is-full .references-browser-modes { background: var(--bg); }
+.sysadd-body .references-browser.is-full { margin-top: 0; }
+.references-browser-line { display: flex; align-items: center; gap: 8px; }
+.references-browser-line .personas-help { flex: 1 1 auto; min-width: 0; }
+.agent-browser-uses { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius); }
+.agent-browser-uses > div { display: flex; align-items: baseline; gap: 12px; padding: 7px 10px; font-size: 12px; }
+.agent-browser-uses > div + div { border-top: 1px solid var(--border); }
+.agent-browser-uses strong { flex: none; width: 140px; font-weight: 500; color: var(--text); }
+.agent-browser-uses span { color: var(--text-muted); min-width: 0; }
 .personas-panel { border-right: 0; }
 /* The hover actions float over the row's right end instead of reserving
    their width while hidden, so the muted meta runs the full row. */
@@ -38697,3 +38708,24 @@ button.critique-row:hover .critique-row-go { color: var(--text-muted); }
 .bd-map-legend .pol-1::before, .bd-map-legend .pol--1::before, .bd-map-legend .pol-0::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 5px; border-radius: 50%; background: var(--text-faint); vertical-align: 0; }
 .bd-map-legend .pol-1::before { background: var(--accent); }
 .bd-map-legend .pol--1::before { background: var(--danger); }
+
+/* Capabilities > Caretaker: Sources (where Muse starts its research) */
+.ck-sources { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.ck-source { display: flex; align-items: center; gap: 10px; min-height: 38px; padding: 4px 10px 4px 12px; min-width: 0; }
+.ck-source + .ck-source { border-top: 1px solid var(--border); }
+.ck-source.is-off .ck-source-name, .ck-source.is-off .ck-source-host, .ck-source.is-off .ck-source-chips { opacity: 0.5; }
+.ck-source-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 0; }
+.ck-source-host { font-size: 12px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1 1 auto; min-width: 0; }
+.ck-source-chips { display: inline-flex; gap: 4px; flex: none; }
+.ck-source-chips .ref-filter-chip { padding: 2px 8px; font-size: 11px; border-radius: 6px; }
+.ck-source-add .th-git-link { display: inline-flex; align-items: center; gap: 4px; }
+.ck-source-act { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; flex: none; padding: 0; border: 0; border-radius: var(--radius); background: transparent; color: var(--text-muted); cursor: pointer; }
+.ck-source-act:hover { background: var(--surface-2); color: var(--text); }
+.ck-source-act svg { width: 14px; height: 14px; }
+.ck-source-add { gap: 8px; }
+.ck-source-input { flex: 1 1 auto; min-width: 0; font: inherit; font-size: 12px; padding: 5px 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); }
+.ck-signins { display: flex; flex-direction: column; gap: 6px; margin-top: 18px; }
+.sysadd-body .ck-signins { margin-top: 0; }
+.ck-signins .agent-browser-uses > div { align-items: center; }
+.ck-signins .agent-browser-uses span { flex: 1 1 auto; }
+@media (max-width: 760px) { .ck-source { flex-wrap: wrap; row-gap: 4px; padding-bottom: 8px; } .ck-source-chips { order: 5; width: 100%; padding-left: 60px; } }
