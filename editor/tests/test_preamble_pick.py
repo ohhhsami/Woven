@@ -307,6 +307,46 @@ class DaemonSeams(unittest.TestCase):
         self.assertIs(self.serve._resume_preamble_pick(st, fresh_session=False), pick)
         self.assertEqual(self.serve._resume_preamble_pick(st, fresh_session=True)["skip"], ["local-font-library"])
 
+    def _driver_resume(self, session_id):
+        s = self.serve
+        st = s.RunState("drv%013d" % len(session_id or ""), None, "codex", "main", "freeform", "chat",
+                        project_id="p", project_root=self.root)
+        st.bin_path = "/fake/codex"
+        st.tier = "normal"
+        st.execution_profile = {"driver": "app-server"}
+        st.session_id = session_id
+        st.preamble_pick = {"skip": ["local-font-library", "exa-web-search"]}
+        st.append("user_message", s._user_echo("first ask", mode={"preambleAdded": ["exa-web-search"]}))
+        h = object.__new__(s.H)
+        h._reply = lambda status, value: (status, value)
+        argvs = []
+        def spawn(agent_id, argv, **kw):
+            argvs.append(argv)
+            return SimpleNamespace(pid=1, poll=lambda: None)
+        with patch.object(s, "_spawn_runtime_process", side_effect=spawn), \
+             patch.object(s, "_build_child_env", return_value={}), \
+             patch.object(s, "_history_open_for_respawn"), \
+             patch.object(s, "_drain_stdout"), patch.object(s, "_drain_stderr"), \
+             patch.object(s, "_agent_model_spawn_args", return_value=[]), \
+             patch.object(s, "_codex_mcp_spawn_args", return_value=[]):
+            status, _ = h._run_resume_codex(st, st.run_id, "next ask", queue_id="q1")
+        self.assertEqual(status, 200)
+        return st, argvs[0][-1]
+
+    def test_a_driver_resume_in_a_new_session_carries_the_preamble(self):
+        st, prompt = self._driver_resume(None)
+        self.assertTrue(prompt.startswith("===== HARNESS PREAMBLE =====\n"))
+        self.assertIn(preamble_pick.INDEX_HEADER, prompt)
+        self.assertIn("## Exa web search", prompt)            # carried by an earlier message
+        self.assertNotIn("## Local font library", prompt)     # still left out
+        self.assertIn("first ask", prompt)
+        self.assertTrue(prompt.endswith("USER (new message): next ask"))
+        self.assertEqual(st.events[-1]["data"].get("queueId"), "q1")
+
+    def test_a_driver_resume_of_its_session_sends_only_the_message(self):
+        _, prompt = self._driver_resume("sess-1")
+        self.assertEqual(prompt, "next ask")
+
     def test_the_pick_survives_a_restart(self):
         src = (EDITOR / "serve.py").read_text()
         self.assertIn('"preamble_pick",', src)                       # RunState slot

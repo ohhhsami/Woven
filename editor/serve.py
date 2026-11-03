@@ -17266,6 +17266,53 @@ def _resume_preamble_pick(state, fresh_session):
     return dict(pick, skip=[i for i in (pick.get("skip") or []) if i not in told])
 
 
+def _rebuild_resume_prompt(state, message):
+    """The prompt for a codex/opencode/gemini resume that opens a NEW session
+    (no recorded session to continue): the harness preamble the original
+    spawn carried, a planner run's spec first, then the prior conversation and
+    the new message. Without the preamble the resumed agent loses the
+    capabilities catalog, the dispatch bridge and the output discipline, and
+    burns turns rediscovering them (or violating them). Raises ValueError for
+    a malformed planner kind and OSError when its spec cannot be read."""
+    transcript = _transcript_from_run_events(state)
+    preamble = _codex_chat_preamble(
+        state.agent_id, state.project_root, state.project_id,
+        state.branch,
+        _normalize_chat_tier(getattr(state, "tier", None)),
+        (getattr(state, "prototype", None) or state.branch or "main"),
+        guards=_normalize_chat_guards(getattr(state, "guards", None)),
+        pick=_resume_preamble_pick(state, fresh_session=True))
+    if (state.kind or "").startswith("planner:"):
+        planner_type = state.kind.split(":", 1)[1].removeprefix("woven:")
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", planner_type):
+            raise ValueError("invalid planner type")
+        with open(os.path.join(INSTALL_ROOT, ".claude", "agents", planner_type + ".md"), encoding="utf-8") as f:
+            spec = re.sub(r"^---\n.*?\n---\n", "", f.read(), count=1, flags=re.S).strip()
+        preamble = spec + "\n\n" + preamble
+    # Framed so the agent reads the prior conversation as context, not as
+    # instructions to repeat.
+    if transcript:
+        return (
+            "===== HARNESS PREAMBLE =====\n"
+            + preamble
+            + "\n===== END HARNESS PREAMBLE =====\n\n"
+            + "You are continuing a previous conversation. Below is the "
+            "transcript so far; the previous agent process exited before "
+            "the user could reply, so resume from where it left off.\n\n"
+            "===== PRIOR CONVERSATION =====\n"
+            f"{transcript}\n"
+            "===== END PRIOR CONVERSATION =====\n\n"
+            f"USER (new message): {message}"
+        )
+    return (
+        "===== HARNESS PREAMBLE =====\n"
+        + preamble
+        + "\n===== END HARNESS PREAMBLE =====\n\n"
+        + "===== USER REQUEST =====\n"
+        + message
+    )
+
+
 def _preamble_send(state, send, text):
     """(`send` with the left-out preamble parts this message needs put in
     front, the ids added or None). No judge answer (typed judgment turned
@@ -40555,7 +40602,17 @@ class H(http.server.SimpleHTTPRequestHandler):
             spawn_args = list(defs["args"]) + _agent_model_spawn_args(state.agent_id, defs, state.model, resolved=bool(state.execution_profile))
             if state.agent_id == "codex":
                 spawn_args += _codex_mcp_spawn_args(visual_deny=_main_thread, project_root=state.project_root)
-            prompt = (send or text) if state.session_id else _transcript_from_run_events(state) + "\n\nUSER: " + (send or text)
+            # A recorded session already holds the preamble; a new one gets it
+            # rebuilt like the transcript path below.
+            if state.session_id:
+                prompt = send or text
+            else:
+                try:
+                    prompt = _rebuild_resume_prompt(state, send or text)
+                except ValueError as e:
+                    return self._reply(400, {"error": str(e)})
+                except OSError as e:
+                    return self._reply(500, {"error": "could not restore planner spec: " + str(e)})
             try:
                 proc = _spawn_runtime_process(state.agent_id, [bin_path, *spawn_args, prompt],
                     resume_id=state.session_id, driver_mode=frozen_mode, cwd=state.project_root, env=env)
@@ -40563,7 +40620,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                 return self._reply(502, {"error": str(error)[:500]})
             state.proc, state.done, state.exit_code, state.turn_done, state.stop_reason = proc, False, None, False, None
             state.append("status", {"label": "resumed", "runtimeMode": frozen_mode, "resume": "session" if state.session_id else "handoff"})
-            state.append("user_message", _user_echo(text, mode=mode))
+            state.append("user_message", _user_echo(text, auto, queue_id, mode))
             threading.Thread(target=_drain_stdout, args=(state,), daemon=True).start()
             threading.Thread(target=_drain_stderr, args=(state,), daemon=True).start()
             return self._reply(200, {"ok": True, "runId": run_id, "sessionId": state.session_id})
@@ -40647,51 +40704,12 @@ class H(http.server.SimpleHTTPRequestHandler):
             # The rebuilt run below opens a NEW Gemini session; clear the old id
             # so _drain_stdout records the new one for the next resume.
             state.session_id = None
-        transcript = _transcript_from_run_events(state)
-        # Re-attach the harness preamble the original spawn carried - without
-        # it the resumed agent loses the capabilities catalog, the dispatch
-        # bridge, and the output discipline, and burns turns rediscovering
-        # them (or violating them).
-        preamble = _codex_chat_preamble(
-            state.agent_id, state.project_root, state.project_id,
-            state.branch,
-            _normalize_chat_tier(getattr(state, "tier", None)),
-            (getattr(state, "prototype", None) or state.branch or "main"),
-            guards=_normalize_chat_guards(getattr(state, "guards", None)),
-            pick=_resume_preamble_pick(state, fresh_session=True))
-        if (state.kind or "").startswith("planner:"):
-            planner_type = state.kind.split(":", 1)[1].removeprefix("woven:")
-            if not re.fullmatch(r"[A-Za-z0-9_-]+", planner_type):
-                return self._reply(400, {"error": "invalid planner type"})
-            try:
-                with open(os.path.join(INSTALL_ROOT, ".claude", "agents", planner_type + ".md"), encoding="utf-8") as f:
-                    spec = re.sub(r"^---\n.*?\n---\n", "", f.read(), count=1, flags=re.S).strip()
-                preamble = spec + "\n\n" + preamble
-            except OSError as e:
-                return self._reply(500, {"error": "could not restore planner spec: " + str(e)})
-        # Compose the resume prompt. Frame it explicitly so codex knows the
-        # prior conversation is context, not instructions to repeat.
-        if transcript:
-            new_prompt = (
-                "===== HARNESS PREAMBLE =====\n"
-                + preamble
-                + "\n===== END HARNESS PREAMBLE =====\n\n"
-                + "You are continuing a previous conversation. Below is the "
-                "transcript so far; the previous agent process exited before "
-                "the user could reply, so resume from where it left off.\n\n"
-                "===== PRIOR CONVERSATION =====\n"
-                f"{transcript}\n"
-                "===== END PRIOR CONVERSATION =====\n\n"
-                f"USER (new message): {send or text}"
-            )
-        else:
-            new_prompt = (
-                "===== HARNESS PREAMBLE =====\n"
-                + preamble
-                + "\n===== END HARNESS PREAMBLE =====\n\n"
-                + "===== USER REQUEST =====\n"
-                + (send or text)
-            )
+        try:
+            new_prompt = _rebuild_resume_prompt(state, send or text)
+        except ValueError as e:
+            return self._reply(400, {"error": str(e)})
+        except OSError as e:
+            return self._reply(500, {"error": "could not restore planner spec: " + str(e)})
         # Spawn fresh codex with the combined prompt. Re-apply the chosen model
         # (codex resume is a fresh process; without this the 2nd message reverts
         # to the CLI default). The prompt stays the trailing positional argv.
