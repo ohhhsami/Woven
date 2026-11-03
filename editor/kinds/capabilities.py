@@ -2622,6 +2622,15 @@ Using one: link the face's `cssUrl` stylesheet in your `source/` page, then `fon
 with the exact family casing. `GET /__resolve_font?name=<family>` resolves any name (local first, then
 Google -> Bunny -> Fontsource). `POST /__upload_font?name=<family>&ds=<id>` adds a face from raw bytes.
 
+## The user's taste board - consult it WHEN YOU CHOOSE A DIRECTION, IMAGERY OR TYPE
+
+The user marks catalog cards (vibes, patterns, fonts and pictures they pinned) as liked or not their
+taste, tags them and names regions of what they like. **When you choose a direction, a style, imagery or
+type, call `GET $TH_DAEMON_URL/__taste/digest?family=<family>`** (aesthetic, style, photo, illust,
+material, shader, sound, font, shell, recipe or motion; no family for the whole picture). Prefer what they
+like when it fits the brief, do not pick what they marked not their taste unless the brief asks for it,
+and treat a mark scoped to one family as holding only there. The brief always outranks taste.
+
 ## Never use em dashes (v3.13 hard rule)
 
 Do NOT use the em dash character (Unicode U+2014) anywhere you write, ever. Not in prototype copy, design-system content, chart legends, labels, headings, UI strings, alt text, code comments, commit messages, or chat replies. This applies to everything you author or edit: source/ pages, design-systems/ content, docs, JSON, code. Use a comma, a colon, parentheses, a period, or a plain spaced hyphen ("-"), whichever reads best in context. The en dash (U+2013) is banned in prose for the same reason; a plain hyphen "-" is the only dash to use. When you edit existing content that already contains an em dash, replace it as part of the edit.

@@ -13,6 +13,8 @@ Taste lives in the workspace as plain notes the user can open in any Markdown ed
   taste/pins/<card>/          images of an own pin
   taste/.trash/               own pins the user removed (restorable)
   taste/specimens/            font specimen pictures drawn by the page
+  taste/regions/<name>.md     named areas of the taste map (members + why)
+  taste/.embeddings/          CLIP vectors the page computed, per model
   .catalog-removed/<slug>/    catalog entries the user removed, with the
                               roster line they had (restorable; applied again
                               after an app update)
@@ -59,6 +61,7 @@ _LOCK = threading.RLock()
 
 FIELDS = ("id", "ref", "family", "title", "pol", "tags", "regions", "suggested", "source",
           "images", "proposal", "createdAt", "updatedAt")
+CLIP_MODEL = "Xenova/clip-vit-base-patch32"   # the page's embedding model (board.js BD_CLIP_MODEL)
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
                ".webp": "image/webp", ".gif": "image/gif"}
 MAX_IMAGE = 20 * 1024 * 1024
@@ -1045,9 +1048,118 @@ def board() -> dict:
     removed += [{"id": "g:" + f, "title": f, "at": 0} for f in hidden_gfonts()]
     # Marks on Google Fonts cards (those cards are listed by the page, not here).
     gtaste = {nid: _taste_view(n) for nid, n in notes.items() if nid.startswith("g:")}
-    return {"ok": True, "kinds": list(_catalog.KINDS), "gtaste": gtaste,
+    return {"ok": True, "kinds": list(_catalog.KINDS), "gtaste": gtaste, "regions": regions(),
             "families": [{"key": f["prefix"], "label": f["label"], "kind": f["kind"]} for f in _catalog.FAMILIES],
             "items": items, "tags": sorted(tags.values(), key=lambda r: -r["count"]), "removed": removed}
+
+
+# ── the taste map: embeddings and regions ──────────────────────────────────
+# The page embeds pictures with CLIP in the browser and keeps the vectors
+# here, so a picture is embedded once. Regions are named groups the user
+# lassoes on the map; they live as notes like pins do.
+
+def _model_file(model: str) -> str:
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", model or "")[:80]
+    if not safe:
+        raise ValueError("no model")
+    return _p(".embeddings", safe + ".json")
+
+
+def load_embeddings(model: str) -> dict:
+    try:
+        with open(_model_file(model), encoding="utf-8") as f:
+            return json.load(f)
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def save_embeddings(body: dict) -> dict:
+    model = str(body.get("model") or "")
+    vecs = body.get("vectors") or {}
+    if not isinstance(vecs, dict):
+        raise ValueError("vectors must map a key to a base64 vector")
+    with _LOCK:
+        cur = load_embeddings(model)
+        for k, v in list(vecs.items())[:2000]:
+            if isinstance(v, str) and len(v) < 20000 and len(str(k)) < 600:
+                cur[str(k)] = v
+        path = _model_file(model)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(cur, f)
+        os.replace(path + ".tmp", path)
+    return {"ok": True, "count": len(cur)}
+
+
+def _vec(b64: str) -> list:
+    raw = base64.b64decode(b64)
+    return list(struct.unpack("<%df" % (len(raw) // 4), raw))
+
+
+def _region_path(name: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", (name or "").lower()).strip("-")[:60]
+    if not slug:
+        raise ValueError("name the region")
+    return _p("regions", slug + ".md")
+
+
+def regions() -> list:
+    out = []
+    d = _p("regions")
+    for n in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        if n.endswith(".md"):
+            try:
+                with open(os.path.join(d, n), encoding="utf-8") as f:
+                    r = _parse(f.read())
+            except Exception:
+                continue
+            if r.get("name"):
+                out.append({"name": r["name"], "members": r.get("members") or [], "pol": _pol(r.get("pol")),
+                            "notes": r.get("notes") or "", "createdAt": r.get("createdAt") or 0})
+    return out
+
+
+def save_region(body: dict) -> dict:
+    name = str(body.get("name") or "").strip()[:80]
+    path = _region_path(name)
+    if body.get("delete"):
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+        return {"ok": True, "deleted": name}
+    members = [m for m in (body.get("members") or []) if isinstance(m, str) and ID_RE.match(m)][:500]
+    if not members:
+        raise ValueError("a region needs cards in it")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    lines = ["---", "name: %s" % json.dumps(name, ensure_ascii=False), "members: %s" % json.dumps(members),
+             "pol: %d" % _pol(body.get("pol")), "createdAt: %s" % json.dumps(time.time()), "---"]
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n" + str(body.get("notes") or "").strip() + "\n")
+    return {"ok": True, "region": {"name": name, "members": members, "pol": _pol(body.get("pol"))}}
+
+
+def _near_liked(items: list, model: str, limit: int = 6) -> list:
+    """Unmarked cards whose picture sits closest to what the user likes."""
+    vecs = load_embeddings(model)
+    if not vecs:
+        return []
+    def key(it):
+        img = (it.get("images") or [None])[0]
+        return img and img.get("thumb")
+    liked = [_vec(vecs[key(it)]) for it in items if (it.get("taste") or {}).get("pol", 0) > 0 and vecs.get(key(it))]
+    if not liked:
+        return []
+    c = [sum(col) / len(liked) for col in zip(*liked)]
+    scored = []
+    for it in items:
+        k, t = key(it), it.get("taste") or {}
+        if not k or not vecs.get(k) or t.get("pol") or t.get("tags"):
+            continue
+        v = _vec(vecs[k])
+        scored.append((sum(a * b for a, b in zip(v, c)), it))
+    scored.sort(key=lambda x: -x[0])
+    return [it["id"].split(":", 1)[1] if it["id"].startswith("e:") else it["title"] for _, it in scored[:limit]]
 
 
 # ── digest (what agents read) ──────────────────────────────────────────────
@@ -1096,6 +1208,23 @@ def digest(family: str = "") -> str:
         lines.append("Disliked cards: " + ", ".join(sorted(disliked)[:30]))
     for _, title, text in sorted(recent, reverse=True)[:5]:
         lines.append("Note on %s: %s" % (title, re.sub(r"\s+", " ", text)[:200]))
+    for r in regions()[:6]:
+        tags = {}
+        for m in r["members"]:
+            for t in (notes.get(m) or {}).get("tags") or []:
+                if (t.get("pol") or 0) >= 0:
+                    tags[t["tag"]] = tags.get(t["tag"], 0) + 1
+        top = ", ".join(t for t, _ in sorted(tags.items(), key=lambda kv: -kv[1])[:5])
+        mood = {1: "liked", -1: "not their taste"}.get(r["pol"], "a group they named")
+        lines.append("Region \"%s\" (%s, %d cards%s): e.g. %s" % (
+            r["name"], mood, len(r["members"]), "; tags " + top if top else "",
+            ", ".join(m.split(":", 1)[1] for m in r["members"][:4])))
+    try:
+        near = _near_liked(board()["items"], CLIP_MODEL) if not family else []
+    except Exception:
+        near = []
+    if near:
+        lines.append("Near what they like, not marked yet (worth showing them): " + ", ".join(near))
     gone = [r["slug"] for r in removed_entries()]
     if gone:
         lines.append("Removed from the catalog (not a dislike, just not wanted): " + ", ".join(gone[:30]))
@@ -1153,6 +1282,8 @@ def handle_get(h, path: str, qs):
             view = note_view(note) if note else {"id": card_id, "tagsAll": [], "links": []}
             view["backlinks"] = backlinks(card_id, note.get("title") or "")
             return h._reply(200, {"ok": True, "note": view})
+        if path == "/__taste/embeddings":
+            return h._reply(200, {"ok": True, "vectors": load_embeddings(_q(qs, "model"))})
         if path == "/__taste/digest":
             data = digest(_q(qs, "family")).encode("utf-8")
             h.send_response(200)
@@ -1189,6 +1320,10 @@ def handle_post(h, path: str, qs):
             return h._reply(200, restore_cards(body.get("ids") or []))
         if path == "/__taste/specimen":
             return h._reply(200, save_specimen(body))
+        if path == "/__taste/embeddings":
+            return h._reply(200, save_embeddings(body))
+        if path == "/__taste/region":
+            return h._reply(200, save_region(body))
         return h._reply(404, {"error": "unknown taste endpoint"})
     except ValueError as e:
         return h._reply(400, {"error": str(e)})

@@ -20,6 +20,8 @@ cat "$TH_PROTOCOL_ROOT/docs/research/photography-catalog.index.json" \
 
 The index is your discovery layer. Per-entry detail is read **only via `index.entries[<styleId>].sourceFile`** (`catalog/photo-<styleId>.md`, ~1-5 KB - see §3) - never the primer `docs/research/photography-catalog.md`, which carries no per-entry data. NEVER invent a styleId that doesn't appear in `index.entries`.
 
+**The user's taste comes before your pick.** `curl -s "$TH_DAEMON_URL/__taste/digest?family=photo"` returns what the user marked on their catalog board for this family: liked and disliked entries, their tags, named regions (a mark scoped to another family is already left out). Among the entries that fit the brief, prefer the ones they liked or that carry their liked tags; never pick one they marked not their taste unless the brief or the committed direction names it. The brief and the committed direction outrank taste; nothing marked yet means no preference.
+
 ## 1. Input envelope
 
 ```

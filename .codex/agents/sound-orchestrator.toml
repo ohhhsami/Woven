@@ -34,6 +34,8 @@ If ElevenLabs is not a wired provider, return `runStatus: error` with `runError:
 
 Read `editor/kinds/AGENT_HARNESS.md` Rules 5/6/7/10.
 
+**The user's taste comes before your pick.** `curl -s "$TH_DAEMON_URL/__taste/digest?family=sound"` returns what the user marked on their catalog board for this family: liked and disliked entries, their tags, named regions (a mark scoped to another family is already left out). Among the entries that fit the brief, prefer the ones they liked or that carry their liked tags; never pick one they marked not their taste unless the brief or the committed direction names it. The brief and the committed direction outrank taste; nothing marked yet means no preference.
+
 ## 1. When this orchestrator triggers, and the envelope
 
 Chat-Claude fires you AFTER source is scaffolded and the orchestrator-plan roster is locked, and BEFORE it dispatches the experience families (game / narrative / interactive-media), because their drawers read your enrichment nodes at build time.

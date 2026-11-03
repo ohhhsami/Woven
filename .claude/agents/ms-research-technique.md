@@ -15,6 +15,8 @@ curl -fsS "$TH_DAEMON_URL/__capabilities?project=$TH_PROJECT_ID" | python3 -c "i
 
 Your envelope (in this node's `text`) carries: `msId`, `prototype`, `binding` hint, `assetPolicy` hint, `sceneCountHint`, `successFeel`, the user brief verbatim, the project creative brief, and a provider-availability paste. The library index is your only technique vocabulary - **never fabricate a techniqueId**; if the index file is missing, commit `runStatus: error` telling the user to run `python3 scripts/build-catalog-indexes.py`.
 
+**The user's taste comes before your pick.** `curl -s "$TH_DAEMON_URL/__taste/digest?family=motion"` returns what the user marked on their catalog board for this family: liked and disliked entries, their tags, named regions (a mark scoped to another family is already left out). Among the entries that fit the brief, prefer the ones they liked or that carry their liked tags; never pick one they marked not their taste unless the brief or the committed direction names it. The brief and the committed direction outrank taste; nothing marked yet means no preference.
+
 ## 1. What you commit (the seven decisions)
 
 1. **Binding (transport) + driveModel (what that input DOES to the media)** - two separate commitments. Conflating them is the family's known failure mode; read `bindingModel` in the index before you commit either.

@@ -2759,6 +2759,7 @@ def custom_worker_text(run_key: str, run: dict) -> str:
     drops = [r for r in _read_jsonl(_p("drops.jsonl")) if r.get("family") == w.get("id")][-15:]
     seen = [p for p in list_proposals("all") if p.get("job") == w.get("id")
             and p.get("status") in ("pending", "accepted")][-20:]
+    noun = "assessments" if "assessment" in _delivers(w) else "findings"
     out = ["# %s brief, run %s\n" % (w.get("name"), run_key),
            "You are **%s**, a worker for the Caretaker, the agent that runs Woven's background work. You "
            "never talk to the user: your final message is a report to the Caretaker. What you deliver are "
@@ -2768,11 +2769,11 @@ def custom_worker_text(run_key: str, run: dict) -> str:
            "`/__projects` help you look around).\n" % (w.get("purpose") or "(see instructions)",
                                                         S.WORKSPACE_DIR or S.INSTALL_ROOT),
            "## Your instructions (from the Caretaker, approved by the user)\n%s\n" % _worker_brief(w.get("id", "")).strip(),
-           _focus_brief(run, "findings"),
-           "## Rules\n- At most %d findings this run. Fewer is fine; a run with nothing worth saying "
-           "reports that.\n- Only real, checked findings: say what you looked at and how you know. No guesses "
+           _focus_brief(run, noun),
+           "## Rules\n- At most %d %s this run. Fewer is fine; a run with nothing worth saying "
+           "reports that.\n- Only real, checked %s: say what you looked at and how you know. No guesses "
            "presented as facts.\n- Do not repeat anything below unless it changed.\n- Never use em or en dashes.\n"
-           % int(w.get("maxFindings") or 5)]
+           % (int(w.get("maxFindings") or 5), noun, noun)]
     if redo:
         out.append("## The Caretaker sent these back: fix ONLY these\n" + "\n".join(
             "- `%s` %s: %s" % (p["id"], p.get("title"), p["revisionNote"]) for p in redo) +

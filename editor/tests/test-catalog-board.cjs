@@ -90,6 +90,11 @@ const server = http.createServer((req, res) => {
         board.removed = (board.removed || []).filter(r => !b.ids.includes(r.id));
         return json({ ok: true, restored: b.ids, errors: [] });
       }
+      if (u.pathname === '/__taste/region') {
+        board.regions = b.delete ? (board.regions || []).filter(r => r.name !== b.name)
+          : [...(board.regions || []), { name: b.name, members: b.members, pol: b.pol || 0 }];
+        return json({ ok: true });
+      }
       if (u.pathname === '/__taste/own') {
         const src = board.items.find(i => i.images.length && i.source === 'entry').images[0];
         const item = { id: 'o:new' + posts.length, source: 'own', family: '', kind: '', title: b.title || 'Untitled pin',
@@ -312,7 +317,40 @@ function BoardHarness() {
     await page.keyboard.press('Escape');
     await page.locator('.bd-filters-sub .ref-filter-chip').filter({ hasText: /^Fonts$/ }).click();
 
-    // 9. No overflow at two widths; dark renders.
+    // 9. Taste map (a fake embedder stands in for CLIP): cards placed, marks
+    //    coloured, a lassoed group saved as a named region, tag poles asked
+    //    of the text model.
+    await page.evaluate(() => {
+      const vec = (s) => { const v = []; let h = 7; for (let i = 0; i < 16; i++) { for (const c of s) h = (h * 31 + c.charCodeAt(0) + i) % 9973; v.push(h / 9973 - 0.5); } return v; };
+      window.__textsAsked = [];
+      window.__bdEmbed = {
+        images: async (items) => Object.fromEntries(items.map(it => [bdEmbedKey(it), vec(it.id)])),
+        texts: (list) => { window.__textsAsked.push(...list); return list.map(vec); },
+      };
+    });
+    await page.locator('.bd-view-switch button[aria-label="Taste map"]').click();
+    await page.locator('.bd-map-status .bd-btn').click();
+    await page.waitForFunction(() => document.querySelectorAll('.bd-map-pt').length > 100);
+    assert.ok(posts.some(p => p.path === '/__taste/embeddings'), 'vectors kept by the daemon');
+    assert.ok(await page.locator('.bd-map-pt.pol-1').count() >= 1, 'liked card coloured');
+    const svg = await page.locator('.bd-map-svg').boundingBox();
+    await page.mouse.move(svg.x + 5, svg.y + 5);
+    await page.mouse.down();
+    for (const [fx, fy] of [[0.95, 0.03], [0.97, 0.97], [0.03, 0.98], [0.01, 0.02]]) await page.mouse.move(svg.x + svg.width * fx, svg.y + svg.height * fy, { steps: 4 });
+    await page.mouse.up();
+    await page.locator('.modal input, .modal textarea').first().fill('Everything so far');
+    await page.locator('.modal button', { hasText: 'Save' }).click();
+    await page.locator('.bd-map-region', { hasText: 'Everything so far' }).waitFor();
+    const region = posts.filter(p => p.path === '/__taste/region').slice(-1)[0].body;
+    assert.ok(region.members.length > 100, 'lasso caught the cards inside');
+    await page.locator('.bd-map-axis select').first().selectOption('tags');
+    await page.locator('.bd-map-axis select[aria-label="Toward"]').first().selectOption('warm-grain');
+    await page.waitForFunction(() => window.__textsAsked.length > 0);
+    assert.match(await page.evaluate(() => window.__textsAsked[0]), /warm grain/);
+    await shot('board-map');
+    await page.locator('.bd-view-switch button[aria-label="Board"]').click();
+
+    // 10. No overflow at two widths; dark renders.
     for (const w of [1280, 760]) {
       await page.setViewportSize({ width: w, height: 1000 });
       await page.waitForTimeout(250);

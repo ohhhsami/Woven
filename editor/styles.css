@@ -38606,3 +38606,35 @@ button.critique-row:hover .critique-row-go { color: var(--text-muted); }
 .bd-font-actions { padding: 0; }
 .bd-font-about { margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--text); max-height: 220px; overflow: auto; white-space: pre-line; }
 .bd-font-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+/* Taste map: cards placed by look (CLIP) and by tag poles, coloured by marks. */
+.bd-sort { margin-left: auto; }
+.bd-view-switch { flex: none; margin-left: 0; }
+.bd-map { display: flex; flex-direction: column; gap: 8px; }
+.bd-map-bar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.bd-map-axis { display: inline-flex; align-items: center; gap: 6px; }
+.bd-map-status { margin-left: auto; }
+.bd-map-regions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12px; }
+.bd-map-region { display: inline-flex; align-items: center; gap: 4px; }
+.bd-map-region.is-active .bd-linkbtn { font-weight: 600; }
+.bd-map-stage { position: relative; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
+.bd-map-svg { display: block; width: 100%; height: auto; cursor: crosshair; touch-action: none; user-select: none; }
+.bd-map-pt { fill: var(--text-faint); fill-opacity: 0.55; stroke: var(--surface); stroke-width: 1; cursor: pointer; transition: r 80ms; }
+.bd-map-pt:hover { stroke: var(--text); stroke-width: 1.5; }
+.bd-map-pt.pol-1 { fill: var(--accent); fill-opacity: 0.95; }
+.bd-map-pt.pol--1 { fill: var(--danger); fill-opacity: 0.85; }
+.bd-map-pt.src-own { stroke: var(--accent-text); stroke-width: 1.5; }
+.bd-map-pt.src-proposal { stroke: var(--hot-text); stroke-width: 1.5; }
+.bd-map-pt.is-dim, .bd-map-hull.is-dim { opacity: 0.15; }
+.bd-map-hull polygon { fill: var(--text-faint); fill-opacity: 0.06; stroke: var(--text-faint); stroke-dasharray: 4 3; }
+.bd-map-hull.pol-1 polygon { fill: var(--accent); fill-opacity: 0.08; stroke: var(--accent); }
+.bd-map-hull.pol--1 polygon { fill: var(--danger); fill-opacity: 0.06; stroke: var(--danger); }
+.bd-map-hull text { font-size: 13px; font-weight: 600; fill: var(--text-muted); }
+.bd-map-lasso { fill: color-mix(in oklab, var(--accent) 10%, transparent); stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 3 3; }
+.bd-map-tip { position: absolute; z-index: 3; pointer-events: none; display: flex; flex-direction: column; gap: 4px; width: 140px; padding: 6px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-md); font-size: 11.5px; color: var(--text); }
+.bd-map-tip img { width: 100%; height: 100px; object-fit: cover; border-radius: var(--radius-sm); }
+.bd-map-tip-font { font-size: 44px; line-height: 1.1; }
+.bd-map-legend { display: flex; gap: 14px; padding: 6px 10px; font-size: 11px; color: var(--text-faint); border-top: 1px solid var(--border); }
+.bd-map-legend .pol-1::before, .bd-map-legend .pol--1::before, .bd-map-legend .pol-0::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 5px; border-radius: 50%; background: var(--text-faint); vertical-align: 0; }
+.bd-map-legend .pol-1::before { background: var(--accent); }
+.bd-map-legend .pol--1::before { background: var(--danger); }

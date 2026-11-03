@@ -274,6 +274,34 @@ class CaretakerTasteTests(Workspace):
         self.assertNotIn("Delivering a finding", text)
 
 
+class MapTests(Workspace):
+    def test_embeddings_are_kept_per_model_and_merged(self):
+        vec = base64.b64encode(struct.pack("<3f", 1, 0, 0)).decode()
+        taste.save_embeddings({"model": "sample/clip", "vectors": {"/__thumb?src=a&v=1": vec}})
+        taste.save_embeddings({"model": "sample/clip", "vectors": {"font:Sample": vec}})
+        self.assertEqual(sorted(taste.load_embeddings("sample/clip")), ["/__thumb?src=a&v=1", "font:Sample"])
+        self.assertEqual(taste._vec(vec), [1.0, 0.0, 0.0])
+        self.assertEqual(taste.load_embeddings("other"), {})
+
+    def test_regions_reach_the_digest(self):
+        taste.save_marks({"id": "e:photo-sample-dawn", "family": "photo", "pol": 1, "tags": [{"tag": "dawn", "pol": 1}]})
+        taste.save_region({"name": "Soft light", "members": ["e:photo-sample-dawn", "e:aesthetic-sample-loud", "bad id"], "pol": 1})
+        self.assertEqual(taste.regions()[0]["members"], ["e:photo-sample-dawn", "e:aesthetic-sample-loud"])
+        self.assertIn('Region "Soft light" (liked, 2 cards; tags dawn)', taste.digest())
+        self.assertIn("Soft light", [r["name"] for r in taste.board()["regions"]])
+        taste.save_region({"name": "Soft light", "delete": True})
+        self.assertEqual(taste.regions(), [])
+
+    def test_near_liked_lists_unmarked_cards_closest_to_the_liked_ones(self):
+        enc = lambda *v: base64.b64encode(struct.pack("<%df" % len(v), *v)).decode()
+        items = [{"id": "e:liked", "title": "L", "images": [{"thumb": "k1"}], "taste": {"pol": 1}},
+                 {"id": "e:close", "title": "C", "images": [{"thumb": "k2"}], "taste": {}},
+                 {"id": "e:far", "title": "F", "images": [{"thumb": "k3"}], "taste": {}},
+                 {"id": "e:marked", "title": "M", "images": [{"thumb": "k4"}], "taste": {"pol": -1}}]
+        taste.save_embeddings({"model": "m", "vectors": {"k1": enc(1, 0), "k2": enc(0.9, 0.1), "k3": enc(0, 1), "k4": enc(1, 0)}})
+        self.assertEqual(taste._near_liked(items, "m"), ["close", "far"])
+
+
 class GuardTests(Workspace):
     def test_writes_need_the_page(self):
         class H:

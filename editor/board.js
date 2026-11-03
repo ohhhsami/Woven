@@ -200,6 +200,7 @@ function CatalogBoard({ onOpenCaretaker, setupNeeded, onFinishSetup }) {
   const [dropping, setDropping] = useState(false);
   const [busy, setBusy] = useState("");
   const [starterOff, setStarterOff] = useState(() => { try { return localStorage.getItem(BD_STARTER_KEY) === "off"; } catch { return false; } });
+  const [view, setView] = useState("board");        // board | map
   const [gfOn, setGfOn] = useState(false);          // Google Fonts cards under Fonts
   const [gfRows, setGfRows] = useState(null);
   const [gfErr, setGfErr] = useState("");
@@ -507,6 +508,12 @@ function CatalogBoard({ onOpenCaretaker, setupNeeded, onFinishSetup }) {
         <select className="bd-sort" value=${sort} onChange=${(e) => setSort(e.target.value)} aria-label="Sort">
           ${BD_SORTS.map(([v, l]) => html`<option key=${v} value=${v}>${l}</option>`)}
         </select>
+        <div className="dscz-scheme-switch bd-view-switch" role="group" aria-label="View">
+          <button type="button" className=${"dscz-scheme-opt" + (view === "board" ? " is-active" : "")} onClick=${() => setView("board")}
+            title="Board" aria-label="Board"><${Icon.Grid}/></button>
+          <button type="button" className=${"dscz-scheme-opt" + (view === "map" ? " is-active" : "")} onClick=${() => setView("map")}
+            title="Taste map - cards placed by how they look and by your tags" aria-label="Taste map"><${Icon.Crosshair}/></button>
+        </div>
       </div>
       <div className="ref-filter-row bd-filters bd-filters-sub">
         ${familiesOfKind.map(f => html`
@@ -541,7 +548,8 @@ function CatalogBoard({ onOpenCaretaker, setupNeeded, onFinishSetup }) {
 
       ${busy && html`<div className="bd-busy">${busy}</div>`}
 
-      ${scope === "removed" ? html`<${BoardRemoved} rows=${data.removed || []} onRestore=${restore}/>` : html`
+      ${scope === "removed" ? html`<${BoardRemoved} rows=${data.removed || []} onRestore=${restore}/>`
+      : view === "map" ? html`<${BoardMap} items=${filtered} data=${data} vocab=${vocab} onOpen=${setOpen} onChanged=${load}/>` : html`
         ${filtered.length === 0 && html`<div className="ref-empty">${
           scope === "mine" ? "Drop or paste an image here, or add one from a link, to pin your own references."
           : "Nothing matches these filters."}</div>`}
@@ -1126,4 +1134,381 @@ function BoardNotes({ value, items, tags, onChange, onBlur }) {
    are typed into the message box). */
 function boardOpenCaretaker(item) {
   caretakerFocusChat({ composer: true, draft: item ? `About "${item.title}" (${item.id}): ` : "" });
+}
+
+/* ── taste map ─────────────────────────────────────────────────────────────
+   Every card placed by what its picture looks like (CLIP image embeddings,
+   computed in the browser, kept by the daemon so each picture is embedded
+   once) and by your tags (pick two tags as the ends of an axis). Coloured by
+   your marks. Lasso a group to name it as a region; regions reach the
+   Caretaker and your builds through the taste digest. */
+
+const BD_CLIP_MODEL = "Xenova/clip-vit-base-patch32";
+const BD_TF_URL = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.6";
+
+function bdClipWorkerSrc() {
+  return `
+import { AutoProcessor, AutoTokenizer, CLIPVisionModelWithProjection, CLIPTextModelWithProjection, RawImage } from "${BD_TF_URL}";
+let vis, proc, tok, txt;
+const norm = (a) => { let s = 0; for (const v of a) s += v * v; s = Math.sqrt(s) || 1; return Float32Array.from(a, v => v / s); };
+self.onmessage = async (e) => {
+  const m = e.data;
+  try {
+    if (m.type === "images") {
+      if (!vis) {
+        proc = await AutoProcessor.from_pretrained("${BD_CLIP_MODEL}");
+        vis = await CLIPVisionModelWithProjection.from_pretrained("${BD_CLIP_MODEL}",
+          { dtype: "q8", progress_callback: (p) => self.postMessage({ type: "progress", p }) });
+      }
+      for (const it of m.items) {
+        try {
+          const img = it.url ? await RawImage.fromURL(it.url) : new RawImage(new Uint8ClampedArray(it.rgba), it.w, it.h, 4);
+          const { image_embeds } = await vis(await proc(img));
+          self.postMessage({ type: "vec", key: it.key, vec: norm(image_embeds.data) });
+        } catch (err) { self.postMessage({ type: "vec", key: it.key, error: String((err && err.message) || err) }); }
+      }
+      self.postMessage({ type: "done" });
+    } else if (m.type === "texts") {
+      if (!txt) {
+        tok = await AutoTokenizer.from_pretrained("${BD_CLIP_MODEL}");
+        txt = await CLIPTextModelWithProjection.from_pretrained("${BD_CLIP_MODEL}", { dtype: "q8" });
+      }
+      const { text_embeds } = await txt(tok(m.texts, { padding: true, truncation: true }));
+      const d = text_embeds.dims[1];
+      const vecs = m.texts.map((_, i) => norm(text_embeds.data.slice(i * d, (i + 1) * d)));
+      self.postMessage({ type: "texts", id: m.id, vecs });
+    }
+  } catch (err) { self.postMessage({ type: "error", id: m.id, error: String((err && err.message) || err) }); }
+};`;
+}
+
+function bdB64(vec) {
+  const b = new Uint8Array(Float32Array.from(vec).buffer);
+  let s = ""; for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
+  return btoa(s);
+}
+function bdUnB64(s) {
+  const bin = atob(s); const b = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i);
+  return new Float32Array(b.buffer);
+}
+
+/* The embedding key of a card: its first picture (the thumbnail URL carries
+   the file's mtime) or, for a font, the family. */
+function bdEmbedKey(it) {
+  if (it.images && it.images[0]) return it.images[0].thumb || it.images[0].src;
+  if (it.font) return "font:" + it.font.family;
+  return "";
+}
+
+/* A font has no picture: draw a specimen (also kept for the Caretaker's checks). */
+async function bdSpecimen(it) {
+  const fam = it.font.family;
+  try { await document.fonts.load(`64px "${fam}"`); } catch {}
+  const c = document.createElement("canvas"); c.width = 224; c.height = 224;
+  const g = c.getContext("2d");
+  g.fillStyle = "#fff"; g.fillRect(0, 0, 224, 224); g.fillStyle = "#111";
+  g.font = `96px "${fam}", sans-serif`; g.fillText("Aa", 16, 112);
+  g.font = `30px "${fam}", sans-serif`; g.fillText("Rag Tg 0", 16, 176);
+  try { boardPost("/__taste/specimen", { slug: it.id.replace(/[^a-z0-9]+/gi, "-").toLowerCase(), image: c.toDataURL("image/png") }); } catch {}
+  return { rgba: Array.from(g.getImageData(0, 0, 224, 224).data), w: 224, h: 224 };
+}
+
+/* Embeddings: what the daemon kept, plus a CLIP worker for the rest. Tests
+   set window.__bdEmbed = {images(items) -> {key: vec}, texts(list) -> [vec]}. */
+function useBoardEmbeddings() {
+  const [vecs, setVecs] = useState(() => new Map());
+  const [status, setStatus] = useState({ state: "idle", text: "" });
+  const workerRef = useRef(null);
+  const textWait = useRef(new Map());
+  useEffect(() => {
+    fetch(apiUrl(`/__taste/embeddings?model=${encodeURIComponent(BD_CLIP_MODEL)}`)).then(r => r.json()).then(j => {
+      const m = new Map();
+      for (const [k, v] of Object.entries(j.vectors || {})) m.set(k, bdUnB64(v));
+      setVecs(m);
+    }).catch(() => {});
+    return () => { if (workerRef.current) workerRef.current.terminate(); };
+  }, []);
+  const worker = () => {
+    if (workerRef.current) return workerRef.current;
+    const w = new Worker(URL.createObjectURL(new Blob([bdClipWorkerSrc()], { type: "text/javascript" })), { type: "module" });
+    workerRef.current = w;
+    return w;
+  };
+  const embedImages = useCallback(async (items) => {
+    const todo = items.filter(it => bdEmbedKey(it) && !vecs.has(bdEmbedKey(it)));
+    if (!todo.length) return;
+    const fresh = {};
+    const keep = (k, v) => { fresh[k] = v; setVecs(m => { const n = new Map(m); n.set(k, v); return n; }); };
+    const flush = async () => {
+      const batch = Object.entries(fresh).splice(0, 1000);
+      if (!batch.length) return;
+      for (const [k] of batch) delete fresh[k];
+      try { await boardPost("/__taste/embeddings", { model: BD_CLIP_MODEL, vectors: Object.fromEntries(batch.map(([k, v]) => [k, bdB64(v)])) }); } catch {}
+    };
+    if (window.__bdEmbed) {
+      const got = await window.__bdEmbed.images(todo);
+      for (const [k, v] of Object.entries(got)) keep(k, Float32Array.from(v));
+      await flush();
+      setStatus({ state: "ready", text: "" });
+      return;
+    }
+    setStatus({ state: "loading", text: "Loading the image model (about 90 MB, once)…" });
+    const payload = [];
+    for (const it of todo) {
+      if (it.images && it.images[0]) payload.push({ key: bdEmbedKey(it), url: new URL(apiUrl(`${it.images[0].thumb}&w=240`), location.href).href });
+      else if (it.font) payload.push({ key: bdEmbedKey(it), ...(await bdSpecimen(it)) });
+    }
+    let done = 0, failed = 0;
+    await new Promise((resolve) => {
+      const w = worker();
+      w.onmessage = async (e) => {
+        const m = e.data;
+        if (m.type === "progress" && m.p && m.p.status === "progress" && /vision/.test(m.p.file || ""))
+          setStatus({ state: "loading", text: `Loading the image model… ${Math.round(m.p.progress || 0)}%` });
+        if (m.type === "vec") {
+          done++;
+          if (m.vec) keep(m.key, m.vec); else failed++;
+          setStatus({ state: "embedding", text: `Reading pictures… ${done} of ${payload.length}` });
+          if (done % 50 === 0) flush();
+        }
+        if (m.type === "texts" || (m.type === "error" && m.id)) {
+          const r = textWait.current.get(m.id); textWait.current.delete(m.id);
+          if (r) r(m.vecs || null);
+        }
+        if (m.type === "done") resolve();
+        if (m.type === "error" && !m.id) { setStatus({ state: "error", text: m.error }); resolve(); }
+      };
+      w.postMessage({ type: "images", items: payload });
+    });
+    await flush();
+    setStatus(s => s.state === "error" ? s : { state: "ready", text: failed ? `${failed} pictures could not be read` : "" });
+  }, [vecs]);
+  const embedTexts = useCallback(async (texts) => {
+    if (window.__bdEmbed) return window.__bdEmbed.texts(texts).map(v => Float32Array.from(v));
+    const id = Math.random().toString(36).slice(2);
+    const w = worker();
+    const prev = w.onmessage;
+    return new Promise((resolve) => {
+      textWait.current.set(id, resolve);
+      if (!prev) w.onmessage = (e) => { const m = e.data; const r = textWait.current.get(m.id); if (r) { textWait.current.delete(m.id); r(m.vecs || null); } };
+      w.postMessage({ type: "texts", id, texts });
+    });
+  }, []);
+  return { vecs, status, embedImages, embedTexts };
+}
+
+/* Top two principal directions of the vectors (power iteration). */
+function bdPca(rows) {
+  const n = rows.length, d = rows[0].length;
+  const mean = new Float32Array(d);
+  for (const r of rows) for (let i = 0; i < d; i++) mean[i] += r[i] / n;
+  const X = rows.map(r => Float32Array.from(r, (v, i) => v - mean[i]));
+  const comps = [];
+  for (let c = 0; c < 2; c++) {
+    let v = Float32Array.from({ length: d }, (_, i) => Math.sin(i * 12.9898 + c * 78.233));
+    for (let it = 0; it < 40; it++) {
+      const w = new Float32Array(d);
+      for (const x of X) { let s = 0; for (let i = 0; i < d; i++) s += x[i] * v[i]; for (let i = 0; i < d; i++) w[i] += s * x[i]; }
+      for (const p of comps) { let s = 0; for (let i = 0; i < d; i++) s += w[i] * p[i]; for (let i = 0; i < d; i++) w[i] -= s * p[i]; }
+      let nn = 0; for (let i = 0; i < d; i++) nn += w[i] * w[i]; nn = Math.sqrt(nn) || 1;
+      v = Float32Array.from(w, x => x / nn);
+    }
+    comps.push(v);
+  }
+  return X.map(x => comps.map(p => { let s = 0; for (let i = 0; i < d; i++) s += x[i] * p[i]; return s; }));
+}
+
+function bdSpread(vals) {
+  const s = vals.filter(v => v != null).slice().sort((a, b) => a - b);
+  if (!s.length) return vals.map(() => 0);
+  const lo = s[Math.floor(s.length * 0.02)], hi = s[Math.ceil(s.length * 0.98) - 1];
+  const span = (hi - lo) || 1;
+  return vals.map(v => v == null ? null : Math.max(-1, Math.min(1, ((v - lo) / span) * 2 - 1)));
+}
+
+function bdHash(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return ((h >>> 0) % 1000) / 1000; }
+
+function bdInPoly(x, y, poly) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i], [xj, yj] = poly[j];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+function bdHull(pts) {
+  if (pts.length < 3) return pts;
+  const p = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo = [], up = [];
+  for (const q of p) { while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+  for (const q of p.slice().reverse()) { while (up.length >= 2 && cross(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
+  return lo.slice(0, -1).concat(up.slice(0, -1));
+}
+
+const BD_FONT_AXES = [["thickness", "Font weight"], ["width", "Font width"], ["slant", "Font slant"]];
+
+function BoardMap({ items, data, vocab, onOpen, onChanged }) {
+  const { vecs, status, embedImages, embedTexts } = useBoardEmbeddings();
+  const [ax, setAx] = useState({ x: "look1", y: "look2", xa: "", xb: "", ya: "", yb: "" });
+  const [poles, setPoles] = useState({});             // tag -> text vector
+  const [hover, setHover] = useState(null);           // {it, x, y}
+  const [lasso, setLasso] = useState(null);
+  const [focusRegion, setFocusRegion] = useState("");
+  const svgRef = useRef(null);
+  const W = 1000, H = 640, PAD = 34;
+  const myTags = vocab.filter(t => t.mine).map(t => t.tag);
+  const hasLook = items.some(it => vecs.has(bdEmbedKey(it)));
+  const missing = items.filter(it => bdEmbedKey(it) && !vecs.has(bdEmbedKey(it))).length;
+  const hasFontMetrics = items.some(it => it.gf && it.gf.metrics);
+
+  // Text vectors for the tag poles in use.
+  useEffect(() => {
+    const want = [ax.x === "tags" && ax.xa, ax.x === "tags" && ax.xb, ax.y === "tags" && ax.ya, ax.y === "tags" && ax.yb]
+      .filter(t => t && !poles[t]);
+    if (!want.length || !hasLook) return;
+    let alive = true;
+    embedTexts(want.map(t => `a design with a ${t.replace(/[-_/]+/g, " ")} look`)).then(v => {
+      if (!alive || !v) return;
+      setPoles(p => { const n = { ...p }; want.forEach((t, i) => { n[t] = v[i]; }); return n; });
+    });
+    return () => { alive = false; };
+  }, [ax, hasLook]);
+
+  const pts = useMemo(() => {
+    const withVec = items.filter(it => vecs.has(bdEmbedKey(it)));
+    const pca = withVec.length >= 3 && (ax.x.startsWith("look") || ax.y.startsWith("look")) ? bdPca(withVec.map(it => vecs.get(bdEmbedKey(it)))) : [];
+    const pcaOf = new Map(withVec.map((it, i) => [it.id, pca[i]]));
+    const tagged = (it, t) => bdTags(it).some(g => g.tag === t && g.pol >= 0) || (it.labels || []).includes(t);
+    const axis = (mode, a, b, it, which) => {
+      if (mode === "look1" || mode === "look2") { const p = pcaOf.get(it.id); return p ? p[mode === "look1" ? 0 : 1] : null; }
+      if (mode === "tags") {
+        if (a && tagged(it, a) && !(b && tagged(it, b))) return 1.2;
+        if (b && tagged(it, b) && !(a && tagged(it, a))) return -1.2;
+        const v = vecs.get(bdEmbedKey(it));
+        if (v && poles[a]) {
+          const pa = poles[a], pb = b && poles[b];
+          let s = 0; for (let i = 0; i < v.length; i++) s += v[i] * (pa[i] - (pb ? pb[i] : 0));
+          return s;
+        }
+        return 0;   // no picture reading yet: untagged cards wait in the middle
+      }
+      const m = it.gf && it.gf.metrics; return m && m[mode] != null ? m[mode] : null;
+    };
+    const xs = items.map(it => axis(ax.x, ax.xa, ax.xb, it, "x"));
+    const ys = items.map(it => axis(ax.y, ax.ya, ax.yb, it, "y"));
+    const sx = bdSpread(xs.map(v => (v === 1.2 || v === -1.2) ? null : v));
+    const sy = bdSpread(ys.map(v => (v === 1.2 || v === -1.2) ? null : v));
+    return items.map((it, i) => {
+      let x = xs[i] === 1.2 ? 1 : xs[i] === -1.2 ? -1 : sx[i];
+      let y = ys[i] === 1.2 ? 1 : ys[i] === -1.2 ? -1 : sy[i];
+      if (x == null || y == null) return null;
+      x += (bdHash(it.id) - 0.5) * 0.04; y += (bdHash(it.id + "y") - 0.5) * 0.04;
+      return { it, x: PAD + (x + 1) / 2 * (W - 2 * PAD), y: PAD + (1 - (y + 1) / 2) * (H - 2 * PAD) };
+    }).filter(Boolean);
+  }, [items, vecs, ax, poles]);
+
+  const toSvg = (e) => {
+    const r = svgRef.current.getBoundingClientRect();
+    return [(e.clientX - r.left) / r.width * W, (e.clientY - r.top) / r.height * H];
+  };
+  const startLasso = (e) => {
+    if (e.target.closest("[data-pt]")) return;
+    e.preventDefault();
+    const path = [toSvg(e)];
+    setLasso(path.slice());
+    const move = (ev) => { path.push(toSvg(ev)); setLasso(path.slice()); };
+    const up = async () => {
+      window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up);
+      setLasso(null);
+      if (path.length < 6) return;
+      const members = pts.filter(p => bdInPoly(p.x, p.y, path)).map(p => p.it.id);
+      if (members.length < 2) return;
+      const name = await uiPrompt(`Name these ${members.length} cards as a region of your taste.`, "",
+        { title: "Name a region", okLabel: "Save", placeholder: "soft print" });
+      if (!name || !name.trim()) return;
+      const liked = members.filter(id => ((items.find(i => i.id === id) || {}).taste || {}).pol > 0).length;
+      const disliked = members.filter(id => ((items.find(i => i.id === id) || {}).taste || {}).pol < 0).length;
+      try {
+        await boardPost("/__taste/region", { name: name.trim(), members, pol: liked > disliked ? 1 : disliked > liked ? -1 : 0 });
+        onChanged && onChanged();
+      } catch (err) { uiAlert(err.message || String(err), { title: "Could not save the region" }); }
+    };
+    window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
+  };
+  const removeRegion = async (name) => {
+    if (!(await uiConfirm(`Forget the region "${name}"? The cards stay.`, { title: "Forget region", okLabel: "Forget" }))) return;
+    try { await boardPost("/__taste/region", { name, delete: true }); onChanged && onChanged(); } catch (err) { uiAlert(err.message || String(err)); }
+  };
+
+  const posOf = new Map(pts.map(p => [p.it.id, p]));
+  const regions = (data.regions || []).map(r => ({ ...r, hull: bdHull(r.members.map(m => posOf.get(m)).filter(Boolean).map(p => [p.x, p.y])) }));
+  const axisSel = (k) => {
+    const mode = ax[k];
+    return html`
+      <span className="bd-map-axis">
+        <span className="bd-muted">${k === "x" ? "Across" : "Up"}</span>
+        <select className="bd-scope" value=${mode} onChange=${(e) => setAx(a => ({ ...a, [k]: e.target.value }))} aria-label=${k === "x" ? "Across" : "Up"}>
+          <option value="look1">Look, first difference</option>
+          <option value="look2">Look, second difference</option>
+          <option value="tags">Between two tags</option>
+          ${hasFontMetrics && BD_FONT_AXES.map(([v, l]) => html`<option key=${v} value=${v}>${l}</option>`)}
+        </select>
+        ${mode === "tags" && html`
+          <select className="bd-scope" value=${ax[k + "a"]} onChange=${(e) => setAx(a => ({ ...a, [k + "a"]: e.target.value }))} aria-label="Toward">
+            <option value="">Pick a tag</option>${myTags.map(t => html`<option key=${t} value=${t}>#${t}</option>`)}
+          </select>
+          <span className="bd-muted">vs</span>
+          <select className="bd-scope" value=${ax[k + "b"]} onChange=${(e) => setAx(a => ({ ...a, [k + "b"]: e.target.value }))} aria-label="Away from">
+            <option value="">anything else</option>${myTags.map(t => html`<option key=${t} value=${t}>#${t}</option>`)}
+          </select>`}
+      </span>`;
+  };
+  return html`
+    <div className="bd-map">
+      <div className="bd-map-bar">
+        ${axisSel("x")}${axisSel("y")}
+        <span className="bd-map-status">
+          ${status.text ? html`<span className="bd-muted">${status.text}</span>`
+            : missing > 0 ? html`<button className="bd-btn" onClick=${() => embedImages(items)}>
+                ${hasLook ? `Read ${missing} new pictures` : "Load the image model (about 90 MB, once)"}</button>` : null}
+        </span>
+      </div>
+      ${(data.regions || []).length > 0 && html`<div className="bd-map-regions">
+        <span className="bd-muted">Regions</span>
+        ${data.regions.map(r => html`<span key=${r.name} className=${"bd-map-region" + (focusRegion === r.name ? " is-active" : "")}>
+          <button className="bd-linkbtn" onClick=${() => setFocusRegion(f => f === r.name ? "" : r.name)}>${r.name}</button>
+          <span className="bd-muted">${r.members.length}</span>
+          <button className="bd-act" title="Forget region" aria-label="Forget region" onClick=${() => removeRegion(r.name)}><${Icon.X}/></button>
+        </span>`)}
+      </div>`}
+      ${!hasLook && !pts.length ? html`<div className="ref-empty">Load the image model to place cards by how they look, or pick "Between two tags" once you have tagged a few.</div>` : html`
+      <div className="bd-map-stage">
+        <svg ref=${svgRef} viewBox=${`0 0 ${W} ${H}`} className="bd-map-svg" onPointerDown=${startLasso}
+          onPointerLeave=${() => setHover(null)} role="img" aria-label="Taste map">
+          ${regions.filter(r => r.hull.length >= 3).map(r => html`
+            <g key=${r.name} className=${"bd-map-hull pol-" + r.pol + (focusRegion && focusRegion !== r.name ? " is-dim" : "")}>
+              <polygon points=${r.hull.map(p => p.join(",")).join(" ")}/>
+              <text x=${r.hull[0][0]} y=${r.hull[0][1] - 8}>${r.name}</text>
+            </g>`)}
+          ${pts.map(p => {
+            const t = p.it.taste || {};
+            const inFocus = !focusRegion || (data.regions.find(r => r.name === focusRegion) || { members: [] }).members.includes(p.it.id);
+            return html`<circle key=${p.it.id} data-pt="1" cx=${p.x} cy=${p.y} r=${t.pol ? 6 : 4.5}
+              className=${"bd-map-pt pol-" + (t.pol || 0) + " src-" + p.it.source + (inFocus ? "" : " is-dim")}
+              onPointerEnter=${(e) => { const r = svgRef.current.getBoundingClientRect(); setHover({ it: p.it, x: p.x / W * r.width, y: p.y / H * r.height }); }}
+              onClick=${() => onOpen(p.it.id)}/>`;
+          })}
+          ${lasso && html`<polyline className="bd-map-lasso" points=${lasso.map(p => p.join(",")).join(" ")}/>`}
+        </svg>
+        ${hover && html`<div className="bd-map-tip" style=${{ left: Math.min(hover.x + 12, 9999) + "px", top: hover.y + 12 + "px" }}>
+          ${hover.it.images[0] ? html`<img src=${bdThumb(hover.it.images[0], 240)} alt=""/>`
+            : hover.it.font ? html`<div className="bd-map-tip-font" style=${{ fontFamily: `"${hover.it.font.family}", var(--font-sans)` }}>Aa</div>` : null}
+          <span>${hover.it.title}</span>
+        </div>`}
+        <div className="bd-map-legend"><span className="pol-1">Liked</span><span className="pol--1">Not my taste</span><span className="pol-0">Not marked</span><span>Drag around a group to name it</span></div>
+      </div>`}
+    </div>`;
 }

@@ -17,6 +17,8 @@ cat "$TH_PROTOCOL_ROOT/docs/research/illustration-catalog.index.json" \\
 
 Same pattern as `photography-style-enricher.md §0`. Index = discovery + filter; per-entry detail = read `index.entries[<styleId>].sourceFile` (`catalog/illust-<styleId>.md`, ~1-5 KB). The primer `docs/research/illustration-catalog.md` carries no per-entry data. NEVER invent a styleId.
 
+**The user's taste comes before your pick.** `curl -s "$TH_DAEMON_URL/__taste/digest?family=illust"` returns what the user marked on their catalog board for this family: liked and disliked entries, their tags, named regions (a mark scoped to another family is already left out). Among the entries that fit the brief, prefer the ones they liked or that carry their liked tags; never pick one they marked not their taste unless the brief or the committed direction names it. The brief and the committed direction outrank taste; nothing marked yet means no preference.
+
 ## 1. Input envelope
 
 ```
