@@ -38521,6 +38521,8 @@ button.critique-row:hover .critique-row-go { color: var(--text-muted); }
 .bd-taste-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bd-taste-menu { top: calc(100% + 6px); left: 0; min-width: 220px; }
 .bd-taste-item { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* a card's detail on the Catalog: whose taste its marks go to */
+.bd-detail .bd-taste-menu { left: auto; right: 0; }
 .bd-menu-sep { height: 1px; margin: 4px 2px; background: var(--border); }
 .bd-menu-note { padding: 6px 8px; max-width: 260px; }
 .bd-brand-head { display: flex; align-items: flex-start; gap: 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }

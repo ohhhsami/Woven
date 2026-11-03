@@ -1043,8 +1043,10 @@ def _taste_view(note: dict) -> dict:
 
 
 def board(taste: str = MINE) -> dict:
-    """Every card, with one taste's marks on it (a brand also sends the
-    user's own marks as `mine`, for the gaps the brand leaves)."""
+    """Every card, with one taste's marks on it. A brand also sends the
+    user's own marks as `mine` (with `gtasteMine` and `regionsMine`): the
+    Catalog list always shows the user's own taste, and "For you" fills the
+    brand's gaps from it."""
     try:
         taste = taste_name(taste)
     except ValueError:
@@ -1107,12 +1109,8 @@ def board(taste: str = MINE) -> dict:
             # marks, or only tagged since): a "no" all the same
             it["taste"] = dict(it["taste"] or {"tags": [], "regions": 0, "notes": False, "suggested": None},
                                pol=-1, updatedAt=(it["taste"] or {}).get("updatedAt") or it.get("decidedAt") or 0)
-        if taste != MINE:
-            m = mine.get(it["id"]) or {}
-            if m.get("pol") or m.get("tags"):
-                it["mine"] = {"pol": m.get("pol") or 0, "tags": [{"tag": t["tag"], "pol": t.get("pol") or 0,
-                                                                  "scope": t.get("scope") or "global"}
-                                                                 for t in m.get("tags") or []]}
+        if taste != MINE and mine.get(it["id"]):
+            it["mine"] = _taste_view(mine[it["id"]])
     tags = {}
     for it in items:
         for t in (it["taste"] or {}).get("tags") or []:
@@ -1132,10 +1130,14 @@ def board(taste: str = MINE) -> dict:
         pass
     # Marks on Google Fonts cards (those cards are listed by the page, not here).
     gtaste = {nid: _taste_view(n) for nid, n in notes.items() if nid.startswith("g:")}
-    return {"ok": True, "kinds": list(_catalog.KINDS), "gtaste": gtaste, "regions": regions(taste),
-            "active": taste, "tastes": list_tastes(),
-            "families": [{"key": f["prefix"], "label": f["label"], "kind": f["kind"]} for f in _catalog.FAMILIES],
-            "items": items, "tags": sorted(tags.values(), key=lambda r: -r["count"]), "removed": removed}
+    out = {"ok": True, "kinds": list(_catalog.KINDS), "gtaste": gtaste, "regions": regions(taste),
+           "active": taste, "tastes": list_tastes(),
+           "families": [{"key": f["prefix"], "label": f["label"], "kind": f["kind"]} for f in _catalog.FAMILIES],
+           "items": items, "tags": sorted(tags.values(), key=lambda r: -r["count"]), "removed": removed}
+    if taste != MINE:
+        out["gtasteMine"] = {nid: _taste_view(n) for nid, n in mine.items() if nid.startswith("g:")}
+        out["regionsMine"] = regions(MINE)
+    return out
 
 
 # ── the taste map: embeddings and regions ──────────────────────────────────

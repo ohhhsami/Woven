@@ -377,7 +377,11 @@ function BoardHarness() {
     await toList('Catalog');
 
     // 8b. Brands: a new brand from the picker; marks and pins go to it and stay
-    //     apart from the user's own; finds per taste in Suggestions.
+    //     apart from the user's own; the Catalog is the same for every brand
+    //     (no picker, the user's own likes), a card's detail can mark for a
+    //     brand; finds per taste in Suggestions.
+    assert.equal(await page.locator('.bd-filters .bd-taste-btn').count(), 0, 'no taste picker on the Catalog');
+    await toList('Suggestions');
     await page.locator('.bd-taste-btn').click();
     assert.deepEqual(await page.locator('.bd-taste-menu .bd-taste-item').allTextContents(), ['Mine', 'Sample Co']);
     await page.locator('.bd-taste-menu .popover-item', { hasText: 'New brand' }).click();
@@ -385,12 +389,36 @@ function BoardHarness() {
     await page.locator('.modal button', { hasText: 'Create' }).click();
     await page.waitForFunction(() => /Bolt/.test(document.querySelector('.bd-taste-btn').textContent));
     assert.match(await page.locator('.bd-list', { hasText: 'Bolt' }).textContent(), /Bolt/, 'My taste reads the brand');
-    const brandCard = page.locator('.bd-card[data-card-id^="e:"]').nth(2);
-    const brandCardId = await brandCard.getAttribute('data-card-id');
-    await brandCard.hover();
-    await brandCard.locator('.bd-act[aria-label="Like"]').click();
-    await page.waitForFunction((id) => document.querySelector(`.bd-card[data-card-id="${id}"] .bd-pol.is-like`), brandCardId);
-    assert.equal(lastPin().body.taste, 'bolt', 'the like is saved in the brand');
+    await toList('Catalog');
+    assert.equal(await page.locator('.bd-filters .bd-taste-btn').count(), 0, 'still no picker on the Catalog with a brand picked');
+    await page.waitForFunction((id) => document.querySelector(`.bd-card[data-card-id="${id}"] .bd-pol.is-like`), firstId);
+    const eIds = (await cardIds()).filter(id => id.startsWith('e:') && id !== firstId);
+    const [catLikeId, brandCardId] = [eIds[3], eIds[2]];
+    const catLike = page.locator(`.bd-card[data-card-id="${catLikeId}"]`);
+    await catLike.hover();
+    await catLike.locator('.bd-act[aria-label="Like"]').click();
+    await page.waitForFunction((id) => document.querySelector(`.bd-card[data-card-id="${id}"] .bd-pol.is-like`), catLikeId);
+    assert.equal(lastPin().body.taste, 'mine', 'a like on the Catalog is the user\'s own');
+    await page.evaluate(() => { document.scrollingElement.scrollTop = 0; document.querySelectorAll('*').forEach(e => { if (e.scrollTop) e.scrollTop = 0; }); });
+    await page.mouse.move(5, 5);
+    await shot('board-catalog-brand');
+    const boltCount = async () => Number((await page.locator('.bd-list', { hasText: 'Bolt' }).textContent()).replace(/\D/g, '') || 0);
+    const boltBefore = await boltCount();
+    await page.locator(`.bd-card[data-card-id="${brandCardId}"]`).click();
+    const forBtn = page.locator('.bd-detail .bd-taste-btn');
+    assert.equal((await forBtn.textContent()).trim(), 'For me', 'the detail marks for the user by default');
+    await forBtn.click();
+    await shot('board-detail-for-menu');
+    await page.locator('.bd-detail .bd-taste-menu .popover-item', { hasText: 'Bolt' }).click();
+    await page.waitForFunction(() => /For Bolt/.test(document.querySelector('.bd-detail .bd-taste-btn').textContent));
+    await page.locator('.bd-detail .fontprev-tools .bd-act[aria-label="Like"]').click();
+    await page.waitForFunction(() => document.querySelector('.bd-detail .fontprev-tools .bd-act[aria-label="Like"].is-on'));
+    assert.equal(lastPin().body.taste, 'bolt', 'the detail saved the like for the brand');
+    await shot('board-detail-for-brand');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator(`.bd-card[data-card-id="${brandCardId}"] .bd-pol.is-like`).count(), 0, 'the Catalog card still shows the user\'s own marks');
+    await page.waitForFunction((n) => Number(document.querySelector('.bd-lists .bd-list:nth-child(2)').textContent.replace(/\D/g, '')) === n, boltBefore + 1);
+    await toList('Bolt');
     await page.evaluate(async () => {
       const b64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
       const file = new File([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], 'bolt-mood.png', { type: 'image/png' });
@@ -398,11 +426,10 @@ function BoardHarness() {
     });
     await page.waitForFunction(() => document.querySelector('.bd-toast') && /Added 1/.test(document.querySelector('.bd-toast').textContent));
     assert.equal(posts.filter(p => p.path === '/__taste/own').slice(-1)[0].body.taste, 'bolt', 'a pin dropped under a brand is the brand\'s');
-    await toList('Bolt');
-    await page.waitForFunction((id) => document.querySelector(`.bd-card[data-card-id="${id}"]`), brandCardId);
+    await page.waitForFunction((id) => document.querySelector(`.bd-card[data-card-id="${id}"]`) && document.querySelector('.bd-card[data-card-id^="o:new"]'), brandCardId);
     const boltIds = await cardIds();
     assert.ok(boltIds.includes(brandCardId) && boltIds.some(id => id.startsWith('o:new')), 'brand list: its like and its pin ' + boltIds);
-    assert.ok(!boltIds.includes(firstId) && !boltIds.includes('o:sample000001'), 'the user\'s own marks and pins stay out');
+    assert.ok(!boltIds.includes(firstId) && !boltIds.includes(catLikeId) && !boltIds.includes('o:sample000001'), 'the user\'s own marks and pins stay out');
     await page.locator('.bd-brand-head', { hasText: 'Bolt' }).waitFor();
     await shot('board-brand');
     await page.locator('.bd-taste-btn').click();
@@ -410,7 +437,7 @@ function BoardHarness() {
     await page.waitForFunction(() => /My taste/.test(document.querySelector('.bd-list.is-active').textContent));
     await page.waitForFunction((id) => document.querySelector(`.bd-card[data-card-id="${id}"]`), firstId);
     const mineIds = await cardIds();
-    assert.ok(mineIds.includes(firstId) && !mineIds.includes(brandCardId), 'back on Mine: the brand\'s like is not the user\'s');
+    assert.ok(mineIds.includes(firstId) && mineIds.includes(catLikeId) && !mineIds.includes(brandCardId), 'back on Mine: the Catalog like is the user\'s, the brand\'s is not');
     assert.ok(!mineIds.some(id => id.startsWith('o:new' ) && boltIds.includes(id)), 'the brand\'s pin is not on Mine');
     // Finds for two tastes: a chip each, the brand's labelled.
     board.items.unshift(

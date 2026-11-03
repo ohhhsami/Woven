@@ -65,16 +65,21 @@ and why. Agents read that taste when they pick a direction, imagery or type.
 - **Caretaker**: the spark button in the title bar slides its chat in; "Ask
   Caretaker about this" in a card's detail opens it with the card named.
   Its schedules, jobs and runs are under Capabilities > Caretaker.
-- **Brands**: the taste picker at the left of the first row ("Mine") switches
-  whose taste the board marks: the user's own or a brand (a client's or a
-  product's eye). New brand… creates one. With a brand shown, likes, tags,
-  boxes, notes and regions are saved for the brand, images dropped are its
-  pins, the My taste tab reads the brand's name and opens with its header
-  (description, the projects that follow it, Edit: rename, description,
-  design systems, delete), and For you ranks by the brand, using the user's
-  own marks for families the brand never marked. Suggestions shows a chip per
-  taste the finds were made for, and each brand's find says "for <brand>";
-  turning one down marks it in that brand.
+- **Brands**: the taste picker after the list switch ("Mine") switches
+  whose taste Suggestions and My taste show: the user's own or a brand (a
+  client's or a product's eye). New brand… creates one. With a brand shown,
+  likes, tags, boxes, notes and regions are saved for the brand, images
+  dropped are its pins, the My taste tab reads the brand's name and opens
+  with its header (description, the projects that follow it, Edit: rename,
+  description, design systems, delete), and For you ranks by the brand,
+  using the user's own marks for families the brand never marked.
+  Suggestions shows a chip per taste the finds were made for, and each
+  brand's find says "for <brand>"; turning one down marks it in that brand.
+- **The Catalog is the same for every brand**: no picker there; cards show,
+  rank by and save the user's own marks whatever brand is picked, and images
+  dropped there are the user's pins. A card's detail on the Catalog has a
+  "For me" switch: pick a brand there to see and save that card's marks for
+  the brand (it holds while stepping through cards).
 - **A project's brand**: picked in the new-project wizard (a global design
   system that names its brand preselects it) or in Settings > Brand. The
   project card shows it.
@@ -112,7 +117,8 @@ opens on Projects instead.
   `taste/pins/`; `home` names the taste a pin was pinned for, and another
   taste's marks on it are a marks-only note in that taste. Marks, regions,
   `/__catalog/board` and `/__taste/pin` take `taste`; a brand's board also
-  sends the user's own marks per card (`mine`). `GET|POST /__taste/brands`
+  sends the user's own marks per card (`mine`, with `gtasteMine` and
+  `regionsMine`), which the Catalog list shows. `GET|POST /__taste/brands`
   lists them (with the projects and global design systems that name each)
   and creates, renames, describes, deletes (to `taste/.trash/brands/`,
   restorable), restores and links design systems (`meta.json` `brand`, kept
@@ -176,6 +182,7 @@ opens on Projects instead.
 no network) and `test-catalog-board.cjs` (the board against a stub built
 from the repo's catalog: the three lists, masonry, chips, detail, regions,
 remove, a find turned down, the empty Suggestions, a brand made from the
-picker with its own marks and pins, finds per taste, fonts, map with a fake
-embedder). `SHOTS=<dir>` saves screenshots;
+picker with its own marks and pins, the Catalog showing the user's own marks
+with a brand picked and its detail marking for the brand, finds per taste,
+fonts, map with a fake embedder). `SHOTS=<dir>` saves screenshots;
 `BOARD_FIXTURE=<file> SHOTS_ONLY=1` renders another payload.

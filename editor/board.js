@@ -23,7 +23,7 @@ const BD_LISTS = [
   { id: "taste", label: "My taste", sort: "newest", removed: ["o:"],
     tip: "Your pins and every card you liked, turned down, tagged or wrote about" },
   { id: "catalog", label: "Catalog", sort: "foryou", removed: ["e:", "f:", "g:"],
-    tip: "The vibes and patterns every build draws on, and your fonts" },
+    tip: "The vibes and patterns every build draws on, and your fonts. The same for every brand; likes here are yours" },
 ];
 const BD_LIST_SCOPES = {
   // by what the find would add: a new entry, a sample image for an entry
@@ -38,10 +38,16 @@ const BD_SORTS = [["foryou", "For you"], ["newest", "Newest"], ["az", "A to Z"]]
 let bdLastList = "suggest";   // kept while the page is open; a fresh load starts on Suggestions
 const BD_MINE = "mine";
 const BD_TASTE_KEY = "th.board.taste";
-/* Whose taste the board marks: the user's own ("mine") or a brand. Kept here
-   as well as in the board's state so the save helpers, the detail and the
-   map write to it without threading a prop through every component. */
-let bdActiveTaste = (() => { try { return localStorage.getItem(BD_TASTE_KEY) || BD_MINE; } catch { return BD_MINE; } })();
+/* The taste picked on the board: the user's own ("mine") or a brand. It
+   scopes Suggestions and My taste; the Catalog is the same for every brand
+   and always shows (and saves) the user's own marks. */
+function bdStoredTaste() {
+  try { return localStorage.getItem(BD_TASTE_KEY) || BD_MINE; } catch { return BD_MINE; }
+}
+/* Whose taste the board marks right now: the picked one, or "mine" on the
+   Catalog. Kept here as well as in the board's state so the save helpers,
+   the detail and the map write to it without threading a prop through. */
+let bdActiveTaste = bdStoredTaste();
 const BD_COL_W = 236;
 const BD_GAP = 12;
 const BD_BATCH = 48;
@@ -198,11 +204,21 @@ function useBoardData(taste) {
     evs.forEach(e => window.addEventListener(e, load));
     return () => evs.forEach(e => window.removeEventListener(e, load));
   }, [load]);
-  // Patch one card's taste in place after a save, without a refetch.
-  const patchTaste = useCallback((id, note) => {
-    setData(d => d && (id.startsWith("g:")
-      ? { ...d, gtaste: { ...(d.gtaste || {}), [id]: bdTasteFromNote(note) } }
-      : { ...d, items: d.items.map(it => it.id !== id ? it : { ...it, taste: bdTasteFromNote(note) }) }));
+  // Patch one card's marks in place after a save, without a refetch: the
+  // loaded taste's in `taste`, the user's own (on a brand's board) in `mine`.
+  const patchTaste = useCallback((id, note, inTaste) => {
+    setData(d => {
+      if (!d) return d;
+      const t = inTaste || d.active || BD_MINE;
+      const own = t !== (d.active || BD_MINE);
+      if (own && t !== BD_MINE) return d;          // another brand: not on this board
+      const view = bdTasteFromNote(note);
+      if (id.startsWith("g:")) {
+        const key = own ? "gtasteMine" : "gtaste";
+        return { ...d, [key]: { ...(d[key] || {}), [id]: view } };
+      }
+      return { ...d, items: d.items.map(it => it.id !== id ? it : { ...it, [own ? "mine" : "taste"]: view }) };
+    });
   }, []);
   return { data, err, load, patchTaste };
 }
@@ -259,9 +275,12 @@ async function bdUploadFiles(files) {
 /* ── the board ─────────────────────────────────────────────────────────── */
 
 function CatalogBoard({ onOpenCaretaker, setupNeeded, onFinishSetup }) {
-  const [taste, setTasteRaw] = useState(bdActiveTaste);
+  const [taste, setTasteRaw] = useState(bdStoredTaste);
   const { data, err, load, patchTaste } = useBoardData(taste);
   const [list, setListRaw] = useState(bdLastList);
+  // The Catalog is the same for every brand: it shows the user's own marks.
+  const viewTaste = list === "catalog" ? BD_MINE : taste;
+  useLayoutEffect(() => { bdActiveTaste = viewTaste; }, [viewTaste]);
   const [scope, setScope] = useState("all");
   const [kind, setKind] = useState("");
   const [fams, setFams] = useState(() => new Set());
@@ -290,11 +309,11 @@ function CatalogBoard({ onOpenCaretaker, setupNeeded, onFinishSetup }) {
     toastTimer.current = setTimeout(() => setToast(null), undo ? 7000 : 3000);
   }, []);
 
-  // Whose taste the board marks: the user's own or a brand.
+  // Whose taste Suggestions and My taste show: the user's own or a brand.
   const setTaste = useCallback((t) => {
-    bdActiveTaste = t || BD_MINE;
-    try { localStorage.setItem(BD_TASTE_KEY, bdActiveTaste); } catch {}
-    setTasteRaw(bdActiveTaste);
+    const next = t || BD_MINE;
+    try { localStorage.setItem(BD_TASTE_KEY, next); } catch {}
+    setTasteRaw(next);
     setSelected(new Set()); setTagSel(new Set());
     if (scope.startsWith && scope.startsWith("t:")) setScope("all");
   }, [scope]);
@@ -339,6 +358,13 @@ function CatalogBoard({ onOpenCaretaker, setupNeeded, onFinishSetup }) {
     return () => ro.disconnect();
   }, [!!data]);
 
+  // On the Catalog with a brand picked, cards carry the user's own marks.
+  const viewData = useMemo(() => {
+    if (!data || viewTaste === (data.active || BD_MINE)) return data;
+    return { ...data, gtaste: data.gtasteMine || {}, regions: data.regionsMine || [],
+             items: data.items.map(it => ({ ...it, taste: it.mine || {}, mine: undefined })) };
+  }, [data, viewTaste]);
+
   const showGf = gfOn && fams.has("font") && list === "catalog";
   useEffect(() => {
     if (!showGf) return;
@@ -352,20 +378,20 @@ function CatalogBoard({ onOpenCaretaker, setupNeeded, onFinishSetup }) {
     return () => clearTimeout(t);
   }, [showGf, sort, query]);
   const gfItems = useMemo(() => {
-    if (!showGf || !gfRows || !data) return [];
-    const have = new Set(data.items.filter(i => i.source === "font").map(i => i.title.toLowerCase()));
-    const hidden = new Set((data.removed || []).map(r => r.id));
-    return gfRows.filter(f => !have.has(f.family.toLowerCase()) && !hidden.has("g:" + f.family)).map(f => bdGfontItem(f, data));
-  }, [showGf, gfRows, data]);
+    if (!showGf || !gfRows || !viewData) return [];
+    const have = new Set(viewData.items.filter(i => i.source === "font").map(i => i.title.toLowerCase()));
+    const hidden = new Set((viewData.removed || []).map(r => r.id));
+    return gfRows.filter(f => !have.has(f.family.toLowerCase()) && !hidden.has("g:" + f.family)).map(f => bdGfontItem(f, viewData));
+  }, [showGf, gfRows, viewData]);
   // Google Fonts families the user marked belong to My taste even when the
   // Google Fonts list is not loaded.
   const gfMarked = useMemo(() => {
-    if (!data) return [];
+    if (!viewData) return [];
     const listed = new Set(gfItems.map(i => i.id));
-    return Object.keys(data.gtaste || {}).filter(id => !listed.has(id))
-      .map(id => bdGfontItem({ family: id.slice(2) }, data)).filter(bdMarked);
-  }, [data, gfItems]);
-  const allItems = useMemo(() => (data ? [...data.items, ...gfItems, ...gfMarked] : []), [data, gfItems, gfMarked]);
+    return Object.keys(viewData.gtaste || {}).filter(id => !listed.has(id))
+      .map(id => bdGfontItem({ family: id.slice(2) }, viewData)).filter(bdMarked);
+  }, [viewData, gfItems]);
+  const allItems = useMemo(() => (viewData ? [...viewData.items, ...gfItems, ...gfMarked] : []), [viewData, gfItems, gfMarked]);
   const items = useMemo(() => allItems.filter(it => bdInList(it, list, taste)), [allItems, list, taste]);
   // The tag vocabulary, live: your tags first (by use), then the catalog's
   // own words, so a tag added a moment ago completes right away.
@@ -437,11 +463,12 @@ function CatalogBoard({ onOpenCaretaker, setupNeeded, onFinishSetup }) {
   // ── taste writes ──
   const mark = useCallback(async (item, patch, inTaste) => {
     try {
-      const note = await bdSaveMarks(item, patch, inTaste || taste);
-      if (!inTaste || inTaste === taste) patchTaste(item.id, note);
+      const t = inTaste || viewTaste;
+      const note = await bdSaveMarks(item, patch, t);
+      patchTaste(item.id, note, t);
       return note;
     } catch (e) { await uiAlert(e.message || String(e), { title: "Could not save" }); return null; }
-  }, [patchTaste, taste]);
+  }, [patchTaste, viewTaste]);
 
   const setPol = useCallback(async (item, pol) => {
     const cur = (item.taste || {}).pol || 0;
@@ -580,7 +607,11 @@ function CatalogBoard({ onOpenCaretaker, setupNeeded, onFinishSetup }) {
   const order = filtered.map(it => it.id);
   const listDef = BD_LISTS.find(l => l.id === list);
   const removedHere = (data.removed || []).filter(r => listDef.removed.some(p => String(r.id).startsWith(p)));
-  const listCounts = Object.fromEntries(BD_LISTS.map(l => [l.id, allItems.filter(it => bdInList(it, l.id, taste)).length]));
+  // Counts follow the picked taste, also while the Catalog shows the user's own.
+  const countItems = viewData === data ? allItems
+    : [...data.items, ...Object.entries(data.gtaste || {}).map(([id, t]) => ({ id, source: "gfont", taste: t }))];
+  const listCounts = Object.fromEntries(BD_LISTS.map(l => [l.id,
+    (l.id === "catalog" ? allItems : countItems).filter(it => bdInList(it, l.id, taste)).length]));
   const tastes = data.tastes || [{ slug: BD_MINE, name: "Mine", brand: false }];
   const tasteName = (slug) => (tastes.find(t => t.slug === slug) || {}).name || slug;
   const brand = taste !== BD_MINE ? tastes.find(t => t.slug === taste) : null;
@@ -647,7 +678,6 @@ function CatalogBoard({ onOpenCaretaker, setupNeeded, onFinishSetup }) {
         </div>`}
 
       <div className="ref-filter-row bd-filters">
-        <${BoardTastePicker} tastes=${tastes} taste=${taste} onPick=${setTaste} onChanged=${load}/>
         <div className="bd-lists" role="tablist" aria-label="Lists">
           ${BD_LISTS.map(l => html`
             <button key=${l.id} role="tab" aria-selected=${list === l.id} className=${"bd-list" + (list === l.id ? " is-active" : "")}
@@ -656,6 +686,7 @@ function CatalogBoard({ onOpenCaretaker, setupNeeded, onFinishSetup }) {
               ${l.id === "taste" && brand ? brand.name : l.label}${listCounts[l.id] ? html` <span className="bd-list-count">${listCounts[l.id]}</span>` : null}
             </button>`)}
         </div>
+        ${list !== "catalog" && html`<${BoardTastePicker} tastes=${tastes} taste=${taste} onPick=${setTaste} onChanged=${load}/>`}
         ${(scopesHere.length > 1 || kindsHere.length > 1) && html`<span className="bd-filter-sep" aria-hidden="true"></span>`}
         ${scopesHere.length > 1 && scopesHere.map(s => html`
           <button key=${s.id} className=${"ref-filter-chip" + (scope === s.id ? " is-active" : "")} onClick=${() => setScope(s.id)}>
@@ -718,7 +749,7 @@ function CatalogBoard({ onOpenCaretaker, setupNeeded, onFinishSetup }) {
             <div className="ref-empty">Nothing here yet. Like or turn down cards in Suggestions or the Catalog, or drop your own images here to pin them.</div>
             ${starter}
           </div>`
-      : view === "map" ? html`<${BoardMap} items=${filtered} data=${data} vocab=${vocab} onOpen=${setOpen} onChanged=${load}/>` : html`
+      : view === "map" ? html`<${BoardMap} items=${filtered} data=${viewData} vocab=${vocab} onOpen=${setOpen} onChanged=${load}/>` : html`
         ${list === "taste" && unfiltered && starter}
         ${filtered.length === 0 && html`<div className="ref-empty">${
           scope === "mine" ? "Drop or paste an image here, or add one from a link, to pin your own references."
@@ -745,10 +776,10 @@ function CatalogBoard({ onOpenCaretaker, setupNeeded, onFinishSetup }) {
         ${toast.undo && html`<button onClick=${() => { const u = toast.undo; setToast(null); u(); }}>Undo</button>`}
       </div>`}
       ${openItem && html`<${BoardPinDetail} item=${openItem} data=${data} order=${order} vocab=${vocab}
-        tasteLabel=${brand ? brand.name : ""}
+        tastes=${tastes} canPick=${list === "catalog" && tastes.length > 1} onTastesChanged=${load}
         onNavigate=${setOpen}
         onClose=${() => setOpen(null)}
-        onSaved=${(note) => patchTaste(openItem.id, note)}
+        onSaved=${(note, t) => patchTaste(openItem.id, note, t)}
         onNotMyTaste=${async (reason) => { const id = openItem.id; await notMyTaste(openItem, reason); stepFrom(id); }}
         onRemove=${bdCanRemove(openItem) ? () => { stepFrom(openItem.id); remove([openItem.id]); } : null}
         onAccept=${async () => { const id = openItem.id; if (await accept(openItem)) stepFrom(id); }}
@@ -844,8 +875,9 @@ function BoardStarter({ items, onMark, onDone }) {
     </div>`;
 }
 
-/* Whose taste the board marks: the user's own, or one of their brands. */
-function BoardTastePicker({ tastes, taste, onPick, onChanged }) {
+/* Whose taste the board marks: the user's own, or one of their brands.
+   `forLabel` reads "For me" / "For Bolt" (a card's detail on the Catalog). */
+function BoardTastePicker({ tastes, taste, onPick, onChanged, forLabel }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
   useEffect(() => {
@@ -869,8 +901,11 @@ function BoardTastePicker({ tastes, taste, onPick, onChanged }) {
   return html`
     <div className="bd-taste" ref=${ref}>
       <button className=${"bd-taste-btn" + (taste !== BD_MINE ? " is-brand" : "")} onClick=${() => setOpen(o => !o)}
-        title=${"Taste - " + (taste === BD_MINE ? "yours" : cur.name)} aria-haspopup="menu" aria-expanded=${open}>
-        <span className="bd-taste-name">${taste === BD_MINE ? "Mine" : cur.name}</span><${Icon.Chev}/>
+        title=${forLabel ? "Marks on this card go to " + (taste === BD_MINE ? "your own taste" : cur.name)
+                         : "Taste - " + (taste === BD_MINE ? "yours" : cur.name)}
+        aria-haspopup="menu" aria-expanded=${open}>
+        <span className="bd-taste-name">${forLabel ? (taste === BD_MINE ? "For me" : "For " + cur.name)
+                                                   : taste === BD_MINE ? "Mine" : cur.name}</span><${Icon.Chev}/>
       </button>
       ${open && html`
         <div className="popover bd-taste-menu" role="menu">
@@ -1039,7 +1074,11 @@ function bdScopeOptions(data, family) {
   return out;
 }
 
-function BoardPinDetail({ item, data, order, vocab, tasteLabel, onNavigate, onClose, onSaved, onNotMyTaste, onRemove, onAccept, onPromote, onCaretaker, onFontsChanged }) {
+function BoardPinDetail({ item, data, order, vocab, tastes, canPick, onTastesChanged, onNavigate, onClose, onSaved, onNotMyTaste, onRemove, onAccept, onPromote, onCaretaker, onFontsChanged }) {
+  // Whose marks this detail shows and saves: the board's, or (on the Catalog)
+  // a brand picked here; it holds while stepping through cards.
+  const [forTaste, setForTaste] = useState(bdActiveTaste);
+  const tasteLabel = forTaste !== BD_MINE ? ((tastes || []).find(t => t.slug === forTaste) || {}).name || forTaste : "";
   const [note, setNote] = useState(null);
   const [imgIdx, setImgIdx] = useState(0);
   const [drawing, setDrawing] = useState(false);
@@ -1053,23 +1092,23 @@ function BoardPinDetail({ item, data, order, vocab, tasteLabel, onNavigate, onCl
   useEffect(() => {
     let alive = true;
     setNote(null); setImgIdx(0); setSelRegion(-1); setDrawing(false); setTagInput("");
-    fetch(apiUrl(`/__taste/pin?id=${encodeURIComponent(item.id)}&taste=${encodeURIComponent(bdActiveTaste)}`)).then(r => r.json()).then(j => {
+    fetch(apiUrl(`/__taste/pin?id=${encodeURIComponent(item.id)}&taste=${encodeURIComponent(forTaste)}`)).then(r => r.json()).then(j => {
       if (!alive) return;
       setNote(j.note || { id: item.id }); setNotes((j.note && j.note.notes) || "");
     }).catch(() => { if (alive) { setNote({ id: item.id }); setNotes(""); } });
     return () => { alive = false; };
-  }, [item.id]);
+  }, [item.id, forTaste]);
 
   const save = useCallback(async (patch) => {
     setSaving(true);
     try {
-      const n = await bdSaveMarks(item, patch);
+      const n = await bdSaveMarks(item, patch, forTaste);
       setNote(prev => ({ ...(prev || {}), ...n, backlinks: (prev && prev.backlinks) || [] }));
-      onSaved(n);
+      onSaved(n, forTaste);
       return n;
     } catch (e) { await uiAlert(e.message || String(e), { title: "Could not save" }); return null; }
     finally { setSaving(false); }
-  }, [item.id]);
+  }, [item.id, forTaste]);
 
   // Keys: Esc closes, arrows step through the filtered board.
   useEffect(() => {
@@ -1094,7 +1133,7 @@ function BoardPinDetail({ item, data, order, vocab, tasteLabel, onNavigate, onCl
   const ownTags = ((note && note.tags) || []);
   const allTags = (note && note.tagsAll) || ownTags;
   const regions = (note && note.regions) || [];
-  const pol = note && "pol" in note ? (note.pol || 0) : ((item.taste || {}).pol || 0);
+  const pol = note && "pol" in note ? (note.pol || 0) : forTaste === bdActiveTaste ? ((item.taste || {}).pol || 0) : 0;
   const scopes = bdScopeOptions(data, item.family);
   const defScope = item.family || "global";
   const img = item.images[imgIdx];
@@ -1134,6 +1173,8 @@ function BoardPinDetail({ item, data, order, vocab, tasteLabel, onNavigate, onCl
             <p>${famLabel}${isPending ? " · new from Caretaker" : isProposal ? " · from Caretaker, you turned it down" : isOwn ? " · your pin" : item.file ? " · catalog/" + item.file : ""}</p>
           </div>
           <div className="fontprev-tools">
+            ${canPick && html`<${BoardTastePicker} tastes=${tastes} taste=${forTaste} forLabel
+              onPick=${(t) => { flushNotes(); setForTaste(t); }} onChanged=${onTastesChanged}/>`}
             <button className=${"bd-act bd-act-lg" + (pol > 0 ? " is-on" : "")} title="Like" aria-label="Like"
               onClick=${() => save({ pol: pol > 0 ? 0 : 1 })}><${Icon.ThumbUp}/></button>
             <button className=${"bd-act bd-act-lg" + (pol < 0 ? " is-on" : "")} title="Not my taste" aria-label="Not my taste"

@@ -42,6 +42,10 @@ class StoreTests(BrandWorkspace):
         self.assertEqual(items["e:aesthetic-sample-loud"]["taste"]["pol"], 1)
         self.assertEqual(items["e:photo-sample-dawn"]["taste"], {})
         self.assertEqual(items["e:photo-sample-dawn"]["mine"]["pol"], -1, "the user's own marks ride along for gaps")
+        self.assertIn("updatedAt", items["e:photo-sample-dawn"]["mine"], "the whole own view, for the Catalog")
+        self.assertNotIn("mine", items["e:aesthetic-sample-loud"], "no own marks, nothing rides along")
+        self.assertEqual((b["gtasteMine"], b["regionsMine"]), ({}, []), "the Catalog's own Google Fonts marks and regions")
+        self.assertNotIn("gtasteMine", taste.board(), "the user's own board needs no second copy")
         self.assertIn(self.brand, [t["slug"] for t in b["tastes"]])
 
     def test_unknown_brand_is_refused_for_writes_and_ignored_for_reads(self):
