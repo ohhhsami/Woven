@@ -12,7 +12,8 @@ Stdlib only, Python 3.9-safe (the daemon's fresh-install floor). No daemon
 required - runs anywhere:
 
     python3 editor/tools/qa/ds_lint.py --project-root <abs path> \
-        --prototype <slug> [--pages a.html,b.html] [--json | --summary] [--strict]
+        --prototype <slug> [--pages a.html,b.html]
+        [--scope changes|pages|prototype|auto] [--json | --summary] [--strict]
 
 Exit codes: 0 = clean (no error-severity findings; warns listed but pass,
 unless --strict), 1 = findings at gating severity, 2 = no design system
@@ -25,6 +26,7 @@ to a single design-systems/<id>/ dir). Keep the two in sync.
 """
 
 import argparse
+import difflib
 import json
 import os
 import re
@@ -428,14 +430,16 @@ def baseline_html(root, rel):
     return r.stdout.decode("utf-8", "replace")
 
 
-def lint_page(page_path, ds_vocab, shared_classes, index=None):
-    # type: (str, Dict[str, object], Set[str], Optional[Dict[str, object]]) -> Tuple[List[Dict[str, object]], Dict[str, str], List[Dict[str, object]]]
+def lint_page(page_path, ds_vocab, shared_classes, index=None, html=None):
+    # type: (str, Dict[str, object], Set[str], Optional[Dict[str, object]], Optional[str]) -> Tuple[List[Dict[str, object]], Dict[str, str], List[Dict[str, object]]]
     """Lint one page. Returns (findings, local_bare_defs, ambiguous) where
     local_bare_defs maps class -> normalized body for the fork detector, and
     `ambiguous` is the residue the Jev pass may promote - one row per page-local
-    class the contract cannot place, carrying the element that uses it."""
+    class the contract cannot place, carrying the element that uses it.
+    `html` lints that text as this page instead of the file (the committed
+    version, for the `changes` scope)."""
     findings = []  # type: List[Dict[str, object]]
-    html = _read(page_path)
+    html = _read(page_path) if html is None else html
     page = os.path.basename(page_path)
     css = extract_style_blocks(html)
     rules = parse_css_rules(css)
@@ -1237,6 +1241,190 @@ def visual_plan(project_root, proto, page_path, max_off=12, max_comp=400):
             "components": documented, "maxOff": max_off, "maxComp": max_comp}
 
 
+# ── Scope: how much one run covers ──────────────────────────────────────────
+# The chat thread's DS check picks one in its Checks menu (capabilities.py
+# _ds_guard_stub passes it here):
+#   changes    only what the edit added: each finding the committed version of
+#              the page already had is dropped. A stylesheet or script named in
+#              --pages stands for the pages that load it.
+#   pages      everything on the named pages, drift they already had included.
+#   prototype  every page of the prototype; --pages is ignored.
+#   auto       the typed judge picks one of the three from what the edit
+#              changed. Judge off, not set up or failing: `changes`, the
+#              default when nobody picks.
+# "The last commit" is git HEAD of the project; with no git answer for a page
+# nothing about it is claimed as old, so every finding on it counts.
+SCOPES = ("changes", "pages", "prototype")
+SCOPE_STATE_MAX = 3000
+SCOPE_THRESHOLD = 0.5
+
+# Fixed questions, one literal claim each about the evidence scope_evidence()
+# builds. Read in order: shared first, then whole_page.
+SCOPE_QUESTIONS = {
+    "shared": {
+        "type": "noul",
+        "instructions": "The edit changes something that most pages of the prototype rely on: the design system's own files, or a stylesheet or script that most of the pages load.",
+        "criteria": {
+            "true": "A design system file changed, or a changed stylesheet or script is one that most of the pages load.",
+            "false": "No design system file changed, and every changed file is a page or one that fewer than half of the pages load.",
+        },
+    },
+    "whole_page": {
+        "type": "noul",
+        "instructions": "The edit rebuilds or restyles a page as a whole, or a large part of one, rather than adding or changing a few elements on it.",
+        "criteria": {
+            "true": "A large part or most of a page changed, or many or most of its own CSS rules.",
+            "false": "A small part of each page changed, and a few of its own CSS rules at most.",
+        },
+    },
+}
+
+
+def _finding_key(f):
+    # type: (Dict[str, object]) -> Tuple[object, ...]
+    """What makes two findings the same drift, whatever line it moved to."""
+    return (f.get("rule"), f.get("page"), f.get("detail"),
+            tuple(sorted(str(c) for c in (f.get("classes") or []))))  # type: ignore[union-attr]
+
+
+def _pages_loading(proto_dir, path):
+    # type: (str, str) -> List[str]
+    """The prototype's pages that load this stylesheet or script by name."""
+    name = re.escape(os.path.basename(path))
+    pat = re.compile(r'(?:href|src)\s*=\s*["\'][^"\']*\b%s(?:[?#][^"\']*)?["\']' % name, re.I)
+    return [os.path.join(proto_dir, f) for f in sorted(os.listdir(proto_dir))
+            if f.endswith(".html") and pat.search(_read(os.path.join(proto_dir, f)))]
+
+
+def _shared_css_rules(root, proto_dir, committed=False):
+    # type: (str, str, bool) -> Dict[str, List[Tuple[str, str, str]]]
+    """The prototype's own stylesheets as [(file, selector, body)] per file;
+    `committed` reads each one as of the last commit where git has it."""
+    out = {}  # type: Dict[str, List[Tuple[str, str, str]]]
+    for f in sorted(os.listdir(proto_dir)) if os.path.isdir(proto_dir) else []:
+        if f.endswith(".css"):
+            path = os.path.join(proto_dir, f)
+            text = baseline_html(root, os.path.relpath(path, root)) if committed else None
+            out[f] = [(f, sel, body) for sel, body in parse_css_rules(_read(path) if text is None else text)]
+    return out
+
+
+def _page_units(page, html, shared_rules, ds_classes, index):
+    # type: (str, str, Dict[str, List[Tuple[str, str, str]]], Set[str], Dict[str, object]) -> List[Dict[str, object]]
+    """The off-system styling units of one page: its <style> blocks plus the
+    prototype stylesheets it links (only those paint it)."""
+    rules = [("<style>", sel, body) for sel, body in parse_css_rules(extract_style_blocks(html))]
+    linked = {os.path.basename(h.split("?")[0]) for h in
+              re.findall(r'<link\b[^>]*\bhref\s*=\s*["\']([^"\']+\.css[^"\']*)', html, re.I)}
+    for f, rules_f in shared_rules.items():
+        if f in linked:
+            rules += rules_f
+    return off_system_units(page, html, rules, ds_classes, index)
+
+
+def _changed_lines(old, new):
+    # type: (Optional[str], str) -> Tuple[int, int]
+    if old is None:
+        return len(new.splitlines()), 0
+    added = removed = 0
+    for line in difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=0):
+        if line.startswith("+") and not line.startswith("+++"):
+            added += 1
+        elif line.startswith("-") and not line.startswith("---"):
+            removed += 1
+    return added, removed
+
+
+def scope_evidence(root, proto_dir, files, ds):
+    # type: (str, str, List[str], Dict[str, str]) -> str
+    """What the judge reads to pick a scope: each file the edit changed (its
+    kind, how many pages load it, how much of it changed against the last
+    commit) and which design system files changed. Facts only, built here."""
+    all_pages = [f for f in sorted(os.listdir(proto_dir)) if f.endswith(".html")]
+    lines = ["Files this edit changed, against the last commit:"]
+    for path in files:
+        text = _read(path)
+        base = baseline_html(root, os.path.relpath(path, root))
+        # A rewritten line is one removed and one added: count it once.
+        changed = max(_changed_lines(base, text))
+        total = len(text.splitlines())
+        # Shares in words, numbers in brackets: the judge reads, never counts.
+        if base is None:
+            what = "all of it changed (a new file)"
+        else:
+            what = "%s of it changed (%d of %d lines)" % (
+                _share(changed, max(total, 1), ("a small part", "a large part", "most")),
+                changed, total)
+        if path.endswith(".html"):
+            kind = "a page"
+            rules = [tuple(r) for r in parse_css_rules(extract_style_blocks(text))]
+            old = set(tuple(r) for r in parse_css_rules(extract_style_blocks(base))) if base else set()
+            new_rules = sum(1 for r in rules if r not in old)
+            if rules:
+                what += ", and %s of its own CSS rules (%d of %d)" % (
+                    _share(new_rules, len(rules), ("a few", "many", "most")), new_rules, len(rules))
+        else:
+            n = len(_pages_loading(proto_dir, path))
+            kind = "a %s that %s of the pages load (%d of %d)" % (
+                "stylesheet" if path.endswith(".css") else "script",
+                "most" if n * 2 > len(all_pages) else "fewer than half", n, len(all_pages))
+        lines.append("- %s (%s): %s." % (os.path.relpath(path, proto_dir), kind, what))
+    ds_changed = []
+    for f in sorted(os.listdir(ds["dir"])):
+        path = os.path.join(ds["dir"], f)
+        if os.path.isfile(path) and f.endswith((".css", ".md", ".html", ".json", ".js")):
+            base = baseline_html(root, os.path.relpath(path, root))
+            if base is not None and base != _read(path):
+                ds_changed.append(f)
+    lines.append("Design system %s files changed since the last commit: %s."
+                 % (ds["id"], ", ".join(ds_changed) or "none"))
+    text = "\n".join(lines)
+    return text if len(text) <= SCOPE_STATE_MAX else text[:SCOPE_STATE_MAX - 6] + " [...]"
+
+
+def _share(part, whole, words):
+    # type: (int, int, Tuple[str, str, str]) -> str
+    """Under 15%, up to half, over half: the three words in `words`."""
+    r = float(part) / whole if whole else 0.0
+    return words[0] if r < 0.15 else words[1] if r <= 0.5 else words[2]
+
+
+def _scope_yes(answers, qid):
+    # type: (Dict[str, Any], str) -> bool
+    a = answers.get(qid)
+    if isinstance(a, dict):
+        a = a.get("noul")
+    return isinstance(a, (int, float)) and not isinstance(a, bool) and float(a) >= SCOPE_THRESHOLD
+
+
+def pick_scope(state, ask=None):
+    # type: (str, Optional[Any]) -> Tuple[str, str]
+    """(scope, why) for `auto`, from the typed judge's answers to
+    SCOPE_QUESTIONS. Never raises: no judge, or one that fails, is `changes`.
+    `ask(state, questions)` replaces the judge (tests)."""
+    if ask is None:
+        try:
+            sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(
+                os.path.dirname(os.path.abspath(__file__))))))
+            import jev  # noqa: E402
+        except Exception:
+            return "changes", "typed judgment is not installed, so only the changes are linted"
+        if not jev.enabled():
+            return "changes", "typed judgment is off, so only the changes are linted"
+        if not jev.available():
+            return "changes", "no typed judge is set up, so only the changes are linted"
+        ask = lambda s, q: jev.ask(s, q, timeout=15, max_retries=1)  # noqa: E731
+    try:
+        answers = ask(state, SCOPE_QUESTIONS) or {}
+    except Exception:
+        return "changes", "the judge could not answer, so only the changes are linted"
+    if _scope_yes(answers, "shared"):
+        return "prototype", "the edit changes what most pages rely on"
+    if _scope_yes(answers, "whole_page"):
+        return "pages", "the edit reworks a page as a whole"
+    return "changes", "the edit changes a few things on its pages"
+
+
 def _page_in_prototype(entry, proto, proto_dir):
     # type: (str, str, str) -> str
     """A --pages entry as a path under source/<proto>/. Callers name a page
@@ -1259,10 +1447,15 @@ def main(argv=None):
     ap.add_argument("--prototype", default=None,
                     help="source/<slug> to lint (default: sole/first source subdir)")
     ap.add_argument("--pages", default=None,
-                    help="comma-separated page filenames to lint (default: all *.html). "
-                         "Scoped: findings come only from these pages; siblings are read "
-                         "solely to spot a fork of a class THESE pages define")
+                    help="comma-separated files the edit changed: pages, or prototype "
+                         "stylesheets / scripts, which stand for the pages that load them "
+                         "(default: all *.html). Scoped: findings come only from these "
+                         "pages; siblings are read solely to spot a fork of a class THESE "
+                         "pages define")
     ap.add_argument("--json", action="store_true", dest="as_json")
+    ap.add_argument("--scope", choices=("auto",) + SCOPES, default=None,
+                    help="changes | pages | prototype | auto (see SCOPES). Default: "
+                         "pages when --pages is given, else prototype")
     ap.add_argument("--summary", action="store_true",
                     help="print only the one counts line, naming the pages linted "
                          "(the chat thread's own DS gate reads it)")
@@ -1323,48 +1516,76 @@ def main(argv=None):
             for sel, _b in parse_css_rules(_read(os.path.join(proto_dir, f))):
                 shared_classes |= classes_in_selector(sel)
 
+    named = []  # type: List[str]
     if args.pages:
-        pages = [_page_in_prototype(p.strip(), proto, proto_dir)
+        named = [_page_in_prototype(p.strip(), proto, proto_dir)
                  for p in args.pages.split(",") if p.strip()]
         # A page that is not there is an error, never a clean lint of nothing:
         # a caller that gates on "errors=0" would pass an edit nobody checked.
-        missing = [p for p in pages if not os.path.isfile(p)]
+        missing = [p for p in named if not os.path.isfile(p)]
         if missing:
             out = {"status": "error",
                    "error": "page not found under source/%s/: %s"
                             % (proto, ", ".join(os.path.relpath(p, proto_dir) for p in missing))}
             print(json.dumps(out) if args.as_json else "DS lint - error: " + out["error"])
             return 3
-    else:
+    # Before --scope existed, naming pages meant `pages` and naming none the
+    # whole prototype; a caller that passes no scope still gets exactly that.
+    scope = args.scope or ("pages" if named else "prototype")
+    scope_why = ""
+    if scope == "auto":
+        if named:
+            scope, scope_why = pick_scope(scope_evidence(root, proto_dir, named, ds))
+        else:
+            scope, scope_why = "prototype", "no changed file was named"
+    if scope == "prototype":
         pages = [os.path.join(proto_dir, f) for f in sorted(os.listdir(proto_dir))
                  if f.endswith(".html")]
+    else:
+        # A stylesheet or script stands for the pages that load it.
+        pages = []
+        for p in named:
+            for q in ([p] if p.endswith(".html") else _pages_loading(proto_dir, p)):
+                if q not in pages:
+                    pages.append(q)
     pages = [p for p in pages if os.path.isfile(p)]
+    scoped = scope != "prototype"
 
     all_findings = []  # type: List[Dict[str, object]]
     bare_defs_by_page = {}  # type: Dict[str, Dict[str, str]]
     ambiguous = []  # type: List[Dict[str, object]]
+    # `changes`: the committed version of each page is linted the same way,
+    # and whatever it already had is old drift, not this edit's.
+    old_keys = set()  # type: Set[Tuple[object, ...]]
     for p in pages:
         f, bare, amb = lint_page(p, ds_vocab, shared_classes, index)
         all_findings.extend(f)
         bare_defs_by_page[os.path.basename(p)] = bare
         ambiguous.extend(amb)
+        if scope == "changes":
+            base = baseline_html(root, os.path.relpath(p, root))
+            if base is not None:
+                old_keys |= {_finding_key(x) for x in
+                             lint_page(p, ds_vocab, shared_classes, index, html=base)[0]}
+    if old_keys:
+        all_findings = [f for f in all_findings if _finding_key(f) not in old_keys]
 
     # Cross-page fork detector: same non-DS class defined bare in 2+ pages
     # with DIFFERENT bodies. (Identical bodies are copy-paste, still worth
     # promoting, but forks are the active drift.)
     #
-    # A SCOPED run (--pages: the post-edit guard) reports only the forks THIS
+    # A SCOPED run (`changes` or `pages`: the post-edit guard) reports only the forks THIS
     # EDIT is responsible for. A class is in play only if its local body was
     # ADDED or CHANGED against git HEAD; siblings are then read for that class
     # alone, and their own drift is never reported. So an edit that merely USES
     # the bound DS produces no cross-page work at all, and a pre-existing fork
     # between two pages stays where it is until someone asks for an audit. No
     # baseline (untracked page, no repo, no HEAD) means no claim about what
-    # changed, so the scoped fork check sits out entirely. A bare sweep (no
-    # --pages) keeps the exhaustive whole-prototype report.
+    # changed, so the scoped fork check sits out entirely. The `prototype`
+    # scope keeps the exhaustive whole-prototype report.
     edited = set(os.path.basename(p) for p in pages)
     by_class = {}  # type: Dict[str, Dict[str, str]]
-    if args.pages:
+    if scoped:
         for p in pages:
             page = os.path.basename(p)
             base = baseline_html(root, os.path.relpath(p, root))
@@ -1378,7 +1599,7 @@ def main(argv=None):
         for page, defs in bare_defs_by_page.items():
             for cls, body in defs.items():
                 by_class.setdefault(cls, {})[page] = body
-    if args.pages and by_class:
+    if scoped and by_class:
         siblings = sorted(f for f in (os.listdir(proto_dir) if os.path.isdir(proto_dir) else [])
                           if f.endswith(".html") and f not in edited)
         for f in siblings:
@@ -1395,9 +1616,9 @@ def main(argv=None):
                 "detail": ".%s is defined locally in %d pages with different bodies%s - "
                           "unify to one body; promotion candidate for the DS"
                           % (cls, len(pages_map),
-                             " (this edit forked it)" if args.pages else ""),
+                             " (this edit forked it)" if scoped else ""),
             }  # type: Dict[str, object]
-            if args.pages:
+            if scoped:
                 # Which side is YOURS - the page to fix first.
                 fork["origin"] = sorted(set(pages_map) & edited)
             all_findings.append(fork)
@@ -1406,23 +1627,23 @@ def main(argv=None):
     # to place, and only ever appends.
     jev_status = None  # type: Optional[Dict[str, object]]
     if args.jev:
-        shared_rules = {}  # type: Dict[str, List[Tuple[str, str, str]]]
-        for f in sorted(os.listdir(proto_dir)) if os.path.isdir(proto_dir) else []:
-            if f.endswith(".css"):
-                shared_rules[f] = [(f, sel, body) for sel, body in
-                                   parse_css_rules(_read(os.path.join(proto_dir, f)))]
+        shared_rules = _shared_css_rules(root, proto_dir)
         units = []  # type: List[Dict[str, object]]
         for p in pages:
-            html = _read(p)
-            page_rules = [("<style>", sel, body) for sel, body in parse_css_rules(extract_style_blocks(html))]
-            # Only the prototype stylesheets THIS page links paint it.
-            linked = {os.path.basename(h.split("?")[0]) for h in
-                      re.findall(r'<link\b[^>]*\bhref\s*=\s*["\']([^"\']+\.css[^"\']*)', html, re.I)}
-            for f, rules_f in shared_rules.items():
-                if f in linked:
-                    page_rules += rules_f
-            units += off_system_units(os.path.basename(p), html, page_rules,
-                                      ds_vocab["classes"], index)  # type: ignore[arg-type]
+            units += _page_units(os.path.basename(p), _read(p), shared_rules,
+                                 ds_vocab["classes"], index)  # type: ignore[arg-type]
+        if scope == "changes":
+            # A unit the committed page and stylesheets already had is not
+            # this edit's: the judge is not asked about it.
+            committed_rules = _shared_css_rules(root, proto_dir, committed=True)
+            old_units = set()  # type: Set[Tuple[object, object]]
+            for p in pages:
+                base = baseline_html(root, os.path.relpath(p, root))
+                if base is not None:
+                    old_units |= {(u["page"], u["source"]) for u in _page_units(
+                        os.path.basename(p), base, committed_rules,
+                        ds_vocab["classes"], index)}  # type: ignore[arg-type]
+            units = [u for u in units if (u["page"], u["source"]) not in old_units]
         jev_status = run_jev_pass(contract, units, all_findings, index,
                                   project=os.path.basename(root))
 
@@ -1431,20 +1652,24 @@ def main(argv=None):
     infos = [f for f in all_findings if f["severity"] == "info"]
     report = {
         "status": "clean" if not errors and not (args.strict and warns) else "violations",
-        "ds": ds["id"], "prototype": proto,
+        "ds": ds["id"], "prototype": proto, "scope": scope,
         "pagesLinted": [os.path.basename(p) for p in pages],
         "counts": {"error": len(errors), "warn": len(warns), "info": len(infos)},
         "contract": {"components": len(contract.get("components") or []),  # type: ignore[union-attr]
                      "ambiguous": len(ambiguous)},
         "findings": all_findings,
     }
+    if scope_why:
+        report["scopeWhy"] = scope_why
     if jev_status is not None:
         report["jev"] = jev_status
     if args.as_json:
         print(json.dumps(report, indent=2))
     elif args.summary:
-        print("DS lint - ds=%s prototype=%s pages=%s  errors=%d warns=%d infos=%d"
-              % (ds["id"], proto, ",".join(os.path.relpath(p, proto_dir) for p in pages),
+        print("DS lint - ds=%s prototype=%s scope=%s%s pages=%s  errors=%d warns=%d infos=%d"
+              % (ds["id"], proto, scope, (" (auto: %s)" % scope_why) if scope_why else "",
+                 "all %d" % len(pages) if scope == "prototype"
+                 else ",".join(os.path.relpath(p, proto_dir) for p in pages),
                  len(errors), len(warns), len(infos)))
     else:
         print("DS lint - ds=%s prototype=%s pages=%d  errors=%d warns=%d infos=%d"

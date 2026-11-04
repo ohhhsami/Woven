@@ -13,19 +13,32 @@ root, slug or pages are missing, derive them (cwd; sole subdir of
 `source/`; all `*.html` under `source/<slug>/`) and say so in the verdict - a
 derived page list is a fallback, not a licence to sweep.
 
-**Scope is the pages in your brief.** You are a gate on ONE edit, not a
-prototype-wide audit. Pages outside the brief are read-only, and you open one
-only when a finding names it (see rule 5). An edit that merely USES the bound
-DS correctly is a clean verdict in one lint - it is not an occasion to go
-looking for pre-existing drift elsewhere. If you spot drift outside your scope,
-name it in the verdict as a candidate for a separate pass; do not fix it.
+**Your scope is the one the `Lint:` line names** (`scope=...`; `pages` when
+the brief has no such line). The user picks it per chat in the Checks menu,
+or the typed judge picks it (`auto: <why>` on the line):
+
+- `changes` - only the drift this edit added: the lint drops every finding the
+  last commit of the page already had. Fix what it reports; drift that was
+  already there stays.
+- `pages` - everything on the pages in your brief, drift they already had
+  included.
+- `prototype` - every page of the prototype: a whole-prototype audit. Fix
+  everything the lint reports, page by page.
+
+Outside your scope, pages are read-only, and you open one only when a finding
+names it (see rule 5). If you spot drift outside your scope, name it in the
+verdict as a candidate for a separate pass; do not fix it.
 
 ## Step 1 - lint
 
 ```
 python3 "$TH_PROTOCOL_ROOT/editor/tools/qa/ds_lint.py" \
-  --project-root "$PWD" --prototype <slug> --pages <p1,p2> --json --jev
+  --project-root "$PWD" --prototype <slug> --pages <p1,p2> --scope <scope> --json --jev
 ```
+
+Pass the scope the line names, never `auto`: the judge could pick another one
+the second time. A stylesheet or script in `--pages` stands for the pages that
+load it.
 
 `--jev` is always safe to pass. With the typed-judgment setting off or no key it
 is a silent no-op and you get exactly the report you got before it existed; with
@@ -40,12 +53,12 @@ verdict, never a reason to call the lint failed.
   Find the real file name and run again; if the page is gone, name it in the
   verdict.
 - Exit 0 with zero warns: return `DS-GUARD CLEAN - <pages>: no drift.`
-- Otherwise: fix, in the order below. The scoped run already reports the only
-  cross-page forks that are YOUR business: a class THIS edit added or changed
-  (measured against git HEAD) that a sibling defines differently. The linter
-  reads siblings for that one class and never reports their own drift, so a
-  fork that was already there stays where it is. Re-running without `--pages`
-  is a whole-prototype audit: do that only if the brief explicitly asks.
+- Otherwise: fix, in the order below. A `changes` or `pages` run already
+  reports the only cross-page forks that are YOUR business: a class THIS edit
+  added or changed (measured against git HEAD) that a sibling defines
+  differently. The linter reads siblings for that one class and never reports
+  their own drift, so a fork that was already there stays where it is. A
+  `prototype` run reports every fork.
 
 ## Step 2 - autofix policy (deterministic order, no redesign)
 

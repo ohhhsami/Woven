@@ -93,7 +93,12 @@ conversation remains in its original event log.
   gate; the DS binding and vocabulary still apply.
 - The DS drift gate is one deterministic lint the thread runs itself
   (`ds_lint.py --summary`, one line). The ds-guardian subagent starts only
-  when that line shows errors or warns to fix, not for every edit.
+  when that line shows errors or warns to fix, not for every edit. The lint's
+  scope is a choice on the DS guard row of the Checks menu (and Settings >
+  Preferences): Changes (only drift the edit added, against the last commit),
+  Pages (everything on the touched pages), Prototype (every page), or Auto,
+  the default, where the text judge picks one from what the edit changed.
+  Auto with no text judge on lints the changes.
 - With typed judgment on, a thread or node run starts with only the preamble
   parts and design-system components its first message needs, picked by a
   fixed checklist (`docs/features/preamble-pick.md`). Later messages get the

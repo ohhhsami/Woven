@@ -25067,6 +25067,40 @@ a.ds-badge:hover, button.ds-badge:hover {
   color: var(--text-faint);
   white-space: nowrap;
 }
+/* The DS guard's lint scope, right under its row and indented to the row's
+   text (8px row padding + 15px tick + 10px gap). The row itself is a button,
+   so the choice cannot sit inside it. */
+.guards-scope {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 8px 8px 33px;
+}
+.guards-scope-row { display: flex; align-items: center; gap: 8px; }
+.guards-scope-label { font-size: 11px; color: var(--text-muted); }
+.guards-scope-seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+.guards-scope-opt {
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  font: inherit;
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.guards-scope-opt:hover { color: var(--text); }
+.guards-scope-opt.is-active { background: var(--accent-soft); color: var(--accent-text); }
+/* In Settings > Preferences it sits under a checkbox label instead. */
+.settings-guard-row + .guards-scope { padding: 6px 0 0 21px; }
 /* One icon per check that is ON. The row replaces the old "2/3" count: a
    count told you how many but never which, so the chip was unreadable
    without opening it. Each icon owns a HoverTip naming its check. */

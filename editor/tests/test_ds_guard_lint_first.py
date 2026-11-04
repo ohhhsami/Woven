@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -73,14 +74,106 @@ class LintSummary(unittest.TestCase):
         self.assertNotIn("errors=0 warns=0", lines[0])
 
 
+class LintScopes(unittest.TestCase):
+    """--scope changes / pages / prototype / auto (ds_lint.py SCOPES)."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        root = Path(self.temp.name)
+        ds = root / "design-systems" / "ds1"
+        ds.mkdir(parents=True)
+        (ds / "styles.css").write_text(
+            ".card{padding:12px;background:#fff}\n.btn{padding:6px;background:#111}\n", encoding="utf-8")
+        self.proto = root / "source" / "main"
+        self.proto.mkdir(parents=True)
+        (self.proto / "old.html").write_text(
+            "<html><head><style>.card{padding:40px;background:#f00}</style></head>"
+            "<body><div class='card'>x</div><button class='btn'>b</button></body></html>",
+            encoding="utf-8")
+        (self.proto / "other.html").write_text(
+            "<html><head><link rel='stylesheet' href='shared.css'></head>"
+            "<body><div class='card'>y</div></body></html>", encoding="utf-8")
+        (self.proto / "shared.css").write_text(".gap{margin:4px}\n", encoding="utf-8")
+        self.root = str(root)
+        git = ["git", "-C", self.root, "-c", "user.name=t", "-c", "user.email=t@t"]
+        for cmd in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "base"]):
+            subprocess.run(git + cmd, check=True, stdout=subprocess.DEVNULL)
+        # The edit: one NEW redefinition on a page that already had one.
+        (self.proto / "old.html").write_text(
+            "<html><head><style>.card{padding:40px;background:#f00}"
+            ".btn{padding:20px;background:#0f0}</style></head>"
+            "<body><div class='card'>x</div><button class='btn'>b</button></body></html>",
+            encoding="utf-8")
+
+    def _run(self, *extra):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = ds_lint.main(["--project-root", self.root, "--prototype", "main", "--json"]
+                                + list(extra))
+        return code, json.loads(buf.getvalue())
+
+    def _redefined(self, report):
+        return sorted(c for f in report["findings"] if f["rule"] == "ds-class-redefined"
+                      for c in f.get("classes") or [])
+
+    def test_changes_keeps_only_what_the_edit_added(self):
+        _, changes = self._run("--pages", "old.html", "--scope", "changes")
+        _, pages = self._run("--pages", "old.html", "--scope", "pages")
+        self.assertEqual(changes["scope"], "changes")
+        self.assertEqual(self._redefined(changes), ["btn"])
+        self.assertEqual(self._redefined(pages), ["btn", "card"])
+
+    def test_no_scope_keeps_the_old_meaning(self):
+        _, named = self._run("--pages", "old.html")
+        _, bare = self._run()
+        self.assertEqual(named["scope"], "pages")
+        self.assertEqual(bare["scope"], "prototype")
+        self.assertEqual(sorted(bare["pagesLinted"]), ["old.html", "other.html"])
+
+    def test_prototype_ignores_the_named_pages(self):
+        _, r = self._run("--pages", "old.html", "--scope", "prototype")
+        self.assertEqual(sorted(r["pagesLinted"]), ["old.html", "other.html"])
+
+    def test_a_stylesheet_stands_for_the_pages_that_load_it(self):
+        _, r = self._run("--pages", "shared.css", "--scope", "pages")
+        self.assertEqual(r["pagesLinted"], ["other.html"])
+
+    def test_auto_without_a_judge_lints_the_changes(self):
+        os.environ["TH_JUDGE_TEXT"] = "0"
+        self.addCleanup(os.environ.pop, "TH_JUDGE_TEXT", None)
+        _, r = self._run("--pages", "old.html", "--scope", "auto")
+        self.assertEqual(r["scope"], "changes")
+        self.assertIn("typed judgment is off", r["scopeWhy"])
+
+    def test_the_judge_reads_shares_in_words(self):
+        ds = ds_lint.resolve_ds(self.root, "main")
+        state = ds_lint.scope_evidence(self.root, str(self.proto),
+                                       [str(self.proto / "old.html"), str(self.proto / "shared.css")], ds)
+        self.assertIn("old.html (a page): most of it changed (1 of 1 lines), "
+                      "and many of its own CSS rules (1 of 2)", state)
+        self.assertIn("a stylesheet that fewer than half of the pages load (1 of 2)", state)
+        self.assertIn("Design system ds1 files changed since the last commit: none.", state)
+
+    def test_pick_scope_reads_the_answers_in_order(self):
+        pick = lambda answers: ds_lint.pick_scope("s", ask=lambda s, q: answers)[0]  # noqa: E731
+        self.assertEqual(pick({"shared": 0.9, "whole_page": 0.9}), "prototype")
+        self.assertEqual(pick({"shared": 0.1, "whole_page": {"noul": 0.8}}), "pages")
+        self.assertEqual(pick({"shared": 0.2, "whole_page": 0.3}), "changes")
+
+        def broken(s, q):
+            raise RuntimeError("down")
+        self.assertEqual(ds_lint.pick_scope("s", ask=broken)[0], "changes")
+
+
 class GuardInstructions(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp)
-        d = os.path.join(self.tmp, "design-systems", "doc")
-        os.makedirs(d)
-        open(os.path.join(d, "DESIGN.md"), "w").write("# Doc DS")
-        json.dump({"id": "doc"}, open(os.path.join(d, "meta.json"), "w"))
+        d = Path(self.tmp) / "design-systems" / "doc"
+        d.mkdir(parents=True)
+        (d / "DESIGN.md").write_text("# Doc DS", encoding="utf-8")
+        (d / "meta.json").write_text(json.dumps({"id": "doc"}), encoding="utf-8")
 
     def test_the_thread_lints_first_and_the_guardian_fixes_drift(self):
         stub = capabilities._ds_guard_stub(self.tmp, "main")
@@ -91,6 +184,17 @@ class GuardInstructions(unittest.TestCase):
         self.assertLess(lint, passed)
         self.assertLess(passed, guardian)
         self.assertIn("Lint: <the line>", stub)
+
+    def test_the_thread_scope_reaches_the_lint(self):
+        self.assertIn("--scope auto ", capabilities._ds_guard_stub(self.tmp, "main"))
+        self.assertIn("--scope changes ", capabilities._ds_guard_stub(self.tmp, "main", "changes"))
+        self.assertIn("--scope auto ", capabilities._ds_guard_stub(self.tmp, "main", "bogus"))
+        self.assertEqual(capabilities.normalize_guards({})["dsScope"], "auto")
+        self.assertEqual(capabilities.normalize_guards({"dsScope": "pages"})["dsScope"], "pages")
+        self.assertEqual(capabilities.normalize_guards({"dsScope": 3})["dsScope"], "auto")
+        pre = capabilities.capabilities_preamble(project_root=self.tmp, tier="normal", prototype="main",
+                                                 guards={"dsScope": "prototype"})
+        self.assertIn("--scope prototype ", pre)
 
     def test_closing_list_names_the_lint_and_a_conditional_guardian(self):
         rows = capabilities.end_checks_block("main", ds_subagents=True)

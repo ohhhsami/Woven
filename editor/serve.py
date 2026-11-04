@@ -17096,6 +17096,8 @@ def _normalize_chat_guards(raw) -> dict:
         for k in ("judgeText", "judgeImage"):
             v = raw.get(k) if isinstance(raw, dict) else None
             out[k] = v if isinstance(v, bool) else None
+        v = raw.get("dsScope") if isinstance(raw, dict) else None
+        out["dsScope"] = v if v in ("auto", "changes", "pages", "prototype") else "auto"
         return out
 
 

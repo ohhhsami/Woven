@@ -753,13 +753,22 @@ GUARD_DEFAULTS = {"visual": True, "dsGuard": True, "reqQa": False, "impactQa": F
 # (node runs, planners, older clients) behaves exactly as before.
 JUDGE_GUARD_TIERS = {"judgeText": "text", "judgeImage": "image"}
 
+# How much the DS guard's lint covers (`dsScope`, chosen under the DS row of
+# the Checks menu; ds_lint.py SCOPES): only the drift the edit added, every
+# finding on the pages it touched, or the whole prototype. `auto` lets the
+# typed judge pick per run and lints only the changes when no judge answers,
+# so it is a safe default for a thread with typed judgment off too.
+DS_SCOPES = ("auto", "changes", "pages", "prototype")
+DS_SCOPE_DEFAULT = "auto"
+
 
 def normalize_guards(raw) -> dict:
     """Coerce whatever the client sent onto the known boolean flags.
     Missing / malformed -> each flag falls back to its GUARD_DEFAULTS value:
     an always-on gate is never dropped by an absent field, only by an
     explicit false, and an opt-in one is never armed by accident. The
-    typed-judgment flags stay None unless set (see JUDGE_GUARD_TIERS)."""
+    typed-judgment flags stay None unless set (see JUDGE_GUARD_TIERS), and
+    `dsScope` is one of DS_SCOPES."""
     out = dict(GUARD_DEFAULTS)
     if isinstance(raw, dict):
         for k in out:
@@ -768,6 +777,8 @@ def normalize_guards(raw) -> dict:
     for k in JUDGE_GUARD_TIERS:
         v = raw.get(k) if isinstance(raw, dict) else None
         out[k] = v if isinstance(v, bool) else None
+    v = raw.get("dsScope") if isinstance(raw, dict) else None
+    out["dsScope"] = v if v in DS_SCOPES else DS_SCOPE_DEFAULT
     return out
 
 
@@ -1690,8 +1701,16 @@ If NONE apply -> iterate in place, do not go fetch routing. If ANY apply -> STOP
 returns the authoritative setup-path routing blocks. Treat what it returns as binding. (For a genuinely new prototype, tell the user it is a fresh build, and name its `source/<slug>/` after the user's word for it - if unnamed, use the next free `prototype<N>` slug (`prototype2`, `prototype3`, ...), never `main`.)"""
 
 
+_DS_SCOPE_LINES = {
+    "auto": "The typed judge picks how much it lints from what you changed (only your changes, the whole pages you touched, or every page) and the line names its pick.",
+    "changes": "It lints only the drift your edit added, against the last commit.",
+    "pages": "It lints everything on the pages you touched, drift they already had included.",
+    "prototype": "It lints every page of the prototype, whatever you touched.",
+}
+
+
 def _ds_guard_stub(project_root: Optional[str] = None,
-                   prototype: Optional[str] = None) -> str:
+                   prototype: Optional[str] = None, scope: str = DS_SCOPE_DEFAULT) -> str:
     """The mandatory DS-drift gate for DS-bound prototypes. Empty string when
     no design system resolves - no-DS projects get no gate, no noise.
 
@@ -1704,11 +1723,14 @@ def _ds_guard_stub(project_root: Optional[str] = None,
     it itself: the ds-guardian subagent used to start for every edit and, on
     clean pages (most of them), only ran this one script on the thread's
     model. It is dispatched now only when the line shows drift to fix, so
-    the fixing, not the checking, stays out of the main thread's context."""
+    the fixing, not the checking, stays out of the main thread's context.
+    `scope` is the thread's dsScope (DS_SCOPES), passed to the lint as is."""
     ds = _resolve_ds_binding(project_root, prototype)
     if not ds:
         return ""
     slug = prototype or "<slug>"
+    scope = scope if scope in DS_SCOPES else DS_SCOPE_DEFAULT
+    scope_line = _DS_SCOPE_LINES[scope]
     if ds.get("kind") == "component":
         return f"""
 
@@ -1726,10 +1748,10 @@ def _ds_guard_stub(project_root: Optional[str] = None,
 
 ### DS GUARD - mandatory drift gate (this project is bound to design system `{ds['id']}`){_paste}
 - NEVER redefine a class the DS defines inside a page `<style>` block - not as a "small tweak", not with extra context selectors that change its skin. Vary a component ONLY via its custom-property knobs (e.g. `style="--kv-cols:2"` - the DS rule + `DESIGN.md` name them), or a NEW page-namespaced class composed alongside (`class="kv-grid fa-kv"` + `.fa-kv{{...}}`) carrying a layout/placement delta only. If the DS genuinely lacks a pattern, extend the DS itself (`styles.css` + `gallery.html` + `DESIGN.md`, all three in sync) - never fork it locally in a page.
-- AFTER any edit that touches the markup or CSS of a page under `source/{slug}/`, and BEFORE you tell the user the change is done: run the DS-drift linter YOURSELF, in the same message as the check subagents: `python3 "$TH_PROTOCOL_ROOT/editor/tools/qa/ds_lint.py" --project-root "$TH_PROJECT_ROOT" --prototype {slug} --pages <every page file you touched, comma-separated> --jev --summary`. It is deterministic and prints ONE line. This run is unconditional for style/markup edits on DS-bound pages - your own screenshots do NOT substitute (drift is invisible in a single-page screenshot; the linter sees it). One run per reply, covering every page that reply touched. Act on its line:
+- AFTER any edit that touches the markup or CSS of a page under `source/{slug}/`, and BEFORE you tell the user the change is done: run the DS-drift linter YOURSELF, in the same message as the check subagents: `python3 "$TH_PROTOCOL_ROOT/editor/tools/qa/ds_lint.py" --project-root "$TH_PROJECT_ROOT" --prototype {slug} --pages <every file you touched under source/{slug}/: pages, stylesheets, scripts, comma-separated> --scope {scope} --jev --summary`. {scope_line} It prints ONE line. This run is unconditional for style/markup edits on DS-bound pages - your own screenshots do NOT substitute (drift is invisible in a single-page screenshot; the linter sees it). One run per reply, covering every page that reply touched. Act on its line:
   - `errors=0 warns=0`: the gate passed. Relay that line to the user as the DS guard result. No subagent.
   - `page not found`: correct the page names and run it again.
-  - Anything else (an error or warn above 0, or no such line): dispatch ONE `ds-guardian` `Task` subagent (subagent_type="ds-guardian") with this self-contained brief (it does not see this preamble): "Project root: <absolute cwd>. Prototype: {slug}. Pages: <the exact page files you touched>. Lint: <the line>." It AUTOFIXES the drift (the DS wins over local forks), re-lints until clean, render-checks the pages, and returns a compact `DS-GUARD` verdict. Its scope is exactly those pages: it keeps drift a page already had before your edit, and it reaches into a sibling page only when your edit forked a class that sibling already defines. It is a gate on your edit, never a whole-prototype audit. Relay that verdict line to the user; if it reports FAILED, or that it dropped a divergence the page needed, surface that instead of claiming done.
+  - Anything else (an error or warn above 0, or no such line): dispatch ONE `ds-guardian` `Task` subagent (subagent_type="ds-guardian") with this self-contained brief (it does not see this preamble): "Project root: <absolute cwd>. Prototype: {slug}. Pages: <the exact page files you touched>. Lint: <the line>." It AUTOFIXES the drift (the DS wins over local forks), re-lints until clean, render-checks the pages, and returns a compact `DS-GUARD` verdict. It works at the scope the line names and fixes what the lint reports there: your edit's drift for `changes`, everything on those pages for `pages`, every page for `prototype`. Relay that verdict line to the user; if it reports FAILED, or that it dropped a divergence the page needed, surface that instead of claiming done.
 - With the other check subagents, whatever the lint says, dispatch ONE `ds-compare` subagent with the visual-qa brief (Project root, Prototype, Pages, Changed, States). Code written with the DS's classes is correct by construction and is not looked at; it checks only what the design system does not recognise where your change reaches: elements styled by page CSS or inline styles that carry no DS class. It shortlists, from the DS catalog, which components each may be a hand-made copy of, has the image judge compare each pair, and returns a `DS-COMPARE` verdict: copies to replace with the component, new patterns to standardise (in the DS, never locally). Act on it like the DS-GUARD verdict. A `DS-COMPARE` verdict that says `NOT RUN`, or carries no `report <id>`, did not run: never relay it as passed; dispatch it once more, and if that one does not run either, tell the user the DS comparison did not run. Name every `NOT CHECKED` line to the user."""
 
 
@@ -1989,7 +2011,7 @@ def _capabilities_preamble_full(project_root: Optional[str] = None, tier: str = 
     `guards` carries the chat composer's per-thread check toggles
     ({"visual": bool, "dsGuard": bool, "reqQa": bool, "impactQa": bool,
     "plan": bool} - see GUARD_DEFAULTS; the first two default on, the rest
-    off). The flags are
+    off - plus `dsScope`, the DS lint's scope, see DS_SCOPES). The flags are
     independent, so every combination is legal. A dropped always-on flag
     removes that gate's blocks from the preamble entirely; an armed opt-in one
     appends its block - see normalize_guards.
@@ -3879,7 +3901,7 @@ Rule of thumb: when in doubt, `curl $TH_DAEMON_URL/__capabilities` before saying
         _visual_block = VISUAL_GUARD_OFF_STUB
     # The DS drift gate is per-prototype (empty string when no DS is bound),
     # and the user can drop it for this thread the same way.
-    _ds_block = _ds_guard_stub(project_root, prototype) if _g["dsGuard"] else ""
+    _ds_block = _ds_guard_stub(project_root, prototype, _g["dsScope"]) if _g["dsGuard"] else ""
     # Opt-in, so these are empty on almost every thread.
     _req_block = REQUIREMENT_QA_STUB if _g["reqQa"] else ""
     _impact_block = IMPACT_QA_STUB if _g["impactQa"] else ""

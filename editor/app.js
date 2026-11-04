@@ -12687,13 +12687,39 @@ function chatGuardHint(opt, names) {
 // for load / save / compare / diff; use CHAT_GUARD_OPTIONS only for the rows
 // of the checks dropdown.
 const CHAT_SPAWN_FLAGS = CHAT_GUARD_OPTIONS;
+/* The DS guard's LINT SCOPE: how much the thread's design-system lint covers
+   (ds_lint.py --scope, kinds/capabilities.py DS_SCOPES). Not a check of its
+   own but a choice on the DS guard row, saved and staged with the checks
+   (a thread is spawned with it in its preamble). AUTO, the default, lets the
+   text judge pick per run from what the edit changed; with no text judge on
+   for the chat it runs as Changes (the lint falls back the same way), so the
+   menu shows Changes then and keeps "auto" saved for when a judge is back. */
+const DS_SCOPE_OPTIONS = [
+  { value: "auto",      label: "Auto",      hint: who => `${who} picks Changes, Pages or Prototype from what each edit changed.` },
+  { value: "changes",   label: "Changes",   hint: () => "Lints only the drift the edit added, against the last commit." },
+  { value: "pages",     label: "Pages",     hint: () => "Lints everything on the pages the edit touched, drift they already had included." },
+  { value: "prototype", label: "Prototype", hint: () => "Lints every page of the prototype." },
+];
+const DS_SCOPE_DEFAULT = "auto";
+function dsScopeOf(g) {
+  const v = (g || {}).dsScope;
+  return DS_SCOPE_OPTIONS.some(o => o.value === v) ? v : DS_SCOPE_DEFAULT;
+}
+// The scope that runs: Auto needs a text judge on for this chat.
+function dsScopeShown(g, textJudge) {
+  const v = dsScopeOf(g);
+  return v === "auto" && !textJudge ? "changes" : v;
+}
+function dsScopeLabel(v) {
+  return (DS_SCOPE_OPTIONS.find(o => o.value === v) || DS_SCOPE_OPTIONS[0]).label;
+}
 // The spawn defaults, mirroring kinds/capabilities.py GUARD_DEFAULTS: not all
 // guards default the same way (the two always-on gates catch silent, expensive
 // failures; requirement QA is opt-in because most threads have no requirement
 // document to check against). Also what a thread runs with when its spawn event
 // carries no `guards` at all - spawned before the flags shipped, or by a caller
 // that passes none, which is exactly what the daemon defaults such a spawn to.
-const GUARD_SPAWN_DEFAULTS = Object.fromEntries(CHAT_SPAWN_FLAGS.map(o => [o.key, !!o.def]));
+const GUARD_SPAWN_DEFAULTS = { ...Object.fromEntries(CHAT_SPAWN_FLAGS.map(o => [o.key, !!o.def])), dsScope: DS_SCOPE_DEFAULT };
 /* TYPED JUDGMENT, per thread. Settings > Context and cost holds two global
    switches (typed judgment for text checks, for visual checks), and every new
    chat follows them. These two toggles, at the top of the checks menu, let ONE
@@ -12731,10 +12757,11 @@ function loadChatGuards() {
   for (const o of CHAT_SPAWN_FLAGS) {
     out[o.key] = (raw && typeof raw === "object" && o.key in raw) ? !!raw[o.key] : !!o.def;
   }
+  out.dsScope = dsScopeOf(raw);
   return out;
 }
 function saveChatGuards(next) {
-  const persist = {};
+  const persist = { dsScope: dsScopeOf(next) };
   for (const o of CHAT_SPAWN_FLAGS) persist[o.key] = !!next[o.key];
   saveSettings({ chatGuards: persist });
   // Two surfaces edit this: the composer dropdown and Settings > Preferences.
@@ -12746,6 +12773,7 @@ function saveChatGuards(next) {
 function sameChatGuards(a, b, judgeDefaults) {
   if (!a || !b) return false;
   return CHAT_SPAWN_FLAGS.every(o => !!a[o.key] === !!b[o.key])
+    && dsScopeOf(a) === dsScopeOf(b)
     && CHAT_JUDGE_OPTIONS.every(o => chatJudgeOn(a, o.key, judgeDefaults) === chatJudgeOn(b, o.key, judgeDefaults));
 }
 // Human-readable diff for the staged-change note: only the flags that
@@ -12757,8 +12785,10 @@ function chatGuardsDiffLabel(from, to, judgeDefaults) {
   const moved = CHAT_SPAWN_FLAGS.filter(o => !!(from || {})[o.key] !== !!(to || {})[o.key]);
   const judged = CHAT_JUDGE_OPTIONS.filter(o =>
     chatJudgeOn(from, o.key, judgeDefaults) !== chatJudgeOn(to, o.key, judgeDefaults));
+  const scope = dsScopeOf(from) !== dsScopeOf(to) ? [`DS lint scope ${dsScopeLabel(dsScopeOf(to))}`] : [];
   return [
     ...moved.map(o => `${o.label} ${to[o.key] ? "on" : "off"}`),
+    ...scope,
     ...judged.map(o => `typed judgment for ${o.label.toLowerCase()} ${chatJudgeOn(to, o.key, judgeDefaults) ? "on" : "off"}`),
   ].join(", ");
 }
@@ -12794,7 +12824,37 @@ function chatGuardsOnList(g) {
   return CHAT_GUARD_OPTIONS.filter(o => !!(g || {})[o.key]);
 }
 function chatGuardsStateLine(g) {
-  return CHAT_GUARD_OPTIONS.map(o => `${o.label} ${(g || {})[o.key] ? "on" : "off"}`).join(", ");
+  return CHAT_GUARD_OPTIONS.map(o => `${o.label} ${(g || {})[o.key] ? "on" : "off"}`
+    + (o.key === "dsGuard" && (g || {})[o.key] ? ` (lint ${dsScopeLabel(dsScopeOf(g)).toLowerCase()})` : "")).join(", ");
+}
+
+/* The DS guard row's scope choice: a compact segmented row under it, in the
+   checks menu and in Settings > Preferences. Auto is offered only while a
+   text judge answers for the chat (`textJudge`, its name); the selected
+   option's line says what that scope lints. Picking the scope already shown
+   is not a change (so a saved "auto" shown as Changes stays "auto"). */
+function DsScopeChoice({ value, textJudge, onPick }) {
+  const shown = dsScopeShown(value, textJudge);
+  const opts = DS_SCOPE_OPTIONS.filter(o => o.value !== "auto" || textJudge);
+  const cur = DS_SCOPE_OPTIONS.find(o => o.value === shown) || DS_SCOPE_OPTIONS[1];
+  return html`
+    <div className="guards-scope">
+      <div className="guards-scope-row">
+        <span className="guards-scope-label">Lint</span>
+        <div className="guards-scope-seg" role="radiogroup" aria-label="Design system lint scope">
+          ${opts.map(o => html`<button
+            key=${o.value}
+            type="button"
+            role="radio"
+            aria-checked=${shown === o.value ? "true" : "false"}
+            className=${"guards-scope-opt" + (shown === o.value ? " is-active" : "")}
+            onClick=${() => { if (o.value !== shown) onPick(o.value); }}
+          >${o.label}</button>`)}
+        </div>
+      </div>
+      <span className="perm-item-hint">${cur.hint(textJudge)}</span>
+    </div>
+  `;
 }
 
 /* Same skeleton + CSS family as PermissionModePicker / ChatViewModePicker, so
@@ -12897,9 +12957,8 @@ function ChatGuardsPicker({ value, onChange, openUp, locked, running, pending, m
             </div>
           `}
           <div className="perm-menu-head">Checks before "done"</div>
-          ${CHAT_GUARD_OPTIONS.map(opt => html`
+          ${CHAT_GUARD_OPTIONS.map(opt => html`<${React.Fragment} key=${opt.key}>
             <button
-              key=${opt.key}
               className="perm-item"
               role="menuitemcheckbox"
               aria-checked=${!!value[opt.key]}
@@ -12917,7 +12976,12 @@ function ChatGuardsPicker({ value, onChange, openUp, locked, running, pending, m
                 <span className="perm-item-hint">${chatGuardHint(opt, judgeNames)}</span>
               </span>
             </button>
-          `)}
+            ${opt.key === "dsGuard" && value.dsGuard && html`<${DsScopeChoice}
+              value=${value}
+              textJudge=${judgeNames.text}
+              onPick=${v => onChange({ ...value, dsScope: v })}
+            />`}
+          </${React.Fragment}>`)}
           <div className="perm-menu-foot">
             ${running
               ? "Checks are baked into a thread's system prompt, so they can't change under a running thread. Change one here and your next Send starts a new thread with it, carrying a summary of this one."
@@ -19822,6 +19886,7 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
         const out = {};
         for (const o of CHAT_SPAWN_FLAGS) out[o.key] = (o.key in g) ? !!g[o.key] : !!o.def;
         for (const o of CHAT_JUDGE_OPTIONS) out[o.key] = typeof g[o.key] === "boolean" ? g[o.key] : null;
+        out.dsScope = dsScopeOf(g);
         return out;
       }
     }
@@ -19903,7 +19968,7 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
         if (typeof v === "boolean" && !(judgeDefaults && v === judgeDefaults[o.key])) pick[o.key] = v;
       }
       setJudgePick(pick);
-      const checks = Object.fromEntries(CHAT_SPAWN_FLAGS.map(o => [o.key, !!next[o.key]]));
+      const checks = { ...Object.fromEntries(CHAT_SPAWN_FLAGS.map(o => [o.key, !!next[o.key]])), dsScope: dsScopeOf(next) };
       if (!sameChatGuards(checks, chatGuards)) changeChatGuards(checks);
       return;
     }
@@ -110020,6 +110085,10 @@ function WorkflowSendKeySection() {
     const next = { ...loadChatGuards(), [key]: !!on };
     setGuards(next); saveChatGuards(next);
   };
+  const pickScope = (v) => {
+    const next = { ...loadChatGuards(), dsScope: v };
+    setGuards(next); saveChatGuards(next);
+  };
   useEffect(() => {
     const on = () => setTheme(loadEditorTheme());
     window.addEventListener("th:editor-theme-changed", on);
@@ -110179,8 +110248,8 @@ function WorkflowSendKeySection() {
           <span className="onboarding-sendkey-title">Checks before "done"</span>
           <span className="onboarding-sendkey-desc">What a NEW chat starts with. Any chat can change these from the Checks dropdown next to the composer; changing them under a RUNNING thread hands that thread off - the next Send opens a new thread with the new checks, carrying a summary of the old one.</span>
         </div>
-        ${CHAT_GUARD_OPTIONS.map(opt => html`
-          <label className="chat-ctx-auto-toggle chat-ctx-auto-settings settings-guard-row" key=${opt.key}>
+        ${CHAT_GUARD_OPTIONS.map(opt => html`<${React.Fragment} key=${opt.key}>
+          <label className="chat-ctx-auto-toggle chat-ctx-auto-settings settings-guard-row">
             <input type="checkbox" checked=${!!guards[opt.key]}
                    onChange=${(e) => pickGuard(opt.key, e.target.checked)}/>
             <span className="settings-guard-body">
@@ -110188,7 +110257,12 @@ function WorkflowSendKeySection() {
               <span className="settings-guard-hint">${chatGuardHint(opt, chatJudgeNames({}, judgeStatus))}</span>
             </span>
           </label>
-        `)}
+          ${opt.key === "dsGuard" && guards.dsGuard && html`<${DsScopeChoice}
+            value=${guards}
+            textJudge=${chatJudgeNames({}, judgeStatus).text}
+            onPick=${pickScope}
+          />`}
+        </${React.Fragment}>`)}
       </div>
 
       <div className="workflow-settings-section">
