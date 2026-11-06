@@ -14,7 +14,7 @@ frame Draft mode, both panels follow the individual frame's edges and height,
 including when the frame moves or resizes, the canvas zooms, or drafts switch.
 
 The Design panel uses compact controls for dimensions, resizing, layout flow,
-alignment, spacing, appearance, fills, and strokes. Auto layout has a nine-point
+alignment, spacing, overflow, appearance, fills, and strokes. Auto layout has a nine-point
 alignment control. Size limits, effects, and inherited container typography are
 expandable. Plain numbers in spacing fields use pixels. Variables can be bound
 beside each property; Add opens the component browser. These controls share the
@@ -112,6 +112,30 @@ Inline text uses its actual layout dimensions when computed CSS says `auto`.
 Inherited sizing is labeled From stylesheet, rather than incorrectly appearing
 as Hug. True zero-sized boxes show an explanation, including positioned
 children that do not contribute to the parent's intrinsic size.
+
+## Overflow
+
+Overflow sets what a frame does with content past its edges. It sits under
+Padding in the Layout section.
+
+| Option | Behavior |
+| --- | --- |
+| From stylesheet | No override. While nothing is chosen, the label shows what the page's CSS does. |
+| Visible | Content can show outside the frame. |
+| Crop | Content past the edges is cut and cannot be clicked. A wheel does not move it. |
+| Scroll vertically, Scroll horizontally | Scrolls on that axis and crops the other. |
+| Scroll both ways | Scrolls on both axes. |
+
+The choice saves as one `overflow` value, so it replaces per-axis stylesheet
+rules. A frame that grows with its content has nothing past its edge, so the
+panel says so and names the size to set. Inline text has no box to clip. Images,
+video, embedded pages, and form fields do not offer the setting.
+
+In the preview overlay, a plain wheel scrolls the scrolling frame under the
+pointer first, then the page, then the editor view. A selected Canvas node
+scrolls the frame, then the page. The page root differs: in the preview overlay a
+wheel still scrolls a cropped page, so all of it stays reachable in the
+script-free authoring copy. Playback shows the real crop.
 
 ## Components and variables
 

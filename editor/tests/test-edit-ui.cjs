@@ -212,6 +212,16 @@ const server = http.createServer(async (req,res)=>{
     await workflowFrame.locator('main').press('Shift+ArrowRight');
     assert.equal(await workflowFrame.locator('main').evaluate(n=>n.getBoundingClientRect().x),beforeNudge+10);
     assert.match(await page.getByRole('status').innerText(),/Nudged 10 px right/);
+    // The workflow inspector writes overflow through its own style path.
+    const wfOverflow=page.getByLabel('Overflow',{exact:true});
+    assert.equal(await wfOverflow.inputValue(),'');
+    await wfOverflow.selectOption('crop');
+    assert.equal(await workflowFrame.locator('main').evaluate(n=>n.style.overflow),'hidden');
+    assert.equal(await wfOverflow.inputValue(),'crop','The select shows the choice after the panel re-renders');
+    await wfOverflow.selectOption('y');
+    assert.equal(await workflowFrame.locator('main').evaluate(n=>n.style.overflow),'hidden auto');
+    await wfOverflow.selectOption('');
+    assert.equal(await workflowFrame.locator('main').evaluate(n=>n.style.overflow),'');
     await page.screenshot({path:path.join(require('node:os').tmpdir(),'woven-inspector-layout.png'),fullPage:true});
     const layerOffset=await workflowFrame.locator('main').evaluate(n=>n.style.translate);
     await page.getByLabel('Width',{exact:true}).press('ArrowLeft');

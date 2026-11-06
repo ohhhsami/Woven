@@ -910,6 +910,22 @@ function WovenPropertiesPanel({ picked, styles, computedStyles, onStyle, onNavig
   const TypographySection = directText ? 'section' : 'details';
   const summary = name => html`<summary><strong>${name}</strong><span className="woven-disclosure-mark">⌄</span></summary>`;
   const sizeNote = WovenEdit.sizingNote(element);
+  // Replaced elements and SVG shapes draw their own box, so overflow does
+  // nothing on them. The live DOM decides the state, so Undo shows correctly.
+  const overflowable = !element.ownerSVGElement && !/^(IMG|VIDEO|AUDIO|CANVAS|IFRAME|EMBED|OBJECT|INPUT|SELECT|TEXTAREA|BR|HR)$/.test(element.tagName);
+  const overflowLabels = { visible: 'Visible', crop: 'Crop', y: 'Scroll vertically', x: 'Scroll horizontally', both: 'Scroll both ways' };
+  const overflowChosen = element.style.overflow;
+  const overflowNow = WovenEdit.overflowMode(element);
+  const overflowNote = overflowChosen && WovenEdit.overflowNote(element);
+  // Browsers keep a box's scroll offset across overflow changes, and a wheel
+  // cannot bring a cropped axis back, so it would stay hiding the content.
+  const chooseOverflow = mode => {
+    const result = set('overflow', WovenEdit.OVERFLOW[mode] || '');
+    const now = WovenEdit.overflowMode(element);
+    if (now !== 'y' && now !== 'both') element.scrollTop = 0;
+    if (now !== 'x' && now !== 'both') element.scrollLeft = 0;
+    return result;
+  };
   return html`<div ref=${panel} className="woven-inspector" onKeyDown=${e => { if (e.target.matches('input,textarea,select')) e.stopPropagation(); }}>
     <${WovenSelectionTools} element=${element} picked=${picked} onCommand=${onCommand} onStyle=${onStyle}/>
     ${feedback && html`<div className=${feedback.error ? 'woven-edit-error' : 'woven-edit-note'} role=${feedback.error ? 'alert' : 'status'}>${feedback.message}</div>`}
@@ -957,6 +973,11 @@ function WovenPropertiesPanel({ picked, styles, computedStyles, onStyle, onNavig
       </div>`}
       ${grid && html`<div className="woven-property-grid">${property('columnGap','Column gap')}${property('rowGap','Row gap')}</div>`}
       ${property('padding','Padding',html`<${PickedBoxField} label="Padding" value=${raw('padding')} inherited=${effective('padding')} onChange=${v => set('padding',v)}/>`)}
+      ${overflowable && html`<label className="woven-property woven-overflow"><span className="woven-property-label">Overflow</span><select aria-label="Overflow" value=${overflowChosen ? overflowNow : ''} onChange=${e => chooseOverflow(e.target.value)}>
+        <option value="">${overflowChosen ? 'From stylesheet' : 'From stylesheet: ' + overflowLabels[overflowNow]}</option>
+        ${Object.entries(overflowLabels).map(([value, label]) => html`<option key=${value} value=${value}>${label}</option>`)}
+      </select></label>`}
+      ${overflowNote && html`<small className="woven-edit-note" role="status">${overflowNote}</small>`}
       <details className="woven-inspector-more">
         ${summary('Layout settings')}
         <div className="woven-section-content">

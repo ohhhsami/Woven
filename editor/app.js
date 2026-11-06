@@ -1237,21 +1237,11 @@ function pulseInteractingFlag(ms = 140) {
 // so we hit-test the pointer position and climb to the nearest ancestor that
 // can scroll in the wheel's direction. Returns null when nothing inner
 // qualifies (caller falls back to contentWindow.scrollBy).
-function findScrollableUnderPointer(doc, ifr, e, dx, dy) {
-  if (!doc) return null;
-  // Pointer in iframe-local, un-scaled coords. The node iframe is CSS-scaled
-  // to fit, so derive the scale from rendered-width / layout-width (same
-  // conversion the cmd+wheel forwarder uses).
-  const fr = ifr.getBoundingClientRect();
-  const cw = ifr.clientWidth || ifr.offsetWidth || fr.width || 1;
-  const ch = ifr.clientHeight || ifr.offsetHeight || fr.height || 1;
-  const sx = fr.width > 0 ? cw / fr.width : 1;
-  const sy = fr.height > 0 ? ch / fr.height : 1;
-  const lx = (e.clientX - fr.left) * sx;
-  const ly = (e.clientY - fr.top) * sy;
-  let el = null;
-  try { el = doc.elementFromPoint(lx, ly); } catch {}
-  const win = doc.defaultView || window;
+// The nearest box from `start` upward that can still scroll in the wheel's
+// direction, or null. Cropped boxes never qualify: a wheel does not move them.
+function findScrollableAncestor(start, dx, dy) {
+  const win = start && start.ownerDocument && start.ownerDocument.defaultView;
+  if (!win) return null;
   const canScroll = (node) => {
     if (!node || node.nodeType !== 1) return false;
     let st; try { st = win.getComputedStyle(node); } catch { return false; }
@@ -1277,9 +1267,28 @@ function findScrollableUnderPointer(doc, ifr, e, dx, dy) {
     }
     return false;
   };
-  for (let node = el; node && node !== doc; node = node.parentElement) {
+  for (let node = start; node; node = node.parentElement) {
     if (canScroll(node)) return node;
   }
+  return null;
+}
+
+function findScrollableUnderPointer(doc, ifr, e, dx, dy) {
+  if (!doc) return null;
+  // Pointer in iframe-local, un-scaled coords. The node iframe is CSS-scaled
+  // to fit, so derive the scale from rendered-width / layout-width (same
+  // conversion the cmd+wheel forwarder uses).
+  const fr = ifr.getBoundingClientRect();
+  const cw = ifr.clientWidth || ifr.offsetWidth || fr.width || 1;
+  const ch = ifr.clientHeight || ifr.offsetHeight || fr.height || 1;
+  const sx = fr.width > 0 ? cw / fr.width : 1;
+  const sy = fr.height > 0 ? ch / fr.height : 1;
+  const lx = (e.clientX - fr.left) * sx;
+  const ly = (e.clientY - fr.top) * sy;
+  let el = null;
+  try { el = doc.elementFromPoint(lx, ly); } catch {}
+  const inner = findScrollableAncestor(el, dx, dy);
+  if (inner) return inner;
   // Document-level scroller fallback (overflow on html/body).
   const root = doc.scrollingElement || doc.documentElement;
   if (root && (root.scrollHeight > root.clientHeight + 1 || root.scrollWidth > root.clientWidth + 1)) {
@@ -74402,6 +74411,11 @@ function ZoomOverlay({ filePath, branch, sourceNode, data, setData, onClose, onR
         const canScrollX = se.scrollWidth  > se.clientWidth  + 1;
         const canScrollY = se.scrollHeight > se.clientHeight + 1;
         if (e.deltaX === 0 && e.deltaY === 0) return;
+        // A scrolling frame under the pointer takes the wheel first, natively,
+        // so edit mode can reach what it holds. At its end the wheel falls
+        // through to the page and the host below, as native chaining would.
+        const inner = findScrollableAncestor(e.target, e.deltaX, e.deltaY);
+        if (inner && inner !== se) return;
         // We always preventDefault + apply scroll ourselves: this keeps
         // the iframe-native and host-pan paths in lockstep (no risk of
         // double-scrolling when the browser also fires native scroll).

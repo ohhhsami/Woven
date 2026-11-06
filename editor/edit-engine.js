@@ -312,6 +312,31 @@
     }
     return '';
   }
+  // What a box does with content past its edges. One `overflow` write carries
+  // both axes (x then y), so a choice also replaces per-axis stylesheet rules.
+  const OVERFLOW = { visible: 'visible', crop: 'hidden', y: 'hidden auto', x: 'auto hidden', both: 'auto' };
+  function overflowMode(el) {
+    const cs = el.ownerDocument.defaultView.getComputedStyle(el);
+    const scrolls = v => /^(auto|scroll|overlay)$/.test(v);
+    const x = scrolls(cs.overflowX), y = scrolls(cs.overflowY);
+    if (x && y) return 'both';
+    if (y) return 'y';
+    if (x) return 'x';
+    return cs.overflowX === 'visible' && cs.overflowY === 'visible' ? 'visible' : 'crop';
+  }
+  // Why a chosen overflow shows no change yet: a box that grows with its
+  // content has nothing past its edge, and an inline box has no edge at all.
+  function overflowNote(el) {
+    const mode = overflowMode(el);
+    if (mode === 'visible') return '';
+    const doc = el.ownerDocument;
+    if (doc.defaultView.getComputedStyle(el).display === 'inline') return 'Inline text has no box to crop or scroll. Choose a layout above.';
+    // The page root's overflow applies to the viewport, so measure that.
+    const box = el === doc.body || el === doc.documentElement ? doc.scrollingElement || el : el;
+    const overX = box.scrollWidth > box.clientWidth + 1, overY = box.scrollHeight > box.clientHeight + 1;
+    if (mode === 'y' ? overY : mode === 'x' ? overX : overX || overY) return '';
+    return 'Nothing overflows yet. Set a fixed or maximum ' + (mode === 'y' ? 'height' : mode === 'x' ? 'width' : 'width or height') + ' so content can pass the edge.';
+  }
   function move(el, direction, step = 1, selectorFor = n => selector(identify(n)), metaFor = () => ({})) {
     if (!el?.isConnected || !el.parentElement) throw new Error('Select a visible layer before moving it.');
     const win = el.ownerDocument.defaultView, cs = win.getComputedStyle(el), parent = el.parentElement;
@@ -609,7 +634,7 @@
   }
   root.WovenEdit = { ID, uid, identify, selector, cleanClone, isTextInput, copy, setClipboard, readResponse,
     retry: doc => !docs.get(doc)?.baselineReady ? docs.get(doc)?.retry?.() : Promise.resolve(),
-    getClipboard: () => clipboard, paste, applyStyles, styleErrors, sizing, sizeMode, dimension, sizingNote, move, variables, modes, bind, stage, save, digest,
+    getClipboard: () => clipboard, paste, applyStyles, styleErrors, sizing, sizeMode, dimension, sizingNote, OVERFLOW, overflowMode, overflowNote, move, variables, modes, bind, stage, save, digest,
     state: doc => docs.get(doc), serialize, restore, sourcePath, isolate, release, history, discard, forget, readSource, download, reload };
   if (typeof module !== "undefined") module.exports = root.WovenEdit;
 })(typeof window !== "undefined" ? window : globalThis);

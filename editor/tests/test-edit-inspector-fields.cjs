@@ -19,7 +19,10 @@ let source = '<!doctype html><html><head><style>:root{--brand:#126b68;--font-bod
   + '.scope{--accent-local: rgb(1, 2, 3)}</style></head>'
   + '<body class="scope"><div class="hero" id="hero">Hero text</div><div class="box" id="box">Box text</div>'
   + '<div class="grid" id="grid"><span>a</span><span>b</span><span>c</span></div>'
-  + '<p id="scoped" style="color:var(--accent-local)">Scoped</p></body></html>';
+  + '<p id="scoped" style="color:var(--accent-local)">Scoped</p>'
+  + '<div id="window" style="width:300px;height:120px;background:#ddd"><div style="height:600px;width:200px;background:linear-gradient(#bbb,#222)"><div id="window-item" style="height:60px;width:200px;background:#bbb">Item</div></div></div>'
+  + '<div id="hug" style="width:300px;background:#ccc;margin-top:12px">Grows with its text</div>'
+  + '<img id="pic" alt="" width="40" height="40" style="display:block;margin-top:12px;background:#aaa"></body></html>';
 const hash = (value = source) => crypto.createHash('sha256').update(value).digest('hex').slice(0, 16);
 const saves = [], exported = [];
 const server = http.createServer(async (req, res) => {
@@ -162,11 +165,99 @@ const server = http.createServer(async (req, res) => {
     assert.equal(await inline('#grid', 'gridTemplateColumns'), 'repeat(4, 1fr)');
     await shot('7-tracks');
 
+    // 7b. Overflow: crop and scroll write one value, reset returns to the
+    // stylesheet, and a scrolling frame takes a real wheel in edit mode.
+    // The free corner, measured: the overlay may show the page zoomed out.
+    const selectWindow = async () => { const b = await frame.locator('#window').boundingBox(); await frame.locator('#window').click({ position: { x: b.width - 3, y: 3 } }); };
+    await frame.locator('#window').scrollIntoViewIfNeeded();
+    await selectWindow();
+    const overflow = panel.getByLabel('Overflow', { exact: true });
+    assert.equal(await overflow.inputValue(), '', 'an untouched frame follows its stylesheet');
+    assert.match(await overflow.locator('option[value=""]').innerText(), /From stylesheet: Visible/);
+    const host = page.locator('.zoom-iframe-host');
+    const hostTop = () => host.evaluate(n => n.scrollTop);
+    const windowTop = () => frame.locator('#window').evaluate(n => n.scrollTop);
+    const wheelOverWindow = async () => {
+      const b = await frame.locator('#window').boundingBox();
+      await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+      await page.mouse.wheel(0, 90);
+      await page.waitForTimeout(120);
+    };
+    before = await history();
+    await overflow.selectOption('crop');
+    assert.equal(await inline('#window', 'overflow'), 'hidden');
+    assert.equal(await history(), before + 1, 'choosing records one edit');
+    assert.equal(await overflow.inputValue(), 'crop');
+    const cropped = await frame.locator('#window').evaluate(n => { const c = n.firstElementChild.getBoundingClientRect(), f = n.getBoundingClientRect(), d = n.ownerDocument; return d.elementFromPoint(f.left + 5, f.bottom + 4)?.closest('#window') ? 'hit' : c.height > f.height ? 'cropped' : 'short'; });
+    assert.equal(cropped, 'cropped', 'content past the edge is cut and cannot be clicked');
+    await shot('7b-overflow-crop');
+    await wheelOverWindow();
+    assert.equal(await windowTop(), 0, 'a wheel does not move a cropped frame');
+    await overflow.selectOption('y');
+    assert.equal(await computed('#window', 'overflowY'), 'auto');
+    assert.equal(await computed('#window', 'overflowX'), 'hidden');
+    assert.equal(await panel.locator('.woven-overflow + .woven-edit-note').count(), 0, 'no note once content really overflows');
+    await shot('7b-overflow-scroll');
+    const hostBefore = await hostTop();
+    await wheelOverWindow();
+    assert.ok(await windowTop() > 0, 'the wheel scrolls the frame in edit mode');
+    assert.equal(await hostTop(), hostBefore, 'the editor view stays put while the frame scrolls');
+    // The ring on a child follows the scroll, and the wheel leaves at the end.
+    await frame.locator('#window').evaluate(n => { n.scrollTop = 0; });
+    await page.keyboard.press('Escape');
+    await frame.locator('#window-item').click({ position: { x: 3, y: 3 } });
+    const ringTop = () => page.locator('.zoom-selection-ring').evaluate(n => parseFloat(n.style.top));
+    const ringBefore = await ringTop();
+    await wheelOverWindow();
+    assert.ok(await ringTop() < ringBefore, 'the selection ring follows the scrolling frame');
+    // At 100% the editor view has room to pan; fitted, it has none.
+    await page.locator('.zoom-canvas-pct').click();
+    await frame.locator('#window').scrollIntoViewIfNeeded();
+    await frame.locator('#window').evaluate(n => { n.scrollTop = n.scrollHeight; });
+    const hostAtEnd = await hostTop();
+    await wheelOverWindow();
+    assert.ok(await hostTop() > hostAtEnd, 'at the end of the frame the wheel moves on to the editor view');
+    await page.keyboard.press('Escape');
+    await selectWindow();
+    assert.ok(await windowTop() > 0, 'the frame is still scrolled from the wheel');
+    await overflow.selectOption('crop');
+    assert.equal(await windowTop(), 0, 'a frame the wheel can no longer move does not stay scrolled');
+    await overflow.selectOption('x');
+    assert.equal(await computed('#window', 'overflowX'), 'auto');
+    assert.match(await panel.locator('.woven-overflow + .woven-edit-note').innerText(), /Nothing overflows yet.*maximum width/, 'an axis with nothing to scroll says what to change');
+    await overflow.selectOption('both');
+    assert.equal(await inline('#window', 'overflow'), 'auto');
+    assert.match(await overflow.locator('option[value=""]').innerText(), /^From stylesheet$/, 'with a choice set the first option is the reset');
+    before = await history();
+    await overflow.selectOption('');
+    assert.equal(await inline('#window', 'overflow'), '');
+    assert.equal(await computed('#window', 'overflowY'), 'visible', 'reset returns to the stylesheet');
+    assert.equal(await history(), before + 1);
+    await overflow.selectOption('y');
+    // A frame that hugs its content has nothing to scroll: the panel says so.
+    await page.keyboard.press('Escape');
+    await frame.locator('#hug').click();
+    await overflow.selectOption('crop');
+    assert.match(await panel.locator('.woven-overflow + .woven-edit-note').innerText(), /Nothing overflows yet.*width or height/);
+    await shot('7b-overflow-note');
+    // Images draw their own box, so they do not offer it.
+    await page.keyboard.press('Escape');
+    await frame.locator('#pic').click();
+    assert.equal(await overflow.count(), 0, 'no overflow control on a replaced element');
+    const rootNote = await page.evaluate(() => {
+      const d = document.querySelector('.zoom-overlay iframe').contentDocument, tall = d.createElement('div');
+      tall.style.height = '3000px'; d.body.append(tall); d.body.style.overflow = 'hidden';
+      const note = WovenEdit.overflowNote(d.body);
+      d.body.style.overflow = ''; tall.remove();
+      return note;
+    });
+    assert.equal(rootNote, '', 'a cropped page root measures the viewport, not its own grown box');
+
     // Save persists what took and nothing that was refused.
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await page.waitForFunction(() => !WovenEdit.state(document.querySelector('.zoom-overlay iframe').contentDocument).dirty);
     const saved = saves.at(-1).html;
-    for (const want of ['"padding":"12px"', '"border-style":"solid"', '"opacity":"0.41"', '"font-weight":"700"', '"grid-template-columns":"repeat(4, 1fr)"', '"background-image":"linear-gradient(red, blue)"', '"type":"stylesheet"']) assert.ok(saved.includes(want), 'saved ops include ' + want);
+    for (const want of ['"padding":"12px"', '"border-style":"solid"', '"opacity":"0.41"', '"font-weight":"700"', '"grid-template-columns":"repeat(4, 1fr)"', '"overflow":"hidden auto"', '"overflow":"hidden"', '"background-image":"linear-gradient(red, blue)"', '"type":"stylesheet"']) assert.ok(saved.includes(want), 'saved ops include ' + want);
     for (const refused of ['qqq', 'notacolor', '-5px']) assert.ok(!saved.includes(refused), 'saved ops never carry ' + refused);
 
     // 8. Export: number + unit size, ancestor variables on the wrapper when asked.
@@ -226,6 +317,6 @@ const server = http.createServer(async (req, res) => {
     assert.deepEqual(await page.evaluate(() => ['Alice "A"', '42', 'true', '', 'null'].map(v => wovenFindLiteral({ type: 'null', raw: 'null', key: 'k' }, v))),
       ['"Alice \\"A\\""', '42', 'true', 'null', 'null']);
     assert.deepEqual(errors, []);
-    console.log('PASS: inspector fields refuse values the page would drop (inline reason, nothing staged), stroke turns solid, color picker previews and records once, opacity / font / weight / grid tracks write valid CSS, fill keeps stylesheet gradients, Save persists only applied values; export size + inherited variables; legacy Remove replays the rest and Align keeps sizing; Find reports skipped files and fills null fields.');
+    console.log('PASS: inspector fields refuse values the page would drop (inline reason, nothing staged), stroke turns solid, color picker previews and records once, opacity / font / weight / grid tracks write valid CSS, fill keeps stylesheet gradients, overflow crops, scrolls with a real wheel and resets, Save persists only applied values; export size + inherited variables; legacy Remove replays the rest and Align keeps sizing; Find reports skipped files and fills null fields.');
   } finally { await browser.close(); server.close(); }
 })().catch(e => { console.error(e); process.exit(1); });
