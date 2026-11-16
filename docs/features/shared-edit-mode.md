@@ -40,6 +40,44 @@ Application scripts and animations pause there, so React, timers, and saved
 patch observers cannot overwrite text while it is being edited. Navigate the
 prototype in playback before entering edit mode to edit another runtime state.
 
+The capture is the screen as it stood, not the page as it first loaded. It
+writes into the copy what the markup alone does not carry: typed values, ticked
+boxes and chosen options, scroll offsets, modal dialogs and open popovers,
+shadow trees, rules added through the CSSOM, a still of each canvas, and how
+far each CSS animation had run. An animation that had already ended goes to its
+end state, so an entrance animation never holds its first frame.
+
+## Prototype frames on the canvas
+
+A prototype node is a frame pinned to one screen. At rest it shows that screen
+as the authoring copy, so a click on the selected frame picks an element to
+edit; no mode has to be entered first. HTML assets, browser nodes and drafts
+still need selection mode.
+
+Play on the frame's bar swaps in the running page, starting from the pinned
+screen. Stop returns to the pinned screen wherever the user went, and nothing
+done while playing is kept. Play is refused while the frame has unsaved edits.
+While playing, the bar offers two ways to keep the reached screen: Pin makes it
+this frame's screen, New frame adds a prototype node next to this one pinned to
+it. One prototype can so be laid out as several frames, one per screen or use
+case.
+
+A pin is `lockedState = { pathname, hash, search?, steps?, scroll? }`. A screen
+with its own address needs only the address. A state reached by using the page
+(an open dialog, another tab, a filled form) also stores `steps`: the presses,
+typed values, chosen options and Enter or Escape keys recorded since the
+playing document loaded. The frame loads the address, replays the steps on the
+running page, waits until the page stops changing, and only then takes the
+authoring copy. The page's own code builds the state, so its data and logic are
+real, and the frame follows later changes to the source. A step whose element
+no longer exists stops the replay; the bar then says which step it stopped at.
+An address change with no press behind it (Back, Forward) drops the recorded
+steps, and the address alone becomes the pin.
+
+Frames in the same state of one file share an edit session. A frame whose pin
+has a query, hash or steps has its own, so an edit in one state never repaints
+a frame that shows another. Saving one reloads the others from the new source.
+
 Edits are recorded as commands against persistent `data-woven-id` identities.
 Existing pages keep their selector and fingerprint fallbacks. Save merges the
 commands into the original source HTML; it does not replace React source with
@@ -186,7 +224,9 @@ The new component registry is separate from generated prototype markup.
 
 ## Implementation and checks
 
-- `editor/edit-engine.js`: identities, clipboard, layout, sessions, recovery, save.
+- `editor/edit-engine.js`: identities, clipboard, layout, sessions, recovery, save,
+  state capture for the authoring copy.
+- `editor/proto-steps.js`: records and replays the steps of a pinned frame.
 - `editor/edit-components.js`: definitions, instances, overrides, runtime updates.
 - `editor/edit-controls.js`: shared inspector controls.
 - `editor/edit_store.py` and `editor/component_store.py`: revision-aware storage.
@@ -202,6 +242,7 @@ node editor/tests/test-edit-components.cjs
 node editor/tests/test-edit-movement.cjs
 node editor/tests/test-edit-ui.cjs
 node editor/tests/test-frame-draft.cjs
+node editor/tests/test-proto-frames.cjs
 python3 -B -m unittest discover -s editor/tests -p 'test_edit_*.py'
 ```
 

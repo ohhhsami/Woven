@@ -43656,7 +43656,9 @@ function scanIframeAssets(doc, opts) {
 
   // 4. <canvas>
   let canvasIndex = 0;
-  doc.querySelectorAll("canvas").forEach(canvas => {
+  // In an authoring copy each canvas is the still picture taken of it
+  // (img[data-woven-canvas]); it is the same asset.
+  doc.querySelectorAll("canvas, img[data-woven-canvas]").forEach(canvas => {
     const r = canvas.getBoundingClientRect();
     if (Math.max(r.width || 0, r.height || 0) < minCanvasSize) return;
     // Heuristic kind: class/id naming. Promote to "shader" or "3d" when the
@@ -43670,7 +43672,7 @@ function scanIframeAssets(doc, opts) {
     // thumbnail if it throws or returns the empty data URL.
     let snapshot = null;
     try {
-      snapshot = canvas.toDataURL("image/png");
+      snapshot = canvas.tagName === "IMG" ? canvas.getAttribute("src") : canvas.toDataURL("image/png");
       if (snapshot && snapshot.length < 100) snapshot = null;
     } catch { snapshot = null; }
     const id = canvas.id || `nth-${canvasIndex}`;
@@ -49380,11 +49382,11 @@ function wfPointPagePath(frame) {
     return /\.html?$/i.test(p) ? p : null;
   };
   try {
-    const loc = frame.contentWindow && frame.contentWindow.location;
-    if (loc && /^https?:$/.test(loc.protocol)) {
-      const p = norm(loc.pathname);
-      if (p) return p;
-    }
+    // An authoring copy knows the page it was taken from; its `src` can be
+    // an older pin.
+    const at = WovenEdit.liveUrl(frame);
+    const p = at && norm(at.pathname);
+    if (p) return p;
   } catch { /* cross-origin */ }
   try {
     const src = frame.getAttribute("src");
@@ -56115,7 +56117,13 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
     const onExit = () => { setPickModeNodeId(null); setPickedElement(null); };
     const onKey = (e) => {
       if (!wfOwnsInput(surfaceIdRef)) return;   // input arbiter: one canvas surface at a time
-      if (e.key === "Escape" && pickModeNodeId) { setPickModeNodeId(null); setPickedElement(null); }
+      if (e.key !== "Escape") return;
+      if (pickModeNodeId) setPickModeNodeId(null);
+      // A prototype frame is editable without selection mode, so Escape also
+      // drops the element picked in one.
+      try { pickerIframeRef.current && pickerIframeRef.current.contentDocument.querySelectorAll(".th-pick-selected").forEach(el => el.classList.remove("th-pick-selected")); } catch {}
+      pickedDomRef.current = null;
+      setPickedElement(null);
     };
     window.addEventListener("th:enter-pick-mode", onEnter);
     window.addEventListener("th:exit-pick-mode", onExit);
@@ -56912,7 +56920,6 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
   //     (header bar, toolbar), or anywhere outside the iframe DOES reach
   //     this listener → target cleared → Cmd+V goes to Path B.
   useEffect(() => {
-    if (!pickModeNodeId) return;
     const onDown = (e) => {
       if (!pickedDomRef.current && !pickedElement) return;
       // A modal dialog (e.g. the Find tab's Replace confirm) is answered on
@@ -56950,8 +56957,22 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
   // target.
   const pickerIframeRef = useRef(null);
   const pickedDomRef    = useRef(null);
+  // Two reasons a frame is editable. A prototype frame is editable at rest:
+  // it shows its pinned screen as the authoring copy, and only its own Play
+  // makes it a running page for a while (the node sets `__wfHold` on its
+  // iframe for that time, and while it loads or replays its steps). Every
+  // other host (HTML assets, browser nodes, drafts) is editable only while
+  // the user has turned selection mode on, as before. One long-lived effect
+  // serves both, so turning selection mode on or off never reloads a
+  // prototype frame that was already being edited.
+  const pickExplicitRef = useRef(null);
+  pickExplicitRef.current = pickModeNodeId;
+  const ambientEdit = !embedded;
   useEffect(() => {
-    if (!pickModeNodeId) { pickerIframeRef.current = null; pickedDomRef.current = null; return; }
+    if (!pickModeNodeId) { pickerIframeRef.current = null; pickedDomRef.current = null; }
+    window.dispatchEvent(new Event("th:pick-hosts-changed"));
+  }, [pickModeNodeId]);
+  useEffect(() => {
     let cancelled = false;
     // Map<iframeEl, teardownFn> - one entry per attached iframe.
     const teardowns = new Map();
@@ -56959,18 +56980,26 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
     // Best-effort match across iframes; ignore any that can't be reached
     // (cross-origin, contentDocument null) - they simply won't participate
     // in pick mode this session.
-    const findEligible = () => wfPickHostIframes();
+    const tries = new Map();
+    const findEligible = () => {
+      const explicit = !!pickExplicitRef.current;
+      if (!explicit && !ambientEdit) return [];
+      return wfPickHostIframes().filter(ifr => !ifr.__wfHold && (explicit || ifr.hasAttribute("data-prototype-id")));
+    };
     const installOn = (ifr) => {
       if (cancelled || loads.has(ifr)) return;
       const owningId = wfPickHostId(ifr);
       const tryInstall = () => {
-        if (cancelled) return;
+        if (cancelled || ifr.__wfHold) return;
         try {
           // Re-attach defensively if the doc was reloaded.
           const prev = teardowns.get(ifr);
           if (prev) { try { prev(); } catch {} teardowns.delete(ifr); }
           const sourcePath = WovenEdit.sourcePath(ifr);
-          if (WovenEdit.isolate(ifr, sourcePath, apiUrl)) return;
+          // The authoring copy is on its way in: a second isolate before it
+          // lands would restart the load.
+          if (ifr.__thIsolateAt && Date.now() - ifr.__thIsolateAt < 4000) return;
+          if (WovenEdit.isolate(ifr, sourcePath, apiUrl)) { ifr.__thIsolateAt = Date.now(); return; }
           const teardown = installPickOverlay(ifr, (el) => {
             // Re-point refs to the iframe the user JUST clicked into.
             // This is what makes paste route to the right destination
@@ -57012,12 +57041,14 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
         if (pickerIframeRef.current === ifr) {
           pickedDomRef.current = null;
         }
+        ifr.__thIsolateAt = 0;
         tryInstall();
       };
       ifr.addEventListener("load", onLoad);
       // Stash the listener on the iframe so the outer cleanup can remove it.
       ifr.__thPickOnLoad = onLoad;
       loads.set(ifr, onLoad);
+      tries.set(ifr, tryInstall);
       if (!ifr.contentDocument || ifr.contentDocument.readyState === "loading") {
         // Initial install waits for first load - handled by onLoad above.
       } else {
@@ -57030,27 +57061,38 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
     // (e.g. user just spawned a new asset card) - poll for 3s. The
     // existing mounts are already covered by the sweep above; the
     // polling layer just catches late arrivals without leaking work.
-    const intervalId = setInterval(() => {
-      if (cancelled) { clearInterval(intervalId); return; }
+    const sweep = () => {
+      if (cancelled) return;
       const current = new Set(findEligible());
-      // Attach to any iframe we haven't seen yet.
-      for (const ifr of current) if (!loads.has(ifr)) installOn(ifr);
-      for (const [ifr, onLoad] of loads) if (!current.has(ifr)) { ifr.removeEventListener("load", onLoad); loads.delete(ifr); }
-      // Detach from any iframe that's gone (DOM-removed mid-session).
+      // Attach to any iframe we haven't seen yet; retry one that is known but
+      // has no overlay (it was not ready, or was held, the last time).
+      for (const ifr of current) {
+        if (!loads.has(ifr)) installOn(ifr);
+        else if (!teardowns.has(ifr) && ifr.contentDocument && ifr.contentDocument.readyState !== "loading") tries.get(ifr)();
+      }
+      for (const [ifr, onLoad] of loads) if (!current.has(ifr)) { ifr.removeEventListener("load", onLoad); loads.delete(ifr); tries.delete(ifr); }
+      // Detach from any iframe that's gone (DOM-removed mid-session) or no
+      // longer editable (selection mode ended, or its node started Play).
       for (const [ifr, td] of teardowns) {
         if (!current.has(ifr)) {
           try { td(); } catch {}
           teardowns.delete(ifr);
+          // A playing prototype releases its own frame; anything else that
+          // left selection mode goes back to its live page here.
+          if (!ifr.__wfHold && wfPickHostAlive(ifr)) WovenEdit.release(ifr);
           if (pickerIframeRef.current === ifr) {
             pickerIframeRef.current = null;
             pickedDomRef.current = null;
           }
         }
       }
-    }, 400);
+    };
+    const intervalId = setInterval(sweep, 400);
+    window.addEventListener("th:pick-hosts-changed", sweep);
     return () => {
       cancelled = true;
       clearInterval(intervalId);
+      window.removeEventListener("th:pick-hosts-changed", sweep);
       for (const [ifr, onLoad] of loads) ifr.removeEventListener("load", onLoad);
       loads.clear();
       for (const [ifr, td] of teardowns) {
@@ -57087,7 +57129,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
         });
       } catch {}
     };
-  }, [pickModeNodeId]);
+  }, []);
 
   // Resolve the source file path the iframe is currently showing. For
   // prototype iframes: iframe.contentWindow.location.pathname (handles
@@ -58455,7 +58497,9 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
   // Keyboard shortcuts active only while pickModeNodeId is set. Capture
   // phase so they beat the canvas-level copy/paste/delete handler.
   useEffect(() => {
-    if (!pickModeNodeId) return;
+    // Also live with an element picked in a prototype frame, which is
+    // editable without selection mode.
+    if (!pickModeNodeId && !pickedElement) return;
     const onKey = (e) => {
       if (!wfOwnsInput(surfaceIdRef)) return;   // input arbiter: one canvas surface at a time
       const tag = (e.target && e.target.tagName || "").toLowerCase();
@@ -58628,7 +58672,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
       if (cmd && (e.key === "d" || e.key === "D")) {
         // Pick-mode owns Cmd+D for in-iframe element duplication (see the
         // pick-mode back-off note below).
-        if (pickModeNodeId) return;
+        if (pickModeNodeId || pickedElement) return;
         const n = (duplicateSelectedWbItems() || 0) + (duplicateSelectedNodes() || 0);
         if (n > 0) e.preventDefault();
         return;
@@ -58656,7 +58700,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
         // letting this bubble-phase handler also fire would cause Path A
         // AND Path B to run for one keystroke, duplicating the prototype
         // source AND spawning a stray asset.
-        if (pickModeNodeId) return;
+        if (pickModeNodeId || pickedElement) return;
         const clip = nodeClipboardRef.current;
         if (clip && clip.type === "html-element") {
           pastePickedElement();
@@ -58671,7 +58715,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [copySelectedNodes, pasteNodesFromClipboard, pastePickedElement, deleteSelection, duplicateSelectedNodes, duplicateSelectedWbItems, pickModeNodeId, layerSelection, setSelectionLocked, groupSelection, ungroupSelection, togglePickMode]);
+  }, [copySelectedNodes, pasteNodesFromClipboard, pastePickedElement, deleteSelection, duplicateSelectedNodes, duplicateSelectedWbItems, pickModeNodeId, pickedElement, layerSelection, setSelectionLocked, groupSelection, ungroupSelection, togglePickMode]);
 
   // Walk edges that TERMINATE at nodeId.in - collect upstream prompt texts
   // and asset references. Skill nodes read this to assemble the actual API call.
@@ -64376,6 +64420,27 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
   // Expose flow - replace any existing asset nodes bound to this prototype
   // with the new set, pin lockedState, persist via setData. Re-Expose at a
   // new screen is just calling this again with new lockedState + assets.
+  // A screen reached while playing a prototype frame becomes its own frame:
+  // same prototype, same size and device, pinned to that screen, placed in
+  // the first free slot to the right so a run of them lines up as a flow.
+  const spawnProtoFrame = useCallback((originId, lockedState) => {
+    if (!lockedState) return;
+    setData(d => {
+      const origin = (d.nodes || []).find(n => n.id === originId);
+      if (!origin) return d;
+      const w = origin.w || 720, h = origin.h || 480, gap = 60;
+      const y = Math.round(origin.y);
+      let x = Math.round(origin.x + w + gap);
+      const taken = (at) => (d.nodes || []).some(n =>
+        at < (n.x || 0) + (n.w || 0) && at + w > (n.x || 0) && y < (n.y || 0) + (n.h || 0) && y + h > (n.y || 0));
+      for (let i = 0; i < 40 && taken(x); i++) x += w + gap;
+      const next = { id: workflowNewNodeId(), kind: "prototype", x, y, w, h, prototype: nodePrototype(origin), lockedState };
+      if (origin.viewport) next.viewport = origin.viewport;
+      if (origin.dsRef) next.dsRef = origin.dsRef;
+      if (origin.dsStrictness) next.dsStrictness = origin.dsStrictness;
+      return { ...d, nodes: [...(d.nodes || []), next] };
+    });
+  }, [setData]);
   const exposePrototype = useCallback((protoId, lockedState, assetSpecs) => {
     setData(d => {
       const proto = (d.nodes || []).find(n => n.id === protoId);
@@ -66162,6 +66227,8 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
                 onStartEdge=${(side, ev) => startEdgeDrag(n.id, side, ev)}
                 onIframeState=${(state) => reportIframeState(n.id, state)}
                 onExpose=${(lockedState, assets) => exposePrototype(n.id, lockedState, assets)}
+                onSpawnFrame=${(pin) => spawnProtoFrame(n.id, pin)}
+                onNotice=${(msg) => flashPickOp("error", msg)}
                 onZoom=${(livePath) => openZoomForPrototype(n, livePath)}
                 onToggleCode=${() => setCodePanelNodeId(p => p === n.id ? null : n.id)}
                 codeOpen=${codePanelNodeId === n.id}
@@ -73155,8 +73222,11 @@ function zoomMirrorFontLoaders(parentDoc, nestedDoc) {
    looking at (active tab, open panel) instead of a fresh load. Canvas pixels
    ride along as images because the authoring copy runs no scripts. */
 function zoomLiveSeed(doc) {
-  const parsed = new DOMParser().parseFromString(WovenEdit.serialize(doc), "text/html");
-  parsed.querySelectorAll('meta[name="woven-authoring"], style[data-woven-authoring-style]').forEach(n => n.remove());
+  // A live page carries state the markup does not (typed values, scroll,
+  // open dialogs): capture() bakes it in. An authoring copy already has it.
+  const authoring = !!doc.querySelector('meta[name="woven-authoring"]');
+  const parsed = new DOMParser().parseFromString(authoring ? WovenEdit.serialize(doc) : WovenEdit.capture(doc).html, "text/html");
+  parsed.querySelectorAll('meta[name="woven-authoring"], meta[name="woven-authoring-url"], style[data-woven-authoring-style]').forEach(n => n.remove());
   parsed.querySelectorAll('meta[http-equiv="Content-Security-Policy"]').forEach(n => { if (n.content === "script-src 'none'") n.remove(); });
   const live = Array.from(doc.querySelectorAll("canvas"));
   Array.from(parsed.querySelectorAll("canvas")).forEach((canvas, i) => {
@@ -82799,10 +82869,52 @@ const PROTO_DEVICE_PRESETS = [
   { id: "mobile",  label: "Mobile",  w: 390,  h: 844,  Icon: Icon.Phone,   rotatable: true  },
 ];
 
-function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMove, onResize, onRemove, onChange, onDragStart, onDragEnd, onStartEdge, onIframeState, onExpose, onZoom, onToggleCode, codeOpen, onToggleComments, commentsOpen, onToggleUserTesting, userTestingOpen, hasPickedChild, allNodes, allEdges, onOpenCanvasFrames, onOpenPrototypeView, lodVisible }) {
+/* A prototype frame is pinned to one screen: `node.lockedState`
+   = { pathname, hash, search?, steps?, scroll? }. `steps` are the recorded
+   presses and typed values that lead from a fresh load of that address to the
+   state the frame shows (editor/proto-steps.js). With no pin the frame shows
+   the prototype's start page. */
+function protoPinUrl(pin, branch) {
+  return pin && pin.pathname
+    ? apiUrl(pin.pathname + (pin.search || "")) + (pin.hash || "")
+    : apiUrl("/source/" + encodeURIComponent(branch) + "/");
+}
+// The page's own query, minus Woven's project and cache-buster params.
+function protoPinSearch(search) {
+  try {
+    const params = new URLSearchParams(search || "");
+    for (const k of ["project", "_n", "_z", "_inspstage", "_editReload", "_t"]) params.delete(k);
+    const q = params.toString();
+    return q ? "?" + q : "";
+  } catch { return ""; }
+}
+function protoUrlWithNonce(url, nonce) {
+  if (!nonce) return url;
+  const cut = url.indexOf("#");
+  const base = cut >= 0 ? url.slice(0, cut) : url;
+  return base + (base.includes("?") ? "&" : "?") + "_n=" + nonce + (cut >= 0 ? url.slice(cut) : "");
+}
+// Frames in the same state of the same file share one edit session; a frame
+// in another state (other query, hash or steps) gets its own.
+function protoPinView(pin) {
+  if (!pin) return "";
+  const steps = Array.isArray(pin.steps) ? pin.steps : [];
+  if (!pin.search && !pin.hash && !steps.length) return "";
+  return wfHashText(JSON.stringify([pin.search || "", pin.hash || "", steps]));
+}
+function protoPinLabel(pin, branch) {
+  if (!pin || !pin.pathname) return "source/" + branch + "/";
+  const page = pin.pathname.replace(/^\/+source\/[^/]+\//, "") || "index.html";
+  const steps = Array.isArray(pin.steps) ? pin.steps.length : 0;
+  return page + (pin.hash || "") + (steps ? " + " + steps + (steps === 1 ? " step" : " steps") : "");
+}
+
+function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMove, onResize, onRemove, onChange, onDragStart, onDragEnd, onStartEdge, onIframeState, onExpose, onZoom, onToggleCode, codeOpen, onToggleComments, commentsOpen, onToggleUserTesting, userTestingOpen, hasPickedChild, allNodes, allEdges, onOpenCanvasFrames, onOpenPrototypeView, lodVisible, onSpawnFrame, onNotice }) {
   const [dragging, setDragging] = useState(false);
   const iframeRef = useRef(null);
   const branch = nodePrototype(node);
+  const nodeRef = useRef(node);
+  nodeRef.current = node;
   // Canvas LOD - the iframe element stays mounted at all times (the nav-
   // history effect binds its `load` listener to the element once), but its
   // `src` is withheld until the node first qualifies as live. about:blank
@@ -82842,12 +82954,7 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
   // re-renders (e.g. after Expose flips lockedState in-place) MUST NOT
   // reset src or the iframe would reload to the locked URL and clobber
   // the user's navigation.
-  const [initialSrc] = useState(() => {
-    if (node.lockedState?.pathname) {
-      return apiUrl(node.lockedState.pathname) + (node.lockedState.hash || "");
-    }
-    return apiUrl(`/source/${encodeURIComponent(branch)}/`);
-  });
+  const [initialSrc] = useState(() => protoPinUrl(node.lockedState, branch));
 
   // Nonce - bumped on every th:asset-refresh event that matches one of this
   // prototype's exposedAssets. The iframe's React `key` includes the nonce,
@@ -82856,9 +82963,12 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
   // and avoids the contentWindow.location.reload() quirks with cached
   // Babel-transpiled <script type="text/babel"> blocks.
   const [nonce, setNonce] = useState(0);
-  const iframeSrc = nonce === 0
-    ? initialSrc
-    : initialSrc + (initialSrc.includes("?") ? "&" : "?") + "_n=" + nonce;
+  // A remount (new nonce) loads the frame's CURRENT pin. Between remounts the
+  // value never changes, so React never re-sets `src` on a living iframe:
+  // every other navigation (Play, Stop, a new pin) is done by hand in goPin.
+  const iframeSrc = useMemo(
+    () => nonce === 0 ? initialSrc : protoUrlWithNonce(protoPinUrl(nodeRef.current.lockedState, branch), nonce),
+    [nonce, initialSrc, branch]);
 
   // Bump the nonce when a Phase-4 Run writes new bytes to one of this
   // prototype's exposed assets. The iframe's React `key` derives from the
@@ -82901,7 +83011,8 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
       const ifr = iframeRef.current;
       let srcPath = null;
       try {
-        const live = ifr && ifr.contentWindow && ifr.contentWindow.location;
+        // liveUrl reads through the authoring copy to the page it was taken from.
+        const live = ifr && WovenEdit.liveUrl(ifr);
         if (live && live.pathname) srcPath = live.pathname.replace(/^\//, "");
       } catch {}
       if (!srcPath) {
@@ -83039,7 +83150,8 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
         // onto past[], and the very next Back click navigated the iframe
         // back to a blank document. Skip the snapshot entirely until the
         // first real URL lands.
-        if (!url || url === "about:blank") return null;
+        // The authoring copy (about:srcdoc) is not a screen either.
+        if (!url || url.startsWith("about:")) return null;
         const html   = trackedWin.document.body ? trackedWin.document.body.outerHTML : "";
         const scroll = { x: trackedWin.scrollX || 0, y: trackedWin.scrollY || 0 };
         return { url, html, scroll };
@@ -83070,10 +83182,12 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
       }
       bumpNavHistTick();
       try {
-        const state = {
-          pathname: trackedWin.location.pathname,
-          hash:     trackedWin.location.hash || "",
-        };
+        // At rest the frame IS its pinned screen (replayed steps may have
+        // moved the address). Only a playing frame can be somewhere else.
+        const pinned = nodeRef.current.lockedState;
+        const state = (!playingRef.current && pinned)
+          ? { pathname: pinned.pathname, hash: pinned.hash || "" }
+          : { pathname: trackedWin.location.pathname, hash: trackedWin.location.hash || "" };
         onIframeState && onIframeState(state);
       } catch {}
     };
@@ -83486,9 +83600,173 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
   // not the prototype's pinned/default entry. Null when the live location
   // can't be read - openZoomForPrototype then falls back to lockedState/index.
   const zoomLivePath = useCallback(() => {
-    try { return liveLocationToSourcePath(iframeRef.current && iframeRef.current.contentWindow && iframeRef.current.contentWindow.location); }
+    try { return WovenEdit.sourcePath(iframeRef.current) || null; }
     catch { return null; }
   }, []);
+
+  // ── Edit at rest, Play for a while ────────────────────────────────────
+  // At rest the frame shows its pinned screen as the script-free authoring
+  // copy, so it is edited where it sits (WorkflowSurface installs the pick
+  // overlay on every prototype iframe that is not held). Play swaps in the
+  // live page, starting from the pinned state; Stop goes back to the pin, no
+  // matter where the user went. While playing, the reached screen can become
+  // this frame's pin, or a new frame next to it.
+  //
+  // `__wfHold` on the iframe keeps the surface from freezing it: it is set
+  // from mount until the page has loaded, replayed its steps and stopped
+  // changing, and for the whole time the frame plays.
+  const playingRef = useRef(false);
+  const [playing, setPlaying] = useState(false);
+  const recorderRef = useRef(null);
+  const playStartRef = useRef(null);     // address the playing document loaded at
+  const pinLoadRef = useRef(true);       // the next load is a load OF the pin
+  const [replayMiss, setReplayMiss] = useState(null);
+  const setIframeEl = useCallback((el) => {
+    iframeRef.current = el;
+    if (el && el.__wfHold === undefined) { el.__wfHold = true; pinLoadRef.current = true; }
+  }, []);
+  useEffect(() => {
+    const f = iframeRef.current;
+    if (!f || !window.WovenSteps) { if (f) f.__wfHold = false; return; }
+    let token = 0;
+    const dropRecorder = () => {
+      if (recorderRef.current) { try { recorderRef.current.stop(); } catch {} recorderRef.current = null; }
+    };
+    const arrive = () => {
+      let win, doc;
+      try { win = f.contentWindow; doc = f.contentDocument; } catch { return; }
+      if (!win || !doc || !doc.body || doc.location.href === "about:blank") return;
+      if (doc.querySelector('meta[name="woven-authoring"]')) return;   // the authoring copy itself
+      if (doc.__wfArrived) return;
+      doc.__wfArrived = true;
+      const my = ++token;
+      dropRecorder();
+      const pinned = nodeRef.current.lockedState || null;
+      const toPin = pinLoadRef.current;
+      pinLoadRef.current = false;
+      const steps = (toPin && pinned && Array.isArray(pinned.steps)) ? pinned.steps : [];
+      const here = { pathname: win.location.pathname, search: protoPinSearch(win.location.search), hash: win.location.hash || "" };
+      f.__wfHold = true;
+      const startRecording = (seed) => {
+        playStartRef.current = here;
+        const rec = WovenSteps.record(win, seed);
+        recorderRef.current = rec;
+        // The address moved without a press (Back, Forward, a typed hash): the
+        // recorded steps no longer lead here, so the address itself is the pin.
+        const onMoved = () => {
+          if (recorderRef.current !== rec || Date.now() - rec.lastAt() < 1000) return;
+          rec.reset();
+          playStartRef.current = { pathname: win.location.pathname, search: protoPinSearch(win.location.search), hash: win.location.hash || "" };
+        };
+        win.addEventListener("hashchange", onMoved);
+        win.addEventListener("popstate", onMoved);
+      };
+      // A playing page the user walked to: nothing to replay, record at once.
+      if (playingRef.current && !steps.length) { setReplayMiss(null); startRecording([]); return; }
+      WovenSteps.replay(win, steps, { scroll: toPin && pinned ? pinned.scroll : null }).then((res) => {
+        if (my !== token || f.contentDocument !== doc) return;
+        setReplayMiss(res.ok || res.left ? null : { done: res.done, total: res.total });
+        if (playingRef.current) { startRecording(steps.slice(0, res.done)); return; }
+        f.__wfHold = false;
+        window.dispatchEvent(new Event("th:pick-hosts-changed"));
+      });
+    };
+    f.addEventListener("load", arrive);
+    try { if (f.contentDocument && f.contentDocument.readyState === "complete") arrive(); } catch {}
+    return () => { token++; f.removeEventListener("load", arrive); dropRecorder(); };
+  }, [nonce, lodLive]);
+
+  // Load the pin into the frame as a live page. Dropping `srcdoc` sends the
+  // iframe to its `src`, so that is set first (inert while srcdoc is there).
+  // An address that differs only by its hash would not reload, so that case
+  // reloads by hand: the pin always starts from a fresh page.
+  const goPin = useCallback(() => {
+    const f = iframeRef.current;
+    if (!f) return;
+    const url = protoUrlWithNonce(protoPinUrl(nodeRef.current.lockedState, branch), nonce);
+    pinLoadRef.current = true;
+    f.__wfHold = true;
+    window.dispatchEvent(new Event("th:pick-hosts-changed"));
+    navHistRef.current = { past: [], future: [], current: null };
+    suppressNavTrackRef.current = true;
+    try {
+      if (f.hasAttribute("srcdoc")) {
+        if (f.getAttribute("src") !== url) f.setAttribute("src", url);
+        f.removeAttribute("srcdoc");
+        return;
+      }
+      const win = f.contentWindow;
+      const cur = new URL(win.location.href);
+      const next = new URL(url, window.location.href);
+      if (cur.pathname === next.pathname && cur.search === next.search) {
+        if (cur.hash !== next.hash) win.location.replace(next.href);
+        win.location.reload();
+      } else win.location.replace(next.href);
+    } catch { try { f.setAttribute("src", url); } catch {} }
+  }, [branch, nonce]);
+
+  const play = useCallback(() => {
+    const f = iframeRef.current;
+    if (!f || playingRef.current) return;
+    let dirty = false;
+    try { dirty = !!(WovenEdit.state(f.contentDocument) || {}).dirty; } catch {}
+    try { dirty = dirty || ((window.__thPendingInspectorEdits?.byNode?.[node.id]) || 0) > 0; } catch {}
+    if (dirty) { onNotice && onNotice("Save or revert your edits first. Play runs the saved page."); return; }
+    playingRef.current = true;
+    setPlaying(true);
+    goPin();
+  }, [goPin, node.id, onNotice]);
+  const stop = useCallback(() => {
+    if (!playingRef.current) return;
+    playingRef.current = false;
+    setPlaying(false);
+    const pinned = nodeRef.current.lockedState;
+    if (pinned && onIframeState) onIframeState({ pathname: pinned.pathname, hash: pinned.hash || "" });
+    goPin();
+  }, [goPin, onIframeState]);
+
+  // The screen the frame is on right now, as a pin. Playing: where the
+  // playing document loaded plus the steps taken since (or the live address
+  // when there are none). At rest: the pin it already has.
+  const currentPin = useCallback(() => {
+    const f = iframeRef.current;
+    if (!f) return null;
+    if (!playingRef.current) {
+      if (nodeRef.current.lockedState) return nodeRef.current.lockedState;
+      const at = WovenEdit.liveUrl(f);
+      return at ? { pathname: at.pathname, hash: at.hash || "" } : null;
+    }
+    const rec = recorderRef.current;
+    const steps = rec ? rec.steps() : [];
+    const live = WovenEdit.liveUrl(f);
+    const at = steps.length && playStartRef.current ? playStartRef.current
+      : (live ? { pathname: live.pathname, search: protoPinSearch(live.search), hash: live.hash || "" } : null);
+    if (!at) return null;
+    const pin = { pathname: at.pathname, hash: at.hash || "" };
+    if (at.search) pin.search = at.search;
+    if (steps.length) pin.steps = steps;
+    const scroll = rec ? rec.scroll() : null;
+    if (scroll && (scroll.x || scroll.y)) pin.scroll = scroll;
+    return pin;
+  }, []);
+  const pinHere = useCallback(() => {
+    const pin = currentPin();
+    if (pin && onChange) onChange({ lockedState: pin });
+  }, [currentPin, onChange]);
+  const spawnFrame = useCallback(() => {
+    const pin = currentPin();
+    if (pin && onSpawnFrame) onSpawnFrame(pin);
+  }, [currentPin, onSpawnFrame]);
+
+  // A pin that changed while the frame rests (un-pin, undo, an agent, a
+  // sync) is loaded at once. While playing it waits for Stop.
+  const pinKey = JSON.stringify(node.lockedState || null);
+  const pinKeyRef = useRef(pinKey);
+  useEffect(() => {
+    if (pinKeyRef.current === pinKey) return;
+    pinKeyRef.current = pinKey;
+    if (!playingRef.current) goPin();
+  }, [pinKey, goPin]);
 
   // ⊕ → capture current iframe state + scan for assets + fan out around
   // the prototype. Re-Expose at a new screen replaces the prior set.
@@ -83498,10 +83776,8 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
     let win, doc;
     try { win = f.contentWindow; doc = f.contentDocument; } catch { return; }
     if (!win || !doc) return;
-    let lockedState;
-    try {
-      lockedState = { pathname: win.location.pathname, hash: win.location.hash || "" };
-    } catch { return; }
+    const lockedState = currentPin();
+    if (!lockedState) return;
     const assets = scanIframeAssets(doc);
     if (assets.length === 0) {
       uiAlert(
@@ -83519,7 +83795,7 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
       return;
     }
     onExpose && onExpose(lockedState, assets);
-  }, [onExpose]);
+  }, [onExpose, currentPin]);
 
   // Manage popup - full list of detected assets on the current screen with
   // checkboxes. Unlike ⊕ (which auto-picks default-filtered items), the
@@ -83593,13 +83869,11 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
     let win;
     try { win = f.contentWindow; } catch { setManageOpen(false); return; }
     if (!win) { setManageOpen(false); return; }
-    let lockedState;
-    try {
-      lockedState = { pathname: win.location.pathname, hash: win.location.hash || "" };
-    } catch { setManageOpen(false); return; }
+    const lockedState = currentPin();
+    if (!lockedState) { setManageOpen(false); return; }
     onExpose && onExpose(lockedState, selectedItems);
     setManageOpen(false);
-  }, [onExpose]);
+  }, [onExpose, currentPin]);
 
   // Snap the iframe back to its locked screen. .replace() (not .href) so
   // the user can't accidentally back-button into the orphaned state.
@@ -83628,9 +83902,9 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
   // in the green data-locked state with no way back. Exposed asset cards are
   // left in place (un-pinning is about the screen lock, not the assets).
   const unpin = useCallback(() => {
-    goHome();
+    // The pin-change effect loads the start page.
     onChange && onChange({ lockedState: null });
-  }, [goHome, onChange]);
+  }, [onChange]);
 
   const w = node.w || 720;
   const h = node.h || 480;
@@ -83698,7 +83972,8 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
       className="workflow-node workflow-node-proto"
       data-dragging=${dragging ? "true" : "false"}
       data-locked=${locked ? "true" : "false"}
-      data-orphan=${orphaned ? "true" : "false"}
+      data-orphan=${orphaned && playing ? "true" : "false"}
+      data-playing=${playing ? "true" : "false"}
       data-selected=${selected ? "true" : "false"}
       data-run-status=${node.runStatus || ""}
       onMouseDownCapture=${() => onSelect && onSelect()}
@@ -83706,31 +83981,53 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
       data-node-id=${node.id} style=${{ left: node.x + "px", top: node.y + "px", width: w + "px", height: h + "px" }}
     >
       <div className="workflow-node-bar" onMouseDown=${onHandleDown}>
-        ${!barOverflow && html`<span className="workflow-node-glyph"><${Icon.Play}/></span>`}
         <${HoverTip}
-          className="workflow-node-action workflow-node-action-nav"
-          tip="Back - step back through this prototype's nav history, or reload to the locked screen when there's nothing to step back to."
-          ariaLabel="Back"
-          onClick=${(e) => { e.stopPropagation(); goBack(); }}
+          className=${"workflow-node-action workflow-node-action-play" + (playing ? " is-active" : "")}
+          tip=${playing ? "Stop - back to the pinned screen" : "Play - use the page"}
+          ariaLabel=${playing ? "Stop playing" : "Play"}
+          onClick=${(e) => { e.stopPropagation(); playing ? stop() : play(); }}
           onMouseDown=${(e) => e.stopPropagation()}
-        ><${Icon.Back}/><//>
-        <${HoverTip}
-          className="workflow-node-action workflow-node-action-nav"
-          tip=${canGoForward
-            ? "Forward - step forward through this prototype's nav history. Scoped to THIS iframe; does not navigate the workflow canvas."
-            : "Forward - nothing to go forward to."}
-          ariaLabel="Forward"
-          disabled=${!canGoForward}
-          onClick=${(e) => { e.stopPropagation(); goForward(); }}
-          onMouseDown=${(e) => e.stopPropagation()}
-        ><${Icon.Forward}/><//>
-        <${HoverTip}
-          className="workflow-node-action workflow-node-action-nav"
-          tip="Home - reload this prototype's start page (source/${branch}/)."
-          ariaLabel="Prototype home"
-          onClick=${(e) => { e.stopPropagation(); goHome(); }}
-          onMouseDown=${(e) => e.stopPropagation()}
-        ><${Icon.Home}/><//>
+        >${playing ? html`<${Icon.Stop}/>` : html`<${Icon.Play}/>`}<//>
+        ${playing && html`
+          <${React.Fragment}>
+            <${HoverTip}
+              className="workflow-node-action workflow-node-action-nav"
+              tip="Back"
+              ariaLabel="Back"
+              onClick=${(e) => { e.stopPropagation(); goBack(); }}
+              onMouseDown=${(e) => e.stopPropagation()}
+            ><${Icon.Back}/><//>
+            <${HoverTip}
+              className="workflow-node-action workflow-node-action-nav"
+              tip=${canGoForward ? "Forward" : "Forward - nothing to go forward to"}
+              ariaLabel="Forward"
+              disabled=${!canGoForward}
+              onClick=${(e) => { e.stopPropagation(); goForward(); }}
+              onMouseDown=${(e) => e.stopPropagation()}
+            ><${Icon.Forward}/><//>
+            <${HoverTip}
+              className="workflow-node-action workflow-node-action-nav"
+              tip="Home - the prototype's start page"
+              ariaLabel="Prototype home"
+              onClick=${(e) => { e.stopPropagation(); goHome(); }}
+              onMouseDown=${(e) => e.stopPropagation()}
+            ><${Icon.Home}/><//>
+            <${HoverTip}
+              className="workflow-node-action workflow-node-action-pin-here"
+              tip="Pin - make this screen the frame"
+              ariaLabel="Pin this screen to the frame"
+              onClick=${(e) => { e.stopPropagation(); pinHere(); }}
+              onMouseDown=${(e) => e.stopPropagation()}
+            ><${Icon.Pin}/><//>
+            ${onSpawnFrame && html`<${HoverTip}
+              className="workflow-node-action workflow-node-action-new-frame"
+              tip="New frame - this screen as its own frame"
+              ariaLabel="New frame from this screen"
+              onClick=${(e) => { e.stopPropagation(); spawnFrame(); }}
+              onMouseDown=${(e) => e.stopPropagation()}
+            ><${Icon.Plus}/><//>`}
+          <//>
+        `}
         ${!barHideDevice && html`
         <span className="workflow-node-device-toggle" onMouseDown=${(e) => e.stopPropagation()}>
           ${PROTO_DEVICE_PRESETS.map(d => {
@@ -83755,12 +84052,12 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
             `;
           })}
         </span>`}
-        ${!barHideLabel && html`<span className="workflow-node-label">source/${branch}/</span>`}
-        ${locked && html`
+        ${!barHideLabel && html`<span className="workflow-node-label">${protoPinLabel(node.lockedState, branch)}</span>`}
+        ${replayMiss && !barHideLabel && html`<span className="workflow-node-pin-miss">stopped at step ${replayMiss.done + 1} of ${replayMiss.total}</span>`}
+        ${locked && !playing && html`
           <${HoverTip}
             className="workflow-node-action workflow-node-lock workflow-node-action-unpin"
-            tip=${"Pinned to " + node.lockedState.pathname + (node.lockedState.hash || "")
-              + " - click to un-pin and return to the prototype start (clears the locked/green state)."}
+            tip=${"Un-pin - back to the prototype's start page"}
             ariaLabel="Un-pin prototype"
             onClick=${(e) => { e.stopPropagation(); unpin(); }}
             onMouseDown=${(e) => e.stopPropagation()}
@@ -83886,9 +84183,10 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
           <div key="iframe-scale" className="workflow-node-iframe-scale" data-lod=${lod}>
             <iframe
               key=${node.id + "-" + nonce}
-              ref=${iframeRef}
+              ref=${setIframeEl}
               className="workflow-node-iframe"
               data-prototype-id=${node.id}
+              data-woven-view=${protoPinView(node.lockedState) || undefined}
               src=${lodLive ? iframeSrc : undefined}
               title=${"Prototype: " + branch}
               style=${{
@@ -83982,7 +84280,8 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
             couldn't tell pick-mode was active for them. The badge self-hides
             (returns null) when neither selected nor active, so the "no
             pick-mode + not selected" case is unchanged. */ ""}
-      <${WorkflowNodeSelectBadge} nodeId=${node.id} selected=${selected}/>
+      ${/* No select badge: a prototype frame is editable at rest. Its Play
+         button is the switch, and the stage pill still shows unsaved edits. */ null}
       <${WorkflowNodeStagePill} nodeId=${node.id}/>
       ${selected && html`<${WorkflowNodeTopActions}
         nodeId=${node.id}

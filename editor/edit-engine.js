@@ -30,14 +30,114 @@
   function isTextInput(el) {
     return !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || !!el.closest?.('[contenteditable="true"]'));
   }
-  function serialize(doc) {
-    const clone = doc.documentElement.cloneNode(true);
+  function stripChrome(clone) {
     clone.querySelectorAll('[data-th-pick-style], [data-zoom-injected], .th-inspect-overlay').forEach(n => n.remove());
     [clone, ...clone.querySelectorAll('*')].forEach(n => {
       n.classList?.remove('th-pick-hover', 'th-pick-selected', 'th-pick-mode');
       n.removeAttribute('contenteditable'); n.removeAttribute('spellcheck');
     });
-    return '<!doctype html>\n' + clone.outerHTML;
+    return clone;
+  }
+  function serialize(doc) {
+    return '<!doctype html>\n' + stripChrome(doc.documentElement.cloneNode(true)).outerHTML;
+  }
+  // The markup does not carry everything a running page shows: typed values,
+  // ticked boxes, scroll offsets, modal dialogs, shadow trees, rules added
+  // through the CSSOM, and how far each animation has run. capture() writes
+  // all of that into the copy, so the script-free authoring page is the screen
+  // the user reached and not the page as it first loaded.
+  const STATE_ATTRS = ['data-woven-scroll', 'data-woven-modal', 'data-woven-popover'];
+  function sheetText(sheet) {
+    try { return Array.from(sheet.cssRules).map(r => r.cssText).join('\n'); } catch { return ''; }
+  }
+  function bakePair(doc, live, copy, animated) {
+    const tag = live.tagName;
+    if (tag === 'INPUT') {
+      const type = (live.getAttribute('type') || 'text').toLowerCase();
+      if (type === 'checkbox' || type === 'radio') copy.toggleAttribute('checked', live.checked);
+      else if (type !== 'file' && type !== 'password' && live.value !== (live.getAttribute('value') || '')) copy.setAttribute('value', live.value);
+    } else if (tag === 'TEXTAREA') copy.textContent = live.value;
+    else if (tag === 'OPTION') copy.toggleAttribute('selected', live.selected);
+    else if (tag === 'DIALOG') { try { if (live.open && live.matches(':modal')) copy.setAttribute('data-woven-modal', ''); } catch {} }
+    else if (tag === 'STYLE') { if (live.sheet && !live.textContent.trim()) { const text = sheetText(live.sheet); if (text) copy.textContent = text; } }
+    else if (tag === 'CANVAS') {
+      try {
+        const img = doc.createElement('img'); img.src = live.toDataURL(); img.width = live.width; img.height = live.height; img.alt = 'Canvas preview'; img.setAttribute('data-woven-canvas', '');
+        for (const a of ['class', 'style', 'id']) if (live.hasAttribute(a)) img.setAttribute(a, live.getAttribute(a));
+        copy.replaceWith(img); return;
+      } catch {}
+    }
+    try { if (live.hasAttribute('popover') && live.matches(':popover-open')) copy.setAttribute('data-woven-popover', ''); } catch {}
+    if (live.scrollTop || live.scrollLeft) copy.setAttribute('data-woven-scroll', live.scrollLeft + ',' + live.scrollTop);
+    if (animated?.has(live)) copy.setAttribute('data-woven-anim', animated.get(live));
+    const shadow = live.shadowRoot;
+    if (shadow) {
+      const holder = doc.createElement('div');
+      for (const sheet of shadow.adoptedStyleSheets || []) { const st = doc.createElement('style'); st.textContent = sheetText(sheet); holder.append(st); }
+      const first = holder.childNodes.length;
+      for (const child of shadow.childNodes) holder.append(child.cloneNode(true));
+      const liveAll = [...shadow.querySelectorAll('*')];
+      const copyAll = [...holder.querySelectorAll('*')].slice(first);
+      liveAll.forEach((n, i) => { if (copyAll[i]) bakePair(doc, n, copyAll[i], null); });
+      const tpl = doc.createElement('template'); tpl.setAttribute('shadowrootmode', 'open'); tpl.innerHTML = holder.innerHTML;
+      copy.prepend(tpl);
+    }
+  }
+  function capture(doc) {
+    const anims = [], animated = new Map();
+    try {
+      for (const a of doc.getAnimations()) {
+        const target = a.effect?.target;
+        if (!a.animationName || !target || target.getRootNode() !== doc) continue;
+        if (!animated.has(target)) animated.set(target, animated.size);
+        anims.push({ i: String(animated.get(target)), name: a.animationName, pseudo: a.effect.pseudoElement || '', time: a.currentTime });
+      }
+    } catch {}
+    const copy = doc.documentElement.cloneNode(true);
+    const liveAll = [doc.documentElement, ...doc.documentElement.querySelectorAll('*')];
+    const copyAll = [copy, ...copy.querySelectorAll('*')];
+    liveAll.forEach((n, i) => { if (copyAll[i]) bakePair(doc, n, copyAll[i], animated); });
+    for (const sheet of doc.adoptedStyleSheets || []) {
+      const st = doc.createElement('style'); st.setAttribute('data-woven-adopted', ''); st.textContent = sheetText(sheet);
+      copy.querySelector('head')?.append(st);
+    }
+    return { html: '<!doctype html>\n' + stripChrome(copy).outerHTML, anims };
+  }
+  // Second half of capture(), run on the loaded authoring page. `anims` is
+  // null for a page that was not captured live (a recovered draft, a seed from
+  // another view): its finite animations go to their end state, because a
+  // paused entrance animation would hold its first frame (often invisible).
+  function hydrate(doc, anims, first) {
+    doc.querySelectorAll('[data-woven-modal]').forEach(el => { try { el.removeAttribute('open'); el.showModal(); } catch {} });
+    doc.querySelectorAll('[data-woven-popover]').forEach(el => { try { el.showPopover(); } catch {} });
+    doc.querySelectorAll('[data-woven-scroll]').forEach(el => {
+      const isRoot = el === doc.documentElement || el === doc.body;
+      if (isRoot && !first) return;
+      const [x, y] = el.getAttribute('data-woven-scroll').split(',').map(Number);
+      el.scrollLeft = x || 0; el.scrollTop = y || 0;
+      if (isRoot) el.removeAttribute('data-woven-scroll');
+    });
+    if (!first) return;
+    const times = new Map((anims || []).map(a => [a.i + '|' + a.name + '|' + a.pseudo, a.time]));
+    const index = new Map();
+    doc.querySelectorAll('[data-woven-anim]').forEach(el => { index.set(el, el.getAttribute('data-woven-anim')); el.removeAttribute('data-woven-anim'); });
+    try {
+      for (const a of doc.getAnimations()) {
+        if (!a.animationName) continue;
+        const key = index.get(a.effect?.target) + '|' + a.animationName + '|' + (a.effect?.pseudoElement || '');
+        try { if (times.has(key)) a.currentTime = times.get(key); else a.finish(); } catch {}
+      }
+    } catch {}
+  }
+  // Where the page really is. An authoring copy reports about:srcdoc, so the
+  // address it was taken from rides on a marker.
+  function liveUrl(frame) {
+    try {
+      const doc = frame.contentDocument;
+      const marked = doc?.querySelector('meta[name="woven-authoring-url"]')?.content;
+      const url = marked ? new URL(marked, root.location.href) : (doc && doc.location.href !== 'about:blank' && doc.location.protocol !== 'about:' ? new URL(doc.location.href) : null);
+      return url ? { pathname: url.pathname, search: url.search, hash: url.hash } : null;
+    } catch { return null; }
   }
   function restore(doc, html) {
     const parsed = new doc.defaultView.DOMParser().parseFromString(html, 'text/html');
@@ -49,6 +149,7 @@
     doc.body.replaceWith(doc.importNode(parsed.body, true));
     chrome.forEach(node => doc.head.append(node));
     if (picking) doc.body.classList.add('th-pick-mode');
+    if (doc.querySelector('meta[name="woven-authoring"]')) hydrate(doc, null, false);
   }
   function sourcePath(frame) {
     try {
@@ -68,7 +169,8 @@
     if (doc.querySelector('meta[name="woven-authoring"]')) { bind(doc, path, apiUrl); return false; }
     const state = bind(doc, path, apiUrl);
     if (!state.dirty) state.matchWarnings = doc.defaultView.__wovenEditConflicts || [];
-    const parsed = new doc.defaultView.DOMParser().parseFromString(state.dirty ? state.snapshot : (seed || serialize(doc)), 'text/html');
+    const taken = state.dirty || seed ? null : capture(doc);
+    const parsed = new doc.defaultView.DOMParser().parseFromString(state.dirty ? state.snapshot : (seed || taken.html), 'text/html');
     parsed.querySelectorAll('script:not([type="application/json"]), meta[http-equiv="refresh"]').forEach(n => n.remove());
     parsed.querySelectorAll('*').forEach(n => {
       for (const a of Array.from(n.attributes)) if (/^on/i.test(a.name)) n.removeAttribute(a.name);
@@ -78,13 +180,19 @@
     }
     const policy = parsed.createElement('meta'); policy.httpEquiv = 'Content-Security-Policy'; policy.content = "script-src 'none'";
     const marker = parsed.createElement('meta'); marker.name = 'woven-authoring'; marker.content = path;
-    parsed.head.prepend(policy, marker);
+    const address = parsed.createElement('meta'); address.name = 'woven-authoring-url';
+    address.content = doc.location.pathname + doc.location.search + doc.location.hash;
+    parsed.head.prepend(policy, marker, address);
     const freeze = parsed.createElement('style'); freeze.setAttribute('data-woven-authoring-style', '');
     freeze.textContent = '*{animation-play-state:paused!important;transition:none!important}'; parsed.head.append(freeze);
     const originalCanvases = [...doc.querySelectorAll('canvas')];
     [...parsed.querySelectorAll('canvas')].forEach((canvas, i) => {
       try { const img = parsed.createElement('img'); img.src = originalCanvases[i].toDataURL(); img.width = originalCanvases[i].width; img.height = originalCanvases[i].height; img.alt = 'Canvas preview'; canvas.replaceWith(img); } catch {}
     });
+    frame.addEventListener('load', () => {
+      const loaded = frame.contentDocument;
+      if (loaded?.querySelector('meta[name="woven-authoring"]')) hydrate(loaded, taken && taken.anims, true);
+    }, { once: true });
     frame.setAttribute('srcdoc', '<!doctype html>' + parsed.documentElement.outerHTML);
     return true;
   }
@@ -131,7 +239,7 @@
     const htmlIds = new Map();
     for (const n of nodes) {
       n.classList?.remove("th-pick-hover", "th-pick-selected", "th-pick-mode");
-      for (const a of ["data-zoom-id", "contenteditable", "spellcheck"]) n.removeAttribute(a);
+      for (const a of ["data-zoom-id", "contenteditable", "spellcheck", ...STATE_ATTRS]) n.removeAttribute(a);
       if (n.tagName === 'IFRAME' && n.getAttribute('srcdoc')?.includes('woven-authoring')) n.removeAttribute('srcdoc');
       if (!fresh) continue;
       n.setAttribute(ID, uid());
@@ -448,7 +556,13 @@
   function bind(doc, path, apiUrl) {
     let state = docs.get(doc);
     if (state && state.path === path) return state;
-    const key = apiUrl('/' + path);
+    // Two frames can show one file in two states (a list, and the same list
+    // with its dialog open). Each state is its own session, so an edit in one
+    // never repaints the other with the wrong screen; frames in the same state
+    // still share one.
+    let view = '';
+    try { view = doc.defaultView?.frameElement?.getAttribute('data-woven-view') || ''; } catch {}
+    const key = apiUrl('/' + path) + (view ? '#view=' + view : '');
     if (sessions.has(key)) {
       state = sessions.get(key); docs.set(doc, state);
       const loaded = doc.querySelector('meta[name="woven-source-revision"]')?.content;
@@ -541,8 +655,13 @@
     state.revision++; notify(state, doc);
   }
   function forget(path, apiUrl) {
-    const key = apiUrl('/' + path), state = sessions.get(key);
-    if (state?.saving) throw new Error('This draft is still saving. Wait for Save to finish, then try again.');
+    const base = apiUrl('/' + path);
+    const keys = [base, ...[...sessions.keys()].filter(k => k.startsWith(base + '#view='))];
+    if (keys.some(k => sessions.get(k)?.saving)) throw new Error('This draft is still saving. Wait for Save to finish, then try again.');
+    for (const key of keys) forgetKey(key);
+  }
+  function forgetKey(key) {
+    const state = sessions.get(key);
     sessions.delete(key);
     try { root.localStorage?.removeItem(draftKey(key)); } catch {}
     if (!state) return;
@@ -635,6 +754,6 @@
   root.WovenEdit = { ID, uid, identify, selector, cleanClone, isTextInput, copy, setClipboard, readResponse,
     retry: doc => !docs.get(doc)?.baselineReady ? docs.get(doc)?.retry?.() : Promise.resolve(),
     getClipboard: () => clipboard, paste, applyStyles, styleErrors, sizing, sizeMode, dimension, sizingNote, OVERFLOW, overflowMode, overflowNote, move, variables, modes, bind, stage, save, digest,
-    state: doc => docs.get(doc), serialize, restore, sourcePath, isolate, release, history, discard, forget, readSource, download, reload };
+    state: doc => docs.get(doc), serialize, capture, liveUrl, restore, sourcePath, isolate, release, history, discard, forget, readSource, download, reload };
   if (typeof module !== "undefined") module.exports = root.WovenEdit;
 })(typeof window !== "undefined" ? window : globalThis);

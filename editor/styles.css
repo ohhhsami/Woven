@@ -12049,6 +12049,25 @@ body:not([data-wf-no-simplify]) .workflow-node-fmttext[data-quiet="bare"]:not(:h
   color: var(--accent);
 }
 
+/* A prototype frame rests as an editable copy of its pinned screen; Play makes
+   it the running page for a while. The playing frame carries the accent so it
+   is clear which frame takes clicks as a page and not as edits. */
+.workflow-node-proto[data-playing="true"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 22%, transparent),
+              0 1px 3px rgba(0,0,0,0.08), 0 6px 18px rgba(0,0,0,0.06);
+}
+.workflow-node-action-play.is-active {
+  background: color-mix(in oklab, var(--accent) 18%, transparent);
+  color: var(--accent);
+}
+.workflow-node-pin-miss {
+  flex: 0 0 auto;
+  font: 500 11px var(--font-mono);
+  color: var(--danger, #c0392b);
+  white-space: nowrap;
+}
+
 /* Orphan banner - surfaces below the prototype header when the iframe has
    navigated away from its locked screen. Carries the Return button. */
 .workflow-node-proto[data-orphan="true"] {
