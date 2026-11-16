@@ -24827,6 +24827,21 @@ function _previewBeacon(id, fit) {
   const watched = fit ? "document.body" : "document.documentElement";
   return `<script>(function(){function P(){try{${measure}parent.postMessage({t:'th-prev-h',id:${JSON.stringify(id)},h:h},'*');}catch(e){}}window.addEventListener('load',function(){setTimeout(P,30);setTimeout(P,200);setTimeout(P,800);});try{new ResizeObserver(P).observe(${watched});}catch(e){}})();<\/script>` + _previewPointScript(id);
 }
+// Wireframe tables that do not fit their region (see wireScroll in
+// HtmlPreview). Each table is tried as its own scroller (wf-x): if its
+// columns still fit it goes back to a plain table, so only an overflowing
+// one scrolls. wf-l / wf-r mark the sides that have columns past the edge,
+// kept current on scroll and on every resize of the page.
+function _wireTableScroll() {
+  return `<script>(function(){
+function edges(t){var x=t.scrollLeft,m=t.scrollWidth-t.clientWidth;t.classList.toggle('wf-l',x>1);t.classList.toggle('wf-r',x<m-1);}
+function fit(){var ts=document.querySelectorAll('table');for(var i=0;i<ts.length;i++){var t=ts[i];t.classList.add('wf-x');if(t.scrollWidth>t.clientWidth+1)edges(t);else t.classList.remove('wf-x','wf-l','wf-r');}}
+fit();
+document.addEventListener('scroll',function(e){var t=e.target;if(t&&t.classList&&t.classList.contains('wf-x'))edges(t);},true);
+window.addEventListener('load',fit);
+try{new ResizeObserver(fit).observe(document.body);}catch(e){}
+})();<\/script>`;
+}
 // The point tool inside a preview. The page is sandboxed without
 // same-origin, so the chat cannot hit-test into it; instead the chat arms it
 // (th-point, with the selectors of the points it holds), and while armed the
@@ -25101,7 +25116,6 @@ function HtmlPreview({ content, lang }) {
     if (lang === "three" || lang === "webgl") return _buildThreeDoc(raw, id, initialHeight);
     if (lang === "p5") return _buildP5Doc(raw, id, initialHeight);
     const isFullDoc = /<!doctype|<html[\s>]/i.test(raw);
-    const isSvgLang = lang === "svg" || /^\s*<svg\b/i.test(raw);
     const beacon = _previewBeacon(id, !isFullDoc);
     // The wireframe rules (capabilities.py WIREFRAME_RULES) have agents draw
     // with plain tags and no CSS: regions are fieldsets, a diff is ins / del /
@@ -25123,15 +25137,19 @@ function HtmlPreview({ content, lang }) {
     // and hangs its padding outside, so what it wraps stays on the column edge.
     // :where keeps these rules weak so a snippet's own classes still win.
     const wireLayout = `fieldset :where(label){display:block;margin:10px 0 4px;font-size:12px;font-weight:600;color:#333}fieldset :where(label:has(input[type=checkbox],input[type=radio]),input[type=checkbox]+label,input[type=radio]+label){display:inline-block;margin:4px 16px 4px 0;font-size:13px;font-weight:400;color:inherit}fieldset :where(input[type=checkbox]:not([switch]),input[type=radio]){accent-color:#444;margin:0 6px 0 0;vertical-align:-2px}fieldset :where(select,textarea,input:not([type=checkbox],[type=radio],[type=file],[type=range],[type=color],[type=submit],[type=button],[type=reset],[type=hidden])){appearance:none;-webkit-appearance:none;display:block;box-sizing:border-box;width:320px;max-width:100%;margin:0 0 4px;padding:6px 9px;border:1.5px solid #c9c9c9;border-radius:5px;background:#fff;color:#222;font:400 13px/1.4 system-ui,-apple-system,sans-serif}fieldset select{padding-right:28px;background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23777' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 10px center}fieldset textarea{min-height:64px;resize:none}fieldset ::placeholder{color:#a3a3a3}fieldset input[type=file]{display:block;box-sizing:border-box;width:320px;max-width:100%;margin:0 0 4px;padding:14px 12px;border:1.5px dashed #c2c2c2;border-radius:6px;background:#fafafa;color:#8a8a8a;font:400 12px system-ui,-apple-system,sans-serif}fieldset input[type=file]::file-selector-button{margin-right:10px;padding:5px 12px;border:1.5px solid #8f8f8f;border-radius:5px;background:#fff;color:#222;font:600 12px system-ui,-apple-system,sans-serif}fieldset :where(button,input[type=submit],input[type=button],input[type=reset]){appearance:none;-webkit-appearance:none;display:inline-block;margin:4px 6px 4px 0;padding:6px 14px;border:1.5px solid #8f8f8f;border-radius:5px;background:#fff;color:#222;font:600 13px/1.3 system-ui,-apple-system,sans-serif}fieldset :where(button[type=submit],input[type=submit]){background:#333;border-color:#333;color:#fff}:is(fieldset,fieldset div)>:where(button,input[type=submit],input[type=button],input[type=reset]){margin-top:12px}fieldset :where(small){color:#777;font-size:11.5px}:is(fieldset,fieldset div,fieldset label)>small{display:block;margin:2px 0 4px}fieldset :where(ul,ol){margin:4px 0;padding-left:18px}fieldset table{border-collapse:collapse;margin:6px 0;font-size:12px}fieldset :is(th,td){border:1px solid #d6d6d6;padding:4px 8px;text-align:left;vertical-align:top}fieldset th{background:#f3f3f3;font-weight:600}fieldset table{width:100%}fieldset a{color:#333}div[style*="flex"]{margin:8px 0}div[style*="flex"]:not(:has(>fieldset)){align-items:baseline}[style*="flex"]>:where(div,label){flex:1 1 180px;min-width:0}[style*="flex"]>:where(select,textarea,input:not([type=checkbox],[type=radio])){flex:1 1 160px;width:auto;margin:0;align-self:flex-end}[style*="flex"]>:where(button,input[type=submit],input[type=button],input[type=reset],a){flex:none;margin:0;align-self:flex-end}:is(ins,del,mark)>:is(label,select,textarea,input,button,small){margin-top:0;margin-right:0}:is(ins,del,mark)>:last-child{margin-bottom:0}:is(ins,del,mark)>:is(div,p)>:first-child{margin-top:0}:is(ins,del,mark):where(:has(>:first-child:is(label,small,select,textarea,input:not([type=checkbox],[type=radio]))):not(:has(>label:first-child :is(input[type=checkbox],input[type=radio])))){display:block;width:fit-content;margin:8px -7.5px 2px;padding:8px 6px 4px}:is(ins,del,mark):where(:has(>label:first-child :is(input[type=checkbox],input[type=radio])),legend>:first-child){margin-left:-7.5px}`;
-    const baseStyle = `<style>html,body{margin:0;background:#fff;color:#0a0a0a;font:13px/1.5 system-ui,-apple-system,sans-serif;}body{padding:10px;}svg{max-width:100%;height:auto;display:block;margin:0 auto;}${wireStyle}${wireLayout}</style>`;
+    // A table wider than its region (a fixed-width select, a row of buttons)
+    // scrolls sideways instead of running out of the frame. The table keeps
+    // its full-width layout while it fits; only one that overflows becomes its
+    // own scroller (wf-x, set by _wireTableScroll, so the snippet's DOM and the
+    // point tool's selectors stay as written), with a scrollbar that always
+    // shows and a fade on each side that still has columns past the edge.
+    const wireScroll = `table.wf-x{display:block;max-width:100%;overflow-x:auto;padding-bottom:4px;--fl:0px;--fr:0px;-webkit-mask:linear-gradient(to right,transparent,#000 var(--fl),#000 calc(100% - var(--fr)),transparent) top/100% calc(100% - 9px) no-repeat,linear-gradient(#000,#000) bottom/100% 9px no-repeat;mask:linear-gradient(to right,transparent,#000 var(--fl),#000 calc(100% - var(--fr)),transparent) top/100% calc(100% - 9px) no-repeat,linear-gradient(#000,#000) bottom/100% 9px no-repeat}table.wf-x.wf-l{--fl:40px}table.wf-x.wf-r{--fr:40px}:is(table.wf-x,[style*="flex"])::-webkit-scrollbar{width:9px;height:9px}:is(table.wf-x,[style*="flex"])::-webkit-scrollbar-track{background:#f0f0f0;border-radius:5px}:is(table.wf-x,[style*="flex"])::-webkit-scrollbar-thumb{background:#bdbdbd;border:2px solid #f0f0f0;border-radius:5px}:is(table.wf-x,[style*="flex"])::-webkit-scrollbar-thumb:hover{background:#9a9a9a}@supports not selector(::-webkit-scrollbar){:is(table.wf-x,[style*="flex"]){scrollbar-width:thin;scrollbar-color:#bdbdbd #f0f0f0}}`;
+    const baseStyle = `<style>html,body{margin:0;background:#fff;color:#0a0a0a;font:13px/1.5 system-ui,-apple-system,sans-serif;}body{padding:10px;}svg{max-width:100%;height:auto;display:block;margin:0 auto;}${wireStyle}${wireLayout}${wireScroll}</style>`;
     if (isFullDoc) {
       if (/<\/body>/i.test(raw)) return raw.replace(/<\/body>/i, beacon + "</body>");
       return raw + beacon;
     }
-    if (isSvgLang) {
-      return `<!doctype html><html><head>${baseStyle}</head><body>${raw}${beacon}</body></html>`;
-    }
-    return `<!doctype html><html><head>${baseStyle}</head><body>${raw}${beacon}</body></html>`;
+    return `<!doctype html><html><head>${baseStyle}</head><body>${raw}${_wireTableScroll()}${beacon}</body></html>`;
   }, [content, lang, id, initialHeight]);
 
   useEffect(() => {
