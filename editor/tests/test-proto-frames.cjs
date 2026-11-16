@@ -91,8 +91,23 @@ const server = http.createServer(async (req, res) => {
     // 2. A click on the resting frame picks the element for editing.
     await page.locator('.workflow-node[data-node-id="proto-one"]').click({ position: { x: 360, y: 300 } });
     await page.waitForFunction(() => document.querySelector('.workflow-node[data-node-id="proto-one"]').getAttribute('data-selected') === 'true');
+    // The floating bars line up with the frame: the left bar starts at its left
+    // edge, the right strip ends at its right edge, and picking an element
+    // swaps the left bar in place (it does not drop onto the title bar).
+    const box = sel => page.locator(sel).first().evaluate(n => { const r = n.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top }; });
+    await page.locator('.workflow-node-top-actions').waitFor();
+    await page.locator('.workflow-asset-action-bar').waitFor();
+    const frameBox = await box('.workflow-node[data-node-id="proto-one"]');
+    const stripBox = await box('.workflow-node-top-actions');
+    const leftBox = await box('.workflow-asset-action-bar');
+    assert.ok(Math.abs(stripBox.right - frameBox.right) <= 1, 'the right strip ends at the frame edge');
+    assert.ok(Math.abs(leftBox.left - frameBox.left) <= 1, 'the left bar starts at the frame edge');
     await one.locator('#hero').click();
     await page.getByRole('tree', { name: 'Page layers' }).waitFor();
+    await page.locator('.workflow-asset-action-bar-picked').waitFor();
+    const pickedBox = await box('.workflow-asset-action-bar-picked');
+    assert.ok(Math.abs(pickedBox.top - leftBox.top) <= 1, 'the left bar keeps its height when an element is picked: ' + pickedBox.top + ' vs ' + leftBox.top);
+    assert.ok(Math.abs(pickedBox.left - leftBox.left) <= 2, 'the left bar keeps its left edge when an element is picked: ' + pickedBox.left + ' vs ' + leftBox.left);
     await page.keyboard.press('Escape');
 
     // 3. Play: the live page, from the pinned screen.

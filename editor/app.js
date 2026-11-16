@@ -46327,7 +46327,10 @@ function WorkflowPickedElementActionBar({ pickedElement, pickerIframeRef, picked
   const BAR_HEIGHT = 32, BAR_GAP = 8;
   const BAR_WIDTH  = 5 * 28 + 4 * 4 + 8; // 5 buttons (28px) + 4 gaps (4px) + 8px padding
   const barLeft = rect.left;
-  const barTop  = rect.top - BAR_HEIGHT - BAR_GAP;
+  // A prototype's title bar floats above its box, and its page starts at the
+  // box top: clear the title bar, the same as the bar this one replaces, so
+  // the left bar does not jump down onto it when an element is picked.
+  const barTop  = rect.top - BAR_HEIGHT - BAR_GAP - (hostNode.kind === "prototype" ? nodeFloatingBarClearance(hostNodeId) : 0);
   const popoverTop = barTop + BAR_HEIGHT + 6;
   const popoverLeft = rect.left + Math.min(rect.width / 2, 160);
   // Same panel-bleed + small-node guard as WorkflowAssetActionBar.
@@ -47289,7 +47292,7 @@ function FigmaSendPromptHost() {
    onClick, active, disabled, className }. Visibility + rect tracking mirror
    WorkflowNodeSelectBadge; the canvas-interacting hide rule kicks in via the
    .workflow-node-top-actions CSS selector. */
-function WorkflowNodeTopActions({ nodeId, selected, actions }) {
+function WorkflowNodeTopActions({ nodeId, selected, actions, flush }) {
   const [tipState, setTipState] = useState(null);
   // Submenu - an action carrying `menu: [{key,label,icon,onClick}]` opens a
   // dropdown anchored under its button instead of firing directly. Holds
@@ -47319,7 +47322,9 @@ function WorkflowNodeTopActions({ nodeId, selected, actions }) {
   if (!selected || !rect || visibleActions.length === 0) return null;
   // 32×32 button matches the pick-badge sizing; 4px between buttons; 6px
   // gap before the badge (which is 32px wide and sits flush to rect.right).
-  const BTN = 32, GAP = 4, BADGE_W = 32, BADGE_GAP = 6;
+  // `flush`: the node has no badge (a prototype frame), so the strip ends at
+  // the node's right edge, the way the left bar starts at its left edge.
+  const BTN = 32, GAP = 4, BADGE_W = flush ? 0 : 32, BADGE_GAP = flush ? 0 : 6;
   const stripW = n => n * BTN + (n - 1) * GAP;
   // A node too narrow for the whole strip keeps the actions marked `keep`
   // (a prototype frame's Play / Stop / Pin / New frame), so they are never out of reach.
@@ -84247,6 +84252,7 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
       ${(selected || playing) && html`<${WorkflowNodeTopActions}
         nodeId=${node.id}
         selected=${selected || playing}
+        flush=${true}
         actions=${[
           // Every Play control floats with the strip, and the strip stays up
           // for the whole Play, selected or not: a playing frame must always
