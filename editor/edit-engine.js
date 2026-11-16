@@ -117,8 +117,10 @@
       el.scrollLeft = x || 0; el.scrollTop = y || 0;
       if (isRoot) el.removeAttribute('data-woven-scroll');
     });
-    if (!first) return;
-    const times = new Map((anims || []).map(a => [a.i + '|' + a.name + '|' + a.pseudo, a.time]));
+    // A repaint (undo, another view's edit) makes new elements, and their
+    // animations start again, paused on the first frame. With no recorded
+    // clocks they all go to their end state.
+    const times = new Map((first && anims || []).map(a => [a.i + '|' + a.name + '|' + a.pseudo, a.time]));
     const index = new Map();
     doc.querySelectorAll('[data-woven-anim]').forEach(el => { index.set(el, el.getAttribute('data-woven-anim')); el.removeAttribute('data-woven-anim'); });
     try {

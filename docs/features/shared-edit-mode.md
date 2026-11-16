@@ -54,12 +54,14 @@ as the authoring copy, so a click on the selected frame picks an element to
 edit; no mode has to be entered first. HTML assets, browser nodes and drafts
 still need selection mode.
 
-Play on the frame's bar swaps in the running page, starting from the pinned
-screen. Stop returns to the pinned screen wherever the user went, and nothing
+Play sits first in the strip of buttons that floats above the selected frame.
+It swaps in the running page, starting from the pinned screen, and turns into
+Stop; the strip stays up for the whole Play, selected or not. Stop returns to the pinned screen wherever the user went, and nothing
 done while playing is kept. Play is refused while the frame has unsaved edits.
-While playing, the bar offers two ways to keep the reached screen: Pin makes it
-this frame's screen, New frame adds a prototype node next to this one pinned to
-it. One prototype can so be laid out as several frames, one per screen or use
+While playing there are two ways to keep the reached screen: Pin, next to Stop
+in the floating strip, makes it this frame's screen; New frame, on the frame's
+bar with Back, Forward and Home, adds a prototype node next to this one pinned
+to it. On a frame too narrow for the whole strip, Play, Stop and Pin remain. One prototype can so be laid out as several frames, one per screen or use
 case.
 
 A pin is `lockedState = { pathname, hash, search?, steps?, scroll? }`. A screen

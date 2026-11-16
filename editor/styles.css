@@ -12057,10 +12057,6 @@ body:not([data-wf-no-simplify]) .workflow-node-fmttext[data-quiet="bare"]:not(:h
   box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 22%, transparent),
               0 1px 3px rgba(0,0,0,0.08), 0 6px 18px rgba(0,0,0,0.06);
 }
-.workflow-node-action-play.is-active {
-  background: color-mix(in oklab, var(--accent) 18%, transparent);
-  color: var(--accent);
-}
 .workflow-node-pin-miss {
   flex: 0 0 auto;
   font: 500 11px var(--font-mono);

@@ -161,8 +161,8 @@
       if (went && step.key === "Enter" && el.form && el.tagName === "INPUT") { try { el.form.requestSubmit(); } catch {} }
     }
   }
-  /* Resolves once the page has stopped changing for `quiet` ms (or after
-     `cap`). A page that renders after load (fetched data, a framework mounting
+  /* Resolves once the page has stopped changing for `quiet` ms and its
+     finite animations have ended (or after `cap`). A page that renders after load (fetched data, a framework mounting
      late) is not ready at the load event, and freezing it then would freeze a
      half-drawn screen. Timers are the editor's, so a page that navigates away
      cannot leave this pending. */
@@ -178,7 +178,19 @@
         root.clearTimeout(timer); root.clearTimeout(capTimer);
         resolve();
       };
-      const arm = () => { root.clearTimeout(timer); timer = root.setTimeout(finish, quiet); };
+      // An entrance animation changes no markup, so quiet markup is not
+      // enough: a copy taken while one still runs would hold it part-way (or
+      // on its invisible first frame). Endless animations are not waited for.
+      const moving = () => {
+        try {
+          return win.document.getAnimations().some(a => {
+            const t = a.effect && a.effect.getComputedTiming ? a.effect.getComputedTiming() : null;
+            return t && isFinite(t.endTime) && (a.playState === "running" || a.pending);
+          });
+        } catch { return false; }
+      };
+      const calm = () => { if (moving()) { timer = root.setTimeout(calm, 50); } else finish(); };
+      const arm = () => { root.clearTimeout(timer); timer = root.setTimeout(calm, quiet); };
       const capTimer = root.setTimeout(finish, cap);
       try {
         mo = new win.MutationObserver(arm);

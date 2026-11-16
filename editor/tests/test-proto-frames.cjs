@@ -85,8 +85,8 @@ const server = http.createServer(async (req, res) => {
     await one.locator('meta[name="woven-authoring"]').waitFor({ state: 'attached' });
     assert.equal(await one.locator('#rows li').count(), 2, 'the copy waits for content drawn after load');
     assert.equal(await one.locator('script').count(), 0, 'the authoring copy runs no scripts');
-    await page.waitForTimeout(100);
-    assert.equal(await one.locator('#hero').evaluate(n => getComputedStyle(n).opacity), '1', 'an ended entrance animation shows its end state');
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('iframe[data-prototype-id="proto-one"]').contentDocument.getElementById('hero')).opacity === '1',
+      null, { timeout: 3000 }).catch(() => assert.fail('an ended entrance animation shows its end state'));
 
     // 2. A click on the resting frame picks the element for editing.
     await page.locator('.workflow-node[data-node-id="proto-one"]').click({ position: { x: 360, y: 300 } });
@@ -96,7 +96,11 @@ const server = http.createServer(async (req, res) => {
     await page.keyboard.press('Escape');
 
     // 3. Play: the live page, from the pinned screen.
-    await page.locator('.workflow-node[data-node-id="proto-one"]').hover();
+    await page.locator('.workflow-node[data-node-id="proto-one"]').click({ position: { x: 360, y: 300 } });
+    await page.waitForFunction(() => document.querySelector('.workflow-node[data-node-id="proto-one"]').getAttribute('data-selected') === 'true');
+    // Play floats above the frame with the other strip buttons, not on its bar.
+    await page.locator('.workflow-node-top-actions button[aria-label="Play"]').waitFor();
+    assert.equal(await page.locator('.workflow-node-bar button[aria-label="Play"]').count(), 0);
     await page.getByRole('button', { name: 'Play', exact: true }).click();
     await page.waitForFunction(() => {
       const d = document.querySelector('iframe[data-prototype-id="proto-one"]').contentDocument;
@@ -111,6 +115,7 @@ const server = http.createServer(async (req, res) => {
     assert.equal(await authoring('iframe[data-prototype-id="proto-one"]'), false, 'a playing frame is never frozen');
 
     // 4. The reached screen becomes its own frame.
+    assert.equal(await page.locator('.workflow-node-top-actions button[aria-label="Pin this screen to the frame"]').count(), 1, 'Pin floats while playing');
     await page.getByRole('button', { name: 'New frame from this screen' }).click();
     const nodes = await page.evaluate(() => window.fixtureData.nodes);
     assert.equal(nodes.length, 2, 'New frame adds a prototype node');

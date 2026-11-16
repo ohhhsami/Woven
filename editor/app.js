@@ -47315,18 +47315,25 @@ function WorkflowNodeTopActions({ nodeId, selected, actions }) {
     };
   }, [menu]);
   useEffect(() => { if (!selected) setMenu(null); }, [selected]);
-  const visibleActions = (actions || []).filter(Boolean);
+  let visibleActions = (actions || []).filter(Boolean);
   if (!selected || !rect || visibleActions.length === 0) return null;
   // 32×32 button matches the pick-badge sizing; 4px between buttons; 6px
   // gap before the badge (which is 32px wide and sits flush to rect.right).
   const BTN = 32, GAP = 4, BADGE_W = 32, BADGE_GAP = 6;
-  const totalW = visibleActions.length * BTN + (visibleActions.length - 1) * GAP;
+  const stripW = n => n * BTN + (n - 1) * GAP;
+  // A node too narrow for the whole strip keeps the actions marked `keep`
+  // (a prototype frame's Play / Stop / Pin), so they are never out of reach.
+  if (rect.width < 132 + stripW(visibleActions.length) + 32 + 12) {
+    const kept = visibleActions.filter(a => a.keep);
+    if (kept.length) visibleActions = kept;
+  }
+  const totalW = stripW(visibleActions.length);
   const stripLeft = rect.right - BADGE_W - BADGE_GAP - totalW;
   const stripRight = rect.right - BADGE_W - BADGE_GAP;
   // Hide if the strip would bleed under the panels or if the node is too
   // narrow to fit (asset-action-bar 132 + this strip's width + badge 32 +
   // gaps 12).
-  const minWidth = 132 + totalW + 32 + 12;
+  const minWidth = visibleActions.every(a => a.keep) ? totalW + 32 + 12 : 132 + totalW + 32 + 12;
   if (shouldHideNodeChrome(rect, stripLeft, stripRight, minWidth)) return null;
   const style = {
     position: "fixed",
@@ -83981,13 +83988,6 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
       data-node-id=${node.id} style=${{ left: node.x + "px", top: node.y + "px", width: w + "px", height: h + "px" }}
     >
       <div className="workflow-node-bar" onMouseDown=${onHandleDown}>
-        <${HoverTip}
-          className=${"workflow-node-action workflow-node-action-play" + (playing ? " is-active" : "")}
-          tip=${playing ? "Stop - back to the pinned screen" : "Play - use the page"}
-          ariaLabel=${playing ? "Stop playing" : "Play"}
-          onClick=${(e) => { e.stopPropagation(); playing ? stop() : play(); }}
-          onMouseDown=${(e) => e.stopPropagation()}
-        >${playing ? html`<${Icon.Stop}/>` : html`<${Icon.Play}/>`}<//>
         ${playing && html`
           <${React.Fragment}>
             <${HoverTip}
@@ -84012,13 +84012,6 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
               onClick=${(e) => { e.stopPropagation(); goHome(); }}
               onMouseDown=${(e) => e.stopPropagation()}
             ><${Icon.Home}/><//>
-            <${HoverTip}
-              className="workflow-node-action workflow-node-action-pin-here"
-              tip="Pin - make this screen the frame"
-              ariaLabel="Pin this screen to the frame"
-              onClick=${(e) => { e.stopPropagation(); pinHere(); }}
-              onMouseDown=${(e) => e.stopPropagation()}
-            ><${Icon.Pin}/><//>
             ${onSpawnFrame && html`<${HoverTip}
               className="workflow-node-action workflow-node-action-new-frame"
               tip="New frame - this screen as its own frame"
@@ -84280,13 +84273,35 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
             couldn't tell pick-mode was active for them. The badge self-hides
             (returns null) when neither selected nor active, so the "no
             pick-mode + not selected" case is unchanged. */ ""}
-      ${/* No select badge: a prototype frame is editable at rest. Its Play
-         button is the switch, and the stage pill still shows unsaved edits. */ null}
+      ${/* No select badge: a prototype frame is editable at rest. Play in the
+         floating strip is the switch, and the stage pill still shows unsaved
+         edits. */ null}
       <${WorkflowNodeStagePill} nodeId=${node.id}/>
-      ${selected && html`<${WorkflowNodeTopActions}
+      ${(selected || playing) && html`<${WorkflowNodeTopActions}
         nodeId=${node.id}
-        selected=${selected}
+        selected=${selected || playing}
         actions=${[
+          // Play / Stop and Pin float with the strip and stay up for the whole
+          // Play, selected or not: a playing frame must always show its Stop.
+          {
+            key: "play",
+            icon: playing ? html`<${Icon.Stop}/>` : html`<${Icon.Play}/>`,
+            tip: playing ? "Stop - back to the pinned screen" : "Play - use the page",
+            ariaLabel: playing ? "Stop playing" : "Play",
+            active: playing,
+            keep: true,
+            onClick: () => { playing ? stop() : play(); },
+            className: "workflow-node-top-action-play",
+          },
+          playing && {
+            key: "pin-here",
+            icon: html`<${Icon.Pin}/>`,
+            tip: "Pin - make this screen the frame",
+            ariaLabel: "Pin this screen to the frame",
+            keep: true,
+            onClick: () => pinHere(),
+            className: "workflow-node-top-action-pin-here",
+          },
           onToggleCode && {
             key: "code",
             icon: html`<${Icon.Code}/>`,
