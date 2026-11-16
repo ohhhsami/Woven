@@ -58,10 +58,11 @@ Play sits first in the strip of buttons that floats above the selected frame.
 It swaps in the running page, starting from the pinned screen, and turns into
 Stop; the strip stays up for the whole Play, selected or not. Stop returns to the pinned screen wherever the user went, and nothing
 done while playing is kept. Play is refused while the frame has unsaved edits.
-While playing there are two ways to keep the reached screen: Pin, next to Stop
-in the floating strip, makes it this frame's screen; New frame, on the frame's
-bar with Back, Forward and Home, adds a prototype node next to this one pinned
-to it. On a frame too narrow for the whole strip, Play, Stop and Pin remain. One prototype can so be laid out as several frames, one per screen or use
+While playing, the strip also carries Pin, New frame, Back, Forward and Home.
+Pin and New frame are the two ways to keep the reached screen: Pin makes it
+this frame's screen, New frame adds a prototype node next to this one pinned to
+it. On a frame too narrow for the whole strip, Play, Stop, Pin and New frame
+remain. One prototype can so be laid out as several frames, one per screen or use
 case.
 
 A pin is `lockedState = { pathname, hash, search?, steps?, scroll? }`. A screen

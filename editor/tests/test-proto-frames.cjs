@@ -115,7 +115,9 @@ const server = http.createServer(async (req, res) => {
     assert.equal(await authoring('iframe[data-prototype-id="proto-one"]'), false, 'a playing frame is never frozen');
 
     // 4. The reached screen becomes its own frame.
-    assert.equal(await page.locator('.workflow-node-top-actions button[aria-label="Pin this screen to the frame"]').count(), 1, 'Pin floats while playing');
+    for (const name of ['Pin this screen to the frame', 'New frame from this screen', 'Back', 'Forward', 'Prototype home'])
+      assert.equal(await page.locator('.workflow-node-top-actions button[aria-label="' + name + '"]').count(), 1, name + ' floats while playing');
+    assert.equal(await page.locator('.workflow-node-bar .workflow-node-action-nav').count(), 0, 'the bar holds no Play controls');
     await page.getByRole('button', { name: 'New frame from this screen' }).click();
     const nodes = await page.evaluate(() => window.fixtureData.nodes);
     assert.equal(nodes.length, 2, 'New frame adds a prototype node');

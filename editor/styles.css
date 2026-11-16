@@ -11987,6 +11987,8 @@ body:not([data-wf-no-simplify]) .workflow-node-fmttext[data-quiet="bare"]:not(:h
   border-left: 1px solid var(--border, rgba(255,255,255,0.08));
   border-right: 1px solid var(--border, rgba(255,255,255,0.08));
 }
+/* First on the bar: nothing to its left to divide from. */
+.workflow-node-device-toggle:first-child { border-left: 0; padding-left: 0; margin-left: 0; }
 .workflow-node-action-device { width: 20px; height: 20px; }
 /* Landscape orientation - rotate the device glyph 90° so the icon itself
    reads as turned-on-its-side. Only rotatable devices (tablet/mobile) get it. */

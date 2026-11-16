@@ -47322,7 +47322,7 @@ function WorkflowNodeTopActions({ nodeId, selected, actions }) {
   const BTN = 32, GAP = 4, BADGE_W = 32, BADGE_GAP = 6;
   const stripW = n => n * BTN + (n - 1) * GAP;
   // A node too narrow for the whole strip keeps the actions marked `keep`
-  // (a prototype frame's Play / Stop / Pin), so they are never out of reach.
+  // (a prototype frame's Play / Stop / Pin / New frame), so they are never out of reach.
   if (rect.width < 132 + stripW(visibleActions.length) + 32 + 12) {
     const kept = visibleActions.filter(a => a.keep);
     if (kept.length) visibleActions = kept;
@@ -83988,39 +83988,6 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
       data-node-id=${node.id} style=${{ left: node.x + "px", top: node.y + "px", width: w + "px", height: h + "px" }}
     >
       <div className="workflow-node-bar" onMouseDown=${onHandleDown}>
-        ${playing && html`
-          <${React.Fragment}>
-            <${HoverTip}
-              className="workflow-node-action workflow-node-action-nav"
-              tip="Back"
-              ariaLabel="Back"
-              onClick=${(e) => { e.stopPropagation(); goBack(); }}
-              onMouseDown=${(e) => e.stopPropagation()}
-            ><${Icon.Back}/><//>
-            <${HoverTip}
-              className="workflow-node-action workflow-node-action-nav"
-              tip=${canGoForward ? "Forward" : "Forward - nothing to go forward to"}
-              ariaLabel="Forward"
-              disabled=${!canGoForward}
-              onClick=${(e) => { e.stopPropagation(); goForward(); }}
-              onMouseDown=${(e) => e.stopPropagation()}
-            ><${Icon.Forward}/><//>
-            <${HoverTip}
-              className="workflow-node-action workflow-node-action-nav"
-              tip="Home - the prototype's start page"
-              ariaLabel="Prototype home"
-              onClick=${(e) => { e.stopPropagation(); goHome(); }}
-              onMouseDown=${(e) => e.stopPropagation()}
-            ><${Icon.Home}/><//>
-            ${onSpawnFrame && html`<${HoverTip}
-              className="workflow-node-action workflow-node-action-new-frame"
-              tip="New frame - this screen as its own frame"
-              ariaLabel="New frame from this screen"
-              onClick=${(e) => { e.stopPropagation(); spawnFrame(); }}
-              onMouseDown=${(e) => e.stopPropagation()}
-            ><${Icon.Plus}/><//>`}
-          <//>
-        `}
         ${!barHideDevice && html`
         <span className="workflow-node-device-toggle" onMouseDown=${(e) => e.stopPropagation()}>
           ${PROTO_DEVICE_PRESETS.map(d => {
@@ -84281,8 +84248,9 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
         nodeId=${node.id}
         selected=${selected || playing}
         actions=${[
-          // Play / Stop and Pin float with the strip and stay up for the whole
-          // Play, selected or not: a playing frame must always show its Stop.
+          // Every Play control floats with the strip, and the strip stays up
+          // for the whole Play, selected or not: a playing frame must always
+          // show its Stop.
           {
             key: "play",
             icon: playing ? html`<${Icon.Stop}/>` : html`<${Icon.Play}/>`,
@@ -84301,6 +84269,40 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
             keep: true,
             onClick: () => pinHere(),
             className: "workflow-node-top-action-pin-here",
+          },
+          playing && onSpawnFrame && {
+            key: "new-frame",
+            icon: html`<${Icon.Plus}/>`,
+            tip: "New frame - this screen as its own frame",
+            ariaLabel: "New frame from this screen",
+            keep: true,
+            onClick: () => spawnFrame(),
+            className: "workflow-node-top-action-new-frame",
+          },
+          playing && {
+            key: "back",
+            icon: html`<${Icon.Back}/>`,
+            tip: "Back",
+            ariaLabel: "Back",
+            onClick: () => goBack(),
+            className: "workflow-node-top-action-nav",
+          },
+          playing && {
+            key: "forward",
+            icon: html`<${Icon.Forward}/>`,
+            tip: canGoForward ? "Forward" : "Forward - nothing to go forward to",
+            ariaLabel: "Forward",
+            disabled: !canGoForward,
+            onClick: () => goForward(),
+            className: "workflow-node-top-action-nav",
+          },
+          playing && {
+            key: "home",
+            icon: html`<${Icon.Home}/>`,
+            tip: "Home - the prototype's start page",
+            ariaLabel: "Prototype home",
+            onClick: () => goHome(),
+            className: "workflow-node-top-action-nav",
           },
           onToggleCode && {
             key: "code",
