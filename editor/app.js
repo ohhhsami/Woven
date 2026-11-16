@@ -64233,8 +64233,10 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
   //
   // `path` is the page the iframe is CURRENTLY showing (sub-page navigation
   // included), which is only the first place the panel looks: the search
-  // walks the rest of the prototype's files after it, so a data-bound
-  // string still lands on data.js.
+  // walks the files that page loads and then the rest of the prototype's
+  // files, so a data-bound string still lands on data.js. Resolved with
+  // _resolveIframePathFor because a picking frame is the script-free srcdoc
+  // copy (location about:srcdoc) and only its authoring marker names the page.
   useEffect(() => {
     if (!pickedElement || !pickedElement.nodeId) return;
     if (codePanelNodeId !== pickedElement.nodeId) return;
@@ -64243,10 +64245,10 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
     setCodePanelFocus({
       token:  ++codeFocusTokenRef.current,
       nodeId: pickedElement.nodeId,
-      path:   resolveIframePath() || null,
+      path:   _resolveIframePathFor(pickerIframeRef.current) || null,
       needles,
     });
-  }, [pickedElement, codePanelNodeId, resolveIframePath]);
+  }, [pickedElement, codePanelNodeId, _resolveIframePathFor]);
 
   // ── Double-click data-bound text → code panel (workflow canvas) ──────────
   // While a prototype/asset node is selected its iframe is interactive
@@ -76710,13 +76712,15 @@ function thNeedleFor(el) {
   return thNormText(el.textContent).slice(0, 240);
 }
 
-/* Ordered list of strings that are likely to pin ONE picked element down in
+/* Ordered list of candidates that are likely to pin ONE picked element down in
    the source bytes, best first. Fed to the code panel's locate pass (pick an
    element with the source open and the panel jumps to the line that renders
    it), so every candidate must be something an author would actually have
-   typed: an id, the element's own visible text, a media/link target, its class
-   attribute. Runtime-only classes the pick overlay itself adds are stripped -
-   they exist in the live DOM and never in the file.
+   typed: an id, the element's start tag (described, see thTagNeedle), its
+   own visible text, a media/link target, its class attribute. Plain strings
+   except the start-tag objects; thLocateNeedle reads both. Runtime-only
+   classes the pick overlay itself adds are stripped - they exist in the live
+   DOM and never in the file.
 
    Direct text nodes only. Falling back to textContent (the way thNeedleFor
    does) would hand back a container's whole subtree run together, which never
@@ -76737,6 +76741,11 @@ function thSourceNeedles(el) {
   //    guaranteed miss.
   const id = attr("id");
   if (id && !/^(:r|react-|radix-|headlessui-|mui-|:R)/.test(id)) push(`id="${id}"`);
+  // 1b. The element's start tag (see thTagNeedle). Ahead of the bare text
+  //     because short cell / badge text also shows up in prose and in other
+  //     rows earlier in the same file.
+  const tagNeedle = thTagNeedle(el);
+  if (tagNeedle) out.push(tagNeedle);
   // 2. The element's OWN visible text. Also the candidate that usefully
   //    misses index.html and hits data.js when the string is data-bound.
   let direct = "";
@@ -76762,6 +76771,199 @@ function thSourceNeedles(el) {
     push(`class="${cls}"`);
     const head = cls.split(" ")[0];
     if (head && head.length >= 4) push(head);
+  }
+  return out;
+}
+
+/* Start-tag locate candidate for one picked element.
+
+   A bare text needle lands on the FIRST place the string appears in a file,
+   and short cell or badge text ("A1", "-", "Edit") shows up in prose,
+   headings and other rows long before the element the user picked. This one
+   describes the element itself: its tag, authored class tokens, a few literal
+   attributes and the text it opens with, plus its ancestor chain (tag, id,
+   classes and position among same-tag siblings at every level up to <body>).
+   thLocateTag parses the page source, keeps the elements that fit the
+   description and takes the one whose chain matches best, so scripts that add
+   elements elsewhere on the page do not shift the answer.
+
+   Returned as { kind: "tag", ... } or null. */
+const TH_LOCATE_ATTRS = ["href", "src", "type", "name", "for", "role", "data-testid", "aria-label", "placeholder", "alt"];
+// Description tiers, strictest first: c = classes, a = literal attributes,
+// t = lead text. A tier is only tried when the element has every part it names.
+const TH_TAG_TIERS = ["cat", "ct", "at", "t", "ca", "c", "a", ""];
+function thAuthoredClasses(n) {
+  try {
+    return (n.getAttribute("class") || "").split(/\s+/)
+      .filter(c => c && !c.startsWith("th-pick-") && !c.startsWith("th-inspect-"));
+  } catch { return []; }
+}
+// Text before the element's first child element: what follows `>` in source.
+function thLeadText(el) {
+  let s = "";
+  try {
+    for (const n of el.childNodes) {
+      if (n.nodeType === 1) break;
+      if (n.nodeType === 3) s += n.nodeValue;
+    }
+  } catch {}
+  return thNormText(s).slice(0, 120);
+}
+function thTagSig(n) {
+  let idx = 0;
+  try { for (let s = n.previousElementSibling; s; s = s.previousElementSibling) if (s.localName === n.localName) idx++; } catch {}
+  let id = "";
+  try { id = n.getAttribute("id") || ""; } catch {}
+  return { tag: n.localName, id, cls: thAuthoredClasses(n).sort().join(" "), idx };
+}
+function thTagTierList(needle) {
+  return TH_TAG_TIERS.filter(t =>
+    (!t.includes("c") || needle.cls.length) &&
+    (!t.includes("a") || needle.attrs.length) &&
+    (!t.includes("t") || needle.text) &&
+    // The bare tag only for an element with no text of its own; one WITH text
+    // that no source element opens with was rendered by a script.
+    (t || !needle.text));
+}
+function thTagFits(n, needle, tier) {
+  try {
+    if (tier.includes("c")) for (const c of needle.cls) if (!n.classList.contains(c)) return false;
+    if (tier.includes("a")) for (const [a, v] of needle.attrs) if (n.getAttribute(a) !== v) return false;
+    if (tier.includes("t") && thLeadText(n) !== needle.text) return false;
+    return true;
+  } catch { return false; }
+}
+function thTagNeedle(el) {
+  const tag = (el && el.localName) || "";
+  const doc = el && el.ownerDocument;
+  if (!doc || !/^[a-z][a-z0-9-]*$/i.test(tag) || tag === "html" || tag === "head" || tag === "body") return null;
+  const attrs = [];
+  for (const a of TH_LOCATE_ATTRS) {
+    let v = null;
+    try { v = el.getAttribute(a); } catch {}
+    if (v && v.length <= 200) attrs.push([a, v]);
+  }
+  const chain = [];
+  for (let n = el.parentElement; n && chain.length < 16; n = n.parentElement) {
+    chain.push(thTagSig(n));
+    if (n.localName === "body") break;
+  }
+  const needle = { kind: "tag", tag, cls: thAuthoredClasses(el), attrs, text: thLeadText(el), self: thTagSig(el).idx, chain, tiers: {} };
+  // Where the element sits among the live elements that fit each tier. When
+  // the source holds as many, the same position is a strong extra hint.
+  let same = [];
+  try { same = Array.from(doc.getElementsByTagName(tag)).filter(n => n.localName === tag); } catch {}
+  for (const tier of thTagTierList(needle)) {
+    const fits = same.filter(n => thTagFits(n, needle, tier));
+    needle.tiers[tier] = { nth: fits.indexOf(el), count: fits.length };
+  }
+  return needle;
+}
+
+// The last file searched, parsed, every element stamped with the offset of
+// its `<` in the original bytes. The stamp is unquoted digits followed by a
+// space, so it is harmless where the scan lands inside an attribute value or
+// a script and keeps `<path/>` self-closing.
+let _thSrcDom = { text: null, doc: null };
+function thSourceDom(text) {
+  if (_thSrcDom.text === text) return _thSrcDom.doc;
+  let doc = null;
+  try {
+    const parts = [];
+    const rx = /<[a-zA-Z][a-zA-Z0-9-]*(?=[\s/>])/g;
+    let last = 0, m;
+    while ((m = rx.exec(text))) {
+      const at = m.index + m[0].length;
+      parts.push(text.slice(last, at), ` data-th-src-at=${m.index} `);
+      last = at;
+    }
+    parts.push(text.slice(last));
+    doc = new DOMParser().parseFromString(parts.join(""), "text/html");
+  } catch { doc = null; }
+  _thSrcDom = { text, doc };
+  return doc;
+}
+function thLocateTag(text, needle) {
+  if (!needle.tag || !/<[a-zA-Z]/.test(text)) return null;
+  const doc = thSourceDom(text);
+  if (!doc) return null;
+  let all = [];
+  try {
+    all = Array.from(doc.getElementsByTagName(needle.tag))
+      .filter(n => n.localName === needle.tag && n.hasAttribute("data-th-src-at"));
+  } catch { return null; }
+  // An id on the way up names a container the author wrote. When the source
+  // has it, the element must sit inside it. When it is there but holds
+  // nothing that fits, a script filled it: say so, and name the container.
+  let scope = null, scopeId = "";
+  for (const want of needle.chain || []) {
+    if (!want.id) continue;
+    try { scope = doc.getElementById(want.id); } catch { scope = null; }
+    if (scope) { scopeId = want.id; break; }
+  }
+  if (scope) all = all.filter(n => scope.contains(n));
+  for (const tier of thTagTierList(needle)) {
+    const cands = all.filter(n => thTagFits(n, needle, tier));
+    if (!cands.length) continue;
+    const hint = needle.tiers && needle.tiers[tier];
+    let best = null, bestScore = -Infinity;
+    cands.forEach((c, k) => {
+      let score = (hint && hint.count === cands.length && hint.nth === k) ? 3 : 0;
+      if (thTagSig(c).idx === needle.self) score += 1;
+      let n = c.parentElement;
+      for (const want of needle.chain || []) {
+        if (!n) { score -= 1; break; }
+        const got = thTagSig(n);
+        score += got.tag === want.tag ? 1 : -1;
+        if (want.id || got.id) score += want.id === got.id ? 3 : -3;
+        if (got.cls === want.cls) score += 1;
+        if (got.idx === want.idx) score += 1;
+        n = n.parentElement;
+      }
+      if (score > bestScore) { bestScore = score; best = c; }
+    });
+    const i = parseInt(best.getAttribute("data-th-src-at"), 10);
+    if (!(i >= 0)) return null;
+    const end = text.indexOf(">", i);
+    return { i, len: (end > i ? end + 1 : i + 1) - i };
+  }
+  return scope ? { scripted: `id="${scopeId}"` } : null;
+}
+
+// Where `needle` sits in `text`: { i, len } or null. A string needle is the
+// first whitespace-tolerant hit (thFindNeedle); a start-tag needle from
+// thTagNeedle is the start tag thLocateTag picks, or { scripted } when the
+// element's container is in the file but empty (a script renders it).
+function thLocateNeedle(text, needle) {
+  if (!text || !needle) return null;
+  if (typeof needle === "string") {
+    const i = thFindNeedle(text, needle);
+    return i < 0 ? null : { i, len: thNormText(needle).length };
+  }
+  return needle.kind === "tag" ? thLocateTag(text, needle) : null;
+}
+
+// Files a page loads, as source/ paths: its scripts, stylesheets and other
+// local src/href targets, resolved against the page's own folder. Searched
+// right after the page so text a script renders is found in that script
+// before an unrelated file that happens to spell the same words.
+function thPageRefs(pagePath, html) {
+  if (!pagePath || !html) return [];
+  const dir = pagePath.split("/").slice(0, -1);
+  const out = [];
+  const rx = /\s(?:src|href)\s*=\s*["']([^"'#?]+)/gi;
+  let m;
+  while ((m = rx.exec(html))) {
+    const ref = m[1].trim();
+    if (!ref || /^[a-z][a-z0-9+.-]*:/i.test(ref) || ref.startsWith("//") || ref.startsWith("/")) continue;
+    if (!/\.(html?|css|js|mjs|json|svg|txt|md)$/i.test(ref)) continue;
+    const parts = dir.slice();
+    for (const seg of ref.split("/")) {
+      if (!seg || seg === ".") continue;
+      if (seg === "..") parts.pop(); else parts.push(seg);
+    }
+    const p = parts.join("/");
+    if (p.startsWith("source/") && !out.includes(p)) out.push(p);
   }
   return out;
 }
@@ -79961,20 +80163,21 @@ function WorkflowCodePanel({ node, onClose, zoom, focus, closing, offsetX, picke
       return;
     }
     let alive = true;
-    // Search order: the caller's starting file, then whatever tab is already
-    // open, then the rest of the panel's list (index.html sorts first where
-    // `files` is built). Capped so one pick inside a large prototype can
-    // never turn into a hundred fetches.
+    // Search order: the caller's starting file (the page on show), then the
+    // files that page loads (a script that renders the text), then whatever
+    // tab is already open, then the rest of the panel's list (index.html
+    // sorts first where `files` is built). Capped so one pick inside a large
+    // prototype can never turn into a hundred fetches.
     const order = [];
     const pushPath = (pp) => { if (pp && !order.includes(pp)) order.push(pp); };
-    pushPath(focus.path);
-    pushPath(activePathRef.current);
-    (filesRef.current || []).forEach(f => pushPath(f.path));
+    const rest = [activePathRef.current, ...(filesRef.current || []).map(f => f.path)];
     (async () => {
-      for (const path of order.slice(0, 40)) {
+      const texts = new Map();
+      // Prefer what the user is actually looking at: an unsaved draft, else
+      // the cached clean bytes, else fetch. Each file is read once per search.
+      const read = async (path) => {
+        if (texts.has(path)) return texts.get(path);
         let text = null;
-        // Prefer what the user is actually looking at: an unsaved draft,
-        // else the cached clean bytes, else fetch.
         if (Object.prototype.hasOwnProperty.call(draftsRef.current, path)) {
           text = draftsRef.current[path];
         } else {
@@ -79987,19 +80190,57 @@ function WorkflowCodePanel({ node, onClose, zoom, focus, closing, offsetX, picke
             const r = await fetch(u + (u.includes("?") ? "&" : "?") + "_c=" + Date.now());
             text = r.ok ? await r.text() : null;
           } catch { text = null; }
-          if (!alive) return;
         }
-        if (text == null) continue;
-        for (const n of needles) {
-          if (thFindNeedle(text, n) >= 0) {
+        texts.set(path, text);
+        return text;
+      };
+      // 1. The page on show, every needle in turn. When the start-tag needle
+      //    finds the element's container empty in the source (a script fills
+      //    it), the page pass stops there: the page's own text needles would
+      //    only hit prose that happens to share the words. The container is
+      //    kept as the answer of last resort.
+      let fallback = null;
+      if (focus.path) {
+        const text = await read(focus.path);
+        if (!alive) return;
+        if (text != null) {
+          thPageRefs(focus.path, text).forEach(pushPath);
+          for (const n of needles) {
+            const hit = thLocateNeedle(text, n);
+            if (!hit) continue;
+            if (hit.scripted) { fallback = { path: focus.path, needle: hit.scripted }; break; }
+            setFocusHit({ token, path: focus.path, needle: n, select });
+            return;
+          }
+        }
+      }
+      rest.forEach(pushPath);
+      // 2. Every other file, needle by needle, so the element's text in a
+      //    script beats its class name in a stylesheet listed earlier. A
+      //    start-tag needle describes an element of the page on show, so it
+      //    only searches other files when no page is known, and then only
+      //    HTML ones.
+      const others = order.filter(pp => pp !== focus.path).slice(0, 40);
+      for (const n of needles) {
+        const tag = typeof n !== "string";
+        if (tag && focus.path) continue;
+        for (const path of others) {
+          if (tag && !/\.html?$/i.test(path)) continue;
+          const text = await read(path);
+          if (!alive) return;
+          if (text == null) continue;
+          const hit = thLocateNeedle(text, n);
+          if (hit && !hit.scripted) {
             setFocusHit({ token, path, needle: n, select });
             return;
           }
         }
       }
+      if (!alive) return;
+      if (fallback) { setFocusHit({ token, path: fallback.path, needle: fallback.needle, select }); return; }
       // Nothing matched anywhere. Still honour an explicit file request so
       // the panel at least lands on the right tab; drop any stale band.
-      if (alive) setFocusHit(focus.path ? { token, path: focus.path, needle: null, select } : null);
+      setFocusHit(focus.path ? { token, path: focus.path, needle: null, select } : null);
     })();
     return () => { alive = false; };
   }, [focusReq && focusReq.token]);
@@ -80020,9 +80261,9 @@ function WorkflowCodePanel({ node, onClose, zoom, focus, closing, offsetX, picke
     if (!cur || cur.loading || cur.error) return;
     const ta = textareaRef.current;
     if (!ta) return;
-    const i = thFindNeedle(displayText, focusHit.needle);
-    if (i < 0) { setHitLine(null); return; }
-    const len = thNormText(focusHit.needle).length;
+    const hit = thLocateNeedle(displayText, focusHit.needle);
+    if (!hit || hit.scripted) { setHitLine(null); return; }
+    const { i, len } = hit;
     const line = displayText.slice(0, i).split("\n").length;   // 1-based
     const raf = requestAnimationFrame(() => {
       try {
