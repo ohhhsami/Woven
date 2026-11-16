@@ -28433,8 +28433,10 @@ class H(http.server.SimpleHTTPRequestHandler):
         text = body.get("text")
         if not isinstance(text, str):
             return self._reply(400, {"error": "text must be a string"})
+        if rel.startswith("design-systems/"):
+            return self._write_ds_text(project_root, rel, text)
         if not rel.startswith("source/"):
-            return self._reply(400, {"error": "path must start with source/"})
+            return self._reply(400, {"error": "path must start with source/ or design-systems/"})
         try:
             abs_path = _safe_join(project_root, rel)
         except Exception as e:
@@ -28448,6 +28450,74 @@ class H(http.server.SimpleHTTPRequestHandler):
         except OSError as e:
             return self._reply(500, {"error": f"write failed: {e}"})
         return self._reply(200, {"ok": True, "path": rel, "size": len(text.encode("utf-8"))})
+
+    # The code panel's save for a design-system file a page loads (its CSS, its
+    # runtime JS). build/ is generated from the block folders, so it is refused
+    # with the way to the real source. A document DS's trio file goes through
+    # the trio writer, so the version, meta and editor mirror follow the edit.
+    # A component DS's block file rebuilds build/ inside the same history entry,
+    # the way the agent write hook (.claude/hooks/ds-check-on-write.py) does.
+    # Everything else (a legacy sheet, a document DS's shell CSS) is written as is.
+    _DS_TEXT_EXTS = (".css", ".js", ".mjs", ".html", ".htm", ".json", ".md", ".svg", ".txt")
+    _DS_SOURCE_DIRS = ("components", "patterns", "shells", "tokens", "foundations", "themes", "services", "icons")
+
+    def _write_ds_text(self, project_root, rel, text):
+        parts = rel.split("/")
+        if len(parts) < 3 or any(p in ("", ".", "..") for p in parts) or not SLUG_OK.match(parts[1]):
+            return self._reply(400, {"error": "path must name a file inside design-systems/<id>/"})
+        if not rel.lower().endswith(self._DS_TEXT_EXTS):
+            return self._reply(400, {"error": "only text files (css, js, html, json, md, svg, txt) can be written here"})
+        ds_id, top, inner = parts[1], parts[2], "/".join(parts[2:])
+        try:
+            ds_dir = _safe_join(project_root, "design-systems", ds_id)
+            abs_path = _safe_join(project_root, rel)
+        except Exception as e:
+            return self._reply(400, {"error": f"path resolution failed: {e}"})
+        if not os.path.isdir(ds_dir):
+            return self._reply(404, {"error": f"no design system at design-systems/{ds_id}/"})
+        meta = self._design_system_read_meta(ds_dir)
+        component = meta.get("kind") == "component"
+        if top.startswith(".") or top == "build" or (component and inner == "gallery.html"):
+            return self._reply(400, {"error": f"design-systems/{ds_id}/{inner} is generated from the design system's "
+                                              "block folders (components/, patterns/, tokens/, ...). Edit the block's own file."})
+        size = len(text.encode("utf-8"))
+        if not component and inner in ("styles.css", "gallery.html", "DESIGN.md"):
+            trio = {n: self._design_system_read_file(ds_dir, n) for n in ("styles.css", "gallery.html", "DESIGN.md")}
+            trio[inner] = text
+            try:
+                res = self._ds_write_into_project(
+                    project_root, ds_id, trio["styles.css"], trio["gallery.html"], trio["DESIGN.md"],
+                    meta.get("label") or "v1", history_label=f"Write {rel}", mirror_note="code panel edit")
+            except RuntimeError as e:
+                return self._reply(500, {"error": str(e)})
+            return self._reply(200, {"ok": True, "path": rel, "size": size, "version": res["version"]})
+        rebuild = component and (top in self._DS_SOURCE_DIRS or inner == "meta.json")
+        build_rels = []
+        if rebuild:
+            build_rels = [f"design-systems/{ds_id}/build/{n}"
+                          for n in ("ds.css", "ds-runtime.js", "manifest.json", "CATALOG.md", "gallery.html")]
+            build_rels.append(f"design-systems/{ds_id}/gallery.html")
+        os.makedirs(os.path.dirname(abs_path), exist_ok=True)
+        build_error = None
+        try:
+            with _history_bracket(project_root, [rel] + build_rels,
+                                   kind="ui-edit", label=f"Write {rel}", source="editor"):
+                with open(abs_path, "w", encoding="utf-8") as f: f.write(text)
+                if rebuild:
+                    try:
+                        tools = os.path.join(EDITOR_DIR, "tools", "ds")
+                        if tools not in sys.path:
+                            sys.path.insert(0, tools)
+                        import build_ds
+                        build_ds.build(ds_dir)
+                    except Exception as e:
+                        build_error = str(e) or type(e).__name__
+        except OSError as e:
+            return self._reply(500, {"error": f"write failed: {e}"})
+        if build_error:
+            return self._reply(500, {"error": f"saved {rel}, but the design system did not rebuild: {build_error}"})
+        return self._reply(200, {"ok": True, "path": rel, "size": size,
+                                 "rebuilt": [p for p in build_rels if os.path.isfile(os.path.join(project_root, p))]})
 
     # Render an immutable shot snapshot and atomically publish its MP4.
     def _render_3d(self, qs):

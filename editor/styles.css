@@ -29131,6 +29131,15 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
   text-overflow: ellipsis;
 }
 .workflow-code-panel-tab:hover { color: var(--text); background: var(--surface); }
+/* The page on show and the files it loads lead the row; a rule sets them off
+   from the rest of the folder. */
+.workflow-code-panel-tab.is-related { color: var(--text-muted, var(--text)); }
+.workflow-code-panel-tabsep {
+  flex: 0 0 auto;
+  width: 2px;
+  align-self: stretch;
+  background: var(--border-strong, var(--border));
+}
 .workflow-code-panel-tab.is-active {
   color: var(--accent);
   background: var(--surface);
@@ -29245,6 +29254,14 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
   background: color-mix(in srgb, var(--success, #2ecc71) 22%, var(--surface));
   border-color: color-mix(in srgb, var(--success, #2ecc71) 50%, var(--border));
   color: var(--success, #2ecc71);
+}
+.workflow-code-panel-note {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+  font: 11px/1.4 var(--font-sans, inherit);
+  color: var(--text-faint);
+  flex: 0 0 auto;
 }
 .workflow-code-panel-savebar {
   display: flex;

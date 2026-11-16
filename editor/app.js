@@ -43795,6 +43795,71 @@ function wfFindPickHost(id) {
   return null;
 }
 
+/* The source page a node's frame shows, as a project path. In selection mode
+   the frame is a script-free srcdoc copy (location about:srcdoc), and only
+   its authoring marker names the page. */
+function wfFramePagePath(ifr) {
+  if (!ifr) return null;
+  try {
+    const authoring = window.WovenEdit && WovenEdit.sourcePath(ifr);
+    if (authoring) return authoring;
+  } catch {}
+  try {
+    const loc = ifr.contentWindow && ifr.contentWindow.location;
+    if (loc && loc.pathname) {
+      let p = decodeURIComponent(loc.pathname).replace(/^\/+/, "");
+      if (p.endsWith("/")) p += "index.html";
+      if (p.startsWith("source/") && /\.html?$/i.test(p)) return p;
+    }
+  } catch {}
+  return null;
+}
+
+/* Reload, in place, every stylesheet in a frame that is one of `paths` or
+   pulls one in through @import, so a CSS save shows without reloading the
+   page: a selection, a picked element and unsaved inspector edits all stay.
+   Each <link> is cloned with a cache-busting href and the old one is removed
+   once the new one has loaded, so the page never flashes unstyled. The clone
+   keeps the original href in data-th-sheet-swap; pickSerializeClean puts it
+   back, so a saved page never carries the busted URL. */
+const wfSwappingSheets = new WeakSet();
+function wfSwapFrameSheets(ifr, paths) {
+  let doc;
+  try { doc = ifr && ifr.contentDocument; } catch { return 0; }
+  if (!doc || !paths || !paths.length) return 0;
+  const want = new Set(paths);
+  const pathOf = (href) => {
+    try { return decodeURIComponent(new URL(href, doc.baseURI).pathname).replace(/^\/+/, ""); }
+    catch { return null; }
+  };
+  const loads = (sheet, depth) => {
+    if (!sheet || depth > 4) return false;
+    if (sheet.href && want.has(pathOf(sheet.href))) return true;
+    let rules;
+    try { rules = sheet.cssRules; } catch { return false; }
+    for (const r of rules) {
+      if (r.type === 3 /* CSSRule.IMPORT_RULE */ && loads(r.styleSheet, depth + 1)) return true;
+    }
+    return false;
+  };
+  let n = 0;
+  for (const link of Array.from(doc.querySelectorAll('link[rel~="stylesheet"][href]'))) {
+    if (wfSwappingSheets.has(link)) continue;   // already on its way out
+    if (!want.has(pathOf(link.href)) && !loads(link.sheet, 0)) continue;
+    wfSwappingSheets.add(link);
+    const orig = link.getAttribute("data-th-sheet-swap") || link.getAttribute("href");
+    const next = link.cloneNode(false);
+    next.setAttribute("data-th-sheet-swap", orig);
+    next.setAttribute("href", orig + (orig.includes("?") ? "&" : "?") + "_wfc=" + Date.now());
+    const drop = () => { try { link.remove(); } catch {} };
+    next.addEventListener("load", drop, { once: true });
+    next.addEventListener("error", () => { try { next.remove(); } catch {} }, { once: true });
+    link.after(next);
+    n++;
+  }
+  return n;
+}
+
 /* Cheap FNV-1a over a string. Only ever compared against itself - the draft
    flow uses it to answer "did the file this draft was forked from change". */
 function wfHashText(s) {
@@ -44565,6 +44630,12 @@ function pickSerializeClean(doc) {
   if (!doc || !doc.documentElement) return "";
   const clone = doc.documentElement.cloneNode(true);
   clone.querySelectorAll('meta[name="woven-source-revision"]').forEach(n => n.remove());
+  // A stylesheet the code panel reloaded in place (wfSwapFrameSheets) goes
+  // back to the href the page wrote.
+  clone.querySelectorAll("link[data-th-sheet-swap]").forEach(l => {
+    l.setAttribute("href", l.getAttribute("data-th-sheet-swap"));
+    l.removeAttribute("data-th-sheet-swap");
+  });
   try {
     // Drop the injected style block(s). querySelectorAll returns a static
     // NodeList over the clone, so iterating-and-removing is safe.
@@ -57391,16 +57462,8 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
   }, []);
   const _resolveIframePathFor = useCallback((ifr) => {
     if (!ifr) return null;
-    const authoringPath = WovenEdit.sourcePath(ifr);
-    if (authoringPath) return authoringPath;
-    try {
-      const loc = ifr.contentWindow && ifr.contentWindow.location;
-      if (loc && loc.pathname) {
-        let p = loc.pathname.replace(/^\/+/, "");
-        if (p.endsWith("/")) p += "index.html";
-        if (p.startsWith("source/") && (p.endsWith(".html") || p.endsWith(".htm"))) return p;
-      }
-    } catch {}
+    const page = wfFramePagePath(ifr);
+    if (page) return page;
     const aid = ifr.getAttribute("data-asset-id");
     if (aid) {
       const nd = (data.nodes || []).find(n => n.id === aid);
@@ -77031,23 +77094,90 @@ function thLocateNeedle(text, needle) {
 // before an unrelated file that happens to spell the same words.
 function thPageRefs(pagePath, html) {
   if (!pagePath || !html) return [];
-  const dir = pagePath.split("/").slice(0, -1);
   const out = [];
   const rx = /\s(?:src|href)\s*=\s*["']([^"'#?]+)/gi;
   let m;
   while ((m = rx.exec(html))) {
-    const ref = m[1].trim();
-    if (!ref || /^[a-z][a-z0-9+.-]*:/i.test(ref) || ref.startsWith("//") || ref.startsWith("/")) continue;
-    if (!/\.(html?|css|js|mjs|json|svg|txt|md)$/i.test(ref)) continue;
-    const parts = dir.slice();
-    for (const seg of ref.split("/")) {
-      if (!seg || seg === ".") continue;
-      if (seg === "..") parts.pop(); else parts.push(seg);
-    }
-    const p = parts.join("/");
-    if (p.startsWith("source/") && !out.includes(p)) out.push(p);
+    if (!/\.(html?|css|js|mjs|json|svg|txt|md)$/i.test(m[1].trim())) continue;
+    const p = thResolveRef(pagePath, m[1]);
+    if (p && p.startsWith("source/") && !out.includes(p)) out.push(p);
   }
   return out;
+}
+
+// A relative reference written in `fromPath`, as a project path. Null for
+// absolute, protocol and data references.
+function thResolveRef(fromPath, ref) {
+  ref = String(ref || "").trim().replace(/[?#].*$/, "");
+  if (!ref || /^[a-z][a-z0-9+.-]*:/i.test(ref) || ref.startsWith("//") || ref.startsWith("/")) return null;
+  const parts = String(fromPath || "").split("/").slice(0, -1);
+  for (const seg of ref.split("/")) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") { if (!parts.length) return null; parts.pop(); }
+    else parts.push(seg);
+  }
+  return parts.join("/") || null;
+}
+
+// The stylesheets and scripts a page loads, in document order, as project
+// paths: the code panel's own tabs for the page on show. Unlike thPageRefs
+// it leaves out links to other pages and follows the page into its design
+// system, the other folder its CSS comes from. A <style> block's @import
+// counts as a stylesheet.
+function thPageAssets(pagePath, html) {
+  if (!pagePath || !html) return [];
+  const out = [];
+  const add = (p) => {
+    if (p && /^(source|design-systems)\//.test(p) && !out.includes(p)) out.push(p);
+  };
+  const rx = /<(link|script|style)\b([^>]*)>/gi;
+  let m;
+  while ((m = rx.exec(html))) {
+    const tag = m[1].toLowerCase(), attrs = m[2];
+    const attr = (name) => {
+      const a = new RegExp("\\s" + name + "\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))", "i").exec(attrs);
+      return a ? (a[1] != null ? a[1] : a[2] != null ? a[2] : a[3]) : null;
+    };
+    if (tag === "link") {
+      if (/(^|\s)stylesheet(\s|$)/i.test(attr("rel") || "")) add(thResolveRef(pagePath, attr("href")));
+    } else if (tag === "script") {
+      add(thResolveRef(pagePath, attr("src")));
+    } else {
+      const end = html.toLowerCase().indexOf("</style", rx.lastIndex);
+      thCssImports(pagePath, html.slice(rx.lastIndex, end < 0 ? undefined : end)).forEach(add);
+    }
+  }
+  return out;
+}
+
+// The sheets a stylesheet pulls in with @import, as project paths.
+function thCssImports(cssPath, css) {
+  const out = [];
+  const rx = /@import\s+(?:url\(\s*)?["']?([^"')\s;]+)/gi;
+  let m;
+  while ((m = rx.exec(css || ""))) {
+    const p = thResolveRef(cssPath, m[1]);
+    if (p && !out.includes(p)) out.push(p);
+  }
+  return out;
+}
+
+// A design system's build/ is generated from its block folders: the code
+// panel shows it read-only and sends edits to the block's own file.
+function thIsGeneratedDsFile(p) {
+  return /^design-systems\/[^/]+\/build\//.test(p || "");
+}
+
+// The block file a line of a generated design-system stylesheet came from.
+// build_ds.py heads every block with a comment naming its file, relative to
+// the design system's folder: the last such comment above `at`.
+function thDsBlockFileAt(builtPath, css, at) {
+  const ds = /^design-systems\/[^/]+\//.exec(builtPath || "");
+  if (!ds || !css) return null;
+  const rx = /^\/\* ((?:components|patterns|shells|tokens|foundations|themes|services|icons)\/\S+\.css) \*\/$/gm;
+  let m, hit = null;
+  while ((m = rx.exec(css)) && m.index <= at) hit = m[1];
+  return hit ? ds[0] + hit : null;
 }
 
 // First index of `needle` in `text`, tolerant of whitespace differences
@@ -79908,7 +80038,18 @@ function WorkflowLiveCssView({ findHost, picked, onOpenSource, hint }) {
    the source panel steps aside instead of being covered by it. */
 function WorkflowCodePanel({ node, onClose, zoom, focus, closing, offsetX, picked }) {
   const [files, setFiles] = useState([]);          // [{ path, label }]
-  const [activeIdx, setActiveIdx] = useState(0);
+  // The open tab, by path (null = the first tab). Tabs are re-ordered as the
+  // page on show changes, so an index would drift onto another file.
+  const [activeKey, setActiveKey] = useState(null);
+  // The page on show and the CSS/JS it loads (project paths, page first).
+  // They lead the tab row, so the files that style and script what the user
+  // is looking at are one click away, design-system files included, even
+  // in a prototype folder of a hundred pages.
+  const [pagePath, setPagePath] = useState(null);
+  const [related, setRelated] = useState([]);
+  // Files a locate landed on that are not in the list (a design-system block
+  // a generated stylesheet points at). Opened as tabs after the page's own.
+  const [opened, setOpened] = useState([]);
   // "source" = the file's bytes. "css" = the CSS the RENDERED page resolved,
   // read live out of the node's iframe. The two answer different questions,
   // and for a page whose markup is built by JS only the second one is true.
@@ -79983,21 +80124,85 @@ function WorkflowCodePanel({ node, onClose, zoom, focus, closing, offsetX, picke
             return a.label.localeCompare(b.label);
           });
           setFiles(items);
-          setActiveIdx(0);
+          setActiveKey(null);
         })
         .catch(() => { if (alive) { setFiles([]); } });
     } else if (node.path) {
       const { fetch: fp, save: sp } = _assetPaths(node);
       const label = (sp || fp || "").split("/").pop();
       setFiles([{ path: fp, savePath: sp, label }]);
-      setActiveIdx(0);
+      setActiveKey(null);
     }
     return () => { alive = false; };
   }, [node.id, node.kind, node.path, node.activeVersionId, branch, isProto]);
 
+  // 1.5 The page on show. A prototype's frame can navigate, so it is read
+  //     off the node's own frame (polled: a link click inside the frame
+  //     raises nothing the canvas hears) and set outright by every pick. An
+  //     HTML asset is its own page, at its canonical path.
+  const ownPage = !isProto && /\.html?$/i.test(node.path || "") ? (_assetPaths(node).save || null) : null;
+  useEffect(() => {
+    if (!isProto) return;
+    const look = () => {
+      const p = wfFramePagePath(wfFindPickHost(node.id));
+      if (p) setPagePath(prev => prev === p ? prev : p);
+    };
+    look();
+    const t = setInterval(look, 1000);
+    return () => clearInterval(t);
+  }, [node.id, isProto]);
+  useEffect(() => { if (focus && focus.path) setPagePath(focus.path); }, [focus && focus.token]);
+  const page = isProto ? pagePath : ownPage;
+  useEffect(() => {
+    if (!page) { setRelated([]); return; }
+    let alive = true;
+    const get = async (p) => {
+      try {
+        const u = apiUrl("/" + p);
+        const r = await fetch(u + (u.includes("?") ? "&" : "?") + "_c=" + Date.now());
+        return r.ok ? await r.text() : null;
+      } catch { return null; }
+    };
+    (async () => {
+      const html = await get(page);
+      if (!alive) return;
+      const out = [page];
+      // Each stylesheet, then the sheets it @imports, so a design system's
+      // shim sits right before the sheet it loads.
+      const visit = async (p, depth) => {
+        if (out.includes(p) || out.length >= 30) return;
+        out.push(p);
+        if (depth >= 3 || !/\.css$/i.test(p)) return;
+        const css = await get(p);
+        if (!alive || css == null) return;
+        for (const q of thCssImports(p, css)) await visit(q, depth + 1);
+      };
+      if (html != null) for (const p of thPageAssets(page, html)) await visit(p, 0);
+      if (alive) setRelated(out);
+    })();
+    return () => { alive = false; };
+  }, [page]);
+  // The tab row: the page and what it loads, then files a locate opened, then
+  // the rest of the folder.
+  const tabs = useMemo(() => {
+    const head = [...related, ...opened.filter(p => !related.includes(p))];
+    if (!head.length) return files;
+    const label = (p) => p.startsWith(`source/${branch}/`) ? p.slice(branch.length + 8)
+      : p.startsWith("design-systems/") ? p.slice("design-systems/".length)
+      : p.replace(/^source\//, "");
+    const lead = head.map((p, i) => {
+      const own = files.find(f => f.path === p || f.savePath === p);
+      return { ...(own || { path: p, savePath: p, label: label(p) }),
+        related: i < related.length, generated: thIsGeneratedDsFile(p) };
+    });
+    const taken = new Set(lead.flatMap(f => [f.path, f.savePath]));
+    return [...lead, ...files.filter(f => !taken.has(f.path) && !taken.has(f.savePath))];
+  }, [files, related, opened, branch]);
+  const activeFile = tabs.find(f => f.path === activeKey) || tabs[0] || null;
+
   // 2. Lazily fetch each tab's text on first activation. Cached in `bodies`
   //    so flipping back to a previously-viewed file is instant.
-  const activePath = files[activeIdx] && files[activeIdx].path;
+  const activePath = activeFile ? activeFile.path : null;
   useEffect(() => {
     if (!activePath) return;
     if (bodies[activePath] && !bodies[activePath].error) return;
@@ -80104,6 +80309,7 @@ function WorkflowCodePanel({ node, onClose, zoom, focus, closing, offsetX, picke
   const displayText = hasDraft ? drafts[activePath] : cleanText;
   const dirty = hasDraft && drafts[activePath] !== cleanText;
   const editable = !!activePath && cur && !cur.loading && !cur.error;
+  const readOnly = !!(activeFile && activeFile.generated);
 
   // ── Live CSS view plumbing ────────────────────────────────────────────
   // The CSS half reads the node's OWN iframe, resolved fresh on every read
@@ -80119,7 +80325,7 @@ function WorkflowCodePanel({ node, onClose, zoom, focus, closing, offsetX, picke
      href names the file when there is one; a run-time-injected <style> has no
      href, so we hand the selector to the same cross-file search the pick
      locate uses and let it find the file that spells it. */
-  const openRuleInSource = useCallback((rule) => {
+  const openRuleInSource = useCallback(async (rule) => {
     if (!rule) return;
     const full = rule.kind === "style" ? (rule.selector || "") : (rule.label || "");
     const first = wfCssSplitSelector(full)[0] || full;
@@ -80129,21 +80335,32 @@ function WorkflowCodePanel({ node, onClose, zoom, focus, closing, offsetX, picke
     if (rule.href) {
       try {
         const want = decodeURIComponent(new URL(rule.href).pathname).replace(/^\//, "");
-        const hit = files.find(f => f.path === want || f.path.endsWith("/" + want) || want.endsWith(f.path));
-        if (hit) path = hit.path;
+        const hit = tabs.find(f => f.path === want || f.path.endsWith("/" + want) || want.endsWith(f.path));
+        path = hit ? hit.path : (/^(source|design-systems)\//.test(want) ? want : null);
+      } catch {}
+    }
+    // A rule in a design system's generated sheet is edited in the block file
+    // it was built from.
+    if (path && thIsGeneratedDsFile(path)) {
+      try {
+        const u = apiUrl("/" + path);
+        const r = await fetch(u + (u.includes("?") ? "&" : "?") + "_c=" + Date.now());
+        const css = r.ok ? await r.text() : "";
+        const block = thDsBlockFileAt(path, css, thFindNeedle(css, needle));
+        if (block) path = block;
       } catch {}
     }
     setViewMode("source");
     setSelfFocus({ token: "L" + (++selfFocusNRef.current), path, needle, select: false });
-  }, [files]);
+  }, [tabs]);
 
   const save = async () => {
-    if (!activePath || !dirty || saving) return;
-    const activeFile = files[activeIdx];
+    if (!activePath || !dirty || saving || readOnly) return;
     const savePath = (activeFile && activeFile.savePath) || activePath;
-    // /__write_text only accepts paths under source/. A version snapshot
-    // (workflow/views/...) without a canonical fallback can't be saved.
-    if (!savePath || !savePath.startsWith("source/")) {
+    // /__write_text accepts paths under source/ and design-systems/. A
+    // version snapshot (workflow/views/...) without a canonical fallback
+    // can't be saved.
+    if (!savePath || !/^(source|design-systems)\//.test(savePath)) {
       setSaveError("This file lives only inside a version snapshot - save target unknown. Open a fresh version or check the asset's canonical path.");
       return;
     }
@@ -80156,20 +80373,27 @@ function WorkflowCodePanel({ node, onClose, zoom, focus, closing, offsetX, picke
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ path: savePath, text }),
       });
-      if (!r.ok) {
-        const j = await r.json().catch(() => ({}));
-        throw new Error(j.error || `HTTP ${r.status}`);
-      }
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      // A design system's block file rebuilds its generated sheet.
+      const changed = [savePath, ...(Array.isArray(j.rebuilt) ? j.rebuilt : [])];
       // Promote the draft to the cache so the diff resolves to clean.
       setBodies(b => ({ ...b, [activePath]: { text, loading: false, error: null } }));
       setDrafts(d => { const nd = { ...d }; delete nd[activePath]; return nd; });
       setSaveFlash("saved");
       setTimeout(() => setSaveFlash(f => f === "saved" ? null : f), 1200);
+      // A stylesheet is swapped in place in this node's frame, so a pick and
+      // any unsaved inspector edits survive. A script the page loads only
+      // runs again on a reload, so the page goes into the broadcast too
+      // (the frame still skips the reload while selection mode is on).
+      const sheets = changed.filter(pp => /\.css$/i.test(pp));
+      if (sheets.length) wfSwapFrameSheets(wfFindPickHost(node.id), sheets);
+      const reloadPage = page && related.includes(savePath) && !/\.css$/i.test(savePath) ? [page] : [];
       // Broadcast on BOTH the display path (so this panel re-fetches)
       // and the save path (so other iframes / preview cards refresh).
       try {
         window.dispatchEvent(new CustomEvent("th:asset-refresh",
-          { detail: { paths: [activePath, savePath] } }));
+          { detail: { paths: [...new Set([activePath, ...changed, ...reloadPage])] } }));
       } catch {}
     } catch (err) {
       setSaveError(String((err && err.message) || err));
@@ -80187,7 +80411,7 @@ function WorkflowCodePanel({ node, onClose, zoom, focus, closing, offsetX, picke
       save();
     }
     // Tab inserts a tab char rather than blurring the textarea.
-    if (e.key === "Tab" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    if (e.key === "Tab" && !readOnly && !e.metaKey && !e.ctrlKey && !e.altKey) {
       e.preventDefault();
       const ta = e.currentTarget;
       const start = ta.selectionStart, end = ta.selectionEnd;
@@ -80225,7 +80449,7 @@ function WorkflowCodePanel({ node, onClose, zoom, focus, closing, offsetX, picke
   const focusReq = selfFocus || focus;
   const bodiesRef = useRef(bodies);         bodiesRef.current = bodies;
   const draftsRef = useRef(drafts);         draftsRef.current = drafts;
-  const filesRef  = useRef(files);          filesRef.current  = files;
+  const filesRef  = useRef(tabs);           filesRef.current  = tabs;
   const activePathRef = useRef(activePath); activePathRef.current = activePath;
   useEffect(() => {
     const focus = focusReq;
@@ -80330,9 +80554,13 @@ function WorkflowCodePanel({ node, onClose, zoom, focus, closing, offsetX, picke
   // Switch to the resolved file's tab…
   useEffect(() => {
     if (!focusHit || !focusHit.path) return;
-    const idx = files.findIndex(f => f.path === focusHit.path || f.savePath === focusHit.path);
-    if (idx >= 0 && idx !== activeIdx) setActiveIdx(idx);
-  }, [focusHit, files]);
+    const f = tabs.find(t => t.path === focusHit.path || t.savePath === focusHit.path);
+    if (f) { if (f.path !== activePath) setActiveKey(f.path); return; }
+    if (/^(source|design-systems)\//.test(focusHit.path)) {
+      setOpened(o => o.includes(focusHit.path) ? o : [...o, focusHit.path]);
+      setActiveKey(focusHit.path);
+    }
+  }, [focusHit, tabs]);
   // …then, once that tab's bytes are loaded, reveal the match: scroll it into
   // view, paint the highlight band, flash the panel frame. The double-click
   // caller additionally focuses + selects the range so the user can type
@@ -80413,7 +80641,7 @@ function WorkflowCodePanel({ node, onClose, zoom, focus, closing, offsetX, picke
               title="The CSS the rendered page actually resolved, read live out of the preview"
               onClick=${() => setViewMode("css")}>CSS</button>
           </div>`}
-        ${viewMode === "source" && activePath && html`
+        ${viewMode === "source" && activePath && !readOnly && html`
           <button
             type="button"
             className="workflow-code-panel-reset"
@@ -80462,18 +80690,28 @@ function WorkflowCodePanel({ node, onClose, zoom, focus, closing, offsetX, picke
           onClick=${() => onClose && onClose()}
         ><${Icon.Close}/></button>
       </div>
-      ${viewMode === "source" && files.length > 1 && html`
+      ${viewMode === "source" && tabs.length > 1 && html`
         <div className="workflow-code-panel-tabs" role="tablist">
-          ${files.map((f, i) => html`
+          ${tabs.map((f, i) => [html`
             <button
               key=${f.path}
               role="tab"
-              aria-selected=${i === activeIdx ? "true" : "false"}
-              className=${"workflow-code-panel-tab" + (i === activeIdx ? " is-active" : "")}
-              onClick=${() => setActiveIdx(i)}
+              aria-selected=${f.path === activePath ? "true" : "false"}
+              className=${"workflow-code-panel-tab" + (f.path === activePath ? " is-active" : "")
+                + (f.related ? " is-related" : "")}
+              onClick=${() => setActiveKey(f.path)}
               title=${f.path}
-            >${f.label}</button>
-          `)}
+            >${f.label}</button>`,
+            // A rule between the page's own files and the rest of the folder.
+            f.related && tabs[i + 1] && !tabs[i + 1].related
+              ? html`<span key=${"sep:" + f.path} className="workflow-code-panel-tabsep" aria-hidden="true"/>`
+              : null,
+          ])}
+        </div>
+      `}
+      ${viewMode === "source" && readOnly && html`
+        <div className="workflow-code-panel-note">
+          Generated from the design system's block files, so it is read only. In the CSS view, click a rule to open the block it comes from.
         </div>
       `}
       <div className="workflow-code-panel-body">
@@ -80500,6 +80738,7 @@ function WorkflowCodePanel({ node, onClose, zoom, focus, closing, offsetX, picke
                   autoCorrect="off"
                   autoComplete="off"
                   wrap="off"
+                  readOnly=${readOnly}
                   value=${displayText}
                   onInput=${(e) => {
                     const v = e.target.value;
