@@ -65,6 +65,67 @@
       border-color:oklch(32% 0.004 70);border-top-color:oklch(72% 0.05 250);}
   </style>
   <div id="boot-veil" aria-hidden="true"><div class="boot-veil-spinner"></div></div>
+  <!-- Landing skeleton. On the projects landing (no ?project=) the veil paints
+       the landing's header and a shimmering board instead of the spinner, so
+       the page has its shape from the first frame; <Root> then fades the veil
+       over the live landing, whose own placeholders (BoardSkeleton in board.js
+       uses this same markup) carry on until each part's data lands. The board
+       data request also starts here, in parallel with the script downloads;
+       useBoardData picks it up instead of asking again. Styles: .skel and
+       .boot-veil-landing in styles.css. -->
+  <script>
+    (function () {
+      function skel(cls, style) {
+        return '<span class="skel ' + cls + '"' + (style ? ' style="' + style + '"' : "") + "></span>";
+      }
+      // Card heights for the board placeholder (height / width), varied so it
+      // reads as a masonry and not a grid.
+      var RATIOS = [0.62, 1.2, 0.85, 1.38, 0.75, 1.05, 0.66, 1.3, 0.9, 1.15, 0.7, 1.25, 0.8, 1.1, 0.95, 1.4];
+      function board() {
+        var cards = "";
+        for (var i = 0; i < RATIOS.length; i++) {
+          cards += '<div class="bd-skel-card">' + skel("bd-skel-media", "aspect-ratio:1 / " + RATIOS[i]) +
+            '<div class="bd-skel-foot">' + skel("bd-skel-line", "width:" + (46 + (i * 17) % 38) + "%") +
+            skel("bd-skel-line is-short", "width:" + (22 + (i * 11) % 20) + "%") + "</div></div>";
+        }
+        return '<div class="ref-filter-row bd-filters">' + skel("bd-skel-lists") + skel("bd-skel-taste") +
+            skel("bd-skel-chip") + skel("bd-skel-chip is-wide") +
+            '<div class="bd-filters-end">' + skel("bd-skel-sort") + skel("bd-skel-switch") + "</div></div>" +
+          '<div class="ref-filter-row bd-filters bd-filters-sub">' + skel("bd-skel-chip is-wide") + skel("bd-skel-chip") +
+            skel("bd-skel-search") + "</div>" +
+          '<div class="bd-skel-masonry">' + cards + "</div>";
+      }
+      function header() {
+        var tabs = "";
+        for (var i = 0; i < 5; i++) tabs += '<span class="landing-tab is-icon lsk-tab">' + skel("") + "</span>";
+        return '<header class="landing-header"><div class="landing-header-inner">' +
+          '<div class="landing-brandrow">' +
+            '<span class="landing-brand"><span class="lsk-logo-glow"><span class="lsk-logo"></span></span>' +
+              '<span class="landing-brand-name">Woven</span></span>' +
+            '<div class="landing-meta"><span class="landing-meta-label">Workspace</span>' +
+              skel("lsk-path") + skel("lsk-pill") + skel("lsk-pill") + skel("lsk-gh") + skel("lsk-btn") + "</div>" +
+          "</div>" +
+          '<div class="landing-titlebar"><div class="landing-tabs">' + tabs + "</div>" +
+            '<div class="landing-titlebar-right">' + skel("lsk-act") + skel("lsk-new") + "</div></div>" +
+        "</div></header>";
+      }
+      window.WovenSkeleton = { board: board };
+      try {
+        if (new URLSearchParams(location.search).get("project")) return;
+        var veil = document.getElementById("boot-veil");
+        if (!veil) return;
+        veil.classList.add("boot-veil-landing");
+        veil.innerHTML = header() +
+          '<div class="landing-main-inner"><div class="bd-root bd-skel">' + board() + "</div></div>";
+        // Same URL useBoardData builds (apiUrl adds nothing without a project).
+        var taste = "mine";
+        try { taste = localStorage.getItem("th.board.taste") || "mine"; } catch (e) {}
+        var url = "/__catalog/board?taste=" + encodeURIComponent(taste);
+        window.__wovenPrefetch = {};
+        window.__wovenPrefetch[url] = { at: Date.now(), res: fetch(url) };
+      } catch (e) {}
+    })();
+  </script>
   <script src="https://unpkg.com/react@18.3.1/umd/react.development.js"></script>
   <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js"></script>
   <script src="https://unpkg.com/htm@3.1.1/dist/htm.umd.js"></script>

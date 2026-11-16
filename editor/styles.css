@@ -948,6 +948,90 @@ button {
   gap: 16px;
 }
 
+/* ── Shimmer placeholders ────────────────────────────────────────────────────
+   A loading part of the landing draws the SHAPE of what is coming as .skel
+   blocks, and each part swaps to its real content the moment its own data
+   lands, instead of one spinner until everything is ready. The highlight band
+   is laid out against the viewport (background-attachment: fixed), so every
+   block on screen shows ONE band sweeping across the page together rather
+   than each block running its own. Used by the boot veil's landing skeleton
+   (index.html, markup from window.WovenSkeleton) and by the React
+   placeholders (board, thumbnails, share and design-system rows). */
+@keyframes skelSweep {
+  from { background-position: -100vw 0; }
+  to   { background-position: 100vw 0; }
+}
+.skel {
+  --skel-base: color-mix(in oklab, var(--text) 7%, var(--surface));
+  --skel-band: color-mix(in oklab, var(--surface) 88%, transparent);
+  display: block;
+  flex: none;
+  border-radius: 6px;
+  background-color: var(--skel-base);
+  background-image: linear-gradient(100deg, transparent 32%, var(--skel-band) 50%, transparent 68%);
+  background-size: 100vw 100%;
+  background-repeat: no-repeat;
+  background-attachment: fixed;
+  animation: skelSweep 1.6s ease-in-out infinite;
+}
+:root[data-theme="dark"] .skel { --skel-band: color-mix(in oklab, var(--text) 7%, transparent); }
+/* On the near-black landing header, in both schemes. */
+.landing-header .skel {
+  --skel-base: rgba(255, 255, 255, 0.07);
+  --skel-band: rgba(255, 255, 255, 0.08);
+}
+@media (prefers-reduced-motion: reduce) {
+  .skel { animation: none; background-image: none; }
+}
+/* An image waiting for its bytes: the shimmer covers its box, then both
+   cross-fade (ShimmerImg in app.js). The box needs position: relative. */
+.shimmer-img-ph {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: 0;
+  pointer-events: none;
+  transition: opacity 240ms ease;
+}
+.shimmer-img-ph.is-done { opacity: 0; animation: none; }
+.shimmer-img { opacity: 0; transition: opacity 240ms ease; }
+.shimmer-img.is-loaded { opacity: 1; }
+
+/* Boot veil on the landing (no ?project=): instead of a lone spinner it paints
+   the landing's own header and a shimmering board from static HTML, before
+   any script has run. The header reuses the real header classes so it sits
+   exactly where the live one will; in the veil it is in flow (the live one is
+   absolute over a padded scroller, same geometry). */
+#boot-veil.boot-veil-landing {
+  display: block;
+  overflow: hidden;
+  background: #fff;
+  color: var(--text);
+  font-family: var(--font-sans);
+}
+:root[data-theme="dark"] #boot-veil.boot-veil-landing { background: var(--bg); }
+#boot-veil.boot-veil-landing .landing-header { position: relative; }
+.lsk-logo-glow {
+  display: block;
+  filter: drop-shadow(0 0 9px color-mix(in oklab, var(--accent) 55%, transparent));
+}
+.lsk-logo {
+  display: block;
+  width: 22px;
+  aspect-ratio: 834 / 865;
+  background: var(--accent);
+  -webkit-mask: url(favicon.svg) center / contain no-repeat;
+          mask: url(favicon.svg) center / contain no-repeat;
+}
+.lsk-path   { width: 215px; height: 27px; border-radius: var(--radius-sm); }
+.lsk-pill   { width: 64px; height: 26px; border-radius: 999px; }
+.lsk-gh     { width: 110px; height: 28px; border-radius: 4px; }
+.lsk-btn    { width: 30px; height: 30px; }
+.lsk-tab    { pointer-events: none; }
+.lsk-tab .skel { width: 18px; height: 18px; border-radius: 4px; }
+.lsk-act    { width: 44px; height: 36px; }
+.lsk-new    { width: 108px; height: 36px; }
+
 /* ── v3.5 - New-project modal (lightweight; onboarding wizard removed) ── */
 .newproj-overlay {
   position: fixed; inset: 0; z-index: 200;
@@ -34826,8 +34910,13 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
   align-items: stretch;
   gap: 14px;
 }
+/* Placeholder rows while /__shares answers (same box as a real row). */
+.shares-row-skel { pointer-events: none; }
+.shares-row-skel-thumb { width: 132px; height: 76px; border-radius: 8px; }
+.shares-row-skel-body { display: flex; flex-direction: column; justify-content: center; gap: 9px; min-width: 0; }
 /* Per-share preview thumbnail - fixed 16:9 card on the row's left edge. */
 .shares-row-thumb {
+  position: relative;
   flex: none;
   width: 132px;
   height: 76px;
@@ -36924,6 +37013,7 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
   transition: border-color 0.12s, background 0.12s;
 }
 .gds-row:hover { border-color: color-mix(in srgb, var(--accent, #2c5fff) 45%, var(--border, rgba(0,0,0,0.12))); }
+.gds-row-skel { pointer-events: none; min-height: 41px; }
 .gds-row-glyph { flex: 0 0 auto; display: flex; opacity: 0.6; }
 .gds-row-label { font-weight: 600; flex: 0 0 auto; }
 .gds-row-id { flex: 0 0 auto; font-family: var(--font-mono); font-size: 11px; opacity: 0.55; }
@@ -38664,6 +38754,26 @@ button.critique-row:hover .critique-row-go { color: var(--text-muted); }
 .bd-tag.pol-1 { color: var(--accent-text); }
 .bd-tag.pol--1 { color: var(--danger); text-decoration: line-through; }
 .bd-card-foot:nth-last-child(2) { padding-bottom: 8px; }
+/* Board placeholder (window.WovenSkeleton.board(), painted by the boot veil and
+   by BoardSkeleton): the two filter rows and a masonry of cards at the live
+   board's sizes. CSS columns at the board's column width and gap give the same
+   column count as the live masonry's ResizeObserver. */
+.bd-skel .bd-filters { flex-wrap: nowrap; }
+.bd-skel-lists  { width: 327px; height: 33px; border-radius: var(--radius); }
+.bd-skel-taste  { width: 68px; height: 31px; border-radius: var(--radius); }
+.bd-skel-chip   { width: 56px; height: 29px; border-radius: var(--radius); }
+.bd-skel-chip.is-wide { width: 120px; }
+.bd-skel-sort   { width: 78px; height: 27px; border-radius: var(--radius); }
+.bd-skel-switch { width: 66px; height: 30px; border-radius: var(--radius); }
+.bd-skel-search { width: 240px; height: 26px; margin-left: auto; border-radius: var(--radius); }
+.bd-skel-masonry { column-width: 236px; column-gap: 12px; }
+/* Same box as .bd-card, under its own name so nothing that looks up live
+   cards (.bd-card, data-card-id) ever finds a placeholder. */
+.bd-skel-card { display: flex; flex-direction: column; break-inside: avoid; margin-bottom: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; }
+.bd-skel-media { width: 100%; border-radius: 0; }
+.bd-skel-foot { display: flex; flex-direction: column; gap: 6px; padding: 10px; }
+.bd-skel-line { height: 11px; border-radius: 4px; }
+.bd-skel-line.is-short { height: 9px; }
 .bd-card-actions { position: absolute; top: 6px; right: 6px; display: flex; gap: 2px; padding: 2px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); opacity: 0; transition: opacity 120ms; }
 .bd-card:hover .bd-card-actions, .bd-card:focus-within .bd-card-actions { opacity: 1; }
 .bd-act { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--text-muted); cursor: pointer; }

@@ -34898,20 +34898,46 @@ function LandingCardThumbIframe({ src, title }) {
     ro.observe(wrap);
     return () => ro.disconnect();
   }, []);
+  const [ready, setReady] = useState(false);
   return html`
     <div ref=${wrapRef} className="landing-card-thumb-iframe-wrap">
+      <span className=${"skel shimmer-img-ph" + (ready ? " is-done" : "")} aria-hidden="true"/>
       <iframe
         ref=${iframeRef}
-        className="landing-card-thumb-iframe"
+        className=${"landing-card-thumb-iframe shimmer-img" + (ready ? " is-loaded" : "")}
         src=${src}
         title=${title}
         sandbox="allow-scripts allow-same-origin"
         scrolling="no"
         loading="lazy"
         tabIndex=${-1}
+        onLoad=${() => setReady(true)}
       />
     </div>
   `;
+}
+
+/* An <img> that holds a shimmer over its box until its bytes land, then
+   cross-fades in, so a grid of thumbnails fills in one by one instead of
+   popping. The box it sits in needs position: relative. A broken image drops
+   the shimmer too (the box's own background shows) and still reports onError.
+   The ref check covers an image the cache had complete before React's load
+   listener could fire. */
+function ShimmerImg({ className, onLoad, onError, ...rest }) {
+  const [state, setState] = useState("loading");
+  const ref = useCallback((el) => {
+    if (el && el.complete && el.naturalWidth > 0) setState("ready");
+  }, []);
+  return html`<${React.Fragment}>
+    <span className=${"skel shimmer-img-ph" + (state === "loading" ? "" : " is-done")} aria-hidden="true"/>
+    <img
+      ref=${ref}
+      ...${rest}
+      className=${(className ? className + " " : "") + "shimmer-img" + (state === "ready" ? " is-loaded" : "")}
+      onLoad=${(e) => { setState("ready"); if (onLoad) onLoad(e); }}
+      onError=${(e) => { setState("error"); if (onError) onError(e); }}
+    />
+  <//>`;
 }
 
 // Static thumbnail capture. The daemon screenshots the chosen page to
@@ -34924,7 +34950,7 @@ function LandingCardThumbShot({ projectId, version, src, title }) {
   const [failed, setFailed] = useState(false);
   if (failed) return html`<${LandingCardThumbIframe} src=${src} title=${title}/>`;
   return html`
-    <img
+    <${ShimmerImg}
       className="landing-card-thumb-img"
       src=${"/.thumbnail.png?project=" + encodeURIComponent(projectId) + "&v=" + (version || 0)}
       alt=${title}
@@ -35070,6 +35096,15 @@ function SharesLanding({ onCountChange }) {
           (or <code>brew install cloudflared</code>), then Start any share.
         </div>
       `}
+      ${!data && [0, 1, 2].map((i) => html`
+        <div className="shares-row shares-row-skel" key=${"skel" + i} aria-hidden="true">
+          <span className="skel shares-row-skel-thumb"/>
+          <div className="shares-row-skel-body">
+            <span className="skel" style=${{ width: [180, 240, 150][i] + "px", height: 13 }}/>
+            <span className="skel" style=${{ width: [260, 210, 290][i] + "px", height: 10 }}/>
+            <span className="skel" style=${{ width: 120, height: 10 }}/>
+          </div>
+        </div>`)}
       ${data && shares.length === 0 && html`
         <div className="shares-empty">
           <div className="shares-empty-glyph"><${Icon.Globe}/></div>
@@ -35107,7 +35142,7 @@ function SharesLanding({ onCountChange }) {
           <div className="shares-row" key=${s.id}>
             <div className="shares-row-thumb" title=${thumbSrc ? "Preview captured at share time - refreshes when the prototype updates" : "Preview will appear once captured"}>
               ${thumbSrc
-                ? html`<img src=${thumbSrc} alt=${"Preview of " + s.label} loading="lazy"/>`
+                ? html`<${ShimmerImg} src=${thumbSrc} alt=${"Preview of " + s.label} loading="lazy"/>`
                 : html`<div className="shares-row-thumb-empty"><${Icon.Image}/></div>`}
             </div>
             <div className="shares-row-body">
@@ -35803,6 +35838,15 @@ function GlobalDsLanding({ onCountChange }) {
   return html`
     <div className="gds-landing">
       ${err && html`<div className="shares-error-banner">${err}</div>`}
+      ${!items && html`
+        <div className="gds-list" aria-hidden="true">
+          ${[150, 210, 120].map((w, i) => html`
+            <div key=${i} className="gds-row gds-row-skel">
+              <span className="skel" style=${{ width: 16, height: 16, borderRadius: 4 }}/>
+              <span className="skel" style=${{ width: w, height: 13 }}/>
+              <span className="skel" style=${{ width: 70, height: 10 }}/>
+            </div>`)}
+        </div>`}
       ${items && items.length === 0 && html`
         <div className="shares-empty gds-empty">
           <div className="shares-empty-glyph"><${Icon.Palette}/></div>

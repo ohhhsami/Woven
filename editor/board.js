@@ -230,15 +230,33 @@ function bdForYou(items, basis) {
   return items.map((it, i) => [score(it), i, it]).sort((a, b) => b[0] - a[0] || a[1] - b[1]).map(x => x[2]);
 }
 
+/* The last board payload, so coming back to the landing paints the board at
+   once and refreshes it behind (one slot: the last taste loaded). */
+let bdDataCache = null;   // {taste, data}
+
+/* The board request index.html started while the scripts were still
+   downloading, if it is for this URL and recent. Taken once. */
+function bdTakePrefetch(url) {
+  const all = window.__wovenPrefetch;
+  const hit = all && all[url];
+  if (!hit) return null;
+  delete all[url];
+  return Date.now() - hit.at < 30000 ? hit.res : null;
+}
+
 function useBoardData(taste) {
-  const [data, setData] = useState(null);
+  const key = taste || BD_MINE;
+  const [data, setData] = useState(() => (bdDataCache && bdDataCache.taste === key ? bdDataCache.data : null));
   const [err, setErr] = useState("");
   const load = useCallback(() => {
-    fetch(apiUrl(`/__catalog/board?taste=${encodeURIComponent(taste || BD_MINE)}`))
+    const url = apiUrl(`/__catalog/board?taste=${encodeURIComponent(key)}`);
+    (bdTakePrefetch(url) || fetch(url))
       .then(r => (r.ok ? r.json() : r.json().then(j => Promise.reject(new Error(j.error || `HTTP ${r.status}`)))))
       .then(j => { setData(j); setErr(""); })
       .catch(e => setErr(e.message || String(e)));
-  }, [taste]);
+  }, [key]);
+  // Every change lands in the cache, in-place mark patches included.
+  useEffect(() => { if (data) bdDataCache = { taste: data.active || BD_MINE, data }; }, [data]);
   useEffect(() => {
     load();
     const evs = ["th:catalog-changed", "th:caretaker-changed", "th:fonts-changed", "th:system-changed"];
@@ -658,7 +676,7 @@ function CatalogBoard({ onOpenCaretaker, setupNeeded, onFinishSetup }) {
   };
 
   if (err && !data) return html`<div className="ref-empty">Could not load the board: ${err}</div>`;
-  if (!data) return html`<div className="ref-loading">Loading the board…</div>`;
+  if (!data) return html`<${BoardSkeleton}/>`;
 
   // The open card stays open when a change moves it out of this list.
   const openItem = open && allItems.find(it => it.id === open);
@@ -854,6 +872,15 @@ function CatalogBoard({ onOpenCaretaker, setupNeeded, onFinishSetup }) {
     </div>`;
 }
 
+/* The board's shape while its data loads: the boot veil's own markup
+   (window.WovenSkeleton, index.html), so the veil fades onto an identical
+   placeholder instead of a jump. */
+function BoardSkeleton() {
+  const markup = window.WovenSkeleton ? window.WovenSkeleton.board() : "";
+  return html`<div className="bd-root bd-skel" aria-busy="true" aria-label="Loading the board"
+    dangerouslySetInnerHTML=${{ __html: markup }}/>`;
+}
+
 function BoardCard({ item, data, selected, onOpen, onPol, onAccept, onRemove, forName }) {
   const t = item.taste || {};
   const img = item.images[0];
@@ -868,7 +895,7 @@ function BoardCard({ item, data, selected, onOpen, onPol, onAccept, onRemove, fo
         <div className=${"bd-card-media" + (img.type === "video" ? " is-video" : img.type === "embed" ? " is-embed" : "")}
           style=${ratio ? { aspectRatio: `${img.w} / ${img.h}` } : img.type && img.type !== "image" ? { aspectRatio: "16 / 9" } : null}>
           ${img.type === "video" ? html`<${BoardVideo} m=${img}/>`
-            : img.thumb ? html`<img src=${bdThumb(img, 480)} alt=${item.title} loading="lazy" decoding="async" draggable=${false}/>`
+            : img.thumb ? html`<${ShimmerImg} src=${bdThumb(img, 480)} alt=${item.title} loading="lazy" decoding="async" draggable=${false}/>`
             : html`<span className="bd-card-embed-name">${bdEmbedName(img)}</span>`}
           ${img.type === "embed" && html`<span className="bd-card-play" aria-hidden="true"><${Icon.Play}/></span>`}
           ${bdPending(item) && item.images.length > 1 && html`<span className="bd-card-count" title=${item.images.length + " samples to choose from"}>${item.images.length} samples</span>`}

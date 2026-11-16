@@ -123,6 +123,17 @@ opens on Projects instead.
   removed entries, trashed pins, hidden Google Fonts and dismissed finds.
   The page sorts items into the three lists (`bdInList` in `board.js`).
   `/__thumb` serves cached downscales made with macOS `sips`.
+- **Loading**: on the landing (no `?project=`) `index.html` paints the boot
+  veil as the landing's header plus a shimmering board (markup from
+  `window.WovenSkeleton.board()`, `.skel` in `styles.css`) and starts the
+  `/__catalog/board` request while the scripts download; `useBoardData` takes
+  that response (`bdTakePrefetch`, used within 30 s) instead of asking again.
+  Until data lands the board renders the same markup (`BoardSkeleton`), so the
+  veil fades onto an identical placeholder. The last payload is kept for the
+  page's life (`bdDataCache`), so coming back to the landing paints at once and
+  refreshes behind. Card images, project thumbnails and share thumbnails are
+  `ShimmerImg` (`app.js`): a shimmer over the box until the bytes land, then a
+  cross-fade.
 - **Brands** (`taste.py`): a brand is a folder of its own,
   `taste/brands/<slug>/` with `_brand.md` (name; the description as body),
   `pins/` (its marks, the same note format) and `regions/`. The vault root is
