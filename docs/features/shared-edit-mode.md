@@ -54,16 +54,22 @@ as the authoring copy, so a click on the selected frame picks an element to
 edit; no mode has to be entered first. HTML assets, browser nodes and drafts
 still need selection mode.
 
-Play sits first in the strip of buttons that floats above the selected frame.
-It swaps in the running page, starting from the pinned screen, and turns into
-Stop; the strip stays up for the whole Play, selected or not. Stop returns to the pinned screen wherever the user went, and nothing
-done while playing is kept. Play is refused while the frame has unsaved edits.
-While playing, the strip also carries Pin, New frame, Back, Forward and Home.
-Pin and New frame are the two ways to keep the reached screen: Pin makes it
-this frame's screen, New frame adds a prototype node next to this one pinned to
-it. On a frame too narrow for the whole strip, Play, Stop, Pin and New frame
-remain. One prototype can so be laid out as several frames, one per screen or use
-case.
+Every control of a frame sits on its title bar; nothing floats above it. Play
+is first on the bar. It swaps in the running page, starting from the pinned
+screen, and turns into Stop; the bar stays up for the whole Play, selected or
+not. Stop keeps the screen the user reached: it becomes the frame's pin and
+comes back as the authoring copy, ready to edit. A frame that never left its
+pin just returns to it. Play is refused while the frame has unsaved edits.
+While playing, the bar also carries New frame, Back, Forward and Home. New
+frame adds a prototype node next to this one pinned to the reached screen, so
+one prototype can be laid out as several frames, one per screen or use case.
+
+The right end of the bar holds code, share, the architecture views menu (user
+flow, information architecture, timeline and screen flows), zoom and the
+prototype tools. On a narrow frame that cluster folds into a More menu, then
+the label and the device toggle go, and on a very narrow frame Back, Forward,
+Home and Re-attach join the menu. Play, Stop, New frame, Detach, Apply and
+close always stay on the bar.
 
 A pin is `lockedState = { pathname, hash, search?, steps?, scroll? }`. A screen
 with its own address needs only the address. A state reached by using the page
@@ -80,6 +86,29 @@ steps, and the address alone becomes the pin.
 Frames in the same state of one file share an edit session. A frame whose pin
 has a query, hash or steps has its own, so an edit in one state never repaints
 a frame that shows another. Saving one reloads the others from the new source.
+
+### Detached frames
+
+Frames of one page share its edits. Detach (at rest) gives one frame its own
+copy of the page to experiment on: `node.detached = { path, from, fromHash,
+baseHash }`. The copy is a dot-prefixed sibling of the page,
+`.detached-<node id>-<file>`, so relative assets resolve the same and shares
+and the file watcher skip it; detaching the same node again overwrites it.
+The pin keeps naming the original page, and its steps replay on the copy.
+Edits on a detached frame save into the copy. Playing it plays the copy; Stop
+keeps the reached screen while it is still the copy, and returns to the copy
+if the user walked to another page (New frame keeps that page). The chat's
+selection context names the copy as what "this frame" means.
+
+Apply lists the copy's edits, read from its edit block, each named by its
+element. An edit already in the original is marked and cannot be picked. The
+picked ones merge into the original's own edit block with a revision check,
+and the frame stays detached for more experiments. Replace page writes the
+whole copy over the original instead, for a copy changed beyond its edit list
+(a chat or hand edit, which Apply flags), and re-attaches. Apply warns when the
+original changed since the detach. Re-attach drops `detached`; the frame shows
+the shared page again and the copy's edits stay behind in the copy file.
+Detach and Apply are refused while the frame has unsaved edits.
 
 Edits are recorded as commands against persistent `data-woven-id` identities.
 Existing pages keep their selector and fingerprint fallbacks. Save merges the

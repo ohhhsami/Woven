@@ -11453,7 +11453,7 @@ body[data-wf-bulk-active="true"] .workflow-node-bulk-check { opacity: 1; }
    own rounded edge + shadow no longer pokes past the now-squared content.
    Mirrors the body corner-squaring; only the floating-bar node kinds. */
 .workflow-node-asset:hover, .workflow-node-asset[data-selected="true"],
-.workflow-node-proto:hover, .workflow-node-proto[data-selected="true"],
+.workflow-node-proto:hover, .workflow-node-proto[data-selected="true"], .workflow-node-proto[data-playing="true"],
 .workflow-node-frames:hover, .workflow-node-frames[data-selected="true"] {
   border-top-left-radius: 0;
   border-top-right-radius: 0;
@@ -12160,11 +12160,8 @@ body:not([data-wf-no-simplify]) .workflow-node-fmttext[data-quiet="bare"]:not(:h
 /* A prototype frame rests as an editable copy of its pinned screen; Play makes
    it the running page for a while. The playing frame carries the accent so it
    is clear which frame takes clicks as a page and not as edits. */
-.workflow-node-proto[data-playing="true"] {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 22%, transparent),
-              0 1px 3px rgba(0,0,0,0.08), 0 6px 18px rgba(0,0,0,0.06);
-}
+/* The ring itself is the selection ring (bar + page + versions, below) drawn
+   in the full accent, so it wraps the bar the playing frame keeps up. */
 .workflow-node-pin-miss {
   flex: 0 0 auto;
   font: 500 11px var(--font-mono);
@@ -12173,12 +12170,8 @@ body:not([data-wf-no-simplify]) .workflow-node-fmttext[data-quiet="bare"]:not(:h
 }
 
 /* Orphan banner - surfaces below the prototype header when the iframe has
-   navigated away from its locked screen. Carries the Return button. */
-.workflow-node-proto[data-orphan="true"] {
-  border-color: var(--danger, #c0392b);
-  box-shadow: 0 0 0 2px color-mix(in oklab, var(--danger, #c0392b) 18%, transparent),
-              0 1px 3px rgba(0,0,0,0.08), 0 6px 18px rgba(0,0,0,0.06);
-}
+   navigated away from its locked screen. Carries the Return button. (A
+   playing frame on another page is not marked: Stop keeps where it went.) */
 .workflow-node-orphan-banner {
   position: absolute;
   left: 0; right: 0;
@@ -12318,7 +12311,8 @@ body:not([data-wf-no-simplify]) .workflow-node-fmttext[data-quiet="bare"]:not(:h
 }
 /* Square the body corners that meet an attached bar on reveal. */
 .workflow-node-proto:hover .workflow-node-iframe-scale,
-.workflow-node-proto[data-selected="true"] .workflow-node-iframe-scale {
+.workflow-node-proto[data-selected="true"] .workflow-node-iframe-scale,
+.workflow-node-proto[data-playing="true"] .workflow-node-iframe-scale {
   border-top-left-radius: 0;
   border-top-right-radius: 0;
 }
@@ -12327,9 +12321,48 @@ body:not([data-wf-no-simplify]) .workflow-node-fmttext[data-quiet="bare"]:not(:h
   border-bottom-left-radius: 0;
   border-bottom-right-radius: 0;
 }
-.workflow-node-proto:not(:hover):not([data-selected="true"]) > .workflow-node-bar {
+/* A playing frame keeps its bar, selected or not: it must always show Stop. */
+.workflow-node-proto:not(:hover):not([data-selected="true"]):not([data-playing="true"]) > .workflow-node-bar {
   opacity: 0;
   pointer-events: none;
+}
+/* Every control on a frame's bar keeps its size; only the label shrinks. */
+.workflow-node-proto > .workflow-node-bar > .workflow-node-action,
+.workflow-node-proto > .workflow-node-bar > .workflow-node-bar-menu,
+.workflow-node-proto > .workflow-node-bar > .workflow-node-close { flex: none; }
+.workflow-node-bar-menu { display: inline-flex; }
+/* Play turns into Stop, in the accent the playing frame's border carries. */
+.workflow-node-proto .workflow-node-action-play.is-active {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+/* A detached frame shows its own copy of the page: a dashed edge and the
+   accent on its label and Apply set it apart from the shared frames. */
+.workflow-node-proto[data-proto-detached="true"] .workflow-node-iframe-scale::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  border: 1.5px dashed color-mix(in oklab, var(--accent) 75%, transparent);
+  border-radius: inherit;
+}
+/* Inside the selection / playing ring rather than on top of it. */
+.workflow-node-proto[data-proto-detached="true"]:is([data-selected="true"], [data-playing="true"]) .workflow-node-iframe-scale::before {
+  inset: 2px;
+}
+.workflow-node-proto[data-proto-detached="true"] .workflow-node-label,
+.workflow-node-proto .workflow-node-action-apply { color: var(--accent-text); }
+.workflow-detach-apply .workflow-modal-row { grid-template-columns: 28px 1fr auto; }
+.workflow-detach-apply .workflow-modal-row[data-applied="true"] { opacity: 0.55; }
+.workflow-detach-note {
+  margin: 10px 18px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: 12px;
 }
 
 /* Canvas-frames nodes (and their siblings - user-flow / IA / timeline, all
@@ -12530,9 +12563,9 @@ body:not([data-wf-no-simplify]) .workflow-node-fmttext[data-quiet="bare"]:not(:h
    iframe body + version strip). html / html-set nodes render through the asset
    component above, so they're already covered. */
 .workflow-node-proto[data-selected="true"]:not([data-run-status="pending"]):not([data-run-status="error"]) { outline: none; }
-.workflow-node-proto[data-selected="true"] > .workflow-node-bar::after,
-.workflow-node-proto[data-selected="true"] .workflow-node-iframe-scale::after,
-.workflow-node-proto[data-selected="true"] .workflow-node-asset-versions::after {
+.workflow-node-proto:is([data-selected="true"], [data-playing="true"]) > .workflow-node-bar::after,
+.workflow-node-proto:is([data-selected="true"], [data-playing="true"]) .workflow-node-iframe-scale::after,
+.workflow-node-proto:is([data-selected="true"], [data-playing="true"]) .workflow-node-asset-versions::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -12540,28 +12573,33 @@ body:not([data-wf-no-simplify]) .workflow-node-fmttext[data-quiet="bare"]:not(:h
   z-index: 5;
   border: 0 solid color-mix(in oklab, var(--accent) 60%, transparent);
 }
-.workflow-node-proto[data-selected="true"] > .workflow-node-bar::after {
+.workflow-node-proto:is([data-selected="true"], [data-playing="true"]) > .workflow-node-bar::after {
   border-top-width: 2px;
   border-left-width: 2px;
   border-right-width: 2px;
   border-top-left-radius: 10px;
   border-top-right-radius: 10px;
 }
-.workflow-node-proto[data-selected="true"] .workflow-node-iframe-scale::after {
+.workflow-node-proto:is([data-selected="true"], [data-playing="true"]) .workflow-node-iframe-scale::after {
   border-left-width: 2px;
   border-right-width: 2px;
 }
-.workflow-node-proto[data-selected="true"]:has(.workflow-node-asset-versions) .workflow-node-asset-versions::after {
+.workflow-node-proto:is([data-selected="true"], [data-playing="true"]):has(.workflow-node-asset-versions) .workflow-node-asset-versions::after {
   border-left-width: 2px;
   border-right-width: 2px;
   border-bottom-width: 2px;
   border-bottom-left-radius: 10px;
   border-bottom-right-radius: 10px;
 }
-.workflow-node-proto[data-selected="true"]:not(:has(.workflow-node-asset-versions)) .workflow-node-iframe-scale::after {
+.workflow-node-proto:is([data-selected="true"], [data-playing="true"]):not(:has(.workflow-node-asset-versions)) .workflow-node-iframe-scale::after {
   border-bottom-width: 2px;
   border-bottom-left-radius: 10px;
   border-bottom-right-radius: 10px;
+}
+.workflow-node-proto[data-playing="true"] > .workflow-node-bar::after,
+.workflow-node-proto[data-playing="true"] .workflow-node-iframe-scale::after,
+.workflow-node-proto[data-playing="true"] .workflow-node-asset-versions::after {
+  border-color: var(--accent);
 }
 
 /* Same spanning ring for FRAMES (group) nodes - floating bar + body, no bottom

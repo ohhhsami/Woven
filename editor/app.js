@@ -10512,6 +10512,15 @@ function formatSelectionContext({ selectedIds, nodes } = {}) {
     const parts = [`  - \`${n.id}\` · ${kindStr} · "${title}"`];
     if (text)         parts.push(`      text: "${text}"`);
     if (meta.length)  parts.push(`      ${meta.join("  ·  ")}`);
+    if (n.kind === "prototype" && n.lockedState && n.lockedState.pathname) {
+      parts.push(`      screen: ${n.lockedState.pathname.replace(/^\/+/, "")}${n.lockedState.hash || ""}`);
+    }
+    // A detached frame shows its own copy of the page. "This frame" means the
+    // copy; the original is touched only when the user asks to carry parts of
+    // the copy over to it.
+    if (n.kind === "prototype" && n.detached && n.detached.path) {
+      parts.push(`      detached copy: ${n.detached.path} (copy of ${n.detached.from}). Edits for this frame go to the copy. Change ${n.detached.from} only when the user asks to bring parts of the copy over, and then only those parts.`);
+    }
     return parts.join("\n");
   });
   return [
@@ -47547,6 +47556,68 @@ function WorkflowNodeTopActions({ nodeId, selected, actions, flush }) {
   `, wfChromeHost());
 }
 
+/* A node-bar button that opens a menu under itself (the prototype frame's
+   architecture views). The bar scales with the canvas, so the menu is
+   portaled at screen size, like the top-action menus. It closes on an outside
+   press, Escape, or a canvas pan / zoom, which would leave it behind. */
+function WorkflowNodeBarMenu({ className, icon, tip, ariaLabel, items }) {
+  const [menu, setMenu] = useState(null);
+  const anchorRef = useRef(null);
+  useEffect(() => {
+    if (!menu) return;
+    const inside = (t) => t && t.closest && (t.closest(".workflow-node-top-menu") || (anchorRef.current && anchorRef.current.contains(t)));
+    const onDown = (e) => { if (!inside(e.target)) setMenu(null); };
+    const onKey = (e) => { if (e.key === "Escape") setMenu(null); };
+    const onWheel = (e) => { if (!inside(e.target)) setMenu(null); };
+    window.addEventListener("mousedown", onDown, true);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("wheel", onWheel, true);
+    return () => {
+      window.removeEventListener("mousedown", onDown, true);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("wheel", onWheel, true);
+    };
+  }, [menu]);
+  return html`
+    <span className="workflow-node-bar-menu" ref=${anchorRef}>
+      <${HoverTip}
+        className=${className + (menu ? " is-active" : "")}
+        tip=${tip}
+        ariaLabel=${ariaLabel}
+        onMouseDown=${(e) => e.stopPropagation()}
+        onClick=${(e) => {
+          e.stopPropagation();
+          if (menu) { setMenu(null); return; }
+          const r = e.currentTarget.getBoundingClientRect();
+          setMenu({ left: r.left, top: r.bottom + 4 });
+        }}
+      >${icon}<//>
+      ${menu && createPortal(html`
+        <div
+          className="workflow-node-top-menu"
+          role="menu"
+          aria-label=${ariaLabel}
+          style=${{ position: "fixed", left: menu.left + "px", top: menu.top + "px", zIndex: 50 }}
+          onMouseDown=${(e) => e.stopPropagation()}
+        >
+          ${items.map(it => html`
+            <button
+              key=${it.key}
+              className="workflow-node-top-menu-item"
+              role="menuitem"
+              onMouseDown=${(e) => e.stopPropagation()}
+              onClick=${(e) => { e.stopPropagation(); setMenu(null); if (it.onClick) it.onClick(); }}
+            >
+              <span className="workflow-node-top-menu-icon">${it.icon}</span>
+              <span className="workflow-node-top-menu-label">${it.label}</span>
+            </button>
+          `)}
+        </div>
+      `, wfChromeHost())}
+    </span>
+  `;
+}
+
 /* ────────── Multi-select group align ──────────
    When MORE THAN ONE item is selected (nodes or whiteboard items), the
    per-node floating chrome hides (see shouldHideNodeChrome) and a single
@@ -66352,6 +66423,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
                 onExpose=${(lockedState, assets) => exposePrototype(n.id, lockedState, assets)}
                 onSpawnFrame=${(pin) => spawnProtoFrame(n.id, pin)}
                 onNotice=${(msg) => flashPickOp("error", msg)}
+                onDone=${(msg) => flashPickOp("done", msg)}
                 onZoom=${(livePath) => openZoomForPrototype(n, livePath)}
                 onToggleCode=${() => setCodePanelNodeId(p => p === n.id ? null : n.id)}
                 codeOpen=${codePanelNodeId === n.id}
@@ -83207,8 +83279,59 @@ function protoPinLabel(pin, branch) {
   const steps = Array.isArray(pin.steps) ? pin.steps.length : 0;
   return page + (pin.hash || "") + (steps ? " + " + steps + (steps === 1 ? " step" : " steps") : "");
 }
+/* A detached frame, `node.detached = { path, from, fromHash }`, shows its own
+   copy of the pinned page instead of the page itself, so its edits save into
+   the copy and never reach the shared prototype. The copy is a dot-prefixed
+   sibling of the page (relative assets resolve the same; shares and the file
+   watcher skip dot files) named after the node, so detaching again reuses it.
+   The pin keeps naming the original page: its steps replay on the copy, and
+   Re-attach is only dropping `detached`. */
+function protoFramePin(node) {
+  const pin = (node && node.lockedState) || null;
+  const copy = node && node.detached && node.detached.path;
+  return copy ? { ...(pin || {}), pathname: "/" + copy } : pin;
+}
+function protoDetachedPath(from, nodeId) {
+  const slash = from.lastIndexOf("/");
+  const base = from.slice(slash + 1).replace(/[^a-zA-Z0-9._-]+/g, "-").slice(0, 80) || "screen.html";
+  return from.slice(0, slash + 1) + ".detached-" + String(nodeId).replace(/[^a-zA-Z0-9_-]+/g, "-") + "-" + base;
+}
+// A page's markup without Woven's edit blocks, to tell copy markup changes
+// (a chat or hand edit) from the edits Apply can list one by one.
+function protoStripPatch(html) {
+  return String(html || "")
+    .replace(/<script\s+data-th-patch="1">[\s\S]*?<\/script>/gi, "")
+    .replace(/<script data-woven-component-runtime>[\s\S]*?<\/script>/gi, "");
+}
+// The address a frame reports for itself: on its copy it is on its pinned page.
+function protoReportPath(node, pathname) {
+  const copy = node && node.detached && node.detached.path;
+  if (!copy || pathname !== "/" + copy) return pathname;
+  return (node.lockedState && node.lockedState.pathname) || "/" + node.detached.from;
+}
+// One edit of a detached copy, in words, for the Apply list. `doc` is the
+// copy's authoring document, where the edited element can be found by name.
+function protoEditSummary(op, doc) {
+  const clip = (v, n) => { const t = String(v == null ? "" : v).replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n - 1) + "…" : t; };
+  let el = null;
+  try { el = doc && op.selector ? doc.querySelector(op.selector) : null; } catch {}
+  if (!el && doc && op.anchor) { try { el = doc.querySelector(op.anchor); } catch {} }
+  const named = el
+    ? el.tagName.toLowerCase() + (clip(el.textContent, 36) ? " \"" + clip(el.textContent, 36) + "\"" : "")
+    : clip(op.selector || op.anchor || "", 48) || "page";
+  const KIND = { style: "Style", text: "Text", insert: "Added", delete: "Removed", replace: "Replaced",
+    duplicate: "Duplicated", reorder: "Moved", attribute: "Attribute", stylesheet: "Stylesheet", script: "Script" };
+  const detail = op.type === "style" ? Object.entries(op.styles || {}).map(([k, v]) => k + ": " + v).join("; ")
+    : op.type === "text" ? "\"" + clip(op.text, 80) + "\""
+    : op.type === "insert" || op.type === "replace" ? clip((op.html || "").replace(/<[^>]+>/g, " "), 80)
+    : op.type === "attribute" ? op.name + "=" + clip(op.value, 60)
+    : op.type === "stylesheet" ? clip(op.href, 80)
+    : op.type === "script" ? clip(op.src, 80)
+    : "";
+  return { kind: KIND[op.type] || op.type, named, detail: clip(detail, 120) };
+}
 
-function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMove, onResize, onRemove, onChange, onDragStart, onDragEnd, onStartEdge, onIframeState, onExpose, onZoom, onToggleCode, codeOpen, onToggleComments, commentsOpen, onToggleUserTesting, userTestingOpen, hasPickedChild, allNodes, allEdges, onOpenCanvasFrames, onOpenPrototypeView, lodVisible, onSpawnFrame, onNotice }) {
+function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMove, onResize, onRemove, onChange, onDragStart, onDragEnd, onStartEdge, onIframeState, onExpose, onZoom, onToggleCode, codeOpen, onToggleComments, commentsOpen, onToggleUserTesting, userTestingOpen, hasPickedChild, allNodes, allEdges, onOpenCanvasFrames, onOpenPrototypeView, lodVisible, onSpawnFrame, onNotice, onDone }) {
   const [dragging, setDragging] = useState(false);
   const iframeRef = useRef(null);
   const branch = nodePrototype(node);
@@ -83253,7 +83376,7 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
   // re-renders (e.g. after Expose flips lockedState in-place) MUST NOT
   // reset src or the iframe would reload to the locked URL and clobber
   // the user's navigation.
-  const [initialSrc] = useState(() => protoPinUrl(node.lockedState, branch));
+  const [initialSrc] = useState(() => protoPinUrl(protoFramePin(node), branch));
 
   // Nonce - bumped on every th:asset-refresh event that matches one of this
   // prototype's exposedAssets. The iframe's React `key` includes the nonce,
@@ -83266,7 +83389,7 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
   // value never changes, so React never re-sets `src` on a living iframe:
   // every other navigation (Play, Stop, a new pin) is done by hand in goPin.
   const iframeSrc = useMemo(
-    () => nonce === 0 ? initialSrc : protoUrlWithNonce(protoPinUrl(nodeRef.current.lockedState, branch), nonce),
+    () => nonce === 0 ? initialSrc : protoUrlWithNonce(protoPinUrl(protoFramePin(nodeRef.current), branch), nonce),
     [nonce, initialSrc, branch]);
 
   // Bump the nonce when a Phase-4 Run writes new bytes to one of this
@@ -83486,7 +83609,7 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
         const pinned = nodeRef.current.lockedState;
         const state = (!playingRef.current && pinned)
           ? { pathname: pinned.pathname, hash: pinned.hash || "" }
-          : { pathname: trackedWin.location.pathname, hash: trackedWin.location.hash || "" };
+          : { pathname: protoReportPath(nodeRef.current, trackedWin.location.pathname), hash: trackedWin.location.hash || "" };
         onIframeState && onIframeState(state);
       } catch {}
     };
@@ -83630,9 +83753,10 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
     bumpNavHistTick();
     if (!f || !f.contentWindow) return;
     try {
-      if (node.lockedState) {
+      const framePin = protoFramePin(node);
+      if (framePin) {
         const lockedHref = new URL(
-          apiUrl(node.lockedState.pathname) + (node.lockedState.hash || ""),
+          apiUrl(framePin.pathname) + (framePin.hash || ""),
           f.contentWindow.location.href
         ).href;
         suppressNavTrackRef.current = true;
@@ -83642,7 +83766,7 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
         f.contentWindow.location.reload();
       }
     } catch {}
-  }, [restoreEntry, node.lockedState, bumpNavHistTick]);
+  }, [restoreEntry, node.lockedState, node.detached, bumpNavHistTick]);
   const goForward = useCallback(() => {
     const hist = navHistRef.current;
     const curUrl = (() => {
@@ -83982,7 +84106,7 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
   const goPin = useCallback(() => {
     const f = iframeRef.current;
     if (!f) return;
-    const url = protoUrlWithNonce(protoPinUrl(nodeRef.current.lockedState, branch), nonce);
+    const url = protoUrlWithNonce(protoPinUrl(protoFramePin(nodeRef.current), branch), nonce);
     pinLoadRef.current = true;
     f.__wfHold = true;
     window.dispatchEvent(new Event("th:pick-hosts-changed"));
@@ -84004,36 +84128,62 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
     } catch { try { f.setAttribute("src", url); } catch {} }
   }, [branch, nonce]);
 
+  // Unsaved edits on this frame: Play, Detach and Apply all work from the saved page.
+  const frameDirty = useCallback(() => {
+    const f = iframeRef.current;
+    let dirty = false;
+    try { dirty = !!(WovenEdit.state(f && f.contentDocument) || {}).dirty; } catch {}
+    try { dirty = dirty || ((window.__thPendingInspectorEdits?.byNode?.[node.id]) || 0) > 0; } catch {}
+    return dirty;
+  }, [node.id]);
   const play = useCallback(() => {
     const f = iframeRef.current;
     if (!f || playingRef.current) return;
-    let dirty = false;
-    try { dirty = !!(WovenEdit.state(f.contentDocument) || {}).dirty; } catch {}
-    try { dirty = dirty || ((window.__thPendingInspectorEdits?.byNode?.[node.id]) || 0) > 0; } catch {}
-    if (dirty) { onNotice && onNotice("Save or revert your edits first. Play runs the saved page."); return; }
+    if (frameDirty()) { onNotice && onNotice("Save or revert your edits first. Play runs the saved page."); return; }
     playingRef.current = true;
     setPlaying(true);
     goPin();
-  }, [goPin, node.id, onNotice]);
+  }, [goPin, frameDirty, onNotice]);
+  // Stop keeps the screen the user reached: it becomes the frame's pin, and the
+  // pin-change effect loads it as the authoring copy, ready to edit. A frame
+  // that never left its pin just goes back to it. A detached frame shows its
+  // copy of ONE page, so if the user walked to another page it returns to the
+  // copy (New frame is how to keep that other page).
   const stop = useCallback(() => {
     if (!playingRef.current) return;
+    const reached = currentPinRef.current ? currentPinRef.current() : null;
     playingRef.current = false;
     setPlaying(false);
-    const pinned = nodeRef.current.lockedState;
+    const cur = nodeRef.current;
+    const pinned = cur.lockedState || null;
+    const copy = cur.detached && cur.detached.path ? cur.detached : null;
+    const offCopy = !!(copy && reached && reached.pathname !== (pinned ? pinned.pathname : "/" + copy.from));
+    const home = "/source/" + encodeURIComponent(branch) + "/";
+    const startPage = (p) => !p.hash && !p.search && !(p.steps && p.steps.length) && !p.scroll
+      && (p.pathname === home || p.pathname === home + "index.html");
+    const moved = !!reached && !offCopy && (pinned ? JSON.stringify(reached) !== JSON.stringify(pinned) : !startPage(reached));
+    if (moved && onChange) {
+      if (onIframeState) onIframeState({ pathname: reached.pathname, hash: reached.hash || "" });
+      onChange({ lockedState: reached });
+      return;
+    }
+    if (offCopy && onNotice) onNotice("This frame is detached to its own copy of one page, so Stop went back to it. Use New frame to keep the page you reached.");
     if (pinned && onIframeState) onIframeState({ pathname: pinned.pathname, hash: pinned.hash || "" });
     goPin();
-  }, [goPin, onIframeState]);
+  }, [goPin, onIframeState, onChange, onNotice, branch]);
 
   // The screen the frame is on right now, as a pin. Playing: where the
   // playing document loaded plus the steps taken since (or the live address
-  // when there are none). At rest: the pin it already has.
+  // when there are none). At rest: the pin it already has. On a detached
+  // frame's copy the pin still names the original page.
+  const currentPinRef = useRef(null);
   const currentPin = useCallback(() => {
     const f = iframeRef.current;
     if (!f) return null;
     if (!playingRef.current) {
       if (nodeRef.current.lockedState) return nodeRef.current.lockedState;
       const at = WovenEdit.liveUrl(f);
-      return at ? { pathname: at.pathname, hash: at.hash || "" } : null;
+      return at ? { pathname: protoReportPath(nodeRef.current, at.pathname), hash: at.hash || "" } : null;
     }
     const rec = recorderRef.current;
     const steps = rec ? rec.steps() : [];
@@ -84041,17 +84191,14 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
     const at = steps.length && playStartRef.current ? playStartRef.current
       : (live ? { pathname: live.pathname, search: protoPinSearch(live.search), hash: live.hash || "" } : null);
     if (!at) return null;
-    const pin = { pathname: at.pathname, hash: at.hash || "" };
+    const pin = { pathname: protoReportPath(nodeRef.current, at.pathname), hash: at.hash || "" };
     if (at.search) pin.search = at.search;
     if (steps.length) pin.steps = steps;
     const scroll = rec ? rec.scroll() : null;
     if (scroll && (scroll.x || scroll.y)) pin.scroll = scroll;
     return pin;
   }, []);
-  const pinHere = useCallback(() => {
-    const pin = currentPin();
-    if (pin && onChange) onChange({ lockedState: pin });
-  }, [currentPin, onChange]);
+  currentPinRef.current = currentPin;
   const spawnFrame = useCallback(() => {
     const pin = currentPin();
     if (pin && onSpawnFrame) onSpawnFrame(pin);
@@ -84059,13 +84206,70 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
 
   // A pin that changed while the frame rests (un-pin, undo, an agent, a
   // sync) is loaded at once. While playing it waits for Stop.
-  const pinKey = JSON.stringify(node.lockedState || null);
+  // Detaching and re-attaching change the page the frame loads, so they count.
+  const pinKey = JSON.stringify([node.lockedState || null, (node.detached && node.detached.path) || null]);
   const pinKeyRef = useRef(pinKey);
   useEffect(() => {
     if (pinKeyRef.current === pinKey) return;
     pinKeyRef.current = pinKey;
     if (!playingRef.current) goPin();
   }, [pinKey, goPin]);
+
+  // ── Detach ────────────────────────────────────────────────────────────
+  // Frames of one page share its edits. Detach gives this frame its own copy
+  // of the page to experiment on; Apply then carries chosen edits (or the
+  // whole copy) back to the original, and Re-attach returns to the shared page.
+  const detached = node.detached && node.detached.path ? node.detached : null;
+  const [applyOpen, setApplyOpen] = useState(false);
+  const [detaching, setDetaching] = useState(false);
+  const detach = useCallback(async () => {
+    const f = iframeRef.current;
+    if (!f || playingRef.current || nodeRef.current.detached || !onChange) return;
+    if (frameDirty()) { onNotice && onNotice("Save or revert your edits first. Detach copies the saved page."); return; }
+    const from = WovenEdit.sourcePath(f);
+    if (!from || !from.startsWith("source/") || !/\.html?$/i.test(from)) {
+      onNotice && onNotice("Couldn't tell which file this frame shows. Wait for it to load, then detach.");
+      return;
+    }
+    const path = protoDetachedPath(from, node.id);
+    setDetaching(true);
+    try {
+      const src = (await WovenEdit.readSource(from, apiUrl)).html;
+      const r = await fetch(apiUrl("/__component_export"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path, html: src, overwrite: true, project: activeProjectId() }),
+      });
+      if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || "HTTP " + r.status); }
+      // A copy left from an earlier detach may still have a session or a
+      // browser draft: this one starts clean from the current page.
+      WovenEdit.forget(path, apiUrl);
+      onChange({ detached: {
+        path, from,
+        // What the copy was forked from: the whole file (did the original move
+        // since?) and its markup without edit blocks (did the copy's markup
+        // change, beyond the edits Apply can list?).
+        fromHash: wfHashText(src),
+        baseHash: wfHashText(protoStripPatch(src)),
+        createdAt: new Date().toISOString(),
+      } });
+    } catch (err) {
+      onNotice && onNotice("Couldn't detach: " + ((err && err.message) || err));
+    } finally { setDetaching(false); }
+  }, [frameDirty, node.id, onChange, onNotice]);
+  const reattach = useCallback(async () => {
+    const d = nodeRef.current.detached;
+    if (!d || !onChange || playingRef.current) return;
+    const ok = await uiConfirm("Re-attach this frame? It goes back to the shared page and leaves the copy's edits behind. Apply them first to keep any.", { okLabel: "Re-attach" });
+    if (!ok) return;
+    try { WovenEdit.forget(d.path, apiUrl); } catch (err) { onNotice && onNotice(err.message); return; }
+    onChange({ detached: null });
+  }, [onChange, onNotice]);
+  const openApply = useCallback(() => {
+    if (!nodeRef.current.detached || playingRef.current) return;
+    if (frameDirty()) { onNotice && onNotice("Save or revert your edits first. Apply carries the saved copy."); return; }
+    setApplyOpen(true);
+  }, [frameDirty, onNotice]);
 
   // ⊕ → capture current iframe state + scan for assets + fan out around
   // the prototype. Re-Expose at a new screen replaces the prior set.
@@ -84211,15 +84415,17 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
 
   // Narrow-node handling for the floating title bar. The bar is pinned to the
   // node width (left:0; right:0); without this its flex children spill out past
-  // the node's right edge once the node is dragged narrow. We shed the lowest-
-  // value controls first (the path label, then the device toggle), and finally
-  // fold the secondary action cluster (open / audit / manage / export / figma)
-  // into a ⋯ overflow menu so nothing becomes unreachable - the nav controls
-  // and close button always stay inline. Thresholds are in node-space px (the
-  // bar lays out in node space; canvas zoom scales the whole thing uniformly).
-  const barHideLabel  = w < 540;
-  const barHideDevice = w < 440;
-  const barOverflow   = w < 380;
+  // the node's right edge once the node is dragged narrow. The right-hand
+  // cluster (code / share / views / zoom / DS / manage / export / figma) folds
+  // into a ⋯ overflow menu first, then the label and the device toggle go,
+  // and on a very narrow frame the playing nav and Re-attach join the menu.
+  // Play / Stop, New frame, Detach / Apply and close always stay inline.
+  // Thresholds are in node-space px (the bar lays out in node space; canvas
+  // zoom scales the whole thing uniformly).
+  const barOverflow   = w < 640;
+  const barHideLabel  = w < 500;
+  const barHideDevice = w < 420;
+  const barTight      = w < 300;
   // Close the overflow menu on any outside pointer-down.
   useEffect(() => {
     if (!overflowOpen) return;
@@ -84266,13 +84472,80 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
     });
   }, [node.viewport, node.w, node.h, onChange]);
 
+  // Title-bar controls. Everything a frame does sits on its bar (no floating
+  // strip): Play / Stop and what playing offers on the left with Detach, the
+  // views and tools on the right.
+  const barButton = (a) => html`
+    <${HoverTip}
+      key=${a.key}
+      className=${"workflow-node-action " + (a.cls || "") + (a.active ? " is-active" : "")}
+      tip=${a.tip}
+      ariaLabel=${a.aria}
+      disabled=${!!a.disabled}
+      onClick=${(e) => { e.stopPropagation(); if (a.onClick) a.onClick(e); }}
+      onMouseDown=${(e) => e.stopPropagation()}
+    >${a.icon}<//>
+  `;
+  const playNav = html`
+    <${React.Fragment}>
+      ${barButton({ key: "back", cls: "workflow-node-action-nav", icon: html`<${Icon.Back}/>`, tip: "Back", aria: "Back", onClick: () => goBack() })}
+      ${barButton({ key: "forward", cls: "workflow-node-action-nav", icon: html`<${Icon.Forward}/>`,
+        tip: canGoForward ? "Forward" : "Forward - nothing to go forward to", aria: "Forward",
+        disabled: !canGoForward, onClick: () => goForward() })}
+      ${barButton({ key: "home", cls: "workflow-node-action-nav", icon: html`<${Icon.Home}/>`,
+        tip: "Home - the prototype's start page", aria: "Prototype home", onClick: () => goHome() })}
+    <//>
+  `;
+  const reattachButton = barButton({
+    key: "reattach", cls: "workflow-node-action-reattach", icon: html`<${Icon.Link}/>`,
+    tip: "Re-attach - back to the shared page", aria: "Re-attach to the shared page",
+    onClick: () => reattach(),
+  });
+  // The architecture views and Screen flows share one menu.
+  const viewItems = [
+    onOpenPrototypeView && { key: "userflow", icon: html`<${Icon.Flow}/>`, label: "User flow", onClick: () => onOpenPrototypeView(node, "userflow") },
+    onOpenPrototypeView && { key: "ia", icon: html`<${Icon.Tree}/>`, label: "Information architecture", onClick: () => onOpenPrototypeView(node, "ia") },
+    onOpenPrototypeView && { key: "timeline", icon: html`<${Icon.Clock}/>`, label: "Timeline", onClick: () => onOpenPrototypeView(node, "timeline") },
+    onOpenCanvasFrames && { key: "screenflows", icon: html`<${Icon.Canvas}/>`, label: "Screen flows", onClick: () => onOpenCanvasFrames(node) },
+  ].filter(Boolean);
+  // `flat`: inside the ⋯ menu, where a nested menu cannot open, each view is
+  // its own button.
+  const viewActions = (flat) => html`
+    <${React.Fragment}>
+      ${onToggleCode && barButton({
+        key: "code", cls: "workflow-node-action-code", icon: html`<${Icon.Code}/>`,
+        tip: codeOpen ? "Hide code" : "Show code - the source files of this prototype",
+        aria: "Show prototype source code", active: codeOpen, onClick: () => onToggleCode(),
+      })}
+      ${onToggleComments && barButton({
+        key: "share", cls: "workflow-node-action-share", icon: html`<${Icon.Share}/>`,
+        tip: commentsOpen ? "Hide share panel" : "Share - a link reviewers can comment on",
+        aria: "Share prototype", active: commentsOpen, onClick: () => onToggleComments(),
+      })}
+      ${viewItems.length === 0 ? null : flat
+        ? viewItems.map(it => barButton({ key: "view-" + it.key, cls: "workflow-node-action-view", icon: it.icon, tip: it.label, aria: "Open " + it.label, onClick: it.onClick }))
+        : html`<${WorkflowNodeBarMenu}
+            key="views"
+            className="workflow-node-action workflow-node-action-views"
+            icon=${html`<${Icon.Eye}/>`}
+            tip="Architecture views - user flow, IA, timeline, screen flows"
+            ariaLabel="Open architecture view"
+            items=${viewItems}
+          />`}
+      ${onZoom && barButton({
+        key: "zoom", cls: "workflow-node-action-zoom", icon: html`<${Icon.Search}/>`,
+        tip: "Zoom - open at native size", aria: "Zoom", onClick: () => onZoom(zoomLivePath()),
+      })}
+    <//>
+  `;
+
   return html`
     <div
       className="workflow-node workflow-node-proto"
       data-dragging=${dragging ? "true" : "false"}
       data-locked=${locked ? "true" : "false"}
-      data-orphan=${orphaned && playing ? "true" : "false"}
       data-playing=${playing ? "true" : "false"}
+      data-proto-detached=${detached ? "true" : "false"}
       data-selected=${selected ? "true" : "false"}
       data-run-status=${node.runStatus || ""}
       onMouseDownCapture=${() => onSelect && onSelect()}
@@ -84280,6 +84553,32 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
       data-node-id=${node.id} style=${{ left: node.x + "px", top: node.y + "px", width: w + "px", height: h + "px" }}
     >
       <div className="workflow-node-bar" onMouseDown=${onHandleDown}>
+        ${barButton({
+          key: "play",
+          cls: "workflow-node-action-play",
+          icon: playing ? html`<${Icon.Stop}/>` : html`<${Icon.Play}/>`,
+          tip: playing ? "Stop - keep this screen and edit it" : "Play - use the page",
+          aria: playing ? "Stop playing" : "Play",
+          active: playing,
+          onClick: () => { playing ? stop() : play(); },
+        })}
+        ${playing && onSpawnFrame && barButton({
+          key: "new-frame", cls: "workflow-node-action-new-frame", icon: html`<${Icon.Plus}/>`,
+          tip: "New frame - this screen as its own frame", aria: "New frame from this screen",
+          onClick: () => spawnFrame(),
+        })}
+        ${playing && !barTight && playNav}
+        ${!playing && !detached && onChange && barButton({
+          key: "detach", cls: "workflow-node-action-detach" + (detaching ? " is-loading" : ""), icon: html`<${Icon.Fork}/>`,
+          tip: "Detach - edit a copy of this page", aria: "Detach this frame",
+          disabled: detaching, onClick: () => detach(),
+        })}
+        ${!playing && detached && barButton({
+          key: "apply", cls: "workflow-node-action-apply", icon: html`<${Icon.Merge}/>`,
+          tip: "Apply - carry edits to the original", aria: "Apply to the original",
+          onClick: () => openApply(),
+        })}
+        ${!playing && detached && !barTight && reattachButton}
         ${!barHideDevice && html`
         <span className="workflow-node-device-toggle" onMouseDown=${(e) => e.stopPropagation()}>
           ${PROTO_DEVICE_PRESETS.map(d => {
@@ -84304,7 +84603,7 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
             `;
           })}
         </span>`}
-        ${!barHideLabel && html`<span className="workflow-node-label">${protoPinLabel(node.lockedState, branch)}</span>`}
+        ${!barHideLabel && html`<span className="workflow-node-label">${protoPinLabel(node.lockedState, branch)}${detached ? " · detached" : ""}</span>`}
         ${replayMiss && !barHideLabel && html`<span className="workflow-node-pin-miss">stopped at step ${replayMiss.done + 1} of ${replayMiss.total}</span>`}
         ${locked && !playing && html`
           <${HoverTip}
@@ -84322,6 +84621,9 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
           // controls never spill past the node edge.
           const secondary = html`
             <${React.Fragment}>
+              ${barOverflow && barTight && playing && playNav}
+              ${barOverflow && barTight && !playing && detached && reattachButton}
+              ${viewActions(barOverflow)}
               ${onChange && html`
                 <${React.Fragment}>
                   ${linkedDsRef && html`<${WorkflowDsStrictnessToggle}
@@ -84373,7 +84675,7 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
             <span className="workflow-node-overflow" onMouseDown=${(e) => e.stopPropagation()}>
               <${HoverTip}
                 className=${"workflow-node-action" + (overflowOpen ? " is-active" : "")}
-                tip="More actions - open, audit, manage assets, export, send to Figma."
+                tip="More actions - code, share, views, zoom, audit, manage assets, export, send to Figma."
                 ariaLabel="More actions"
                 onClick=${(e) => { e.stopPropagation(); setOverflowOpen(o => !o); }}
               ><${Icon.More}/><//>
@@ -84458,13 +84760,8 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
           />`}
         `;
       })()}
-      ${/* Orphan banner removed - every navigation that didn't end at the
-         locked screen used to slap a red strip over the iframe's first 30px.
-         The orphan state is already conveyed by the node-level red border
-         (.workflow-node-proto[data-orphan="true"]) and the chrome pin icon's
-         tooltip, and the Back chevron's lockedState fallback covers the
-         Return action. Keeping the banner just got in the way of every other
-         click. */ null}
+      ${/* No orphan marking: a playing frame away from its pin is normal now
+         that Stop keeps the screen it reached. */ null}
       ${manageOpen && html`<${WorkflowExposeDialog}
         items=${manageItems}
         initialSelected=${node.exposedAssets || []}
@@ -84536,122 +84833,126 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
          floating strip is the switch, and the stage pill still shows unsaved
          edits. */ null}
       <${WorkflowNodeStagePill} nodeId=${node.id}/>
-      ${(selected || playing) && html`<${WorkflowNodeTopActions}
-        nodeId=${node.id}
-        selected=${selected || playing}
-        flush=${true}
-        actions=${[
-          // Every Play control floats with the strip, and the strip stays up
-          // for the whole Play, selected or not: a playing frame must always
-          // show its Stop.
-          {
-            key: "play",
-            icon: playing ? html`<${Icon.Stop}/>` : html`<${Icon.Play}/>`,
-            tip: playing ? "Stop - back to the pinned screen" : "Play - use the page",
-            ariaLabel: playing ? "Stop playing" : "Play",
-            active: playing,
-            keep: true,
-            onClick: () => { playing ? stop() : play(); },
-            className: "workflow-node-top-action-play",
-          },
-          playing && {
-            key: "pin-here",
-            icon: html`<${Icon.Pin}/>`,
-            tip: "Pin - make this screen the frame",
-            ariaLabel: "Pin this screen to the frame",
-            keep: true,
-            onClick: () => pinHere(),
-            className: "workflow-node-top-action-pin-here",
-          },
-          playing && onSpawnFrame && {
-            key: "new-frame",
-            icon: html`<${Icon.Plus}/>`,
-            tip: "New frame - this screen as its own frame",
-            ariaLabel: "New frame from this screen",
-            keep: true,
-            onClick: () => spawnFrame(),
-            className: "workflow-node-top-action-new-frame",
-          },
-          playing && {
-            key: "back",
-            icon: html`<${Icon.Back}/>`,
-            tip: "Back",
-            ariaLabel: "Back",
-            onClick: () => goBack(),
-            className: "workflow-node-top-action-nav",
-          },
-          playing && {
-            key: "forward",
-            icon: html`<${Icon.Forward}/>`,
-            tip: canGoForward ? "Forward" : "Forward - nothing to go forward to",
-            ariaLabel: "Forward",
-            disabled: !canGoForward,
-            onClick: () => goForward(),
-            className: "workflow-node-top-action-nav",
-          },
-          playing && {
-            key: "home",
-            icon: html`<${Icon.Home}/>`,
-            tip: "Home - the prototype's start page",
-            ariaLabel: "Prototype home",
-            onClick: () => goHome(),
-            className: "workflow-node-top-action-nav",
-          },
-          onToggleCode && {
-            key: "code",
-            icon: html`<${Icon.Code}/>`,
-            tip: codeOpen
-              ? "Hide code - close the source-file tabs docked to the right of this prototype."
-              : "Show code - dock a tabbed source-file viewer next to this prototype (every text file under source/" + branch + "/).",
-            ariaLabel: "Show prototype source code",
-            active: codeOpen,
-            onClick: onToggleCode,
-            className: "workflow-node-top-action-code",
-          },
-          onToggleComments && {
-            key: "share",
-            icon: html`<${Icon.Share}/>`,
-            tip: commentsOpen
-              ? "Hide share panel."
-              : "Share - publish this prototype via a Cloudflare tunnel so anyone with the link can review it. Reviewer comments land in the same panel.",
-            ariaLabel: "Share prototype",
-            active: commentsOpen,
-            onClick: onToggleComments,
-            className: "workflow-node-top-action-share",
-          },
-          onOpenCanvasFrames && {
-            key: "canvas-frames",
-            icon: html`<${Icon.Canvas}/>`,
-            tip: "Open screen flows - spawn a node showing the editor's Screen Flows tab (frames + arrows) for this prototype. Offers to generate the frames data first if none exists.",
-            ariaLabel: "Open screen flows",
-            onClick: () => onOpenCanvasFrames(node),
-            className: "workflow-node-top-action-canvas-frames",
-          },
-          onOpenPrototypeView && {
-            key: "views",
-            icon: html`<${Icon.Eye}/>`,
-            tip: "Open architecture view - spawn a read-only User flow / Information architecture / Timeline node for this prototype.",
-            ariaLabel: "Open architecture view",
-            className: "workflow-node-top-action-views",
-            menu: [
-              { key: "userflow", icon: html`<${Icon.Flow}/>`,  label: "User flow",                onClick: () => onOpenPrototypeView(node, "userflow") },
-              { key: "ia",       icon: html`<${Icon.Tree}/>`,  label: "Information architecture", onClick: () => onOpenPrototypeView(node, "ia") },
-              { key: "timeline", icon: html`<${Icon.Clock}/>`, label: "Timeline",                 onClick: () => onOpenPrototypeView(node, "timeline") },
-            ],
-          },
-          onZoom && {
-            key: "zoom",
-            icon: html`<${Icon.Search}/>`,
-            tip: "Zoom in - open this prototype at native size for direct editing (Select / Text / Comment / Sketch / Export).",
-            ariaLabel: "Zoom",
-            onClick: () => onZoom(zoomLivePath()),
-            className: "workflow-node-top-action-zoom",
-          },
-        ]}
+      ${applyOpen && detached && html`<${WorkflowDetachApplyDialog}
+        detached=${detached}
+        frameDoc=${(() => { try { return iframeRef.current && iframeRef.current.contentDocument; } catch { return null; } })()}
+        onClose=${() => setApplyOpen(false)}
+        onNotice=${(msg) => onNotice && onNotice(msg)}
+        onApplied=${(n) => { setApplyOpen(false); onDone && onDone("Applied " + n + (n === 1 ? " edit" : " edits") + " to " + detached.from); }}
+        onReplaced=${() => {
+          setApplyOpen(false);
+          try { WovenEdit.forget(detached.path, apiUrl); } catch {}
+          if (onChange) onChange({ detached: null });
+          onDone && onDone("Replaced " + detached.from + " with the copy");
+        }}
       />`}
       ${selected && !hasPickedChild && html`<${WorkflowAssetActionBar} node=${node} selected=${selected} allNodes=${allNodes} allEdges=${allEdges}/>`}
     </div>
   `;
+}
+
+/* Apply a detached frame's copy to the original page. The copy's edits are
+   replay commands in its edit block, aimed at elements the original still has
+   (the copy started as its bytes), so each one can go back on its own: the
+   chosen ones merge into the original's own edit block, the rest stay only in
+   the copy. Replace page writes the whole copy over the original instead, for
+   copies changed beyond those edits (a chat or hand edit), and re-attaches. */
+function WorkflowDetachApplyDialog({ detached, frameDoc, onClose, onApplied, onReplaced, onNotice }) {
+  const { path, from } = detached;
+  const [state, setState] = useState({ loading: true });
+  const [picked, setPicked] = useState(() => new Set());
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(async () => {
+    try {
+      const [copy, orig] = await Promise.all([WovenEdit.readSource(path, apiUrl), WovenEdit.readSource(from, apiUrl)]);
+      const flat = ops => (ops || []).flatMap(op => op && op.type === "batch" ? flat(op.ops) : [op]).filter(op => op && op.type);
+      const origOps = _extractPatchOps(orig.html);
+      const origKey = JSON.stringify(_mergePatchOps(origOps, []));
+      const items = flat(_extractPatchOps(copy.html)).map((op, i) => ({
+        i, op,
+        // Already in the original: merging it there changes nothing.
+        applied: JSON.stringify(_mergePatchOps(origOps, [op])) === origKey,
+        ...protoEditSummary(op, frameDoc),
+      }));
+      setState({
+        loading: false, items,
+        moved: !!detached.fromHash && wfHashText(orig.html) !== detached.fromHash,
+        markup: !!detached.baseHash && wfHashText(protoStripPatch(copy.html)) !== detached.baseHash,
+      });
+      setPicked(new Set(items.filter(it => !it.applied).map(it => it.i)));
+    } catch (err) { setState({ loading: false, error: (err && err.message) || String(err) }); }
+  }, [path, from, frameDoc, detached.fromHash, detached.baseHash]);
+  useEffect(() => { load(); }, [load]);
+  const write = async (html, expectedVersion) => {
+    const r = await fetch(apiUrl("/__html_save"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: from, html, expectedVersion, project: activeProjectId() }),
+    });
+    await WovenEdit.readResponse(r, "Write " + from);
+  };
+  const applyPicked = async () => {
+    const ops = (state.items || []).filter(it => picked.has(it.i)).map(it => it.op);
+    if (!ops.length || busy) return;
+    setBusy(true);
+    try {
+      const orig = await WovenEdit.readSource(from, apiUrl);
+      await write(_injectInspectorPatch(orig.html, ops, _extractPatchOps(orig.html)), orig.version);
+      onApplied(ops.length);
+    } catch (err) { onNotice("Couldn't apply: " + ((err && err.message) || err)); setBusy(false); }
+  };
+  const replacePage = async () => {
+    if (busy) return;
+    if (state.moved && !await uiConfirm(from + " has changed since you detached. Replacing it with the copy overwrites those changes. Continue?", { okLabel: "Replace" })) return;
+    setBusy(true);
+    try {
+      const [copy, orig] = await Promise.all([WovenEdit.readSource(path, apiUrl), WovenEdit.readSource(from, apiUrl)]);
+      await write(copy.html, orig.version);
+      onReplaced();
+    } catch (err) { onNotice("Couldn't replace: " + ((err && err.message) || err)); setBusy(false); }
+  };
+  const items = state.items || [];
+  const open = items.filter(it => !it.applied);
+  const toggle = (i) => setPicked(prev => { const next = new Set(prev); next.has(i) ? next.delete(i) : next.add(i); return next; });
+  return createPortal(html`
+    <div className="workflow-modal-backdrop" onMouseDown=${onClose}>
+      <div className="workflow-modal workflow-detach-apply" onMouseDown=${(e) => e.stopPropagation()}>
+        <div className="workflow-modal-head">
+          <div>
+            <div className="workflow-modal-title">Apply to original</div>
+            <div className="workflow-modal-sub">${from} · ${state.loading ? "reading the copy" : open.length + " of " + items.length + " edits not in the original yet"}</div>
+          </div>
+          <button className="workflow-modal-close" onClick=${onClose} aria-label="Close"><${Icon.Close}/></button>
+        </div>
+        ${state.moved && html`<div className="workflow-detach-note">The original changed since you detached. Edits are added on top of it, so check the result.</div>`}
+        ${state.markup && html`<div className="workflow-detach-note">The copy also has changes this list can't carry, from the chat or a hand edit. Replace page takes those too.</div>`}
+        <div className="workflow-modal-list">
+          ${state.loading && html`<div className="workflow-modal-empty">Reading the copy…</div>`}
+          ${state.error && html`<div className="workflow-modal-empty">${state.error}</div>`}
+          ${!state.loading && !state.error && !items.length && html`<div className="workflow-modal-empty">No edits in the copy yet. Edit the frame, save, then apply.</div>`}
+          ${items.map(it => html`
+            <label key=${it.i} className=${"workflow-modal-row" + (picked.has(it.i) ? " workflow-modal-row-selected" : "")} data-applied=${it.applied ? "true" : "false"}>
+              <input type="checkbox" className="workflow-modal-check" disabled=${it.applied}
+                checked=${it.applied || picked.has(it.i)} onChange=${() => toggle(it.i)}/>
+              <div className="workflow-modal-text">
+                <div className="workflow-modal-name">
+                  ${it.named}
+                  ${it.applied && html`<span className="workflow-modal-tag">in original</span>`}
+                </div>
+                ${it.detail && html`<div className="workflow-modal-path">${it.detail}</div>`}
+              </div>
+              <div className="workflow-modal-kind">${it.kind}</div>
+            </label>
+          `)}
+        </div>
+        <div className="workflow-modal-foot">
+          <button className="tbtn" onClick=${onClose}>Cancel</button>
+          <button className="tbtn" disabled=${busy || state.loading || !!state.error} onClick=${replacePage}>Replace page</button>
+          <button className="tbtn tbtn-primary" disabled=${busy || !picked.size} onClick=${applyPicked}>Apply (${picked.size})</button>
+        </div>
+      </div>
+    </div>
+  `, document.body);
 }
 
 /* ═══════════════════════════════════════════════════════════════════════
