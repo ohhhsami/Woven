@@ -37,9 +37,9 @@ button pressed last, so the arrows reach the picked element.
 
 ## Moving a layer by dragging
 
-On a canvas frame, drag the selected element, or the grip handle at its corner,
-to a new place. Option-drag (Alt) moves the element under the pointer whether
-it is selected or not. A line marks a drop between two layers; a box marks a
+On a canvas frame and in the preview overlay's Select tool, drag the selected
+element, or the grip handle at its corner, to a new place. Option-drag (Alt)
+moves the element under the pointer when it is not the selection. A line marks a drop between two layers; a box marks a
 drop inside an empty frame. Inside a container the drop lands next to the child
 nearest the pointer. A drag that leaves the frame can end on a row of the
 Layers panel: the top or bottom quarter of a row means before or after it, the
@@ -48,9 +48,9 @@ surfaces. Escape cancels a drag.
 
 A move among siblings saves as a reorder and keeps the element. A move into
 another parent saves as a delete plus an insert of the same markup; the
-element keeps its HTML ids, and the editor gives it new identities. Dragging on
-the page itself is canvas-only; the preview overlay moves layers from its
-Layers panel and with the arrow keys.
+element keeps its HTML ids, and the editor gives it new identities. Both
+surfaces share one implementation (`installElementDrag`); the handle, the drop
+marks and their styles are editor chrome that every serializer strips.
 
 ## Components on hover and in Layers
 
@@ -58,8 +58,8 @@ An element counts as a component when it is a linked instance, a pasted
 snippet, a component-DS block, or plain markup that copies a library component.
 The last is read from the bound design system's `paste/snippets.json` with the
 rule `ds_paste.py` uses for hand-built warnings: a family's base classes, best
-overlap of the root's classes. On the canvas a component's hover outline is
-purple and other elements stay blue. Layers shows the component icon, and the
+overlap of the root's classes. A component's hover outline is purple in both
+surfaces and other elements stay blue. Layers shows the component icon, and the
 Design panel names the family beside the selection actions.
 
 ## Editing and saving

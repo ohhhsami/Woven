@@ -89,6 +89,25 @@ const server = http.createServer(async (req,res)=>{
     assert.match(await page.getByRole('alert').innerText(),/horizontally/);
     await frame.locator('#sample').press('ArrowLeft');
     assert.equal(await frame.locator('main > button').first().getAttribute('id'),'sample');
+    // Preview: drag the selection past its last sibling, then Option-drag it back.
+    {
+      const mid=async l=>{const b=await l.boundingBox();return{x:b.x+b.width/2,y:b.y+b.height/2,b};};
+      let from=await mid(frame.locator('#sample')),to=await mid(frame.locator('main > button').last());
+      await page.mouse.move(from.x,from.y);await page.mouse.down();
+      await page.mouse.move(from.x+10,from.y,{steps:2});
+      await page.mouse.move(to.b.x+to.b.width-2,to.y,{steps:6});
+      assert.equal(await frame.locator('.th-drop-line').count(),1,'a line marks the drop in the preview');
+      await page.mouse.up();
+      assert.equal(await frame.locator('main > button').last().getAttribute('id'),'sample','the drag moves the selection');
+      await frame.locator('.th-drag-handle').waitFor();
+      from=await mid(frame.locator('#sample'));to=await mid(frame.locator('main > button').first());
+      await page.keyboard.down('Alt');
+      await page.mouse.move(from.x,from.y);await page.mouse.down();
+      await page.mouse.move(to.b.x+2,to.y,{steps:6});
+      await page.mouse.up();await page.keyboard.up('Alt');
+      assert.equal(await frame.locator('main > button').first().getAttribute('id'),'sample','Option-drag moves it back');
+      assert.ok(!/th-drag-handle|th-drop-|data-th-pick-style/.test(await page.evaluate(()=>zoomSerialize(document.querySelector('.zoom-overlay iframe').contentDocument))),'no drag chrome in the serialized page');
+    }
     await frame.locator('#sample span').click();
     assert.ok(Number(await page.getByLabel('Width',{exact:true}).inputValue()) > 20,'Inline text must have a real measured width');
     assert.ok(Number(await page.getByLabel('Height',{exact:true}).inputValue()) > 5,'Inline text must have a real measured height');

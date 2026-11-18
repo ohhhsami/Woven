@@ -44359,6 +44359,264 @@ function wfPickHostRect(ifr) {
   return { ...box, right: box.left + box.width, bottom: box.top + box.height };
 }
 
+/* Drag an element of an editable page to a new place. Shared by the canvas
+   picker and the preview edit overlay.
+
+   Press on the selected element (or its grip handle) and drag; Option/Alt +
+   drag moves the element under the pointer whether it is selected or not. A
+   line shows a drop between two layers, a box a drop inside an empty frame.
+   The pointer keeps reporting to this document after it leaves the frame, so
+   a drag can also end on a row of the Layers panel beside it.
+
+   cfg: selected() -> the selected element of this document, or null;
+   onSelect(el) selects one; onRelocate(el, anchor, position) runs the drop
+   ("before" | "after" | "inside") and returns the command result;
+   onStart() runs when a press becomes a drag.
+
+   Everything it adds to the page carries data-th-pick-style, which every
+   serializer strips; nothing is written on the page's own elements. Install
+   it BEFORE the surface's own listeners: while a drag runs it keeps the
+   moves, and the click that ends it, from them. Returns the teardown. */
+function installElementDrag(doc, frameEl, cfg) {
+  const win = doc.defaultView;
+  if (!win || !doc.body) return null;
+  const BASE = `
+    [data-th-pick-style="drop"] { position: fixed !important; pointer-events: none !important; z-index: 2147483646 !important; box-sizing: border-box !important; margin: 0 !important; padding: 0 !important; border: 0 !important; }
+    .th-drop-line { background: #3b82f6 !important; border-radius: 2px !important; }
+    .th-drop-into { outline: 2px solid #3b82f6 !important; outline-offset: -2px !important; background: rgba(59, 130, 246, 0.08) !important; }
+    .th-drag-handle { position: fixed !important; z-index: 2147483647 !important; box-sizing: border-box !important; margin: 0 !important; padding: 0 !important; border: 0 !important;
+      display: flex !important; align-items: center !important; justify-content: center !important; background: #ef4444 !important; color: #fff !important; cursor: grab !important; }
+    .th-drag-handle svg { width: 70% !important; height: 70% !important; display: block !important; pointer-events: none !important; }
+  `;
+  let style = null, handle = null, handleQueued = false, stopped = false;
+  let drag = null;          // { el, x, y, active, drop, layers, scale }
+  let swallowClick = false; // the click that ends a drag is not a pick
+  const marks = [];
+  // Undo replaces the page's head and body, and the chrome with them.
+  const setStyle = (extra) => {
+    if (!style || !style.isConnected) {
+      style = doc.createElement("style");
+      style.setAttribute("data-th-pick-style", "drag");
+      (doc.head || doc.documentElement).appendChild(style);
+    }
+    const text = BASE + (extra || "");
+    if (style.textContent !== text) style.textContent = text;
+  };
+  const isChrome = (n) => !!(n && n.nodeType === 1 && n.hasAttribute("data-th-pick-style"));
+  // On-screen pixels per page pixel (canvas zoom, preview scale).
+  const frameScale = () => {
+    try { const fr = frameEl.getBoundingClientRect(); return (fr.width / (frameEl.clientWidth || fr.width || 1)) || 1; } catch { return 1; }
+  };
+  const hostPoint = (x, y) => {
+    try {
+      let w = win, px = x, py = y, hops = 0;
+      while (w && w !== window && hops++ < 4) {
+        const f = w.frameElement;
+        if (!f) return null;
+        const fr = f.getBoundingClientRect();
+        px = fr.left + px * (fr.width / (f.clientWidth || fr.width || 1));
+        py = fr.top + py * (fr.height / (f.clientHeight || fr.height || 1));
+        w = f.ownerDocument.defaultView;
+      }
+      return w === window ? { x: px, y: py } : null;
+    } catch { return null; }
+  };
+  const NO_CHILDREN = /^(INPUT|IMG|BR|HR|AREA|BASE|LINK|META|SOURCE|TRACK|WBR|EMBED|PARAM|COL|TEXTAREA|SELECT|SVG|CANVAS|IFRAME|VIDEO|AUDIO|PICTURE|OBJECT)$/i;
+  const clearMarks = () => { for (const o of marks) { try { o.remove(); } catch {} } marks.length = 0; };
+  const placeHandle = () => {
+    handleQueued = false;
+    if (stopped) return;
+    const el = !(drag && drag.active) ? cfg.selected() : null;
+    if (!el || el === doc.body || el === doc.documentElement || !el.isConnected) { if (handle) { handle.remove(); handle = null; } return; }
+    setStyle();
+    if (!handle || handle.parentNode !== doc.documentElement) {
+      if (handle) handle.remove();
+      handle = doc.createElement("div");
+      handle.className = "th-drag-handle";
+      handle.setAttribute("data-th-pick-style", "handle");
+      handle.setAttribute("title", "Drag to move (or hold Option and drag any element)");
+      handle.innerHTML = '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="5.5" cy="4" r="1.3"/><circle cx="10.5" cy="4" r="1.3"/><circle cx="5.5" cy="8" r="1.3"/><circle cx="10.5" cy="8" r="1.3"/><circle cx="5.5" cy="12" r="1.3"/><circle cx="10.5" cy="12" r="1.3"/></svg>';
+      doc.documentElement.appendChild(handle);
+    }
+    const r = el.getBoundingClientRect();
+    const size = Math.max(10, Math.round(18 / frameScale()));
+    // Above the top-left corner; below the element when it starts at the top
+    // of the view, so the handle never covers what it moves.
+    const top = r.top - size >= 0 ? r.top - size : r.bottom + size <= win.innerHeight ? r.bottom : r.top;
+    const css = "left:" + Math.max(0, r.left) + "px;top:" + top + "px;width:" + size + "px;height:" + size + "px;border-radius:" + (size / 4.5) + "px";
+    // Only on a change: the watcher below sees this write too.
+    if (handle.__css !== css) { handle.__css = css; handle.style.cssText = css; }
+  };
+  const queueHandle = () => {
+    if (handleQueued || stopped) return;
+    handleQueued = true;
+    (win.requestAnimationFrame || setTimeout)(placeHandle);
+  };
+  // Where a drop at (x, y) would put the dragged element.
+  const dropAt = (x, y) => {
+    let t = doc.elementFromPoint(x, y);
+    if (!t || t === doc.documentElement) t = doc.body;
+    if (isChrome(t) || drag.el.contains(t)) return null;
+    const cs = (n) => win.getComputedStyle(n);
+    const rowWise = (parent) => {
+      const ps = cs(parent);
+      return /^(inline-)?flex$/.test(ps.display) && !ps.flexDirection.startsWith("column");
+    };
+    const holds = !NO_CHILDREN.test(t.tagName) && (t.children.length > 0 || !t.textContent.trim());
+    if (t !== doc.body && t.parentElement) {
+      // A thin band at each end of a layer means beside it; so does anywhere
+      // on a layer that cannot hold children (text, an image, a field).
+      const r = t.getBoundingClientRect(), horizontal = rowWise(t.parentElement) || /^inline/.test(cs(t).display);
+      const at = horizontal ? x - r.left : y - r.top, length = horizontal ? r.width : r.height;
+      const band = holds ? Math.min(6 / drag.scale, length / 4) : length / 2;
+      if (at < band) return { anchor: t, position: "before", horizontal };
+      if (at >= length - band) return { anchor: t, position: "after", horizontal };
+    }
+    if (!holds) return null;
+    // Inside a container: next to the child nearest the pointer, so a drop in
+    // a gap or in the padding lands exactly there.
+    const children = Array.from(t.children).filter(c => c !== drag.el && !isChrome(c) && c.getClientRects().length);
+    if (!children.length) return { anchor: t, position: "inside" };
+    const horizontal = rowWise(t);
+    let best = null;
+    for (const c of children) {
+      const r = c.getBoundingClientRect();
+      const dx = Math.max(r.left - x, 0, x - r.right), dy = Math.max(r.top - y, 0, y - r.bottom);
+      const d = dx * dx + dy * dy;
+      if (!best || d < best.d) best = { c, r, d };
+    }
+    const before = horizontal ? x < best.r.left + best.r.width / 2 : y < best.r.top + best.r.height / 2;
+    return { anchor: best.c, position: before ? "before" : "after", horizontal };
+  };
+  const showDrop = (drop) => {
+    clearMarks();
+    if (!drop) return;
+    const r = drop.anchor.getBoundingClientRect(), w = Math.max(2, 2 / drag.scale);
+    const add = (cls, x, y, width, height) => {
+      const o = doc.createElement("div");
+      o.className = cls;
+      o.setAttribute("data-th-pick-style", "drop");
+      o.style.left = x + "px"; o.style.top = y + "px"; o.style.width = width + "px"; o.style.height = height + "px";
+      doc.documentElement.appendChild(o);
+      marks.push(o);
+    };
+    if (drop.position === "inside") add("th-drop-into", r.left, r.top, r.width, r.height);
+    else if (drop.horizontal) add("th-drop-line", (drop.position === "before" ? r.left : r.right) - w / 2, r.top, w, r.height);
+    else add("th-drop-line", r.left, (drop.position === "before" ? r.top : r.bottom) - w / 2, r.width, w);
+  };
+  // The Layers panel next to this frame, when the pointer is over it.
+  const layersAt = (x, y) => {
+    const p = hostPoint(x, y);
+    if (!p) return null;
+    const hit = document.elementFromPoint(p.x, p.y);
+    const api = hit && hit.closest && hit.closest(".woven-layer-tree")?.__wovenLayers;
+    return api && api.doc === doc ? { api, x: p.x, y: p.y } : null;
+  };
+  const endDrag = (commit) => {
+    const d = drag;
+    drag = null;
+    clearMarks();
+    if (!d) return;
+    if (d.active) setStyle();
+    if (d.layers) { try { d.layers.mark(null); } catch {} }
+    if (commit && d.active && d.drop && d.el.isConnected) {
+      try {
+        const result = cfg.onRelocate(d.el, d.drop.anchor, d.drop.position);
+        const next = result && result.element;
+        if (next && next !== d.el && next.isConnected) cfg.onSelect(next);
+      } catch (err) { console.error("[element drag]", err); }
+    }
+    queueHandle();
+  };
+  const onMouseDown = (e) => {
+    swallowClick = false;   // a new press: only the click that ends a drag is swallowed
+    if (e.button !== 0 || e.metaKey || e.ctrlKey) return;
+    // A drag starts on the selection or its handle. Option/Alt + drag takes
+    // the element under the pointer straight away when that is not selected.
+    const t = e.target, sel = cfg.selected();
+    const el = t === handle ? sel
+      : sel && sel.contains(t) ? sel
+      : e.altKey && t && t.nodeType === 1 && !isChrome(t) && t !== doc.body && t !== doc.documentElement ? t : null;
+    if (!el || el === doc.body || el === doc.documentElement) return;
+    drag = { el, x: e.clientX, y: e.clientY, active: false, drop: null, layers: null, scale: 1 };
+    // No text selection or native image drag under the gesture.
+    e.preventDefault();
+  };
+  const onMouseMove = (e) => {
+    if (!drag) { queueHandle(); return; }
+    if (!drag.active) {
+      if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) < 5) return;
+      drag.active = true;
+      drag.scale = frameScale();
+      try { cfg.onStart && cfg.onStart(); } catch {}
+      if (cfg.selected() !== drag.el) cfg.onSelect(drag.el);
+      if (handle) { handle.remove(); handle = null; }
+      let dim = "";
+      try { dim = WovenEdit.selector(WovenEdit.identify(drag.el)) + "{opacity:.45!important}"; } catch {}
+      setStyle("*{cursor:grabbing!important}" + dim);
+    }
+    e.stopImmediatePropagation();
+    const inside = e.clientX >= 0 && e.clientY >= 0 && e.clientX <= win.innerWidth && e.clientY <= win.innerHeight;
+    const over = inside ? null : layersAt(e.clientX, e.clientY);
+    if (drag.layers && (!over || over.api !== drag.layers)) { try { drag.layers.mark(null); } catch {} drag.layers = null; }
+    if (over) {
+      const drop = over.api.at(over.x, over.y, drag.el);
+      drag.layers = over.api; drag.drop = drop;
+      over.api.mark(drop);
+      clearMarks();
+      return;
+    }
+    drag.drop = inside ? dropAt(e.clientX, e.clientY) : null;
+    showDrop(drag.drop);
+  };
+  const onMouseUp = (e) => {
+    if (!drag) return;
+    if (drag.active) { swallowClick = true; e.preventDefault(); e.stopImmediatePropagation(); }
+    endDrag(true);
+  };
+  const onClick = (e) => {
+    if (!swallowClick) return;
+    swallowClick = false;
+    e.preventDefault(); e.stopImmediatePropagation();
+  };
+  const onKey = (e) => { if (e.key === "Escape" && drag && drag.active) { e.preventDefault(); e.stopImmediatePropagation(); endDrag(false); } };
+  // The handle follows the selection: a pick, a scroll, a resize, an edit.
+  const onScroll = () => queueHandle();
+  doc.addEventListener("mousedown", onMouseDown, true);
+  doc.addEventListener("mousemove", onMouseMove, true);
+  doc.addEventListener("mouseup", onMouseUp, true);
+  doc.addEventListener("click", onClick, true);
+  doc.addEventListener("keydown", onKey, true);
+  doc.addEventListener("scroll", onScroll, true);
+  win.addEventListener("resize", onScroll);
+  try { window.addEventListener("keydown", onKey, true); } catch {}
+  let watch = null;
+  if (win.MutationObserver) {
+    watch = new win.MutationObserver((records) => { if (records.some(r => !isChrome(r.target))) queueHandle(); });
+    watch.observe(doc.documentElement, { subtree: true, attributes: true, attributeFilter: ["class", "style"], childList: true });
+  }
+  queueHandle();
+  const teardown = () => {
+    endDrag(false);
+    stopped = true;
+    doc.removeEventListener("mousedown", onMouseDown, true);
+    doc.removeEventListener("mousemove", onMouseMove, true);
+    doc.removeEventListener("mouseup", onMouseUp, true);
+    doc.removeEventListener("click", onClick, true);
+    doc.removeEventListener("keydown", onKey, true);
+    doc.removeEventListener("scroll", onScroll, true);
+    win.removeEventListener("resize", onScroll);
+    try { window.removeEventListener("keydown", onKey, true); } catch {}
+    if (watch) watch.disconnect();
+    if (handle) handle.remove();
+    if (style) style.remove();
+  };
+  // The surface calls refresh() when its selection changes without touching
+  // the page (the preview overlay keeps its selection in state).
+  teardown.refresh = queueHandle;
+  return teardown;
+}
+
 /* `opts.onRelocate(el, anchor, position)` runs a drag's drop (position is
    "before" | "after" | "inside") and returns the command result; without it
    the selection cannot be dragged. */
@@ -44387,13 +44645,6 @@ function installPickOverlay(iframeEl, onPick, opts = {}) {
     .th-inspect-gap  { background: rgba(247, 91, 199, 0.32) !important; }
     .th-inspect-child { outline: 1px solid rgba(59, 130, 246, 0.55) !important; outline-offset: -1px !important; }
     .th-inspect-box  { outline: 1px solid rgba(59, 130, 246, 0.85) !important; outline-offset: -1px !important; }
-    .th-drop-line { background: #3b82f6 !important; border-radius: 2px !important; }
-    .th-drop-into { outline: 2px solid #3b82f6 !important; outline-offset: -2px !important; background: rgba(59, 130, 246, 0.08) !important; }
-    .th-drag-handle { position: fixed !important; z-index: 2147483647 !important; box-sizing: border-box !important; margin: 0 !important; padding: 0 !important; border: 0 !important;
-      display: flex !important; align-items: center !important; justify-content: center !important; background: #ef4444 !important; color: #fff !important; cursor: grab !important; }
-    .th-drag-handle svg { width: 70% !important; height: 70% !important; display: block !important; pointer-events: none !important; }
-    body.th-pick-dragging, body.th-pick-dragging * { cursor: grabbing !important; }
-    body.th-pick-dragging .th-pick-selected { opacity: 0.45 !important; }
   `;
   doc.head.appendChild(style);
   doc.body.classList.add("th-pick-mode");
@@ -44503,181 +44754,24 @@ function installPickOverlay(iframeEl, onPick, opts = {}) {
       }
     }
   };
-  // ── Drag the selection to a new place ──────────────────────────────────
-  // Press on the selected element (or its grip handle) and drag: a line shows
-  // where it will land between layers, a box when it will go inside one. The
-  // pointer keeps reporting to this document after it leaves the frame, so a
-  // drag can also end on a row of the Layers panel beside it.
+  // Dragging the selection to a new place (installElementDrag). Its listeners
+  // go on first: while a drag runs they keep the moves, and the click that
+  // ends it, from the handlers below.
   const isChrome = (n) => !!(n && n.nodeType === 1 && n.hasAttribute("data-th-pick-style"));
   const selectedEl = () => doc.querySelector(".th-pick-selected");
-  // On-screen pixels per page pixel (the canvas zoom), through nested frames.
-  const frameScale = () => {
-    try { const fr = iframeEl.getBoundingClientRect(); return (fr.width / (iframeEl.clientWidth || fr.width || 1)) || 1; } catch { return 1; }
+  const select = (el) => {
+    doc.querySelectorAll(".th-pick-selected").forEach(n => n.classList.remove("th-pick-selected"));
+    el.classList.add("th-pick-selected");
+    try { onPick && onPick(el); } catch (err) { console.error("[pick]", err); }
   };
-  const hostPoint = (x, y) => {
-    try {
-      let w = win, px = x, py = y, hops = 0;
-      while (w && w !== window && hops++ < 4) {
-        const f = w.frameElement;
-        if (!f) return null;
-        const fr = f.getBoundingClientRect();
-        px = fr.left + px * (fr.width / (f.clientWidth || fr.width || 1));
-        py = fr.top + py * (fr.height / (f.clientHeight || fr.height || 1));
-        w = f.ownerDocument.defaultView;
-      }
-      return w === window ? { x: px, y: py } : null;
-    } catch { return null; }
-  };
-  const NO_CHILDREN = /^(INPUT|IMG|BR|HR|AREA|BASE|LINK|META|SOURCE|TRACK|WBR|EMBED|PARAM|COL|TEXTAREA|SELECT|SVG|CANVAS|IFRAME|VIDEO|AUDIO|PICTURE|OBJECT)$/i;
-  let handle = null, handleQueued = false;
-  let drag = null;          // { el, x, y, active, drop, layers, scale }
-  let swallowClick = 0;     // time of a drag's mouseup: the click that follows is not a pick
-  const dropOverlays = [];
-  const clearDrop = () => { for (const o of dropOverlays) { try { o.remove(); } catch {} } dropOverlays.length = 0; };
-  const placeHandle = () => {
-    handleQueued = false;
-    const el = opts.onRelocate && !drag?.active ? selectedEl() : null;
-    if (!el || el === doc.body) { if (handle) { handle.remove(); handle = null; } return; }
-    if (!handle || handle.parentNode !== doc.documentElement) {
-      if (handle) handle.remove();
-      handle = doc.createElement("div");
-      handle.className = "th-drag-handle";
-      handle.setAttribute("data-th-pick-style", "handle");
-      handle.setAttribute("title", "Drag to move (or hold Option and drag any element)");
-      handle.innerHTML = '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="5.5" cy="4" r="1.3"/><circle cx="10.5" cy="4" r="1.3"/><circle cx="5.5" cy="8" r="1.3"/><circle cx="10.5" cy="8" r="1.3"/><circle cx="5.5" cy="12" r="1.3"/><circle cx="10.5" cy="12" r="1.3"/></svg>';
-      doc.documentElement.appendChild(handle);
-    }
-    const r = el.getBoundingClientRect();
-    const size = Math.max(10, Math.round(18 / frameScale()));
-    // Above the top-left corner; below the element when it starts at the top
-    // of the view, so the handle never covers what it moves.
-    const top = r.top - size >= 0 ? r.top - size : r.bottom + size <= win.innerHeight ? r.bottom : r.top;
-    handle.style.cssText = "left:" + Math.max(0, r.left) + "px;top:" + top + "px;width:" + size + "px;height:" + size + "px;border-radius:" + (size / 4.5) + "px";
-  };
-  const queueHandle = () => {
-    if (handleQueued || !opts.onRelocate) return;
-    handleQueued = true;
-    (win.requestAnimationFrame || setTimeout)(placeHandle);
-  };
-  // Where a drop at (x, y) would put the dragged element.
-  const dropAt = (x, y) => {
-    let t = doc.elementFromPoint(x, y);
-    if (!t || t === doc.documentElement) t = doc.body;
-    if (isChrome(t) || drag.el.contains(t)) return null;
-    const cs = (n) => win.getComputedStyle(n);
-    const rowWise = (parent) => {
-      const ps = cs(parent);
-      if (/^(inline-)?flex$/.test(ps.display)) return !ps.flexDirection.startsWith("column");
-      return false;
-    };
-    const kids = (n) => Array.from(n.children).filter(c => c !== drag.el && !isChrome(c) && c.getClientRects().length);
-    const holds = !NO_CHILDREN.test(t.tagName) && (t.children.length > 0 || !t.textContent.trim());
-    if (t !== doc.body && t.parentElement) {
-      // A thin band at each end of a layer means beside it; so does anywhere
-      // on a layer that cannot hold children (text, an image, a field).
-      const r = t.getBoundingClientRect(), horizontal = rowWise(t.parentElement) || /^inline/.test(cs(t).display);
-      const at = horizontal ? x - r.left : y - r.top, length = horizontal ? r.width : r.height;
-      const band = holds ? Math.min(6 / drag.scale, length / 4) : length / 2;
-      if (at < band) return { anchor: t, position: "before", horizontal };
-      if (at >= length - band) return { anchor: t, position: "after", horizontal };
-    }
-    if (!holds) return null;
-    // Inside a container: next to the child nearest the pointer, so a drop in
-    // a gap or in the padding lands exactly there.
-    const children = kids(t);
-    if (!children.length) return { anchor: t, position: "inside" };
-    const horizontal = rowWise(t);
-    let best = null;
-    for (const c of children) {
-      const r = c.getBoundingClientRect();
-      const dx = Math.max(r.left - x, 0, x - r.right), dy = Math.max(r.top - y, 0, y - r.bottom);
-      const d = dx * dx + dy * dy;
-      if (!best || d < best.d) best = { c, r, d };
-    }
-    const before = horizontal ? x < best.r.left + best.r.width / 2 : y < best.r.top + best.r.height / 2;
-    return { anchor: best.c, position: before ? "before" : "after", horizontal };
-  };
-  const showDrop = (drop) => {
-    clearDrop();
-    if (!drop) return;
-    const r = drop.anchor.getBoundingClientRect(), w = Math.max(2, 2 / drag.scale);
-    const add = (cls, x, y, width, height) => {
-      const o = doc.createElement("div");
-      o.className = "th-inspect-overlay " + cls;
-      o.style.left = x + "px"; o.style.top = y + "px"; o.style.width = width + "px"; o.style.height = height + "px";
-      doc.body.appendChild(o);
-      dropOverlays.push(o);
-    };
-    if (drop.position === "inside") add("th-drop-into", r.left, r.top, r.width, r.height);
-    else if (drop.horizontal) add("th-drop-line", (drop.position === "before" ? r.left : r.right) - w / 2, r.top, w, r.height);
-    else add("th-drop-line", r.left, (drop.position === "before" ? r.top : r.bottom) - w / 2, r.width, w);
-  };
-  // The Layers panel next to this frame, when the pointer is over it.
-  const layersAt = (x, y) => {
-    const p = hostPoint(x, y);
-    if (!p) return null;
-    const hit = document.elementFromPoint(p.x, p.y);
-    const api = hit && hit.closest && hit.closest(".woven-layer-tree")?.__wovenLayers;
-    return api && api.doc === doc ? { api, x: p.x, y: p.y } : null;
-  };
-  const endDrag = (commit) => {
-    const d = drag;
-    drag = null;
-    clearDrop();
-    doc.body.classList.remove("th-pick-dragging");
-    if (!d) return;
-    if (d.layers) { try { d.layers.mark(null); } catch {} }
-    if (d.active) swallowClick = Date.now();
-    if (commit && d.active && d.drop && d.el.isConnected) {
-      try {
-        const result = opts.onRelocate(d.el, d.drop.anchor, d.drop.position);
-        const next = result && result.element;
-        if (next && next !== d.el && next.isConnected) {
-          doc.querySelectorAll(".th-pick-selected").forEach(n => n.classList.remove("th-pick-selected"));
-          next.classList.add("th-pick-selected");
-          try { onPick && onPick(next); } catch (err) { console.error("[pick]", err); }
-        }
-      } catch (err) { console.error("[pick drag]", err); }
-    }
-    queueHandle();
-  };
-  const dragMove = (e) => {
-    if (!drag.active) {
-      if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) < 5) return;
-      drag.active = true;
-      drag.scale = frameScale();
-      if (!drag.el.classList.contains("th-pick-selected")) {
-        doc.querySelectorAll(".th-pick-selected").forEach(n => n.classList.remove("th-pick-selected"));
-        drag.el.classList.add("th-pick-selected");
-        try { onPick && onPick(drag.el); } catch (err) { console.error("[pick]", err); }
-      }
-      doc.body.classList.add("th-pick-dragging");
-      if (currentHover) { currentHover.classList.remove("th-pick-hover"); currentHover = null; }
-      clearInspectOverlays();
-      if (handle) { handle.remove(); handle = null; }
-    }
-    const inside = e.clientX >= 0 && e.clientY >= 0 && e.clientX <= win.innerWidth && e.clientY <= win.innerHeight;
-    const over = inside ? null : layersAt(e.clientX, e.clientY);
-    if (drag.layers && (!over || over.api !== drag.layers)) { try { drag.layers.mark(null); } catch {} drag.layers = null; }
-    if (over) {
-      const drop = over.api.at(over.x, over.y, drag.el);
-      drag.layers = over.api; drag.drop = drop;
-      over.api.mark(drop);
-      clearDrop();
-      return;
-    }
-    drag.drop = inside ? dropAt(e.clientX, e.clientY) : null;
-    showDrop(drag.drop);
-  };
-  const onMouseUp = (e) => {
-    if (!drag) return;
-    e.preventDefault(); e.stopPropagation();
-    endDrag(true);
-  };
+  const dragging = opts.onRelocate ? installElementDrag(doc, iframeEl, {
+    selected: selectedEl,
+    onSelect: select,
+    onRelocate: opts.onRelocate,
+    onStart: () => { if (currentHover) { currentHover.classList.remove("th-pick-hover"); currentHover = null; } clearInspectOverlays(); },
+  }) : null;
   const onMove = (e) => {
-    if (drag) { dragMove(e); return; }
     const t = e.target;
-    queueHandle();
     if (isChrome(t)) {
       if (currentHover) { currentHover.classList.remove("th-pick-hover"); currentHover = null; }
       return;
@@ -44705,45 +44799,18 @@ function installPickOverlay(iframeEl, onPick, opts = {}) {
     // composer or the toolbar button pressed last, and the arrow keys meant
     // to move the picked element would go there instead.
     try { const a = document.activeElement; if (a && a !== document.body && a.blur) a.blur(); } catch {}
-    if (Date.now() - swallowClick < 400) { swallowClick = 0; return; }
     const t = e.target;
     if (!t || t === doc.body || t === doc.documentElement || isChrome(t)) return;
     if (currentHover) { currentHover.classList.remove("th-pick-hover"); currentHover = null; }
     doc.querySelectorAll(".th-pick-selected").forEach(el => el.classList.remove("th-pick-selected"));
     t.classList.add("th-pick-selected");
     try { onPick && onPick(t); } catch (err) { console.error("[pick]", err); }
-    queueHandle();
   };
   doc.addEventListener("mousemove", onMove, true);
   doc.addEventListener("click", onClick, true);
   // Also block hover-driven nav (e.g. menu auto-expand on hover).
-  const onMouseDown = (e) => {
-    e.preventDefault(); e.stopPropagation();
-    swallowClick = 0;   // a new press: only the click that ends a drag is swallowed
-    if (!opts.onRelocate || e.button !== 0 || e.metaKey || e.ctrlKey) return;
-    // Option/Alt + drag moves the element under the pointer straight away,
-    // selected or not. Otherwise a drag starts on the selection or its handle.
-    const t = e.target, sel = selectedEl();
-    const el = e.target === handle ? sel
-      : e.altKey && t && t.nodeType === 1 && !isChrome(t) && t !== doc.body && t !== doc.documentElement ? t
-      : sel && sel.contains(t) ? sel : null;
-    if (el && el !== doc.body) drag = { el, x: e.clientX, y: e.clientY, active: false, drop: null, layers: null, scale: 1 };
-  };
+  const onMouseDown = (e) => { e.preventDefault(); e.stopPropagation(); };
   doc.addEventListener("mousedown", onMouseDown, true);
-  doc.addEventListener("mouseup", onMouseUp, true);
-  const onDragKey = (e) => { if (e.key === "Escape" && drag && drag.active) { e.preventDefault(); e.stopPropagation(); endDrag(false); } };
-  doc.addEventListener("keydown", onDragKey, true);
-  try { window.addEventListener("keydown", onDragKey, true); } catch {}
-  // The handle follows the selection: a pick made from the Layers panel, a
-  // scroll, a resize.
-  const onScroll = () => queueHandle();
-  doc.addEventListener("scroll", onScroll, true);
-  if (win) win.addEventListener("resize", onScroll);
-  let selectionWatch = null;
-  if (opts.onRelocate && win && win.MutationObserver) {
-    selectionWatch = new win.MutationObserver(queueHandle);
-    selectionWatch.observe(doc.body, { subtree: true, attributes: true, attributeFilter: ["class", "style"], childList: true });
-  }
   // Cmd / Meta listeners - track both doc and host window since focus may
   // sit in either. Ctrl is treated as the equivalent on non-mac, matching
   // existing shortcut conventions in this editor.
@@ -44787,14 +44854,7 @@ function installPickOverlay(iframeEl, onPick, opts = {}) {
       doc.removeEventListener("mousemove", onMove, true);
       doc.removeEventListener("click",    onClick, true);
       doc.removeEventListener("mousedown", onMouseDown, true);
-      doc.removeEventListener("mouseup", onMouseUp, true);
-      doc.removeEventListener("keydown", onDragKey, true);
-      try { window.removeEventListener("keydown", onDragKey, true); } catch {}
-      doc.removeEventListener("scroll", onScroll, true);
-      if (win) win.removeEventListener("resize", onScroll);
-      if (selectionWatch) selectionWatch.disconnect();
-      endDrag(false);
-      if (handle) { handle.remove(); handle = null; }
+      if (dragging) dragging();
       try { WovenComponents.tint(doc, null); } catch {}
       doc.removeEventListener("keydown",   onExitKey, true);
       doc.removeEventListener("keydown",   onKeyDown, true);
@@ -74197,7 +74257,7 @@ function zoomSerialize(doc) {
   clone.querySelectorAll("[" + ZOOM_ID_ATTR + "]").forEach(n => n.removeAttribute(ZOOM_ID_ATTR));
   if (clone.removeAttribute) clone.removeAttribute(ZOOM_ID_ATTR);
   // Strip the editing-mode style block we may inject into <head>.
-  clone.querySelectorAll("style[data-zoom-injected]").forEach(n => n.remove());
+  clone.querySelectorAll("style[data-zoom-injected], [data-th-pick-style]").forEach(n => n.remove());
   let dt = "";
   if (doc.doctype) {
     dt = "<!doctype " + doc.doctype.name;
@@ -75289,6 +75349,8 @@ function ZoomOverlay({ filePath, branch, sourceNode, data, setData, onClose, onR
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState(null);
   const [moveWarnAck, setMoveWarnAck] = useState(false);
+  const dragStateRef = useRef({ selectedId: null, command: null });
+  const dragTeardownsRef = useRef(new Set());
   const [opHistory, setOpHistory] = useState([]);                // [{ before, after, recap }]
   const [historyIdx, setHistoryIdx] = useState(-1);              // points at last applied
   const [iframeNonce, setIframeNonce] = useState(0);             // bump to reload iframe
@@ -75782,6 +75844,24 @@ function ZoomOverlay({ filePath, branch, sourceNode, data, setData, onClose, onR
     // component, we want the element INSIDE the nested doc, not the
     // wrapper iframe itself.
     const handlerFor = (doc) => {
+      // Select tool: drag the selection (or Option-drag any element) to a new
+      // place. Installed first, so a drag keeps its moves and its closing
+      // click from the hover and pick handlers below.
+      const dragging = tool === "select" ? installElementDrag(doc, iframeRef.current, {
+        selected: () => { const el = zoomFindById(docRef.current, dragStateRef.current.selectedId); return el && el.ownerDocument === doc ? el : null; },
+        onSelect: (el) => {
+          zoomTagAll(doc);
+          setSelectedId(el.getAttribute(ZOOM_ID_ATTR));
+          const info = _capturePicked(el);
+          if (info) { setPicked(info); setSelectionRect(info.rect); }
+        },
+        onStart: () => { setHoverRect(null); setSlotPopoverAt(null); },
+        onRelocate: (el, anchor, position) => {
+          try { return dragStateRef.current.command("relocate", { element: el, anchor, position }); }
+          catch (err) { showToast(err.message); return null; }
+        },
+      }) : null;
+      if (dragging) dragTeardownsRef.current.add(dragging);
       const onClick = (e) => {
         if (tool === "sketch") return;
         let el = doc.elementFromPoint(e.clientX, e.clientY);
@@ -75842,7 +75922,11 @@ function ZoomOverlay({ filePath, branch, sourceNode, data, setData, onClose, onR
         if (!el || el.tagName === "HTML" || el.tagName === "BODY" || el.tagName === "IFRAME") {
           setHoverRect(null); return;
         }
-        setHoverRect(zoomRectFor(el, iframeRef.current));
+        // Components hover in the component colour, as on the canvas.
+        const rect = zoomRectFor(el, iframeRef.current);
+        let comp = false;
+        try { comp = WovenComponents.isComponent(el); } catch {}
+        setHoverRect(rect && comp ? { ...rect, comp } : rect);
       };
       const onLeave = () => setHoverRect(null);
       // Double-click (Select tool) → data-bound text routes to the code panel
@@ -75879,6 +75963,7 @@ function ZoomOverlay({ filePath, branch, sourceNode, data, setData, onClose, onR
       doc.addEventListener("mouseleave", onLeave, true);
       doc.addEventListener("dblclick", onDbl, true);
       return () => {
+        if (dragging) { dragTeardownsRef.current.delete(dragging); dragging(); }
         doc.removeEventListener("click", onClick, true);
         doc.removeEventListener("mousemove", onMove, true);
         doc.removeEventListener("mouseleave", onLeave, true);
@@ -76267,7 +76352,8 @@ function ZoomOverlay({ filePath, branch, sourceNode, data, setData, onClose, onR
 
   const onSelectionCommand = useCallback((action, value) => {
     const doc = docRef.current;
-    const el = zoomFindById(doc, selectedId);
+    // A drag names its own element (Option-drag moves one that is not selected).
+    const el = (value && value.element) || zoomFindById(doc, selectedId);
     if (!el) throw new Error("Select an element first.");
     const before = snapshotBefore();
     const result = performSelectionCommand(el, action, value);
@@ -76281,6 +76367,9 @@ function ZoomOverlay({ filePath, branch, sourceNode, data, setData, onClose, onR
     }
     return result;
   }, [selectedId, recordOp, _capturePicked]);
+  // For the page listeners below, which are not rebuilt on every selection.
+  dragStateRef.current = { selectedId, command: onSelectionCommand };
+  useEffect(() => { for (const stop of dragTeardownsRef.current) { try { stop.refresh(); } catch {} } }, [selectedId, selectionRect]);
 
   // ─── Slot-popover payload application (insert / replace / blank) ────
   const _SLOT_SIDE_POS = { top: "beforebegin", left: "beforebegin", bottom: "afterend", right: "afterend" };
@@ -77198,7 +77287,7 @@ function ZoomOverlay({ filePath, branch, sourceNode, data, setData, onClose, onR
       ${hoverRect && tool !== "sketch" && !selectionRect && html`
         <div
           key="hover"
-          className="zoom-hover-ring"
+          className=${"zoom-hover-ring" + (hoverRect.comp ? " is-component" : "")}
           style=${{ left: hoverRect.x + "px", top: hoverRect.y + "px", width: hoverRect.w + "px", height: hoverRect.h + "px" }}
         />
       `}

@@ -39004,6 +39004,7 @@ button.critique-row:hover .critique-row-go { color: var(--text-muted); }
 .woven-inspector .woven-selection-actions .woven-icon-button:disabled { opacity: .45; cursor: default; }
 .woven-selection-kind { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Layers: where a dragged layer will land. */
+.zoom-hover-ring.is-component { border-color: #9747ff; outline-color: #9747ff; }
 .woven-layer-row.is-drop-before { box-shadow: inset 0 2px 0 var(--accent, #3b82f6); }
 .woven-layer-row.is-drop-after { box-shadow: inset 0 -2px 0 var(--accent, #3b82f6); }
 .woven-layer-row.is-drop-inside { box-shadow: inset 0 0 0 2px var(--accent, #3b82f6); background: color-mix(in srgb, var(--accent, #3b82f6) 12%, transparent); }
