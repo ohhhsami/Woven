@@ -74,6 +74,44 @@ class ImpactQaTests(unittest.TestCase):
         self.assertNotIn("—", spec)
         self.assertNotIn("–", spec)
 
+    def test_kinds_of_change_are_walked_whole_and_shown_in_part(self):
+        # One list of kinds of change (docs/agents/impact-types.md), walked in
+        # full by impact QA and by Triage; the user sees only the kinds that
+        # apply, never the walk.
+        kinds_doc = (REPO / "docs" / "agents" / "impact-types.md").read_text()
+        for d in ("—", "–"):
+            self.assertNotIn(d, kinds_doc)
+        names = set()
+        for line in kinds_doc.splitlines():
+            cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            if line.startswith("| ") and len(cells) == 3 and cells[0] not in ("Type", "---"):
+                self.assertTrue(cells[1] and cells[2], line)
+                names.add(cells[0])
+        self.assertGreaterEqual(len(names), 26)
+        # Every type a signal or an example points at is a row of the list.
+        for name in ("One becomes several", "A link gets its own details", "What makes it unique",
+                     "Valid from a date", "A new status or stage", "Required becomes optional",
+                     "Worked out or typed in", "A new rule"):
+            self.assertIn(name, names)
+        self.assertIn("never name a type\n   that does not apply", kinds_doc)
+
+        spec = (REPO / "docs" / "agents" / "impact-qa.md").read_text()
+        self.assertIn("Read `impact-types.md`, in the same folder as this file", spec)
+        self.assertIn("walked=<types walked>", spec)
+        self.assertIn("types: <type name>", spec)
+        self.assertIn("missing:\n  - [small|large]", spec)
+
+        stub = caps.IMPACT_QA_STUB
+        self.assertIn("Kinds of change: One becomes several, A new rule.", stub)
+        self.assertIn("Never list the kinds that do not apply", stub)
+        self.assertIn("breaks / degrades / missing finding", stub)
+
+        triage = caps.TRIAGE_MODE_MESSAGE
+        self.assertIn("docs/agents/impact-types.md", triage)
+        self.assertIn("**Kind of change**", triage)
+        self.assertIn("Never name a type that does not apply.", triage)
+        self.assertIn("**One becomes several**", triage)
+
     def test_children_the_parent_waits_on_do_not_inherit_it(self):
         parent = SimpleNamespace(run_id="parent", project_root="/fixture/a", prototype="main",
                                  guards={"visual": True, "dsGuard": True, "reqQa": True, "impactQa": True},
