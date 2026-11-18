@@ -52922,25 +52922,41 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
     // highlight and reconcile drag-skip all key off which node the gesture
     // started on - whiteboard-mode node drags must behave identically.
     lastDragNodeIdRef.current = nodeId;
+    // Selecting a node that embeds a page (a prototype frame, an HTML asset)
+    // makes that page take the pointer at once, right under the cursor. The
+    // page then swallowed the rest of the press: the mouseup never reached
+    // this window, the listeners stayed on, and the node followed the mouse
+    // after a plain click until the next one. The shield keeps the whole
+    // gesture here; the released-button check ends any drag that lost its
+    // mouseup anyway. A press must also travel a few px before the node
+    // moves, so a click never nudges it.
+    const nodeEl = document.querySelector('.workflow-node[data-node-id="' + nodeId + '"]');
+    if (nodeEl && nodeEl.querySelector("iframe")) installDragShield("default");
+    const startX = e.clientX, startY = e.clientY;
     let lastX = e.clientX, lastY = e.clientY, moved = false;
     const onMove = (ev) => {
+      if (isReleasedDuringMove(ev)) { onUp(); return; }
+      if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 3) return;
       const dx = (ev.clientX - lastX) / zoomNow();
       const dy = (ev.clientY - lastY) / zoomNow();
       lastX = ev.clientX; lastY = ev.clientY;
       if (dx === 0 && dy === 0) return;
-      if (!moved) { moved = true; setNodeDragging(true); setWbDragging(wbMoveIds.size > 0); }
+      if (!moved) { moved = true; installDragShield("grabbing"); setNodeDragging(true); setWbDragging(wbMoveIds.size > 0); }
       shiftNodes(nodeMoveIds, dx, dy);
       shiftWbItems(wbMoveIds, dx, dy);
     };
     const onUp = () => {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("blur", onUp);
+      removeDragShield();
       wbCancelGestureRef.current = null;
       setNodeDragging(false);
       setWbDragging(false);
     };
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
+    window.addEventListener("blur", onUp);
     wbCancelGestureRef.current = onUp;
   }, [shiftNodes, shiftWbItems]);
 
@@ -67824,6 +67840,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
             const toolType = armed ? WB_TOOL_TYPE[armed] : null;
             const toolBar = !armed ? null : html`<${WorkflowWbStyleBar}
               className="wf-sbar-tool"
+              expanded=${true}
               types=${new Set(toolType ? [toolType] : [])}
               val=${(k, fb) => (tf[k] !== undefined && tf[k] !== null ? tf[k] : fb)}
               apply=${wbApplyFmt}
@@ -109894,7 +109911,7 @@ function WbBarPop({ k, open, setOpen, tip, face, dir, children }) {
    writes it. The caller decides what that means (tool defaults or the
    selection), so this component never writes to both. Returns null when the
    types have nothing to style. */
-function WorkflowWbStyleBar({ types, val, apply, color, sticker, eyedrop, popDir, className, style, rootRef }) {
+function WorkflowWbStyleBar({ types, val, apply, color, sticker, eyedrop, popDir, expanded, className, style, rootRef }) {
   const [open, setOpen] = useState(null);
   const ownRef = useRef(null);
   const typesKey = Array.from(types || []).sort().join(",");
@@ -109918,7 +109935,15 @@ function WorkflowWbStyleBar({ types, val, apply, color, sticker, eyedrop, popDir
   const dot = (tok) => html`<span
     className=${"wf-sbar-dot" + (!tok || tok === "none" ? " is-none" : "") + (tok === "white" ? " is-white" : "")}
     style=${tok && tok !== "none" ? { background: `var(--wb-${tok})` } : null}/>`;
-  const pop = (k, tip, face, children) => html`
+  // `expanded` (the armed tool's bar, which has the room) lays every choice
+  // out in the bar itself; the selection bar keeps them behind one button
+  // each. Colour rows that would look alike get a short label.
+  const INLINE_LABEL = { textColor: "Text", fill: "Fill", stroke: "Outline", cellFill: "Cell" };
+  const pop = (k, tip, face, children) => expanded ? html`
+    <div key=${k} className="wf-sbar-inline" aria-label=${tip}>
+      ${INLINE_LABEL[k] && html`<span className="wf-sbar-inline-label">${INLINE_LABEL[k]}</span>`}
+      ${children}
+    </div>` : html`
     <${WbBarPop} key=${k} k=${k} open=${open} setOpen=${setOpen} tip=${tip} face=${face} dir=${popDir}>${children}<//>`;
   const pick = (fn) => (v) => { fn(v); setOpen(null); };
   const toggle = (k, tip, face, on, cls) => html`
@@ -110052,7 +110077,7 @@ function WorkflowWbStyleBar({ types, val, apply, color, sticker, eyedrop, popDir
   return html`
     <div
       ref=${(el) => { ownRef.current = el; if (rootRef) rootRef.current = el; }}
-      className=${"wf-sbar" + (className ? " " + className : "")}
+      className=${"wf-sbar" + (expanded ? " is-expanded" : "") + (className ? " " + className : "")}
       style=${style}
       role="toolbar"
       onMouseDown=${(e) => e.stopPropagation()}

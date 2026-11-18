@@ -11283,6 +11283,22 @@ body[data-wf-bulk-active="true"] .workflow-node-bulk-check { opacity: 1; }
   cursor: copy;
 }
 .wf-sbar-last code { font: 11px var(--font-mono); }
+/* The armed tool's bar shows every choice in the bar itself and wraps onto
+   more rows when a tool has many (a text box: three colour rows). */
+.wf-sbar.is-expanded {
+  height: auto;
+  min-height: 36px;
+  max-width: min(780px, 100%);
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 2px;
+  padding: 5px 8px;
+}
+.wf-sbar-inline { display: inline-flex; align-items: center; gap: 6px; padding: 0 4px; min-height: 28px; }
+.wf-sbar-inline-label { font: 600 10.5px var(--font-mono); text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); }
+.wf-sbar-inline .workflow-wb-swatches,
+.wf-sbar-inline .workflow-wb-seg { flex-wrap: nowrap; }
+.wf-sbar-inline .workflow-wb-emoji-grid { grid-template-columns: repeat(10, 28px); }
 
 .workflow-canvas-hint {
   position: absolute;
