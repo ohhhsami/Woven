@@ -140,7 +140,7 @@ const server = http.createServer(async(req,res)=>{
     await draft.locator('h1').last().press('Enter');
     assert.equal(await draft.locator('h1').last().textContent(),'Pasted title');
     await page.getByRole('button',{name:'Add',exact:true}).click();
-    await page.getByRole('button',{name:'Text',exact:true}).click();
+    await page.locator('button:not(.wf-dock-btn)',{hasText:/^Text$/}).click();
     assert.equal(await draft.locator('p').count(),1);
     await page.getByRole('button',{name:'Close insert'}).click();
     failDraftSave=true;

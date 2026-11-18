@@ -10568,7 +10568,7 @@ function formatWbContext({ wb, selectedWbIds } = {}) {
   const tail = items.length > MAX ? [`  …and ${items.length - MAX} more items`] : [];
   return [
     `<whiteboard count="${items.length}" selected="${Array.from(sel).length}">`,
-    `The user is in WHITEBOARD MODE on the workflow canvas. The items below are the whiteboard annotation layer - the top-level \`wb\` array in workflow/workflow.json (siblings of nodes/edges; NOT nodes). Read the full state from that file. To create / modify / delete whiteboard items, POST /__workflow/wb?project=<id> with JSON {"add":[items],"update":[{"id":…, …patch}],"remove":[ids]} - NEVER edit workflow.json directly (it bypasses the write lock). Item types: text, textbox, sticky, ink, shape, arrow, image, table. Geometry is world-space canvas coords (x/y/w/h; arrows use x1/y1/x2/y2; ink stores a flat points array relative to x/y). A shape carries shape:"rect"|"diamond" (both honor radius for rounded corners). Arrows also take route:"straight"|"curve"|"elbow" (elbow = whiteboard 90° turns), mids:[x,y,…] (flat world-coord waypoints the route bends through) and labels:[{t:0..1,text}] (text chips at arc-length t along the line). A table is a grid: cols=[colWidths], rows=[rowHeights] (w/h must equal their sums), merges=[{r,c,rs,cs}] for merged regions; OTHER wb items and nodes attach to a cell via their own cell:{tableId,r,c,ox,oy} field (ox/oy = the item's top-left offset from the cell). Colors are tokens: ink|gray|blue|green|yellow|pink|purple|orange. Omit "id" and "z" on added items - the daemon assigns them.`,
+    `The user selected whiteboard items on the workflow canvas (marked [SELECTED]). The items below are the whiteboard annotation layer - the top-level \`wb\` array in workflow/workflow.json (siblings of nodes/edges; NOT nodes). Read the full state from that file. To create / modify / delete whiteboard items, POST /__workflow/wb?project=<id> with JSON {"add":[items],"update":[{"id":…, …patch}],"remove":[ids]} - NEVER edit workflow.json directly (it bypasses the write lock). Item types: text, textbox, sticky, ink, shape, arrow, image, table. Geometry is world-space canvas coords (x/y/w/h; arrows use x1/y1/x2/y2; ink stores a flat points array relative to x/y). A shape carries shape:"rect"|"diamond" (both honor radius for rounded corners). Arrows also take route:"straight"|"curve"|"elbow" (elbow = whiteboard 90° turns), mids:[x,y,…] (flat world-coord waypoints the route bends through) and labels:[{t:0..1,text}] (text chips at arc-length t along the line). A table is a grid: cols=[colWidths], rows=[rowHeights] (w/h must equal their sums), merges=[{r,c,rs,cs}] for merged regions; OTHER wb items and nodes attach to a cell via their own cell:{tableId,r,c,ox,oy} field (ox/oy = the item's top-left offset from the cell). Colors are tokens: ink|gray|blue|green|yellow|pink|purple|orange. Omit "id" and "z" on added items - the daemon assigns them.`,
     "",
     ...lines,
     ...tail,
@@ -37820,9 +37820,10 @@ function WorkflowCanvas() {
       `The user is working on prototype \`${targetSlug}\`. Its source lives at \`source/${targetSlug}/\`. Any edit to this prototype's source files for this request MUST be written under \`source/${targetSlug}/\` (and that prototype's editor data file per the daemon rule) - do NOT edit a different prototype's source/ tree. If the request is clearly about the canvas / workflow nodes in general rather than this prototype's files, you may ignore this scope.`,
       `</chat-target>`,
     ].join("\n") : "";
-    // Whiteboard context - included ONLY while whiteboard mode is active.
-    // Build-mode chats never see wb content (committed product decision:
-    // the whiteboard is invisible to agents during normal build work).
+    // Whiteboard context - included ONLY when whiteboard items are selected
+    // (see selectionRef.wbMode). Other chats never see wb content (committed
+    // product decision: the whiteboard is invisible to agents during normal
+    // build work).
     const wbBlock = (selectionRef.current && selectionRef.current.wbMode)
       ? formatWbContext(selectionRef.current)
       : "";
@@ -48881,7 +48882,6 @@ const WORKFLOW_NAV_PLACES = [
   { id: "personas",     label: "Personas",             group: "Left panel", sub: "simulated users critique" },
   { id: "pv-files",     label: "References and files", group: "Left panel · Preview", sub: "sources of truth pages" },
   { id: "pv-assets",    label: "Page assets",          group: "Left panel · Preview", sub: "images on the open page" },
-  { id: "whiteboard",   label: "Whiteboard",           group: "Left panel", sub: "draw annotate sticky paste" },
   { id: "nodes",        label: "Nodes",                group: "Left panel", sub: "buildable node library" },
   { id: "app-nodes",    label: "App nodes",            group: "Left panel", sub: "vector editor 3d composer" },
   { id: "layers",       label: "Layers",               group: "Left panel", sub: "stacking order groups" },
@@ -51012,24 +51012,14 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
   const selectedNodeIdsRef = useRef(selectedNodeIds); selectedNodeIdsRef.current = selectedNodeIds;
   // Bulk delete lives in the left Visual Assets panel (multi-select rows
   // → delete files), not on the canvas nodes. See WorkflowLibrary.
-  // ── Whiteboard mode ──
-  // Build (false, default) vs Whiteboard (true). Same canvas, same pan/zoom;
-  // both node + whiteboard content stay visible in BOTH modes - the mode
-  // only changes the active tools, the left panel, paste semantics, and
-  // chat context. Default-on (Whiteboard) on a fresh load, persisted to
-  // localStorage so the last-used mode sticks across reloads (same
-  // convention as leftPanel / mainView). Mode entry clears node selection
-  // (nodes are inert for selection/drag while whiteboarding); exit clears
-  // wb selection/tool.
-  const [wbMode, setWbMode] = useState(() => {
-    if (embedded) return true;
-    try { return localStorage.getItem("th-workflow-wb-mode") !== "0"; } catch { return true; }
-  });
-  const wbModeRef = useRef(false); wbModeRef.current = wbMode;
-  useEffect(() => {
-    if (embedded) return;
-    try { localStorage.setItem("th-workflow-wb-mode", wbMode ? "1" : "0"); } catch {}
-  }, [wbMode, embedded]);
+  // ── Whiteboard mode ── always on.
+  // There used to be a Build / Whiteboard switch on the rail. The canvas now
+  // works one way everywhere: the bottom bar picks the tool, whiteboard items
+  // take the pointer first (they paint on top), then nodes, then the marquee
+  // that selects both. `wbMode` stays as a constant so the many call sites
+  // that read it keep working; their build-mode branches no longer run.
+  const wbMode = true;
+  const wbModeRef = useRef(true);
   const [wbTool, setWbTool] = useState("select");   // select|text|textbox|sticky|sticker|pen|shape|arrow
   const wbToolRef = useRef("select"); wbToolRef.current = wbTool;
   // Which library the bottom bar has open above it: "nodes" | "app-nodes" | null.
@@ -51111,23 +51101,16 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
     });
     return { count: total, hasNodeEdges, bbox: { x: minX, y: minY, w: maxX - minX, h: maxY - minY } };
   }, [wbItems, data.nodes, data.edges, selectedWbIds, selectedNodeIds]);
+  // The mode no longer toggles. Callers that used to LEAVE whiteboard mode
+  // (switching to Preview, opening a preview panel) still call this with
+  // `false` to put the tools down: commit an open text edit, drop back to the
+  // select tool, clear the placement ghost.
   const toggleWbMode = useCallback((on) => {
-    setWbMode(prev => {
-      const next = typeof on === "boolean" ? on : !prev;
-      if (next === prev) return prev;
-      if (next) {
-        // selectedEdge is declared further down; by the time this callback
-        // runs the binding is live. Selections themselves survive the mode
-        // switch - both kinds are selectable in both modes.
-        try { setSelectedEdge(null); } catch {}
-      } else {
-        if (commitWbEditingNowRef.current) commitWbEditingNowRef.current();
-        setEditingWbId(null);
-        setWbTool("select");
-        setWbGhost(null);
-      }
-      return next;
-    });
+    if (on !== false) return;
+    if (commitWbEditingNowRef.current) commitWbEditingNowRef.current();
+    setEditingWbId(null);
+    setWbTool("select");
+    setWbGhost(null);
   }, []);
   // ── Whiteboard mutations ── all flow through setData so the debounced
   // /__workflow save + /__history snapshots cover them automatically.
@@ -51802,10 +51785,12 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
         // reconciles it right after) so the chat target bar can fall back to the
         // previewed prototype when nothing is selected.
         activePreview: (selectionRef.current && selectionRef.current.activePreview) || null,
-        // Whiteboard context for chat-spawn. wbMode gates whether the
-        // <whiteboard> block enters the first message at all - in build
-        // mode whiteboard content is deliberately invisible to agents.
-        wbMode,
+        // Whiteboard context for chat-spawn. This flag gates whether the
+        // <whiteboard> block enters the first message at all. Whiteboard
+        // content stays invisible to agents during normal build work: it
+        // rides along only when the user has whiteboard items SELECTED
+        // (or on an embedded board, which is nothing but whiteboard).
+        wbMode: embedded || selectedWbIds.size > 0,
         wb:            data?.wb || [],
         selectedWbIds: new Set(selectedWbIds),
       };
@@ -52275,19 +52260,6 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
     }
     setLeftPanel(p => (p === which ? null : which));
   }, [mainView, dismissNodeChats]);
-  // Whiteboard lives on the rail like a panel: click to enter whiteboard
-  // mode (whiteboard items take the pointer first), click again to drop
-  // back to Build. From the prototype view it returns to the canvas first.
-  const onRailWhiteboard = useCallback(() => {
-    dismissNodeChats();
-    if (mainView === "proto") {
-      setMainView("canvas");
-      toggleWbMode(true);
-      return;
-    }
-    toggleWbMode();
-  }, [mainView, toggleWbMode, dismissNodeChats]);
-
   // Zoom overlay state - set to { filePath, branch, nodeId } when the user
   // clicks 🔍 on a Workflow prototype node or HTML asset card, or "Edit" on
   // a prototype-viewer tab. Null otherwise. The overlay portals to
@@ -64520,8 +64492,9 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
   // (pointer-events:auto). Double-clicking text there checks whether the
   // string lives in the prototype's data.js: if so we open the code panel
   // focused on that line; otherwise the literal is edited inline and staged
-  // like any inspector text edit. Whiteboard mode keeps its own dbl-edit, so
-  // this no-ops there. Reads live state through a ref so the listener can
+  // like any inspector text edit. The listener sits on the page's own
+  // document, so a whiteboard item's double-click (handled on the canvas)
+  // never reaches it. Reads live state through a ref so the listener can
   // attach once and survive selection / data changes.
   const dblTextRef = useRef({});
   dblTextRef.current = {
@@ -64537,7 +64510,6 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
       let doc; try { doc = ifr.contentDocument; } catch { return null; }
       if (!doc) return null;
       const onDbl = async (e) => {
-        if (wbModeRef.current) return; // whiteboard items handle their own dbl
         const nodeId = wfPickHostId(ifr);
         const api = dblTextRef.current;
         const node = api.findNode(nodeId);
@@ -65618,7 +65590,6 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
     if (id === "settings") { setSettingsOpen(true); return; }
     if (id === "projects") { backToProjects(); return; }
     dismissNodeChats();
-    if (id === "whiteboard") { setMainView("canvas"); toggleWbMode(true); return; }
     if (id === "nodes" || id === "app-nodes") { setMainView("canvas"); setDockBrowse(id); return; }
     if (id === "pv-files" || id === "pv-assets") {
       if (id === "pv-files") {
@@ -65755,14 +65726,6 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
               ><${Icon.Image}/><//>
             <//>
           `}
-          <div className="workflow-nav-rail-sep"/>
-          <${HoverTip}
-            placement="right"
-            className=${"workflow-nav-rail-btn" + (mainView === "canvas" && wbMode ? " is-active" : "")}
-            ariaLabel="Whiteboard"
-            tip="Whiteboard mode - whiteboard items first"
-            onClick=${onRailWhiteboard}
-          ><${Icon.Pen}/><//>
           <div className="workflow-nav-rail-sep"/>
           <${HoverTip}
             placement="right"
@@ -67856,7 +67819,6 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
               tool=${wbMode ? wbTool : "select"}
               onTool=${(id) => {
                 setDockBrowse(null);
-                if (id !== "select" && !wbModeRef.current) toggleWbMode(true);
                 setWbTool(id);
                 // Eyedropper is a one-shot action - arming it also fires the
                 // native picker (this click is the gesture EyeDropper needs).
@@ -67866,7 +67828,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
               onBrowse=${setDockBrowse}
               toolBar=${toolBar}/>`;
           })()}
-          ${empty && !chatActive && !chatExists && leftPanel !== "chat" && !wbMode && html`
+          ${empty && !embedded && wbItems.length === 0 && wbTool === "select" && !chatActive && !chatExists && leftPanel !== "chat" && html`
             <${WorkflowEmptyComposer}
               onStartChatWithPrompt=${onStartChatWithPrompt}
             />
