@@ -8970,6 +8970,12 @@ input[type="color"]:not(.wac-color)::-webkit-color-swatch { border: 0; border-ra
 }
 .workflow-default-provider-select:focus { outline: none; border-color: var(--accent); }
 .workflow-default-provider-select[disabled] { opacity: 0.5; cursor: not-allowed; }
+/* Settings > Model per part: groups of rows under a small heading. The
+   dropdown keeps a fair share of a narrow panel so its text clears the arrow. */
+.model-part-group { margin-top: 12px; }
+.model-part-group-head { font-size: 12px; font-weight: 600; color: var(--text); margin-bottom: 2px; }
+.model-part-row { grid-template-columns: minmax(0, 1fr) minmax(140px, 1fr); padding: 4px 0; }
+.model-part-row .workflow-default-provider-label { font-weight: 400; }
 /* Read-only counterpart of the select, for a capability the daemon resolves
    on its own (speech to text). Same metrics so the rows line up, no control
    affordance so it never reads as a broken dropdown. */

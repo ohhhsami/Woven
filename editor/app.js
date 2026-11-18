@@ -10433,7 +10433,11 @@ async function triggerRun({ branch, agentId, kind, prompt, title, meta, model, t
   const res = await fetch(apiUrl("/__run"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ branch, agentId: effAgentId, kind, prompt, title, meta, project, model: effModel, tier, prototype, guards, mode, critic }),
+    // modelChosen: the caller pinned this chat's model (the composer's pick), so
+    // the per-part model rows in Settings (model_policy.py) leave it alone.
+    // surface: where the chat starts, for the preview / canvas rows.
+    body: JSON.stringify({ branch, agentId: effAgentId, kind, prompt, title, meta, project, model: effModel, tier, prototype, guards, mode, critic,
+      modelChosen: !!model, surface: (() => { try { return new URLSearchParams(location.search).get("view") === "workflow" ? "canvas" : "preview"; } catch { return undefined; } })() }),
   });
   let body = null;
   try { body = await res.json(); } catch {}
@@ -109890,6 +109894,74 @@ function ContractWriterModelControl({ config, save, disabled, orchestratorId }) 
     </div></div>`;
 }
 
+// The runtime a model id runs on, by the catalog's provider.
+const RUNTIME_PROVIDERS = { claude: "anthropic", codex: "openai", opencode: "opencode", gemini: "gemini" };
+
+/* One runtime's model as a dropdown: the catalog's models for that runtime
+   (built in, discovered, registered), the saved value when it is none of
+   them, and a custom ID. Economy and mid models use it. */
+function RuntimeTierSelect({ config, runtime, current, disabled, onChange, label, emptyLabel }) {
+  useRuntimeModelCatalog();
+  const provider = RUNTIME_PROVIDERS[runtime];
+  const choices = [
+    ...((window.TH_MEDIA || {}).textModels || []).filter(m => m.provider === provider && (!m.cliOnly || m.runtimeRegistered) && m.integrated !== false),
+    ...(config?.modelCatalog || []).filter(m => m.runtime === runtime),
+  ].filter((m, i, all) => all.findIndex(x => x.id === m.id) === i);
+  return html`<select className="workflow-default-provider-select" aria-label=${label} disabled=${disabled} value=${current || ""}
+    onChange=${async e => {
+      const value = e.target.value;
+      if (value !== "__custom__") return onChange(value);
+      const custom = await uiPrompt("Exact " + runtime + " model ID.", current || "");
+      if (custom?.trim()) onChange(custom.trim());
+    }}>
+    ${emptyLabel != null && html`<option value="">${emptyLabel}</option>`}
+    ${emptyLabel == null && !current && html`<option value="" disabled>Choose a model</option>`}
+    ${current && !choices.some(m => m.id === current) && html`<option value=${current}>${current}</option>`}
+    ${choices.map(m => html`<option key=${m.id} value=${m.id}>${m.label || m.id}</option>`)}
+    <option value="__custom__">Custom model...</option>
+  </select>`;
+}
+
+const MODEL_TIER_LABELS = { default: "Thread model", economy: "Economy", auto: "Auto (judge picks)" };
+
+/* Settings > Context and cost: which model each part of Woven runs on. The
+   rows come from the daemon (model_policy.py PARTS), so labels, defaults and
+   the choices each part allows live in one place. */
+function ModelPolicySettings({ config, save, disabled }) {
+  const parts = config?.modelPolicyParts;
+  if (!Array.isArray(parts) || !parts.length) return html`<div className="workflow-default-providers">
+    <div className="workflow-settings-section-group-head">Model per part</div>
+    <div className="workflow-settings-section-group-sub">Restart Woven to choose a model per part.</div></div>`;
+  const judgeOn = !!(config?.jevJudge || config?.typedJudgeVisual);
+  const groups = [];
+  parts.forEach(p => { let g = groups.find(x => x.name === p.group); if (!g) { g = { name: p.group, rows: [] }; groups.push(g); } g.rows.push(p); });
+  return html`<div className="workflow-default-providers">
+    <div className="workflow-settings-section-group-head">Model per part</div>
+    <div className="workflow-settings-section-group-sub">
+      Thread model: the model picked for agents, or for a check the model of its thread. Economy: the runtime's economy model.
+      Auto: the typed judge reads the request when the thread starts and picks the thread, mid or economy model of its runtime.
+      The pick is made once per thread, so its cache is kept, and a model you choose in the composer for a chat always wins.
+      Follow mode: a chat uses the row of its first message's mode. Checks and user tests run inside a thread, so they have no Auto.
+    </div>
+    ${!judgeOn && parts.some(p => config?.modelPolicy?.[p.id] === "auto") && html`<div className="workflow-settings-section-group-sub">
+      Typed judgment is off, so the rows set to Auto run on the thread model until you turn it back on.
+    </div>`}
+    ${groups.map(g => html`<div key=${g.name} className="model-part-group">
+      <div className="model-part-group-head">${g.name}</div>
+      ${g.rows.map(p => html`<div key=${p.id} className="workflow-default-provider-row model-part-row">
+        <label className="workflow-default-provider-label" htmlFor=${"model-part-" + p.id}>${p.label}</label>
+        <select className="workflow-default-provider-select" id=${"model-part-" + p.id} disabled=${disabled}
+          value=${config?.modelPolicy?.[p.id] || p.default}
+          onChange=${e => save({ modelPolicy: { [p.id]: e.target.value } })}>
+          ${(p.choices || []).map(c => html`<option key=${c} value=${c} disabled=${c === "auto" && !judgeOn}>${
+            p.kind === "surface" && c === "default" ? "Follow mode"
+              : c === "auto" && !judgeOn ? "Auto (needs judge)" : MODEL_TIER_LABELS[c]}</option>`)}
+        </select>
+      </div>`)}
+    </div>`)}
+  </div>`;
+}
+
 function RuntimeModelSettings({ config, save, disabled }) {
   useRuntimeModelCatalog();
   const [runtime, setRuntime] = useState("codex");
@@ -109908,16 +109980,22 @@ function RuntimeModelSettings({ config, save, disabled }) {
     <div className="workflow-settings-section-group-sub">Connection changes apply to new conversations. Existing conversations retain their connection. Persistent Codex sessions support steering; OpenCode uses queued follow-ups. Persistent Gemini sessions steer by restarting the turn after the running tool finishes.</div>
     <div className="workflow-settings-section-group-sub">
       Choose the model used by the economy preset for each runtime. Exact IDs are passed unchanged.
-      The visual QA and design-system compare checks run on it.
+      Which parts run on it is set under Model per part.
       OpenCode uses provider/model IDs. Its default follows OpenCode's configuration until you choose an economy model.
       Gemini accepts its aliases (pro, flash, flash-lite) or an exact ID.
     </div>
     ${["claude", "codex", "opencode", "gemini"].map(id => html`<div key=${id} className="workflow-default-provider-row">
-      <label className="workflow-default-provider-label" htmlFor=${"economy-" + id}>${id}</label>
-      <input key=${id + ":" + (config?.economyModels?.[id] || "")} id=${"economy-" + id}
-        className="workflow-default-provider-select" disabled=${disabled}
-        defaultValue=${config?.economyModels?.[id] || ""}
-        onBlur=${e => { const value = e.target.value.trim(); if (value && value !== config?.economyModels?.[id]) save({ economyModels: { [id]: value } }); }}/>
+      <span className="workflow-default-provider-label">${id}</span>
+      <${RuntimeTierSelect} config=${config} runtime=${id} current=${config?.economyModels?.[id] || ""} disabled=${disabled}
+        label=${id + " economy model"} onChange=${value => { if (value && value !== config?.economyModels?.[id]) save({ economyModels: { [id]: value } }); }}/>
+    </div>`)}
+    <div className="workflow-settings-section-group-sub">
+      Mid model per runtime: what Auto picks for routine work, between the thread's own model and the economy model. Not set: Auto uses the thread's own model there.
+    </div>
+    ${["claude", "codex", "opencode", "gemini"].map(id => html`<div key=${"mid-" + id} className="workflow-default-provider-row">
+      <span className="workflow-default-provider-label">${id} mid</span>
+      <${RuntimeTierSelect} config=${config} runtime=${id} current=${config?.midModels?.[id] || ""} disabled=${disabled}
+        label=${id + " mid model"} emptyLabel="Not set" onChange=${value => { if (value !== (config?.midModels?.[id] || "")) save({ midModels: { [id]: value } }); }}/>
     </div>`)}
     ${["claude", "codex", "opencode", "gemini"].map(id => html`<div key=${"limit-" + id} className="workflow-default-provider-row">
       <label htmlFor=${"helper-limit-" + id}>${id} helper limit</label>
@@ -110029,6 +110107,7 @@ function WorkflowContextCostSection({ mediaConfig }) {
   return html`
     <section aria-label="Context and cost">
       <${RuntimeModelSettings} config=${config} save=${save} disabled=${disabled}/>
+      <${ModelPolicySettings} config=${config} save=${save} disabled=${disabled}/>
       <div className="workflow-default-providers">
         <div className="workflow-settings-section-group-head">Contract and brief writing</div>
         <div className="workflow-settings-section-group-sub">

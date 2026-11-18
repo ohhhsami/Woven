@@ -48,6 +48,7 @@ import context_policy
 import context_artifacts
 import contract_writer
 import model_routing
+import model_policy
 import run_jobs
 import qa_verdicts
 import chat_images
@@ -1064,8 +1065,15 @@ def _compact_config() -> dict:
         thr = saved.get("thresholdTokens")
         if isinstance(thr, (int, float)) and 50_000 <= int(thr) <= 2_000_000:
             cfg["thresholdTokens"] = int(thr)
+        cfg["modelPolicy"] = {k: v for k, v in (saved.get("modelPolicy") or {}).items()
+                              if v in model_policy.allowed(k)} if isinstance(saved.get("modelPolicy"), dict) else {}
+        mids = saved.get("midModels") if isinstance(saved.get("midModels"), dict) else {}
+        cfg["midModels"] = {**model_policy.MID_DEFAULTS, **{k: v for k, v in mids.items()
+                            if k in model_routing.RUNTIMES and (v == "" or model_routing.valid_model(v))}}
     except Exception:
         pass
+    cfg.setdefault("modelPolicy", {})
+    cfg.setdefault("midModels", dict(model_policy.MID_DEFAULTS))
     return cfg
 
 # Aspect ratio → OpenAI gpt-image-1 size mapping. The model accepts a small
@@ -8350,7 +8358,9 @@ def _agents_plugin_spawn_args(project_root=None, keep=()) -> list:
     """
     from agent_catalog import model_settings, plugin_spawn_args, with_models
     cfg, models = _compact_config(), {}
-    for rel, setting in model_settings(AGENTS_PLUGIN_DIR).items():
+    # The Checks rows of Settings > Context and cost (model_policy.py) apply
+    # over what each agent file declares.
+    for rel, setting in model_policy.agent_settings(cfg, model_settings(AGENTS_PLUGIN_DIR)).items():
         try:
             profile = model_routing.resolve(setting, "claude", None, cfg)
         except ValueError:
@@ -17463,6 +17473,21 @@ def _mode_send(state, text: str, raw_mode, raw_critic=None):
 # Planner subagents keep the full preamble: their briefs describe a check,
 # not work, and the DS checks need the whole component vocabulary.
 
+def _model_policy_pick(chain, runtime, text="", guards=None):
+    """The model tier for a thread or run whose Settings rows are `chain`
+    (model_policy.thread_chain), as model_policy.pick returns it. The typed
+    judge is asked only when the deciding row is Auto."""
+    cfg = _compact_config()
+    pol = model_policy.policy(cfg)
+    judge = _typed_text_judge(guards, "model_tier") if any(pol.get(p) == model_policy.AUTO for p in chain) else None
+    try:
+        import auto_mode
+        state = auto_mode.state_for(text or "")
+    except Exception:
+        state = text or ""
+    return model_policy.pick(cfg, runtime, chain, state, judge)
+
+
 def _pipeline_open(project_root):
     """True while the project's pipeline.json is locked and still has gates
     to pass, False when there is none or it is complete, None when it cannot
@@ -20995,6 +21020,9 @@ class H(http.server.SimpleHTTPRequestHandler):
         selected = (model or _subagent_override_model_for_node(node_id, title, prompt_text)
                     or _orch_override_model_for_node(node_id, title))
         inherited = _node_context.get("model")
+        if not selected:
+            _np = _model_policy_pick(["nodes"], agent_id, prompt_text)
+            selected = _np.get("setting") or selected
         if not _node_context.get("parent"):
             selected = selected or _agent_default_model()
         try:
@@ -25883,7 +25911,7 @@ class H(http.server.SimpleHTTPRequestHandler):
     # GET  /__compact_config → {"autoCompact": bool, "thresholdTokens": int}
     # POST /__compact_config → persist either/both fields (partial patch)
     def _compact_config_get(self):
-        return self._reply(200, _compact_config())
+        return self._reply(200, dict(_compact_config(), modelPolicyParts=model_policy.parts_for_ui()))
 
     def _models_refresh(self):
         body = self._read_json_body() or {}
@@ -26070,6 +26098,11 @@ class H(http.server.SimpleHTTPRequestHandler):
                     **model_routing.validate_economy(body["economyModels"])}
             if "modelCatalog" in body:
                 cfg["modelCatalog"] = model_routing.validate_catalog(body["modelCatalog"])
+            if "modelPolicy" in body:
+                cfg["modelPolicy"] = {**cfg.get("modelPolicy", {}), **model_policy.validate_policy(body["modelPolicy"])}
+            if "midModels" in body:
+                cfg["midModels"] = {**cfg.get("midModels", model_policy.MID_DEFAULTS),
+                    **model_policy.validate_mid(body["midModels"], model_routing.valid_model, model_routing.RUNTIMES)}
         except ValueError as error:
             return self._reply(400, {"error": str(error)})
         if "contractWriterModel" in body:
@@ -26116,7 +26149,9 @@ class H(http.server.SimpleHTTPRequestHandler):
                                                   "(50k-2M)"})
             cfg["thresholdTokens"] = thr
         _persist_json_save(COMPACT_CONFIG_PATH, cfg)
-        return self._reply(200, cfg)
+        # The Settings panel replaces its copy with this reply, so it carries
+        # the part list the GET sends too (never stored).
+        return self._reply(200, dict(cfg, modelPolicyParts=model_policy.parts_for_ui()))
 
     def _media_config_get(self):
         cfg = _media_config_load()
@@ -27586,7 +27621,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         selected = (body.get("model")
                     or _subagent_override_model_for_node(planner_type, planner_type, brief)
                     or _orch_override_model_for_node(planner_type, planner_type)
-                    or declared_model(planner_md))
+                    or model_policy.agent_setting(_compact_config(), planner_type, declared_model(planner_md)))
         inherited = _planner_context.get("model")
         if not _planner_context.get("parent"):
             selected = selected or _agent_default_model()
@@ -31275,6 +31310,8 @@ class H(http.server.SimpleHTTPRequestHandler):
             runtime, inherited = "claude", None
         fast = model_routing.resolve("fast", runtime, None, cfg, role="summary")
         persona = model_routing.resolve("inherit", runtime, inherited, cfg, role="agent")
+        if not model_policy.helper_uses_economy(cfg, "personas"):
+            fast = persona     # Settings: user tests on the thread's own model
         return fast, persona
 
     def _personas_taste(self, qs):
@@ -39729,6 +39766,26 @@ class H(http.server.SimpleHTTPRequestHandler):
             prompt_text = _mode_text(_chat_mode, "normal", prompt_text, unbuilt=_chat_unbuilt)
             if _chat_mode in _MODE_RULE_MODES:
                 _chat_mode_fields = dict(_chat_mode_fields, modeRules=_chat_mode)
+        # Model per part (model_policy.py, Settings > Context and cost): a
+        # thread the composer did not pin to a model runs on the tier its row
+        # sets, decided now, once, so the thread never switches model later
+        # and loses its prompt cache. Same runtime, so bin_path still holds.
+        _model_pick = None
+        if kind == "freeform" and not body.get("modelChosen"):
+            _chain = (["split"] if _split else ["check"] if _split_check
+                      else model_policy.thread_chain("chat", _chat_mode, (body.get("surface") or "").strip().lower()))
+            _model_pick = _model_policy_pick(_chain, agent_id, user_prompt, _chat_guards)
+            if _model_pick.get("setting"):
+                try:
+                    _p = model_routing.resolve(_model_pick["setting"], agent_id, config=_compact_config())
+                    if _p["runtime"] == agent_id and _p["model"]:
+                        profile, agent_model = _p, _p["model"]
+                    else:
+                        _model_pick = dict(_model_pick, setting=None, why=_model_pick["why"] + "; that model is not on " + agent_id)
+                except ValueError as _e:
+                    _model_pick = dict(_model_pick, setting=None, why=_model_pick["why"] + "; " + str(_e))
+            _model_pick = {k: v for k, v in _model_pick.items() if k != "setting"}
+            _model_pick["model"] = agent_model or None
         # The persona critique armed in the composer rides the first message
         # the same way (see _mode_send), stamped on its echo.
         _chat_critic = _personas.norm_critic(body.get("critic")) if kind == "freeform" else None
@@ -39953,6 +40010,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             # the split group survives a restart through this field alone
             **({"split": _split} if _split else {}),
             **({"splitCheck": _split_check} if _split_check else {}),
+            **({"modelPolicy": _model_pick} if _model_pick else {}),
             "promptPreview": prompt_text[:240],
         })
         # For freeform chats, the prompt IS the user's first message - echo it

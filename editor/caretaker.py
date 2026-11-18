@@ -778,7 +778,14 @@ def _spawn_agent(spec: str, text: str, title: str, worker: bool = True):
     bin_path = S.detect_agent_bin(rt)
     if not bin_path:
         raise RuntimeError("%s is not installed" % RUNTIME_NAMES.get(rt, rt))
-    profile = S.model_routing.resolve(_agent_model() or "inherit", rt, config=S._compact_config())
+    # The Caretaker row of Settings > Context and cost (model_policy.py) picks
+    # the tier; on its default the agent default model, as before.
+    setting = None
+    try:
+        setting = S._model_policy_pick(["caretaker"], rt, text).get("setting")
+    except Exception:
+        setting = None
+    profile = S.model_routing.resolve(setting or _agent_model() or "inherit", rt, config=S._compact_config())
     root = S.WORKSPACE_DIR or S.INSTALL_ROOT
     restrict = None
     if rt == "claude":
