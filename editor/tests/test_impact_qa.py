@@ -91,7 +91,7 @@ class ImpactQaTests(unittest.TestCase):
         # Every type a signal or an example points at is a row of the list.
         for name in ("One becomes several", "A link gets its own details", "What makes it unique",
                      "Valid from a date", "A new status or stage", "Required becomes optional",
-                     "Worked out or typed in", "A new rule"):
+                     "Worked out or typed in", "A new rule", "The order of a list"):
             self.assertIn(name, names)
         self.assertIn("never name a type\n   that does not apply", kinds_doc)
 

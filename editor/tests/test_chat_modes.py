@@ -112,10 +112,31 @@ class ModeTextTests(unittest.TestCase):
             self.assertIn(must, caps.WIREFRAME_RULES)
         self.assertIn("**Order and timing**", caps.TRIAGE_MODE_MESSAGE)
         self.assertIn("**Gaps**", caps.TRIAGE_MODE_MESSAGE)
-        self.assertIn("Order and timing (a timing chart) and Gaps (a scenario grid)", caps.TRIAGE_MODE_MESSAGE)
+        self.assertIn("Order and timing (a timing chart), Gaps (a scenario grid)", caps.TRIAGE_MODE_MESSAGE)
         plan = caps.chat_mode_message("plan", "normal", "x")
         self.assertIn("a timing chart of BEFORE and AFTER", plan)
         self.assertIn("look for gaps with a scenario grid before you write the Logic table", plan)
+
+    def test_list_sort_order_is_assessed(self):
+        # 2026-11-18: a list's order (set by hand, one rule, or some entries
+        # first and then a rule) never showed, least of all a dropdown's.
+        rules = caps.WIREFRAME_RULES
+        for must in ("SORT ORDER table", "`List | Order now | Order after | Change`",
+                     "`By hand: <the entries in their order>`", "`Rule: <the rule>`",
+                     "`Mixed: <what comes first>, then <the rule for the rest>`",
+                     "the options of a dropdown, a menu, the navigation",
+                     "never off one example screen", "what comes first when two entries tie",
+                     "`Not decided: <the list>, <the point>`", "drawn OPEN", "<small>Opened:</small>",
+                     "| Country, delivery address | Rule: A to Z by name | Mixed: United Kingdom and Ireland"):
+            self.assertIn(must, rules)
+        plan = caps.chat_mode_message("plan", "normal", "x")
+        self.assertIn("a sort order table, and the AFTER draws that list open", plan)
+        self.assertIn("the place their order gives it", plan)
+        self.assertIn("UI rows, sort orders, logic rows", plan)
+        triage = caps.TRIAGE_MODE_MESSAGE
+        self.assertIn("**Sort order** (every item that adds a list", triage)
+        self.assertIn("and Sort order (a sort order table) each carry one", triage)
+        self.assertIn("flip, gap or undecided sort order you raised", triage)
 
     def test_explanations_follow_ste100_on_every_tier(self):
         for tier in ("setup", "normal", "scoped", "leaf"):

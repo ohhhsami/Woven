@@ -29,6 +29,8 @@ Never use em dashes anywhere you write.
    - a new status or stage value: A new status or stage
    - a field gains or loses "required": Required becomes optional
    - a stored value becomes calculated, or the reverse: Worked out or typed in
+   - entries added to or taken from a list, a dropdown, a menu or the
+     navigation, or their order changes: The order of a list
 3. **Run every check of each type that applies.** Mark each check:
    - `covered`: the product already does it, and you looked at the screen or
      code that does it;
@@ -56,7 +58,7 @@ screen, the list, the button, the message.
 | Type | Example | What to check |
 |---|---|---|
 | Wording or value | Rename a button label | Every place that shows the text |
-| Add or remove one item | Add an item to a list | Add, remove, the empty state, the count |
+| Add or remove one item | Add an item to a list | Add, remove, where it lands in the list's order, the empty state, the count |
 | New detail on an existing item | A product gets a "Weight" field | The create form, the edit form, the read-only view, the list column, the review step, existing records that have no value yet |
 | One becomes several | A user has one address, then several | Each place that reads "the one" value, how to show many, remove one of many, the most allowed, the none case, which one is the main one |
 | A link gets its own details | "User is in group" becomes "user is in group with a role" | Every action on the link itself: change it after create, remove one part vs remove all, and each other place that reads the link (counts, lists, guards) |
@@ -73,7 +75,7 @@ screen, the list, the button, the message.
 | What makes it unique | Email becomes the unique key in place of a username | Duplicate checks, merging duplicates, lookups and links that used the old key |
 | One splits, or two merge | "Name" splits into "First name" and "Last name" | Every reader of the old field, search, sort, export, moving the old data |
 | Kinds with different details | A payment is a card or a bank transfer, and each has different fields | Fields that show by kind, a change of kind after create, lists that mix kinds |
-| Order matters | A list becomes ranked | A reorder control, ties, what happens to the order when an item is removed |
+| The order of a list | A country dropdown shows two countries first, then the rest A to Z | Which kind of order it is (set by hand, one rule, or some first and then a rule), where a new entry lands, ties, entries with no value, whether the first ones show again lower down, the same order everywhere the list shows (a dropdown, a menu, the navigation), a reorder control when it is set by hand, what happens to the order when an entry is removed |
 
 ## Time and history
 
