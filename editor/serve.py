@@ -49,6 +49,7 @@ import context_artifacts
 import contract_writer
 import model_routing
 import run_jobs
+import qa_verdicts
 import chat_images
 import mcp_routing
 import runtime_drivers
@@ -187,6 +188,7 @@ _GITIGNORE_LOCAL = [
     "editor/chat.jsonl",        # local chat transcript - large, machine-local, never sync
     "editor/chat-queues.json",  # pending follow-ups per run - machine-local, same lifecycle as chat.jsonl
     "editor/side-chats.json",   # side chats per run (side_chat.py) - machine-local, same lifecycle as chat.jsonl
+    "editor/qa-verdicts.jsonl", # what each chat check said + whether the thread acted (qa_verdicts.py) - machine-local
     "editor/chat-context/",     # last context breakdown per run (_ctx_usage_save) - machine-local, same lifecycle as chat.jsonl
     "editor/.chat-trash.jsonl", # LEGACY deleted-chat log, no longer written (see _chat_jsonl_purge_run); listed so projects that already committed one untrack it
     ".history/",                # undo stack - transient (matches duplicate's skip set)
@@ -12829,7 +12831,7 @@ class RunState:
                  # _cancel_qa_checks); None for every other run. qa_cancelled:
                  # it was stopped because the user replied, so its
                  # planner-done says that instead of a partial verdict.
-                 "qa_check", "qa_cancelled",
+                 "qa_check", "qa_cancelled", "qa_watch",
                  # intentional-termination flag ("completed-orchestrator",
                  # "user-stop", or None for natural exit). Lets finish() report
                  # SIGTERM-after-success as exit 0 instead of "failed".
@@ -13059,6 +13061,9 @@ class RunState:
         # a message to its parent can cancel it. None for everything else.
         self.qa_check = None
         self.qa_cancelled = False
+        # What each chat check this run dispatches says, and whether the
+        # thread then edits (qa_verdicts.py, editor/qa-verdicts.jsonl).
+        self.qa_watch = qa_verdicts.Watch()
         # Wake the stall watchdog - it sleeps on this while the daemon is idle
         # rather than polling an empty registry forever.
         STALL_WAKE.set()
@@ -13124,6 +13129,11 @@ class RunState:
             _chat_jsonl_append(self, seq, ev_type, data)
         except Exception:
             pass
+        if self.scope != "system":
+            try:
+                self.qa_watch.on_event(self.project_root, self.run_id, ev_type, data)
+            except Exception:
+                pass
         for w in waiters:
             w.set()
         if derived:
@@ -18940,6 +18950,9 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self._qa_visual_report(urllib.parse.parse_qs(parsed.query))
         if url_path == "/__qa/visual-report/file":
             return self._qa_visual_report_file(urllib.parse.parse_qs(parsed.query))
+        # What the chat checks said and whether threads acted (qa_verdicts.py).
+        if url_path == "/__qa/verdicts":
+            return self._qa_verdicts(urllib.parse.parse_qs(parsed.query))
         if url_path == "/__personas":
             return self._personas_get(urllib.parse.parse_qs(parsed.query))
         if url_path == "/__references":
@@ -22519,6 +22532,25 @@ class H(http.server.SimpleHTTPRequestHandler):
     # Discovery is by SHAPE, not by a family whitelist, so a new family's
     # research doc appears here the day it is written; the family label is a
     # cosmetic lookup that falls back to the directory name.
+    def _qa_verdicts(self, qs):
+        """Tally of editor/qa-verdicts.jsonl. ?days=N limits it to the last N
+        days; ?rows=1 adds the rows themselves."""
+        try:
+            project_root = resolve_project_root(qs, require_explicit=True)
+        except ValueError as e:
+            return self._reply(400, {"error": str(e)})
+        since = None
+        try:
+            days = float((qs.get("days") or [""])[0] or 0)
+            if days > 0:
+                since = time.time() - days * 86400
+        except ValueError:
+            return self._reply(400, {"error": "days must be a number"})
+        out = qa_verdicts.tally(project_root, since)
+        if (qs.get("rows") or [""])[0] == "1":
+            out["rows"] = qa_verdicts.read(project_root, since)[-500:]
+        return self._reply(200, out)
+
     def _research_list(self, qs):
         try:
             project_root = resolve_project_root(qs, require_explicit=True)

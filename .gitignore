@@ -20,6 +20,9 @@ __pycache__/
 # Local machine-specific Claude settings
 .claude/settings.local.json
 
+# Chat-check verdict log (editor/qa_verdicts.py) - machine-local, like chat.jsonl
+editor/qa-verdicts.jsonl
+
 # Daemon-managed sanitised CODEX_HOME - built on first codex spawn from
 # the user's ~/.codex/ minus skills/. Contents are symlinks; never commit.
 .codex-home/
