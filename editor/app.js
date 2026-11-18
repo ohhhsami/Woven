@@ -44916,13 +44916,26 @@ function elementPatchSelector(el) {
    floating bar's height so callers can lift their chrome above it; 0 for node
    kinds whose bar is in-flow (simulation / interactive / canvas-frames /
    generic), so their chrome is unaffected. */
+// A node's title bar is laid out in canvas space, so on screen it is its
+// node-space height times the canvas zoom. The floating chrome above it (the
+// left action bar, badges, pills) must clear THAT height, or it covers the bar
+// when zoomed in and floats far off it when zoomed out. The zoom is read from
+// the canvas transform string, not measured: callers re-render on every frame
+// of a pan or zoom.
+function nodeCanvasScale(el) {
+  const canvas = el && el.closest(".workflow-canvas");
+  const m = canvas && /scale\(([\d.]+)\)/.exec(canvas.style.transform || "");
+  const z = m ? parseFloat(m[1]) : 1;
+  return z > 0 && isFinite(z) ? z : 1;
+}
 function nodeFloatingBarClearance(nodeId) {
   const el = document.querySelector('.workflow-node[data-node-id="' + nodeId + '"]');
   if (!el) return 0;
-  if (el.classList.contains("workflow-node-proto")) return 32;  // proto bar = 32px
-  if (el.classList.contains("workflow-node-frames")) return 32; // frames bar = 32px
-  if (el.classList.contains("workflow-node-asset")) return 26;  // asset bar = 26px
-  return 0;
+  const bar = el.classList.contains("workflow-node-proto") ? 32    // proto bar = 32px
+    : el.classList.contains("workflow-node-frames") ? 32           // frames bar = 32px
+    : el.classList.contains("workflow-node-asset") ? 26            // asset bar = 26px
+    : 0;
+  return bar * nodeCanvasScale(el);
 }
 
 /* wfChromeHost - the shared body-level layer every piece of node-anchored
@@ -51019,6 +51032,8 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
   }, [wbMode, embedded]);
   const [wbTool, setWbTool] = useState("select");   // select|text|textbox|sticky|sticker|pen|shape|arrow
   const wbToolRef = useRef("select"); wbToolRef.current = wbTool;
+  // Which library the bottom bar has open above it: "nodes" | "app-nodes" | null.
+  const [dockBrowse, setDockBrowse] = useState(null);
   // Mirror the armed drawing tool onto <body> so decoupled surfaces can read it
   // without prop plumbing (same convention as data-canvas-interacting and
   // data-wf-multi-select). The canvas-frames node needs it for one decision:
@@ -52096,15 +52111,15 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
       if (v === "outputs" || v === "protos") return "protos";
       if (v === "visual") return "visual";
       if (v === "library") return "library";
-      if (v === "app-nodes") return "app-nodes";
       if (v === "personas") return "personas";
       // "chat" deliberately does NOT restore: it is a session surface, not a
       // sticky panel preference - a fresh project (or reload) must not greet
       // the user with an empty chat panel. A live run re-opens it via the
       // auto-attach -> chatOpenTick path; otherwise the icon opens it.
-      if (v === "chat") return "nodes";
-      return "nodes";
-    } catch { return "nodes"; }
+      // "nodes" / "app-nodes" moved to the bottom bar (WorkflowCanvasDock):
+      // they, and anything unknown, restore as a collapsed column.
+      return v === "layers" ? "layers" : null;
+    } catch { return null; }
   });
   const [mainView, setMainView] = useState(() => {
     if (embedded) return "canvas";
@@ -52195,10 +52210,9 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
   // A chat spawn / reopen (chatOpenTick bump from WorkflowCanvas) opens the
   // LEFT chat panel - the chat's home after the move off the right dock.
   // Mirrors onRailPanel's "asking for the panel" semantics: always opens,
-  // never toggles closed; from proto view / whiteboard it returns to Build.
+  // never toggles closed.
   useEffect(() => {
     if (!chatOpenTick) return;
-    toggleWbMode(false);
     // Deliberately does NOT force mainView back to "canvas": in the prototype
     // viewer the chat opens as a side column beside the preview (the proto
     // grid shows the chat column via data-left-panel="chat").
@@ -52224,13 +52238,13 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
     // node's Chat button.
     try { window.dispatchEvent(new CustomEvent("th:chat-claim", { detail: { owner: "main" } })); } catch {}
     if (runsOverlay) { setRunsOverlay(false); return; }
-    if (wbMode || leftPanel !== "chat") { toggleWbMode(false); setLeftPanel("chat"); return; }
+    if (leftPanel !== "chat") { setLeftPanel("chat"); return; }
     // No thread yet: the chat column is already showing the runs list
     // inline (the !chatExists fallback), so the popover would duplicate
     // it - collapse the panel instead.
     if (!chatExists) { setLeftPanel(null); return; }
     setRunsOverlay(true);
-  }, [runsOverlay, wbMode, leftPanel, toggleWbMode, chatExists]);
+  }, [runsOverlay, leftPanel, chatExists]);
   // The thread's own close (ChatDrawer ×) collapses the whole panel - the
   // WorkflowCanvas onClose dispatches this after clearing chatRun.
   useEffect(() => {
@@ -52249,23 +52263,21 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
   }, []);
   const onRailPanel = useCallback((which) => {
     dismissNodeChats();
-    // Panel icons always land in Build mode - the whiteboard rail icon is
-    // the only way in, so Nodes/Outputs double as the way back out.
-    const wasWhiteboard = wbModeRef.current;
-    toggleWbMode(false);
-    if (mainView === "proto" || wasWhiteboard) {
-      // From the prototype view OR whiteboard mode, a panel icon returns
-      // to Build with that panel OPEN (never collapses on the way back -
-      // the user is asking for the panel, not toggling it).
+    // The tools live in the bottom bar now, so a panel and whiteboard mode
+    // coexist: a panel icon never changes the mode.
+    if (mainView === "proto") {
+      // From the prototype view a panel icon returns to the canvas with
+      // that panel OPEN (never collapses on the way back - the user is
+      // asking for the panel, not toggling it).
       setMainView("canvas");
       setLeftPanel(which);
       return;
     }
     setLeftPanel(p => (p === which ? null : which));
-  }, [mainView, toggleWbMode, dismissNodeChats]);
+  }, [mainView, dismissNodeChats]);
   // Whiteboard lives on the rail like a panel: click to enter whiteboard
-  // mode (tool strip replaces the library), click again to drop back to
-  // Build. From the prototype view it returns to the canvas first.
+  // mode (whiteboard items take the pointer first), click again to drop
+  // back to Build. From the prototype view it returns to the canvas first.
   const onRailWhiteboard = useCallback(() => {
     dismissNodeChats();
     if (mainView === "proto") {
@@ -63864,9 +63876,8 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
   // The panel opens beside whichever view is showing and never switches it.
   const onRailPersonas = useCallback(() => {
     dismissNodeChats();
-    if (wbModeRef.current) { toggleWbMode(false); setLeftPanel("personas"); return; }
     setLeftPanel(p => (p === "personas" ? null : "personas"));
-  }, [toggleWbMode, dismissNodeChats]);
+  }, [dismissNodeChats]);
   // The composer's critic menu links here ("Define personas" / "Edit personas").
   useEffect(() => {
     if (embedded) return;
@@ -65592,7 +65603,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
     if (id === "projects") { backToProjects(); return; }
     dismissNodeChats();
     if (id === "whiteboard") { setMainView("canvas"); toggleWbMode(true); return; }
-    toggleWbMode(false);
+    if (id === "nodes" || id === "app-nodes") { setMainView("canvas"); setDockBrowse(id); return; }
     if (id === "pv-files" || id === "pv-assets") {
       if (id === "pv-files") {
         if (!protoViewerPath) window.dispatchEvent(new CustomEvent("th:proto-open-last"));
@@ -65678,7 +65689,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
         className="workflow-body"
         data-chat-active=${dockSqueeze ? "true" : "false"}
         data-view=${mainView}
-        data-left-panel=${mainView === "canvas" && wbMode ? "whiteboard"
+        data-left-panel=${embedded && mainView === "canvas" && wbMode ? "whiteboard"
                           : leftPanel === "chat" ? "chat"
                           : mainView === "proto" && (leftPanel === "pv-files" || leftPanel === "pv-assets" || leftPanel === "personas") ? leftPanel
                           : mainView === "canvas" && leftPanel && !leftPanel.startsWith("pv-") ? leftPanel : "none"}
@@ -65693,16 +65704,16 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
         <nav className="workflow-nav-rail" aria-label="Workflow panels">
           <${HoverTip}
             placement="right"
-            className=${"workflow-nav-rail-btn workflow-nav-rail-btn-chat left-runs-toggle" + (runsOverlay || (!wbMode && leftPanel === "chat") ? " is-active" : "") + (chatBusy ? " is-busy" : "")}
-            ariaLabel=${!wbMode && leftPanel === "chat" ? (chatExists ? "Agent runs" : "Close the runs list") : "Chat"}
-            tip=${!wbMode && leftPanel === "chat"
+            className=${"workflow-nav-rail-btn workflow-nav-rail-btn-chat left-runs-toggle" + (runsOverlay || leftPanel === "chat" ? " is-active" : "") + (chatBusy ? " is-busy" : "")}
+            ariaLabel=${leftPanel === "chat" ? (chatExists ? "Agent runs" : "Close the runs list") : "Chat"}
+            tip=${leftPanel === "chat"
               ? (chatExists ? "Agent runs - pick a thread or start a new chat" : "Close the runs list")
               : "Chat - back to your conversation"}
             onClick=${onChatIconClick}
-          >${!wbMode && leftPanel === "chat" ? html`<${Icon.List}/>` : html`<${Icon.Comment}/>`}<//>
+          >${leftPanel === "chat" ? html`<${Icon.List}/>` : html`<${Icon.Comment}/>`}<//>
           ${!embedded && html`<${HoverTip}
             placement="right"
-            className=${"workflow-nav-rail-btn workflow-nav-rail-btn-personas" + (!wbMode && leftPanel === "personas" ? " is-active" : "")}
+            className=${"workflow-nav-rail-btn workflow-nav-rail-btn-personas" + (leftPanel === "personas" ? " is-active" : "")}
             ariaLabel="Personas"
             tip="Personas - simulated users who critique the work"
             onClick=${onRailPersonas}
@@ -65733,62 +65744,45 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
             placement="right"
             className=${"workflow-nav-rail-btn" + (mainView === "canvas" && wbMode ? " is-active" : "")}
             ariaLabel="Whiteboard"
-            tip="Whiteboard - draw, annotate, paste images"
+            tip="Whiteboard mode - whiteboard items first"
             onClick=${onRailWhiteboard}
           ><${Icon.Pen}/><//>
-          <${HoverTip}
-            placement="right"
-            className=${"workflow-nav-rail-btn" + (mainView === "canvas" && !wbMode && leftPanel === "nodes" ? " is-active" : "")}
-            ariaLabel="Nodes"
-            tip="Nodes - buildable-node library"
-            onClick=${() => onRailPanel("nodes")}
-          ><${Icon.Flow}/><//>
-          <${HoverTip}
-            placement="right"
-            className=${"workflow-nav-rail-btn" + (mainView === "canvas" && !wbMode && leftPanel === "app-nodes" ? " is-active" : "")}
-            ariaLabel="App nodes"
-            tip="App nodes - vector editor, 3D editor, composer"
-            onClick=${() => onRailPanel("app-nodes")}
-          ><${Icon.Cube}/><//>
           <div className="workflow-nav-rail-sep"/>
           <${HoverTip}
             placement="right"
-            className=${"workflow-nav-rail-btn" + (mainView === "canvas" && !wbMode && leftPanel === "layers" ? " is-active" : "")}
+            className=${"workflow-nav-rail-btn" + (mainView === "canvas" && leftPanel === "layers" ? " is-active" : "")}
             ariaLabel="Layers"
             tip="Layers - stacking order and groups"
             onClick=${() => onRailPanel("layers")}
           ><${Icon.Layers}/><//>
           <${HoverTip}
             placement="right"
-            className=${"workflow-nav-rail-btn" + (mainView === "canvas" && !wbMode && leftPanel === "library" ? " is-active" : "")}
+            className=${"workflow-nav-rail-btn" + (mainView === "canvas" && leftPanel === "library" ? " is-active" : "")}
             ariaLabel="Local library"
             tip="Local library - saved prompts + blocks"
             onClick=${() => onRailPanel("library")}
           ><${Icon.Library}/><//>
           <${HoverTip}
             placement="right"
-            className=${"workflow-nav-rail-btn" + (mainView === "canvas" && !wbMode && leftPanel === "protos" ? " is-active" : "")}
+            className=${"workflow-nav-rail-btn" + (mainView === "canvas" && leftPanel === "protos" ? " is-active" : "")}
             ariaLabel="Prototypes & HTML"
             tip="Prototypes & HTML - prototypes, designs + other HTML pages"
             onClick=${() => onRailPanel("protos")}
           ><${Icon.Monitor}/><//>
           <${HoverTip}
             placement="right"
-            className=${"workflow-nav-rail-btn" + (mainView === "canvas" && !wbMode && leftPanel === "visual" ? " is-active" : "")}
+            className=${"workflow-nav-rail-btn" + (mainView === "canvas" && leftPanel === "visual" ? " is-active" : "")}
             ariaLabel="Visual assets"
             tip="Visual assets - image / SVG / video / scenes"
             onClick=${() => onRailPanel("visual")}
           ><${Icon.Image}/><//>
         </nav>
         <div className="workflow-library-col">
-          ${/* Whiteboard mode OWNS this column - its tool strip is the only way
-              to pick a tool, so it outranks every panel. Layers used to be
-              tested first, so entering whiteboard mode with Layers open flipped
-              the mode (and the rail icon) while the column kept showing Layers:
-              the whiteboard looked like it never switched, with no tool strip to
-              reach. leftPanel is deliberately left alone, so leaving whiteboard
-              mode drops back onto Layers. */ ""}
-          ${!wbMode && leftPanel === "layers" ? html`
+          ${/* On the main canvas the tools live in the bottom bar
+              (WorkflowCanvasDock), so this column follows leftPanel in both
+              modes. Only an EMBEDDED board (a dock tile, no room for a bottom
+              bar) still swaps in the tool strip while whiteboarding. */ ""}
+          ${!(embedded && wbMode) && leftPanel === "layers" ? html`
             <${WorkflowLayersPanel}
               nodes=${data.nodes || []}
               wb=${wbItems}
@@ -65803,7 +65797,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
               onSelectGroup=${selectWholeGroup}
               onRename=${renameGroup}
             />
-          ` : wbMode ? html`
+          ` : (embedded && wbMode) ? html`
             <${WorkflowWhiteboardTools}
               tool=${wbTool}
               onTool=${setWbTool}
@@ -65838,7 +65832,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
             ${leftPanel === "personas" && html`<${PersonasPanel} onClose=${() => setLeftPanel(null)}/>`}
             ${leftPanel !== "chat" && leftPanel !== "personas" && !(leftPanel || "").startsWith("pv-") && html`<${WorkflowLibrary} tab=${leftPanel || "nodes"}/>`}
           `}
-          ${(wbMode || (leftPanel !== "chat" && leftPanel !== "personas")) && html`
+          ${((embedded && wbMode) || (leftPanel !== "chat" && leftPanel !== "personas")) && html`
             <${WorkflowSectionsBar}
               sections=${(data.nodes || []).filter(n => n.kind === "section")}
               tables=${(data.nodes || []).filter(n => n.kind === "table")}
@@ -67706,7 +67700,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
                 floated over the prototype viewer in Preview (same leak as the
                 node chrome in #wf-chrome-layer) and hung around in whiteboard
                 mode with no Layers panel beneath it. */ ""}
-            ${mainView === "canvas" && !wbMode && leftPanel === "layers" && createPortal(html`<${WorkflowLayerOptions}
+            ${mainView === "canvas" && leftPanel === "layers" && createPortal(html`<${WorkflowLayerOptions}
               nodes=${data.nodes || []}
               wb=${wbItems}
               selectedNodeIds=${selectedNodeIds}
@@ -67822,6 +67816,39 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
             `}
           </div>
           <canvas className="workflow-fx-over" ref=${fxOverRef} aria-hidden="true"/>
+          ${!embedded && mainView === "canvas" && (() => {
+            // The armed tool's style bar edits what the NEXT item starts with
+            // (the session format + picked colour) and never the selection.
+            const armed = wbMode && wbTool !== "select" ? wbTool : null;
+            const tf = armed ? wbCreateFmt(armed) : null;
+            const toolType = armed ? WB_TOOL_TYPE[armed] : null;
+            const toolBar = !armed ? null : html`<${WorkflowWbStyleBar}
+              className="wf-sbar-tool"
+              types=${new Set(toolType ? [toolType] : [])}
+              val=${(k, fb) => (tf[k] !== undefined && tf[k] !== null ? tf[k] : fb)}
+              apply=${wbApplyFmt}
+              color=${toolType && toolType !== "marker" && toolType !== "table"
+                ? { cur: wbPickedColor || wbToolColor(armed),
+                    onPick: (tok) => { wbColorPickRef.current = tok; setWbPickedColor(tok); } }
+                : null}
+              sticker=${armed === "sticker" ? { cur: wbStickerEmoji, onPick: setWbStickerEmoji } : null}
+              eyedrop=${armed === "eyedropper"
+                ? { fmt: eyedropFmt, onFmt: setEyedropFmtPersist, onPick: runEyedropper, last: lastEyedrop }
+                : null}/>`;
+            return html`<${WorkflowCanvasDock}
+              tool=${wbMode ? wbTool : "select"}
+              onTool=${(id) => {
+                setDockBrowse(null);
+                if (id !== "select" && !wbModeRef.current) toggleWbMode(true);
+                setWbTool(id);
+                // Eyedropper is a one-shot action - arming it also fires the
+                // native picker (this click is the gesture EyeDropper needs).
+                if (id === "eyedropper") runEyedropper();
+              }}
+              browse=${dockBrowse}
+              onBrowse=${setDockBrowse}
+              toolBar=${toolBar}/>`;
+          })()}
           ${empty && !chatActive && !chatExists && leftPanel !== "chat" && !wbMode && html`
             <${WorkflowEmptyComposer}
               onStartChatWithPrompt=${onStartChatWithPrompt}
@@ -67970,6 +67997,37 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
           onGroup=${groupSelection}
           onUngroup=${ungroupSelection}/>
       `}
+      ${!embedded && mainView === "canvas" && selectedWbIds.size > 0 && !wbDragging && !marquee && (() => {
+        // Style bar for the SELECTED whiteboard items: patches them and
+        // leaves the armed tool's settings alone.
+        const sel = wbItems.filter(it => selectedWbIds.has(it.id));
+        if (!sel.length) return null;
+        const first = sel[0];
+        const multi = (selectedNodeIds.size + selectedWbIds.size) > 1;
+        // A multi-selection also shows the align bar above its boundary, so
+        // anchor to that same boundary (nodes included) and sit above it.
+        const rects = sel.map(wbItemBBox);
+        if (multi) for (const n of (data.nodes || [])) {
+          if (selectedNodeIds.has(n.id)) rects.push({ x: n.x || 0, y: n.y || 0, w: n.w || 200, h: n.h || 120 });
+        }
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        for (const r of rects) {
+          minX = Math.min(minX, r.x); minY = Math.min(minY, r.y);
+          maxX = Math.max(maxX, r.x + r.w); maxY = Math.max(maxY, r.y + r.h);
+        }
+        const patch = (pt) => patchWbItems(selectedWbIds, pt);
+        return html`<${WorkflowWbSelectionBar}
+          bbox=${{ x: minX, y: minY, w: maxX - minX, h: maxY - minY }}
+          pan=${pan} zoom=${zoom} wrapRef=${wrapRef}
+          lift=${multi ? 8 * zoom + 40 : 0}
+          types=${new Set(sel.map(i => i.type))}
+          val=${(k, fb) => (first[k] !== undefined && first[k] !== null ? first[k] : fb)}
+          apply=${patch}
+          color=${sel.some(it => it.type !== "image" && it.type !== "sticker" && it.type !== "marker")
+            ? { cur: first.color || null, onPick: (tok) => patch({ color: tok }) } : null}
+          sticker=${sel.some(it => it.type === "sticker")
+            ? { cur: (sel.find(it => it.type === "sticker") || {}).emoji, onPick: (em) => patch({ emoji: em }) } : null}/>`;
+      })()}
       ${convertSel && html`
         <${WorkflowConvertBar}
           count=${convertSel.count}
@@ -70931,7 +70989,7 @@ function appTabNativeUi(host, rootRef, kind, nodeId, ui) {
     <div ref=${rootRef} className="workflow-apptab-native" data-editor-node=${kind} data-app-tab-node=${nodeId}>${ui}</div>`, host) : ui;
 }
 function wfFromAppTab(e) {
-  return !!(e.target && e.target.closest && e.target.closest(".workflow-apptab-native"));
+  return !!(e.target && e.target.closest && e.target.closest(".workflow-apptab-native, .wf-dock, .wf-sbar"));
 }
 function AppTabBarButton({ nodeId, label, inTab }) {
   return html`<button
@@ -109404,9 +109462,9 @@ function WorkflowWhiteboardLayer({ items, selectedWbIds, editingWbId, editingWbL
   `;
 }
 
-/* Left-panel tool strip - swapped in for WorkflowLibrary while whiteboard
-   mode is active. whiteboard: tool list on top, contextual options for
-   the active tool / selection below. */
+/* Left-panel tool strip of an EMBEDDED board (a dock tile): tool list on
+   top, contextual options below. The main canvas uses the bottom bar
+   instead (WorkflowCanvasDock, further down); both read WB_TOOL_DEFS. */
 const WB_TOOL_DEFS = [
   { id: "select",  label: "Select",      hotkey: "V" },
   { id: "text",    label: "Text",        hotkey: "T" },
@@ -109790,6 +109848,331 @@ function WorkflowWhiteboardTools({ tool, onTool, stickerEmoji, onStickerEmoji, s
       </div>
     </div>
   `;
+}
+
+/* ── Floating whiteboard bars ──────────────────────────────────────────
+   The main canvas keeps its tools in a bar floating at the bottom of the
+   canvas (WorkflowCanvasDock) and its style controls in two SEPARATE bars
+   that share one compact control set (WorkflowWbStyleBar):
+
+     - the TOOL bar sits just above the dock while a drawing tool is armed
+       and edits what the NEXT item of that tool starts with;
+     - the SELECTION bar floats above the selected whiteboard items and
+       edits those items, and nothing else.
+
+   They used to be one panel that wrote both, so selecting an item replaced
+   the armed tool's settings with the item's. An embedded board (a dock
+   tile) keeps the left tool strip above: it has no room for a bottom bar. */
+const WB_TOOL_TYPE = { text: "text", textbox: "textbox", sticky: "sticky", pen: "ink",
+                       shape: "shape", arrow: "arrow", table: "table", marker: "marker" };
+const WB_BAR_GLYPHS = {
+  radius:  html`<svg viewBox="0 0 16 16" width="13" height="13"><path d="M3 13 V8 A5 5 0 0 1 8 3 H13" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/></svg>`,
+  opacity: html`<svg viewBox="0 0 16 16" width="13" height="13"><circle cx="8" cy="8" r="5.6" fill="none" stroke="currentColor" strokeWidth="1.5"/><path d="M8 2.4 A5.6 5.6 0 0 1 8 13.6 Z" fill="currentColor"/></svg>`,
+  headStart: html`<svg viewBox="0 0 16 16" width="13" height="13"><path d="M13 8H5M8.5 4.5 5 8l3.5 3.5" stroke="currentColor" strokeWidth="1.6" fill="none" strokeLinecap="round" strokeLinejoin="round"/></svg>`,
+  headEnd:   html`<svg viewBox="0 0 16 16" width="13" height="13"><path d="M3 8h8M7.5 4.5 11 8l-3.5 3.5" stroke="currentColor" strokeWidth="1.6" fill="none" strokeLinecap="round" strokeLinejoin="round"/></svg>`,
+  dash:      html`<svg viewBox="0 0 16 16" width="13" height="13"><path d="M2 8h2.6M6.7 8h2.6M11.4 8H14" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round"/></svg>`,
+};
+
+/* One control that opens a small popover of choices (a colour row, a size
+   list). `open` / `setOpen` live in the bar so only one is open at a time. */
+function WbBarPop({ k, open, setOpen, tip, face, dir, children }) {
+  const on = open === k;
+  return html`
+    <div className="wf-sbar-popwrap">
+      <${HoverTip}
+        className=${"wf-sbar-btn" + (on ? " is-open" : "")}
+        ariaLabel=${tip}
+        tip=${tip}
+        onClick=${() => setOpen(on ? null : k)}
+      >${face}<//>
+      ${on && html`<div className=${"wf-sbar-pop wf-sbar-pop-" + (dir === "down" ? "down" : "up")}>${children}</div>`}
+    </div>`;
+}
+
+/* The compact control set. `types` is the set of whiteboard item types the
+   bar speaks for; `val(key, fallback)` reads the current value; `apply(patch)`
+   writes it. The caller decides what that means (tool defaults or the
+   selection), so this component never writes to both. Returns null when the
+   types have nothing to style. */
+function WorkflowWbStyleBar({ types, val, apply, color, sticker, eyedrop, popDir, className, style, rootRef }) {
+  const [open, setOpen] = useState(null);
+  const ownRef = useRef(null);
+  const typesKey = Array.from(types || []).sort().join(",");
+  useEffect(() => { setOpen(null); }, [typesKey]);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e) => { if (ownRef.current && !ownRef.current.contains(e.target)) setOpen(null); };
+    document.addEventListener("mousedown", onDown, true);
+    return () => document.removeEventListener("mousedown", onDown, true);
+  }, [open]);
+  const has = (...ts) => ts.some(t => types.has(t));
+  const showText   = has("text", "textbox", "sticky");
+  const showVAlign = has("textbox", "sticky");
+  const showCorner = has("textbox", "shape");
+  const showStroke = has("ink", "shape", "arrow");
+  const showArrow  = has("arrow");
+  const hasBox     = has("textbox", "shape");
+  const hasTable   = has("table");
+  const hasOtherColorable = ["text", "sticky", "ink", "arrow"].some(t => types.has(t));
+  const showColor  = !!color && ((!hasBox && !hasTable) || hasOtherColorable);
+  const dot = (tok) => html`<span
+    className=${"wf-sbar-dot" + (!tok || tok === "none" ? " is-none" : "") + (tok === "white" ? " is-white" : "")}
+    style=${tok && tok !== "none" ? { background: `var(--wb-${tok})` } : null}/>`;
+  const pop = (k, tip, face, children) => html`
+    <${WbBarPop} key=${k} k=${k} open=${open} setOpen=${setOpen} tip=${tip} face=${face} dir=${popDir}>${children}<//>`;
+  const pick = (fn) => (v) => { fn(v); setOpen(null); };
+  const toggle = (k, tip, face, on, cls) => html`
+    <${HoverTip} key=${k}
+      className=${"wf-sbar-btn" + (on ? " is-active" : "") + (cls ? " " + cls : "")}
+      ariaLabel=${tip}
+      tip=${tip}
+      onClick=${() => apply({ [k]: !on })}
+    >${face}<//>`;
+  const groups = [];
+
+  if (sticker) {
+    groups.push([pop("emoji", "Sticker", html`<span className="wf-sbar-emoji">${sticker.cur || "⭐"}</span>`, html`
+      <div className="workflow-wb-emoji-grid">
+        ${WB_STICKER_EMOJIS.map(em => html`
+          <button key=${em} type="button"
+            className=${"workflow-wb-emoji-btn" + (sticker.cur === em ? " is-active" : "")}
+            onClick=${() => { sticker.onPick(em); setOpen(null); }}>${em}</button>
+        `)}
+      </div>`)]);
+  }
+  if (eyedrop) {
+    groups.push([
+      html`<div key="fmt" className="wf-sbar-seg">${wbSegRow(
+        WB_EYEDROP_FORMATS.map(f => ({ v: f.id, label: f.label, tip: "Copy picked colour as " + f.label })),
+        eyedrop.fmt || "oklch", (v) => eyedrop.onFmt(v))}</div>`,
+      html`<${HoverTip} key="pick" className="wf-sbar-btn" ariaLabel="Pick a colour" tip="Pick a colour"
+        onClick=${() => eyedrop.onPick()}>${WB_TOOL_GLYPHS.eyedropper}<//>`,
+      eyedrop.last ? html`<button key="last" type="button" className="wf-sbar-last" title="Copy again"
+        onClick=${() => { try { navigator.clipboard.writeText(eyedrop.last.text); } catch {} }}>
+        <span className="workflow-wb-pick-chip" style=${{ background: eyedrop.last.hex }}/>
+        <code>${eyedrop.last.text}</code>
+      </button>` : null,
+    ]);
+  }
+
+  const colors = [];
+  if (showColor) {
+    colors.push(pop("color", "Colour", dot(color.cur), wbSwatchRow(color.cur, pick(color.onPick), false)));
+  }
+  if (hasBox && has("textbox")) {
+    const tc = val("textColor", null);
+    colors.push(pop("textColor", "Text colour",
+      html`<span className="wf-sbar-face-a">A<i style=${tc ? { background: `var(--wb-${tc})` } : null}/></span>`,
+      wbSwatchRow(tc, pick((v) => apply({ textColor: v })), false)));
+  }
+  if (hasBox) {
+    const boxFb = val("color", types.has("shape") ? "none" : null);
+    const fill = val("fill", boxFb);
+    const stroke = val("stroke", val("color", null));
+    colors.push(pop("fill", "Fill", dot(fill), wbSwatchRow(fill, pick((v) => apply({ fill: v })), true)));
+    colors.push(pop("stroke", "Outline",
+      html`<span className=${"wf-sbar-ring" + (!stroke || stroke === "none" ? " is-none" : "")}
+        style=${stroke && stroke !== "none" ? { borderColor: `var(--wb-${stroke})` } : null}/>`,
+      wbSwatchRow(stroke, pick((v) => apply({ stroke: v })), true)));
+    colors.push(html`
+      <label key="fillOpacity" className="wf-sbar-numwrap" title="Fill opacity (0-100%)">
+        ${WB_BAR_GLYPHS.opacity}
+        <input type="number" min="0" max="100" step="5" className="wf-sbar-num"
+          value=${Math.round(val("fillOpacity", 0.16) * 100)}
+          onChange=${(e) => apply({ fillOpacity: Math.max(0, Math.min(100, Math.round(+e.target.value || 0))) / 100 })}/>
+      </label>`);
+  }
+  if (hasTable) {
+    const cf = val("fill", "white");
+    colors.push(pop("cellFill", "Cell fill", dot(cf), wbSwatchRow(cf, pick((v) => apply({ fill: v })), true)));
+  }
+  if (colors.length) groups.push(colors);
+
+  if (showText) {
+    const fs = val("fontSize", "md");
+    const alignCur = val("align", types.has("textbox") && !types.has("text") && !types.has("sticky") ? "center" : "left");
+    const text = [
+      pop("fontSize", "Text size", html`<span className="wf-sbar-px">${wbFontPx(fs, 18)}</span>`, html`
+        <div className="wf-sbar-poprow">
+          ${wbSegRow(WB_FONT_OPTS, fs, (v) => apply({ fontSize: v }))}
+          <input type="number" min="1" step="1" className="wf-sbar-num" title="Custom size (px)"
+            value=${wbFontPx(fs, 18)}
+            onChange=${(e) => { const v = Math.max(1, Math.round(+e.target.value || 0)); if (v) apply({ fontSize: v }); }}/>
+        </div>`),
+      toggle("bold", "Bold", "B", !!val("bold", false), "wf-sbar-b"),
+      toggle("italic", "Italic", "I", !!val("italic", false), "wf-sbar-i"),
+      pop("align", "Align text", WB_ALIGN_GLYPHS[alignCur] || WB_ALIGN_GLYPHS.left,
+        wbSegRow(["left", "center", "right"].map(a => ({ v: a, tip: "Align " + a, label: WB_ALIGN_GLYPHS[a] })),
+          alignCur, pick((v) => apply({ align: v })))),
+    ];
+    if (showVAlign) {
+      const vCur = val("vAlign", types.has("sticky") && !types.has("textbox") ? "top" : "middle");
+      text.push(pop("vAlign", "Vertical align", WB_V_ALIGN_GLYPHS[vCur] || WB_V_ALIGN_GLYPHS.middle,
+        wbSegRow(WB_V_ALIGNS.map(v => ({ v, tip: "Align to " + v, label: WB_V_ALIGN_GLYPHS[v] })),
+          vCur, pick((v) => apply({ vAlign: v })))));
+    }
+    groups.push(text);
+  }
+
+  const geo = [];
+  if (has("shape")) {
+    const sh = val("shape", "rect");
+    geo.push(pop("shape", "Shape", WB_SHAPE_GLYPHS[sh] || WB_SHAPE_GLYPHS.rect,
+      wbSegRow(WB_SHAPE_OPTS, sh, pick((v) => apply({ shape: v })))));
+  }
+  if (showStroke) {
+    const sz = val("size", types.has("shape") ? 2 : 3);
+    geo.push(pop("size", "Stroke width",
+      html`<span className="workflow-wb-stroke-dot" style=${{ width: (Math.min(sz, 10) + 3) + "px", height: (Math.min(sz, 10) + 3) + "px" }}/>`,
+      wbSegRow(WB_STROKE_OPTS, sz, pick((v) => apply({ size: v })))));
+  }
+  if (showCorner) {
+    geo.push(html`
+      <label key="radius" className="wf-sbar-numwrap" title="Corner radius (px)">
+        ${WB_BAR_GLYPHS.radius}
+        <input type="number" min="0" step="1" className="wf-sbar-num"
+          value=${val("radius", types.has("shape") ? 6 : 10)}
+          onChange=${(e) => apply({ radius: Math.max(0, Math.round(+e.target.value || 0)) })}/>
+      </label>`);
+  }
+  if (geo.length) groups.push(geo);
+
+  if (showArrow) {
+    const rt = val("route", "straight");
+    groups.push([
+      toggle("arrowStart", "Arrowhead at start", WB_BAR_GLYPHS.headStart, !!val("arrowStart", false)),
+      toggle("arrowEnd", "Arrowhead at end", WB_BAR_GLYPHS.headEnd, !!val("arrowEnd", true)),
+      toggle("dash", "Dashed line", WB_BAR_GLYPHS.dash, !!val("dash", false)),
+      pop("route", "Line style", WB_ROUTE_GLYPHS[rt] || WB_ROUTE_GLYPHS.straight,
+        wbSegRow(WB_ROUTE_OPTS, rt, pick((v) => apply({ route: v })))),
+    ]);
+  }
+
+  if (!groups.length) return null;
+  return html`
+    <div
+      ref=${(el) => { ownRef.current = el; if (rootRef) rootRef.current = el; }}
+      className=${"wf-sbar" + (className ? " " + className : "")}
+      style=${style}
+      role="toolbar"
+      onMouseDown=${(e) => e.stopPropagation()}
+      onDoubleClick=${(e) => e.stopPropagation()}
+    >
+      ${groups.map((g, i) => html`
+        <${React.Fragment} key=${i}>
+          ${i > 0 && html`<span className="wf-sbar-sep"/>`}
+          ${g}
+        <//>`)}
+    </div>`;
+}
+
+/* The selection bar: WorkflowWbStyleBar pinned above the selected whiteboard
+   items. `bbox` is the selection's world rect; the screen position comes from
+   pan / zoom and one read of the canvas rect per render (never a rAF loop).
+   `lift` leaves room for the align bar a multi-selection also shows. */
+function WorkflowWbSelectionBar({ bbox, pan, zoom, wrapRef, lift, ...barProps }) {
+  const elRef = useRef(null);
+  const [w, setW] = useState(0);
+  useLayoutEffect(() => {
+    const cur = elRef.current ? elRef.current.offsetWidth : 0;
+    if (cur !== w) setW(cur);
+  });
+  const wrap = wrapRef && wrapRef.current;
+  if (!wrap || !bbox) return null;
+  const c = wrap.getBoundingClientRect();
+  const BAR_H = 36, GAP = 10;
+  const cx = c.left + pan.x + (bbox.x + bbox.w / 2) * zoom;
+  const itemTop = c.top + pan.y + bbox.y * zoom;
+  const itemBottom = c.top + pan.y + (bbox.y + bbox.h) * zoom;
+  let top = itemTop - (lift || 0) - GAP - BAR_H;
+  let flipped = false;
+  // No headroom: sit under the selection instead (and open popovers down).
+  if (top < c.top + 6) { top = itemBottom + GAP; flipped = true; }
+  top = Math.max(c.top + 6, Math.min(top, c.bottom - BAR_H - 6));
+  const half = (w || 240) / 2;
+  const left = Math.max(c.left + 8 + half, Math.min(cx, c.right - 8 - half));
+  const popDir = flipped || top - c.top < 150 ? "down" : "up";
+  return createPortal(html`
+    <${WorkflowWbStyleBar} ...${barProps}
+      rootRef=${elRef}
+      popDir=${popDir}
+      className="wf-sbar-selection"
+      style=${{ position: "fixed", top: top + "px", left: left + "px", zIndex: 45, visibility: w ? "visible" : "hidden" }}/>
+  `, wfChromeHost());
+}
+
+/* The bottom bar: icon-only tools, then Nodes and App nodes at the right end.
+   Those two open the library above the bar; a card dragged out of it lands on
+   the canvas like a drag from the old left panel. `toolBar` is the armed
+   tool's style bar (or null), stacked between the two. */
+function WorkflowCanvasDock({ tool, onTool, browse, onBrowse, toolBar }) {
+  const rootRef = useRef(null);
+  const [dragOut, setDragOut] = useState(false);
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    // The canvas pans / zooms on wheel; over the bar the wheel belongs to the
+    // library list.
+    const onWheel = (e) => e.stopPropagation();
+    el.addEventListener("wheel", onWheel, { passive: true });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, []);
+  useEffect(() => {
+    if (!browse) { setDragOut(false); return; }
+    const onDown = (e) => { if (rootRef.current && !rootRef.current.contains(e.target)) onBrowse(null); };
+    const onKey = (e) => { if (e.key === "Escape") onBrowse(null); };
+    // A card dragged out: the library steps aside so the canvas under it can
+    // take the drop, and closes when the drag ends.
+    const onEnd = () => { onBrowse(null); };
+    document.addEventListener("mousedown", onDown, true);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("dragend", onEnd);
+    window.addEventListener("drop", onEnd);
+    return () => {
+      document.removeEventListener("mousedown", onDown, true);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("dragend", onEnd);
+      window.removeEventListener("drop", onEnd);
+    };
+  }, [browse, onBrowse]);
+  const BROWSE = [
+    { id: "nodes",     label: "Nodes",     icon: html`<${Icon.Flow}/>` },
+    { id: "app-nodes", label: "App nodes", icon: html`<${Icon.Cube}/>` },
+  ];
+  const cur = BROWSE.find(b => b.id === browse);
+  return html`
+    <div className="wf-dock" ref=${rootRef}
+      onMouseDown=${(e) => e.stopPropagation()}
+      onDoubleClick=${(e) => e.stopPropagation()}>
+      ${cur && html`
+        <div className=${"wf-dock-browser" + (dragOut ? " is-drag-out" : "")}
+          onDragStart=${() => setTimeout(() => setDragOut(true), 0)}>
+          <div className="wf-dock-browser-head">
+            <span>${cur.label}</span>
+            <span className="wf-dock-browser-hint">Drag onto the canvas</span>
+            <button type="button" className="wf-dock-browser-close" aria-label="Close" onClick=${() => onBrowse(null)}><${Icon.Close}/></button>
+          </div>
+          <${WorkflowLibrary} tab=${cur.id}/>
+        </div>`}
+      ${toolBar}
+      <div className="wf-dock-bar" role="toolbar" aria-label="Canvas tools">
+        ${WB_TOOL_DEFS.map(t => html`
+          <${HoverTip} key=${t.id}
+            className=${"wf-dock-btn" + (tool === t.id ? " is-active" : "")}
+            ariaLabel=${t.label}
+            tip=${t.label + " - " + t.hotkey}
+            onClick=${() => onTool(t.id)}
+          >${WB_TOOL_GLYPHS[t.id]}<//>`)}
+        <span className="wf-dock-sep"/>
+        ${BROWSE.map(b => html`
+          <${HoverTip} key=${b.id}
+            className=${"wf-dock-btn" + (browse === b.id ? " is-active" : "")}
+            ariaLabel=${b.label}
+            tip=${b.label}
+            onClick=${() => onBrowse(browse === b.id ? null : b.id)}
+          >${b.icon}<//>`)}
+      </div>
+    </div>`;
 }
 
 /* Replace exposed asset chooser.
