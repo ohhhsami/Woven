@@ -32,6 +32,35 @@ Nudging preserves the original layout footprint, transforms, and anchors.
 Focused text fields retain cursor movement, and Layers retains tree navigation.
 Blocked moves explain the cause, such as the end of a row, the wrong axis,
 explicit CSS ordering, hidden content, or a stylesheet preventing movement.
+On the canvas a pick takes the keyboard from the chat composer or the toolbar
+button pressed last, so the arrows reach the picked element.
+
+## Moving a layer by dragging
+
+On a canvas frame, drag the selected element, or the grip handle at its corner,
+to a new place. Option-drag (Alt) moves the element under the pointer whether
+it is selected or not. A line marks a drop between two layers; a box marks a
+drop inside an empty frame. Inside a container the drop lands next to the child
+nearest the pointer. A drag that leaves the frame can end on a row of the
+Layers panel: the top or bottom quarter of a row means before or after it, the
+middle means inside. Layers rows drag onto each other the same way, in both
+surfaces. Escape cancels a drag.
+
+A move among siblings saves as a reorder and keeps the element. A move into
+another parent saves as a delete plus an insert of the same markup; the
+element keeps its HTML ids, and the editor gives it new identities. Dragging on
+the page itself is canvas-only; the preview overlay moves layers from its
+Layers panel and with the arrow keys.
+
+## Components on hover and in Layers
+
+An element counts as a component when it is a linked instance, a pasted
+snippet, a component-DS block, or plain markup that copies a library component.
+The last is read from the bound design system's `paste/snippets.json` with the
+rule `ds_paste.py` uses for hand-built warnings: a family's base classes, best
+overlap of the root's classes. On the canvas a component's hover outline is
+purple and other elements stay blue. Layers shows the component icon, and the
+Design panel names the family beside the selection actions.
 
 ## Editing and saving
 
@@ -237,6 +266,12 @@ Updates that remove an overridden part retain the instance and flag a conflict.
 Exported pages retain their last embedded instance snapshot. Creating a new
 definition captures nested components as part of that definition.
 
+The selection actions are a row of buttons under the selection name: Copy,
+Cut, Paste, Duplicate and Switch component. Switch component opens the
+component list on the selection's own family. An instance swaps and keeps its
+overrides; any other element is replaced by a new instance of the picked
+component.
+
 Variables show names, aliases, resolved values, bindings, and local overrides.
 Bindings preserve `var(...)`. Reset removes a local property; Unbind replaces a
 binding with its resolved value. New variables are page-scoped and reject alias
@@ -281,6 +316,7 @@ node editor/tests/test-edit-movement.cjs
 node editor/tests/test-edit-ui.cjs
 node editor/tests/test-frame-draft.cjs
 node editor/tests/test-proto-frames.cjs
+node editor/tests/test-canvas-element-move.cjs
 python3 -B -m unittest discover -s editor/tests -p 'test_edit_*.py'
 ```
 

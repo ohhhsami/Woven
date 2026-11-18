@@ -126,7 +126,6 @@ const server = http.createServer(async (req,res)=>{
     assert.equal(await frame.locator('[data-woven-component] span').textContent(),'My label','DS update preserves text overrides');
     assert.equal(await frame.locator('[data-woven-component]').evaluate(n=>JSON.parse(n.getAttribute('data-woven-definition')).dsVersion),'live-3','Update fetches the current DS without opening Add');
 
-    await page.locator('.wn-selection-menu > summary').click();
     await page.getByRole('button',{name:'Copy',exact:true}).click();
     for(let i=0;i<3;i++) await page.getByRole('button',{name:'Paste',exact:true}).click();
     assert.equal(await frame.locator('[data-woven-component]').count(),4);
@@ -170,7 +169,6 @@ const server = http.createServer(async (req,res)=>{
     await page.getByRole('button',{name:'Text',exact:true}).click();
     const workflowFrame=page.frameLocator('#wf-fixture');
     assert.equal(await workflowFrame.locator('p').count(),1);
-    await page.locator('.wn-selection-menu > summary').click();
     await page.getByRole('button',{name:'Copy',exact:true}).click();
     for(let i=0;i<3;i++) await page.getByRole('button',{name:'Paste',exact:true}).click();
     assert.equal(await workflowFrame.locator('p').count(),4);

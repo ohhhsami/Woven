@@ -68,6 +68,72 @@
     return el;
   }
   function owner(el) { return el?.closest?.("[" + REF + "]"); }
+  // Which library component a hand-written element copies. Most pages are
+  // built from a document DS's classes and carry no instance stamp, so the
+  // editor reads the DS's paste snippets (one small file) and matches the way
+  // ds_paste.py's `closest` does: by the family's base classes, best overlap
+  // of the root's classes. Kept per DS id; a page with no snippets matches
+  // nothing and only stamped instances count as components.
+  const families = new Map();   // dsId -> Map(base class -> [{ ref, name, family, title, classes }])
+  const priming = new Map();    // dsId -> Promise
+  const docDs = new WeakMap();
+  const plain = el => [...(el.classList || [])].filter(c => !/^(th-|zoom-)/.test(c));
+  function learn(dsId, data) {
+    const roots = new Map();
+    const t = document.createElement("template");
+    for (const family of data?.families || []) {
+      const vocab = new Set([...String(family.vocabulary || "").matchAll(/\.([a-zA-Z][\w-]*)(?!\*)\b(?![\w-])/g)].map(m => m[1]));
+      for (const s of family.snippets || []) {
+        t.innerHTML = s.html || "";
+        const classes = t.content.children.length === 1 ? plain(t.content.firstElementChild) : [];
+        for (const c of vocab.size ? classes.filter(k => vocab.has(k)) : classes.slice(0, 1)) {
+          if (!roots.has(c)) roots.set(c, []);
+          roots.get(c).push({ ref: s.id, name: s.name, family: family.id, title: family.title || family.id, classes: new Set(classes) });
+        }
+      }
+    }
+    families.set(dsId, roots);
+    return roots;
+  }
+  function prime(doc, apiUrl = href => href) {
+    let dsId;
+    try { dsId = dsIdFor(doc); } catch {}
+    if (!dsId) return Promise.resolve(null);
+    docDs.set(doc, dsId);
+    if (!priming.has(dsId)) {
+      priming.set(dsId, fetch(apiUrl("/design-systems/" + encodeURIComponent(dsId) + "/paste/snippets.json"), { cache: "no-store" })
+        .then(r => r.ok ? r.json() : null).then(data => learn(dsId, data))
+        .catch(() => { priming.delete(dsId); return null; }));
+    }
+    return priming.get(dsId);
+  }
+  function match(el) {
+    const roots = el?.classList?.length ? families.get(docDs.get(el.ownerDocument)) : null;
+    if (!roots) return null;
+    const cls = plain(el);
+    let best = null;
+    for (const c of cls) for (const row of roots.get(c) || []) {
+      const shared = cls.filter(k => row.classes.has(k)).length, apart = row.classes.size + cls.length - 2 * shared;
+      if (!best || shared > best.shared || (shared === best.shared && apart < best.apart)) best = { shared, apart, row };
+    }
+    return best ? best.row : null;
+  }
+  // A component for the editor's purposes: a linked instance, a pasted
+  // snippet, a component-DS block (anywhere inside one), or a match above.
+  function isComponent(el) { return !!(el?.closest?.("[" + REF + "],[" + PASTE + "],[data-ds]") || match(el)); }
+  // The hover outline's colour, as editor chrome: a style element the engine
+  // strips, never a class or attribute on the page's own elements.
+  const TINT = "html .th-pick-hover:not(.th-pick-selected){outline-color:#9747ff!important}";
+  function tint(doc, el) {
+    const on = !!el && isComponent(el);
+    let style = doc.querySelector('style[data-th-pick-style="tint"]');
+    if (!style) {
+      if (!on) return;
+      style = doc.createElement("style"); style.setAttribute("data-th-pick-style", "tint"); doc.head.appendChild(style);
+    }
+    const text = on ? TINT : "";
+    if (style.textContent !== text) style.textContent = text;
+  }
   function overrides(el) { try { return JSON.parse(el.getAttribute("data-woven-overrides") || "{}"); } catch { return {}; } }
   function capture(el, type, value, prop) {
     const host = owner(el); if (!host) return;
@@ -454,5 +520,5 @@
     observer = new MutationObserver(update);
     observer.observe(document.documentElement, { childList: true, subtree: true }); update();
   }
-  root.WovenComponents = { REF, KEY, definition, instance, owner, overrides, capture, refresh, detach, catalog, catalogFromSnippets, catalogFromGallery, catalogFromBlocks, blockSource, dsIdFor, loadCatalog, ensureStyles, runtime };
+  root.WovenComponents = { REF, KEY, definition, instance, owner, prime, match, isComponent, tint, overrides, capture, refresh, detach, catalog, catalogFromSnippets, catalogFromGallery, catalogFromBlocks, blockSource, dsIdFor, loadCatalog, ensureStyles, runtime };
 })(window);

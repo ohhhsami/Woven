@@ -179,8 +179,8 @@ const wovenComponentLabel = def => def.group && def.name.startsWith(def.group + 
 
 /* Searchable, grouped grid of component thumbnails. Shared by the inspector's
    Add drawer and edit mode's side `+` popover. */
-function WovenComponentPicker({ doc, lib, definitions, scopes, autoFocus, onPick, empty }) {
-  const [query, setQuery] = useState('');
+function WovenComponentPicker({ doc, lib, definitions, scopes, autoFocus, onPick, empty, initialQuery }) {
+  const [query, setQuery] = useState(initialQuery || '');
   const [scope, setScope] = useState('all');
   const background = useMemo(() => {
     try { const v = doc.defaultView.getComputedStyle(doc.body).backgroundColor; return v && v !== 'rgba(0, 0, 0, 0)' ? v : '#fff'; } catch { return '#fff'; }
@@ -214,16 +214,25 @@ function WovenSelectionTools({ element, picked, onCommand, onStyle }) {
   const [error, setError] = useState("");
   const [property, setProperty] = useState("color");
   const [variablesOpen, setVariablesOpen] = useState(false);
+  const [swapOpen, setSwapOpen] = useState(false);
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [, setSessionTick] = useState(0);
+  // Which library component a plain element copies (WovenComponents.match).
+  const ownerDoc = element?.ownerDocument;
+  useEffect(() => {
+    if (!ownerDoc) return;
+    let live = true;
+    WovenComponents.prime(ownerDoc, apiUrl).then(() => { if (live) setRevision(n => n + 1); });
+    return () => { live = false; };
+  }, [ownerDoc]);
   useEffect(() => {
     const listener = event => { if (WovenEdit.state(element?.ownerDocument) === event.detail.state) setSessionTick(n => n + 1); };
     window.addEventListener('woven:edit-session', listener);
     return () => window.removeEventListener('woven:edit-session', listener);
   }, [element]);
   const instanceId = element && WovenComponents.owner(element)?.getAttribute(WovenComponents.REF);
-  const lib = useWovenComponentLibrary(element, { ds: instanceId && !instanceId.startsWith('local:'), project: !!instanceId });
+  const lib = useWovenComponentLibrary(element, { ds: swapOpen || (instanceId && !instanceId.startsWith('local:')), project: swapOpen || !!instanceId });
   const { dsId, definitions, library, setLibrary, setDsDefinitions, loadingDs, libraryError, dsError } = lib;
   if (!element || !onCommand) return null;
   const C = WovenComponents;
@@ -293,6 +302,19 @@ function WovenSelectionTools({ element, picked, onCommand, onStyle }) {
     try { check(name); await perform("variable", { name, value }); }
     catch (e) { setError(e.message); }
   };
+  // Switch component: an instance swaps and keeps its overrides; any other
+  // element (most pages are plain design-system markup) is replaced by a new
+  // instance of the picked component.
+  const matched = !current && WovenComponents.match(element);
+  const isRoot = /^(HTML|BODY)$/.test(element.tagName);
+  const swap = async definition => {
+    setError("");
+    try {
+      if (current && !definition.block) await onCommand("refresh-component", definition);
+      else await onCommand("replace-component", { definition });
+      setSwapOpen(false); setRevision(n => n + 1);
+    } catch (e) { setError(e.message); }
+  };
   const selectionName = element.getAttribute('data-name') || element.getAttribute('aria-label') ||
     element.id || Array.from(element.classList).find(c => !c.startsWith('th-pick-')) || ({ DIV: "Frame", P: "Text", SPAN: "Text", A: "Link", BUTTON: "Button", IMG: "Image" }[element.tagName] || element.tagName.toLowerCase());
   return html`<div className="woven-edit-tools">
@@ -305,15 +327,20 @@ function WovenSelectionTools({ element, picked, onCommand, onStyle }) {
       <strong title=${picked?.label || selectionName}>${selectionName}</strong>
       <${WovenIconButton} icon="component" label="Create project component from selection" disabled=${busy} onClick=${() => publish(false)}/>
     </div>
-    <details className="wn-selection-menu"><summary>Selection actions</summary>
-      <div className="woven-selection-actions">
+    <div className="woven-selection-actions" role="toolbar" aria-label="Selection actions">
       <${WovenIconButton} icon="copy" label="Copy" onClick=${() => perform("copy")}/>
-      <${WovenIconButton} icon="cut" label="Cut" onClick=${() => perform("cut")}/>
+      <${WovenIconButton} icon="cut" label="Cut" disabled=${isRoot} onClick=${() => perform("cut")}/>
       <${WovenIconButton} icon="paste" label="Paste" onClick=${() => perform("paste", { position })}/>
-      <${WovenIconButton} icon="duplicate" label="Duplicate" onClick=${() => perform("duplicate")}/>
-      <span className="woven-selection-kind">${current ? "Component instance" : element.tagName.toLowerCase()}</span>
+      <${WovenIconButton} icon="duplicate" label="Duplicate" disabled=${isRoot} onClick=${() => perform("duplicate")}/>
+      <${WovenIconButton} icon="replace" label="Switch component" active=${swapOpen} disabled=${isRoot} onClick=${() => setSwapOpen(v => !v)}/>
+      <span className="woven-selection-kind" title=${matched ? "Design-system component: " + matched.name : undefined}>${current ? "Component instance" : matched ? matched.title : element.tagName.toLowerCase()}</span>
     </div>
-    </details>
+    ${swapOpen && !isRoot && html`<div className="woven-edit-swap woven-edit-drawer">
+      <div className="woven-section-heading"><strong>Switch component</strong><${WovenIconButton} icon="close" label="Close component list" onClick=${() => setSwapOpen(false)}/></div>
+      <small className="woven-edit-note">${current ? "Swaps this instance. Its text and style overrides stay." : "Replaces " + selectionName + " with the component you pick."}</small>
+      <${WovenComponentPicker} key=${WovenEdit.identify(element)} doc=${element.ownerDocument} lib=${lib} scopes=${true} onPick=${swap}
+        initialQuery=${current ? (current.name || "").split(" / ")[0] : matched ? matched.title : ""}/>
+    </div>`}
     ${session?.error && html`<div role="alert" className="woven-edit-error">${session.error}
       <div className="woven-edit-actions">
         ${!session.baselineReady && html`<button onClick=${() => WovenEdit.retry(element.ownerDocument).catch(() => {})}>Retry editing services</button>`}
@@ -1025,6 +1052,8 @@ function WovenPropertiesPanel({ picked, styles, computedStyles, onStyle, onNavig
   </div>`;
 }
 
+// Elements a layer cannot be dropped into.
+const WOVEN_NO_CHILDREN = /^(INPUT|IMG|BR|HR|AREA|BASE|LINK|META|SOURCE|TRACK|WBR|EMBED|PARAM|COL|TEXTAREA|SELECT|SVG|CANVAS|IFRAME|VIDEO|AUDIO|PICTURE|OBJECT)$/i;
 function WovenLayersPanel({ element, onNavigate, find, onCommand }) {
   const library=useWovenComponentLibrary(element,{ds:wovenFindMemo.tab==='library',project:wovenFindMemo.tab==='library'});
   const [libraryPosition,setLibraryPosition]=useState('after');
@@ -1054,7 +1083,64 @@ function WovenLayersPanel({ element, onNavigate, find, onCommand }) {
     highlighted.current?.classList.remove('th-pick-hover');
     highlighted.current = target;
     target?.classList.add('th-pick-hover');
+    if (target) WovenComponents.tint(target.ownerDocument, target);
     setHoverId(target ? WovenEdit.identify(target) : null);
+  };
+  useEffect(() => {
+    if (!doc) return;
+    let live = true;
+    WovenComponents.prime(doc, apiUrl).then(() => { if (live) refresh(n => n + 1); });
+    return () => { live = false; };
+  }, [doc]);
+  // Drag a layer onto another row: before it, after it, or inside it. The
+  // same drop serves a drag that starts on the page (the canvas picker reads
+  // `__wovenLayers` off the tree element under the pointer).
+  const [drop, setDrop] = useState(null);
+  const [moveError, setMoveError] = useState('');
+  const rowsRef = React.useRef([]);
+  const treeRef = React.useRef(null);
+  const draggedAt = React.useRef(0);
+  const dropApi = useMemo(() => ({
+    doc,
+    at(x, y, dragged) {
+      const hit = document.elementFromPoint(x, y)?.closest?.('.woven-layer-row');
+      const row = hit && treeRef.current?.contains(hit) && rowsRef.current.find(r => r.id === hit.getAttribute('data-layer-id'));
+      if (!row || !dragged || row.el === dragged || dragged.contains(row.el)) return null;
+      const r = hit.getBoundingClientRect(), f = (y - r.top) / Math.max(1, r.height);
+      const holds = !WOVEN_NO_CHILDREN.test(row.el.tagName) && (row.el.children.length > 0 || !row.el.textContent.trim());
+      return { anchor: row.el, id: row.id, position: holds ? (f < 0.25 ? 'before' : f > 0.75 ? 'after' : 'inside') : f < 0.5 ? 'before' : 'after' };
+    },
+    mark(next) { setDrop(prev => (prev?.id === next?.id && prev?.position === next?.position) ? prev : next ? { id: next.id, position: next.position } : null); },
+  }), [doc]);
+  useEffect(() => {
+    const tree = treeRef.current;
+    if (!tree) return;
+    tree.__wovenLayers = dropApi;
+    return () => { if (tree.__wovenLayers === dropApi) delete tree.__wovenLayers; };
+  });
+  const startRowDrag = (e, row) => {
+    if (e.button !== 0 || !onCommand) return;
+    const sx = e.clientX, sy = e.clientY;
+    let active = false, target = null;
+    // The click that ends a drag is not a pick. The moves and the release
+    // still reach the canvas, which has to see its own gesture finish.
+    const move = ev => {
+      if (!active) { if (Math.abs(ev.clientX - sx) + Math.abs(ev.clientY - sy) < 5) return; active = true; setMoveError(''); }
+      target = dropApi.at(ev.clientX, ev.clientY, row.el); dropApi.mark(target);
+    };
+    const up = ev => {
+      window.removeEventListener('mousemove', move, true); window.removeEventListener('mouseup', up, true);
+      dropApi.mark(null);
+      if (!active) return;
+      const swallow = click => { click.stopPropagation(); click.preventDefault(); };
+      window.addEventListener('click', swallow, true);
+      setTimeout(() => window.removeEventListener('click', swallow, true), 0);
+      draggedAt.current = Date.now();
+      if (!target) return;
+      try { onCommand('relocate', { element: row.el, anchor: target.anchor, position: target.position }); }
+      catch (error) { setMoveError(error.message); }
+    };
+    window.addEventListener('mousemove', move, true); window.addEventListener('mouseup', up, true);
   };
   useEffect(() => {
     if (!doc) return;
@@ -1132,6 +1218,7 @@ function WovenLayersPanel({ element, onNavigate, find, onCommand }) {
     if (open) walk(n.children,depth+1,n.id);
   });
   walk(nodes,0,null);
+  rowsRef.current = rows;
   const selectedVisible = rows.some(n => n.el === element);
   const toggle = row => {
     if (row.open) { setCollapsed(s => new Set([...s,row.id])); setExpanded(s => new Set([...s].filter(id => id !== row.id))); }
@@ -1170,14 +1257,15 @@ function WovenLayersPanel({ element, onNavigate, find, onCommand }) {
   return html`<div className="woven-layers" ref=${ref}>
     ${tabs}
     <div className="woven-layer-search"><input type="search" aria-label="Find layer" placeholder="Find a layer..." value=${query} onChange=${e => setQuery(e.target.value)}/></div>
-    <div className="woven-layer-tree" role="tree" aria-label="Page layers">
-      ${rows.map((row,i) => html`<div key=${row.id} className=${"woven-layer-row" + (hoverId === row.id ? " is-hover" : "")} onPointerEnter=${() => hover(row.el)} onPointerLeave=${() => hover(null)} role="treeitem" aria-level=${row.depth+1} aria-label=${row.name} aria-selected=${row.el===element} aria-expanded=${row.children.length ? !!row.open : undefined} tabIndex=${row.el===element || !selectedVisible && i===0 ? 0 : -1} title=${row.el.tagName.toLowerCase() + ' · ' + row.name} style=${{paddingLeft:8+Math.min(row.depth,12)*12+'px'}} onClick=${() => onNavigate(row.el)} onKeyDown=${e => keyboard(e,row,i)}>
+    <div className="woven-layer-tree" role="tree" aria-label="Page layers" ref=${treeRef}>
+      ${rows.map((row,i) => html`<div key=${row.id} data-layer-id=${row.id} className=${"woven-layer-row" + (hoverId === row.id ? " is-hover" : "") + (drop?.id === row.id ? " is-drop-" + drop.position : "")} onMouseDown=${e => startRowDrag(e,row)} onPointerEnter=${() => hover(row.el)} onPointerLeave=${() => hover(null)} role="treeitem" aria-level=${row.depth+1} aria-label=${row.name} aria-selected=${row.el===element} aria-expanded=${row.children.length ? !!row.open : undefined} tabIndex=${row.el===element || !selectedVisible && i===0 ? 0 : -1} title=${row.el.tagName.toLowerCase() + ' · ' + row.name} style=${{paddingLeft:8+Math.min(row.depth,12)*12+'px'}} onClick=${() => { if (Date.now() - draggedAt.current > 400) onNavigate(row.el); }} onKeyDown=${e => keyboard(e,row,i)}>
         <button tabIndex="-1" className="woven-layer-chevron" aria-label=${(row.open ? 'Collapse ' : 'Expand ') + row.name} disabled=${!row.children.length} onClick=${e => {e.stopPropagation();toggle(row);}}>${row.children.length ? row.open ? '⌄' : '›' : ''}</button>
-        <${WovenInspectorIcon} name=${row.el.hasAttribute('data-woven-component') ? 'component' : /^(P|SPAN|H[1-6]|LABEL|A)$/.test(row.el.tagName) ? 'text' : 'frame'}/>
+        <${WovenInspectorIcon} name=${row.el.matches('[data-woven-component],[data-ds-paste],[data-ds]') || WovenComponents.match(row.el) ? 'component' : /^(P|SPAN|H[1-6]|LABEL|A)$/.test(row.el.tagName) ? 'text' : 'frame'}/>
         <span>${row.name}</span>
       </div>`)}
       ${!rows.length && html`<small>No matching layers.</small>`}
     </div>
+    ${moveError && html`<div role="alert" className="woven-edit-error">${moveError}<button onClick=${() => setMoveError('')}>Dismiss</button></div>`}
   </div>`;
 }
 
