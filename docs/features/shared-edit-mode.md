@@ -86,14 +86,14 @@ still need selection mode.
 Play sits first in the strip of buttons that floats above the selected frame,
 with Detach (or Apply and Re-attach on a detached frame), code and share. It
 swaps in the running page, starting from the pinned screen, and turns into
-Stop; the strip stays up for the whole Play, selected or not. Stop keeps the
-screen the user reached: it becomes the frame's pin and comes back as the
-authoring copy, ready to edit. A frame that never left its pin just returns to
-it. Play is refused while the frame has unsaved edits. While playing, the
+Edit (a pencil); the strip stays up for the whole Play, selected or not. Edit
+keeps the screen the user reached: the running page is frozen where it stands
+as the authoring copy, with no reload, and that screen becomes the frame's pin.
+The recorded steps are replayed only on a later fresh load. Play is refused while the frame has unsaved edits. While playing, the
 strip also carries New frame, Back, Forward and Home. New frame adds a
 prototype node next to this one pinned to the reached screen, so one prototype
 can be laid out as several frames, one per screen or use case. On a frame too
-narrow for the whole strip, Play, Stop, New frame, Detach and Apply remain.
+narrow for the whole strip, Play, Edit, New frame, Detach and Apply remain.
 
 The title bar holds the architecture views menu (user flow, information
 architecture, timeline and screen flows) and zoom, with the prototype tools.
@@ -130,7 +130,7 @@ after a short wait. Its saved bytes are kept in memory first, so an undo that
 brings the detached frame back writes the copy again. A detached frame whose
 copy is missing and cannot be restored goes back to the shared page.
 The pin keeps naming the original page, and its steps replay on the copy.
-Edits on a detached frame save into the copy. Playing it plays the copy; Stop
+Edits on a detached frame save into the copy. Playing it plays the copy; Edit
 keeps the reached screen while it is still the copy, and returns to the copy
 if the user walked to another page (New frame keeps that page). The chat's
 selection context names the copy as what "this frame" means.

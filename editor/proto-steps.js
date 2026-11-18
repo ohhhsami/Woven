@@ -8,7 +8,7 @@
    is frozen for editing. The page's own code builds the state, so its data and
    logic are the real ones.
 
-   record(win, seed) -> { steps(), scroll(), lastAt(), reset(), stop() }
+   record(win, seed) -> { steps(), scroll(), lastAt(), reset(), setSeed(list), stop() }
    replay(win, steps, opts) -> Promise<{ ok, done, total, failed }>
    settle(win) -> Promise, resolved when the page stops changing */
 (function (root) {
@@ -46,6 +46,7 @@
   function record(win, seed) {
     const doc = win.document;
     const steps = Array.isArray(seed) ? seed.slice() : [];
+    let seeded = steps.length;
     let lastAt = 0;
     const push = step => {
       lastAt = Date.now();
@@ -63,10 +64,17 @@
       while (el && el.getRootNode && el.getRootNode() !== doc && el.getRootNode().host) el = el.getRootNode().host;
       return el && el.nodeType === 1 ? el : null;
     };
+    let lastClick = null;
     const onClick = e => {
       if (!e.isTrusted) return;
       const el = target(e);
       if (!el || el === doc.body || el === doc.documentElement) return;
+      // A press on a label also clicks its control. One press is one step:
+      // replaying both would toggle a checkbox on and off again.
+      const prev = lastClick;
+      lastClick = { el, at: Date.now() };
+      if (prev && prev.el !== el && lastClick.at - prev.at < 100 && el.labels
+        && Array.from(el.labels).some(l => l === prev.el || l.contains(prev.el))) return;
       push({ t: "click", sel: selectorFor(win, el), text: textOf(el) });
     };
     const onInput = e => {
@@ -101,7 +109,10 @@
     return {
       steps: () => steps.map(s => Object.assign({}, s)),
       lastAt: () => lastAt,
-      reset() { steps.length = 0; },
+      reset() { steps.length = 0; seeded = 0; },
+      // Swap the steps the recording started from (a replay that stopped
+      // early), keeping what the user did since.
+      setSeed(list) { const next = Array.isArray(list) ? list : []; steps.splice(0, seeded, ...next); seeded = next.length; },
       scroll: () => ({ x: Math.round(win.scrollX || 0), y: Math.round(win.scrollY || 0) }),
       stop() {
         doc.removeEventListener("click", onClick, true);

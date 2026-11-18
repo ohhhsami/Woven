@@ -20,11 +20,13 @@ body{font:16px Arial;margin:24px}
 @keyframes rise{from{opacity:0}to{opacity:1}}
 #hero{animation:rise .15s linear}
 </style></head><body>
-<h1 id="hero">Orders</h1>
+<h1 id="hero">Orders</h1><p id="boot"></p>
+<label id="agree-label"><input type="checkbox" id="agree"> Agree</label>
 <nav><button id="tab-a">List</button><button id="tab-b">New order</button></nav>
 <section id="panel-a" class="panel on"><ul id="rows"></ul></section>
 <section id="panel-b" class="panel"><input id="name" placeholder="Customer"><button id="save">Save</button><p id="out"></p></section>
 <script>
+document.getElementById('boot').textContent = String(Math.random());
 const show = id => { for (const p of document.querySelectorAll('.panel')) p.classList.toggle('on', p.id === id); };
 document.getElementById('tab-a').onclick = () => show('panel-a');
 document.getElementById('tab-b').onclick = () => show('panel-b');
@@ -161,7 +163,7 @@ const server = http.createServer(async (req, res) => {
     assert.equal(await authoring('iframe[data-prototype-id="proto-one"]'), false, 'a playing frame is never frozen');
 
     // 4. The reached screen becomes its own frame.
-    for (const name of ['Stop playing', 'New frame from this screen', 'Back', 'Forward', 'Prototype home'])
+    for (const name of ['Edit this screen', 'New frame from this screen', 'Back', 'Forward', 'Prototype home'])
       assert.equal(await page.locator('.workflow-node-top-actions[data-node-id="proto-one"] button[aria-label="' + name + '"]').count(), 1, name + ' floats while playing');
     assert.equal(await page.locator('button[aria-label="Detach this frame"]').count(), 0, 'no Detach while playing');
     await page.getByRole('button', { name: 'New frame from this screen' }).click();
@@ -176,11 +178,13 @@ const server = http.createServer(async (req, res) => {
 
     // 5. Stop keeps the reached screen: it becomes the frame's pin and comes
     //    back as the authoring copy, ready to edit.
-    await page.getByRole('button', { name: 'Stop playing' }).click();
+    const bootBefore = await one.locator('#boot').textContent();
+    await page.getByRole('button', { name: 'Edit this screen' }).click();
     await page.waitForFunction(() => {
       const d = document.querySelector('iframe[data-prototype-id="proto-one"]').contentDocument;
       return d && d.querySelector('meta[name="woven-authoring"]') && d.getElementById('out').textContent === 'Saved for Ada';
     }, null, { timeout: 8000 }).catch(() => assert.fail('Stop stays on the reached screen as the authoring copy'));
+    assert.equal(await one.locator('#boot').textContent(), bootBefore, 'the running page is frozen where it stands, not reloaded and replayed');
     assert.equal(await one.locator('#panel-b').evaluate(n => getComputedStyle(n).display), 'block', 'the reached tab is still open');
     assert.equal(await page.locator('.workflow-node[data-node-id="proto-one"]').getAttribute('data-playing'), 'false');
     const onePin = (await page.evaluate(() => window.fixtureData.nodes))[0].lockedState;
@@ -205,11 +209,18 @@ const server = http.createServer(async (req, res) => {
     await page.waitForFunction(() => document.querySelector('iframe[data-prototype-id="proto-one"]').contentDocument.getElementById('out').textContent === 'Saved for Ada', null, { timeout: 8000 });
     await page.waitForTimeout(250);
     await one.locator('#tab-a').click();
-    await page.getByRole('button', { name: 'Stop playing' }).click();
+
+    // A real press on the label text (a locator click is sent to the control).
+    const agreeBox = await one.locator('#agree-label').boundingBox();
+    await page.mouse.click(agreeBox.x + agreeBox.width - 12, agreeBox.y + agreeBox.height / 2);
+    await page.getByRole('button', { name: 'Edit this screen' }).click();
     await page.waitForFunction(() => {
       const d = document.querySelector('iframe[data-prototype-id="proto-one"]').contentDocument;
       return d && d.querySelector('meta[name="woven-authoring"]') && getComputedStyle(d.getElementById('panel-a')).display === 'block';
     }, null, { timeout: 8000 }).catch(() => assert.fail('a second Stop keeps the list tab'));
+    const agreePin = (await page.evaluate(() => window.fixtureData.nodes))[0].lockedState;
+    assert.equal(agreePin.steps.filter(s => /agree/.test(s.sel)).length, 1, 'a press on a label is one step, not label plus control');
+    assert.equal(await one.locator('#agree').evaluate(n => n.checked), true, 'the ticked box is ticked in the copy');
     await page.waitForFunction(() => [...document.querySelectorAll('iframe[data-prototype-id]')].every(f => WovenEdit.state(f.contentDocument)));
     const apart = await keys();
     assert.notEqual(apart[0], apart[1], 'a frame in another state has its own session');

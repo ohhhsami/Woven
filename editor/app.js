@@ -84921,6 +84921,7 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
   const playingRef = useRef(false);
   const [playing, setPlaying] = useState(false);
   const recorderRef = useRef(null);
+  const replayingRef = useRef(null);     // the document whose pinned steps are replaying
   const playStartRef = useRef(null);     // address the playing document loaded at
   const pinLoadRef = useRef(true);       // the next load is a load OF the pin
   const [replayMiss, setReplayMiss] = useState(null);
@@ -84957,19 +84958,31 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
         // The address moved without a press (Back, Forward, a typed hash): the
         // recorded steps no longer lead here, so the address itself is the pin.
         const onMoved = () => {
+          if (replayingRef.current === doc) return;   // the replay's own presses moved it
           if (recorderRef.current !== rec || Date.now() - rec.lastAt() < 1000) return;
           rec.reset();
           playStartRef.current = { pathname: win.location.pathname, search: protoPinSearch(win.location.search), hash: win.location.hash || "" };
         };
         win.addEventListener("hashchange", onMoved);
         win.addEventListener("popstate", onMoved);
+        return rec;
       };
       // A playing page the user walked to: nothing to replay, record at once.
       if (playingRef.current && !steps.length) { setReplayMiss(null); startRecording([]); return; }
+      // A playing page records from the start: the replay's presses are not
+      // trusted events, so only the user's are added, after the pin's steps.
+      // Presses made while the replay still ran used to be lost.
+      replayingRef.current = doc;
+      const early = playingRef.current ? startRecording(steps) : null;
       WovenSteps.replay(win, steps, { scroll: toPin && pinned ? pinned.scroll : null }).then((res) => {
+        if (replayingRef.current === doc) replayingRef.current = null;
         if (my !== token || f.contentDocument !== doc) return;
         setReplayMiss(res.ok || res.left ? null : { done: res.done, total: res.total });
-        if (playingRef.current) { startRecording(steps.slice(0, res.done)); return; }
+        if (playingRef.current) {
+          if (early && recorderRef.current === early) early.setSeed(steps.slice(0, res.done));
+          else startRecording(steps.slice(0, res.done));
+          return;
+        }
         f.__wfHold = false;
         window.dispatchEvent(new Event("th:pick-hosts-changed"));
       });
@@ -85042,12 +85055,47 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
     const startPage = (p) => !p.hash && !p.search && !(p.steps && p.steps.length) && !p.scroll
       && (p.pathname === home || p.pathname === home + "index.html");
     const moved = !!reached && !offCopy && (pinned ? JSON.stringify(reached) !== JSON.stringify(pinned) : !startPage(reached));
+    // The running page already IS the screen to edit, so it is frozen where
+    // it stands. Reloading it and replaying the steps would only rebuild the
+    // same screen, and a page whose steps do not replay cleanly (a toggle
+    // pressed twice, a form that validates on the way) would land somewhere
+    // else. The steps stay in the pin for the next fresh load.
+    const f = iframeRef.current;
+    let liveDoc = null;
+    try {
+      const d = f && !f.hasAttribute("srcdoc") ? f.contentDocument : null;
+      if (d && d.__wfArrived && recorderRef.current && replayingRef.current !== d && d.readyState === "complete") liveDoc = d;
+    } catch {}
+    if (liveDoc && reached && !offCopy) {
+      try { recorderRef.current.stop(); } catch {}
+      recorderRef.current = null;
+      navHistRef.current = { past: [], future: [], current: null };
+      if (onIframeState) onIframeState({ pathname: reached.pathname, hash: reached.hash || "" });
+      if (moved && onChange) {
+        // The frame is already on the new pin: the pin-change effect must not reload it.
+        pinKeyRef.current = JSON.stringify([reached, (copy && copy.path) || null]);
+        // The edit session is keyed by this view, read when the copy is taken.
+        const view = protoPinView(reached);
+        if (view) f.setAttribute("data-woven-view", view); else f.removeAttribute("data-woven-view");
+        onChange({ lockedState: reached });
+      }
+      const freeze = () => {
+        if (playingRef.current || iframeRef.current !== f) return;
+        let same = false;
+        try { same = f.contentDocument === liveDoc; } catch {}
+        if (!same) return;   // the page moved on by itself: its load releases the frame
+        f.__wfHold = false;
+        window.dispatchEvent(new Event("th:pick-hosts-changed"));
+      };
+      WovenSteps.settle(liveDoc.defaultView, { cap: 1200 }).then(freeze, freeze);
+      return;
+    }
     if (moved && onChange) {
       if (onIframeState) onIframeState({ pathname: reached.pathname, hash: reached.hash || "" });
       onChange({ lockedState: reached });
       return;
     }
-    if (offCopy && onNotice) onNotice("This frame is detached to its own copy of one page, so Stop went back to it. Use New frame to keep the page you reached.");
+    if (offCopy && onNotice) onNotice("This frame is detached to its own copy of one page, so it went back to it. Use New frame to keep the page you reached.");
     if (pinned && onIframeState) onIframeState({ pathname: pinned.pathname, hash: pinned.hash || "" });
     goPin();
   }, [goPin, onIframeState, onChange, onNotice, branch]);
@@ -85699,9 +85747,9 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
           // also change what the frame shows.
           {
             key: "play",
-            icon: playing ? html`<${Icon.Stop}/>` : html`<${Icon.Play}/>`,
-            tip: playing ? "Stop - keep this screen and edit it" : "Play - use the page",
-            ariaLabel: playing ? "Stop playing" : "Play",
+            icon: playing ? html`<${Icon.PencilTool}/>` : html`<${Icon.Play}/>`,
+            tip: playing ? "Edit - keep this screen and edit it" : "Play - use the page",
+            ariaLabel: playing ? "Edit this screen" : "Play",
             active: playing,
             keep: true,
             onClick: () => { playing ? stop() : play(); },
