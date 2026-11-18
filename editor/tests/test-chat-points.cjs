@@ -68,6 +68,15 @@ function ChatPointsHarness() {
     nodes: [{ id: 'n-brief', kind: 'prompt', title: 'Brief', text: 'A short brief', x: 40, y: 320, w: 280, h: 200 }],
     wb: [{ id: 'wb-s', type: 'sticky', x: 60, y: 40, w: 180, h: 180, text: 'Idea one' }] });
   const selected = useRef(null), deleted = useRef(new Set()), deletedWb = useRef(new Set());
+  // Step 16: the canvas alone, owning its chat column like the app does,
+  // with no thread open yet.
+  const [ownRun, setOwnRun] = useState(null);
+  useEffect(() => { if (canvas === 'own') window.WovenPoints.setActive(ownRun ? (ownRun.runId || 'draft') : null); }, [canvas, ownRun]);
+  if (canvas === 'own') return html\`<div id="canvas-host" style=\${{ position: 'relative', width: '1180px', height: '900px', transform: 'translateZ(0)', overflow: 'hidden' }}>
+    <\${WorkflowSurface} data=\${data} setData=\${setData} selectionRef=\${selected} deletedIdsRef=\${deleted} deletedWbIdsRef=\${deletedWb} history=\${[]} openKinds=\${[]}
+      chatExists=\${!!ownRun} onOpenNewChat=\${() => setOwnRun({ runId: null, isNew: true, title: 'New chat' })}
+      chatPanel=\${ownRun && html\`<\${ChatDrawer} run=\${ownRun} variant="tile" embedded=\${true} pointTool=\${true} onClose=\${() => {}} onStop=\${() => {}} onStartNewChat=\${spawn}/>\`}/>
+  </div>\`;
   return html\`<div style=\${{ display: 'flex', height: '1460px' }}>
     <div style=\${{ width: '460px', flex: 'none', height: '1460px', display: 'flex', flexDirection: 'column' }}>
       <\${ChatDrawer} run=\${run} variant="tile" embedded=\${true} pointTool=\${true}
@@ -92,7 +101,7 @@ function ChatPointsHarness() {
     for (const url of ['https://unpkg.com/react@18.3.1/umd/react.development.js', 'https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js', 'https://unpkg.com/htm@3.1.1/dist/htm.umd.js', 'https://unpkg.com/html2canvas-pro@1.5.8/dist/html2canvas-pro.min.js']) await page.addScriptTag({ url });
     await page.addStyleTag({ content: fs.readFileSync(path.join(root, 'styles.css'), 'utf8') });
     await page.evaluate(() => { window.EDITOR_DATA = { meta: { project: 'Fixture', prototype: 'demo' }, frames: [], entities: [], tokens: [], primitives: [], library: [] }; });
-    for (const name of ['edit-engine.js', 'edit-components.js', 'edit-controls.js', 'context-policy.js', 'kinds/logic_nodes.js', 'points.js', 'caretaker.js']) await page.addScriptTag({ path: path.join(root, name) });
+    for (const name of ['tools/_shared/interaction.js', 'edit-engine.js', 'edit-components.js', 'edit-controls.js', 'context-policy.js', 'kinds/logic_nodes.js', 'points.js', 'caretaker.js']) await page.addScriptTag({ path: path.join(root, name) });
     let app = fs.readFileSync(process.env.APP_JS || path.join(root, 'app.js'), 'utf8');
     const boot = 'createRoot(document.getElementById("root")).render(html`<${React.Fragment}><${Root}/><${DialogHost}/><//>`);';
     assert.ok(app.includes(boot), 'app.js boot line found');
@@ -646,6 +655,24 @@ function ChatPointsHarness() {
     assert.equal(await box.count(), 0, 'the box closes');
     assert.equal(await page.locator('.chat-composer-pointnote').count(), 0, 'the point left the draft');
     assert.equal(posts.slice(beforeSide).some(p => /\/(resume|user-message)$/.test(p.path)), false, 'nothing went to the thread');
+
+    // 16. "=" with no chat open: a new thread opens in the chat column and
+    //     the next press points in it.
+    await page.evaluate(() => window.__harnessCanvas('own'));
+    await page.locator('#canvas-host .workflow-canvas-wrap').waitFor();
+    await page.waitForTimeout(400);
+    assert.equal(await page.locator('.chat-composer-input').count(), 0, 'no chat yet');
+    await page.evaluate(() => { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); });
+    await page.keyboard.press('=');
+    await page.locator('.workflow-left-chat:not(.is-hidden) .chat-composer-input').waitFor();
+    await page.waitForTimeout(200);
+    assert.deepEqual(await page.evaluate(() => { const m = window.WovenPoints.mode(); return [m.armed, m.oneShot, m.threadKey]; }), [true, true, 'draft'], 'pointing once, in the new thread');
+    const sticky2 = await page.locator('#canvas-host [data-wb-id="wb-s"]').boundingBox();
+    await page.mouse.click(sticky2.x + sticky2.width / 2, sticky2.y + sticky2.height / 2);
+    await box.waitFor();
+    assert.deepEqual(await page.evaluate(() => window.WovenPoints.list('draft').map(p => [p.kind, p.wbId])), [['wb', 'wb-s']], 'the point is in the new thread');
+    assert.equal(await page.locator('.chat-composer-pointnote').count(), 1, 'and on its message');
+    await shot('8-equals-opens-chat');
 
     assert.deepEqual(errors, [], 'no page errors');
     console.log('ok - chat points');

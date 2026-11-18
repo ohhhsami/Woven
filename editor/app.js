@@ -57083,6 +57083,41 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [pointArmed]);
+  // "=" with no chat on screen. The composer owns "=" while it shows; with
+  // the chat column closed, hidden or given to another panel nothing was
+  // listening (or the point landed in a thread out of sight). So "=" brings
+  // the chat up first: a new thread when none is open, else the open one,
+  // and points once in it as soon as that thread is the active one.
+  const pointChatShown = leftPanel === "chat" && !!chatExists;
+  const pointArmPendingRef = useRef(false);
+  useEffect(() => {
+    if (embedded || !pointWP || pointChatShown) return;
+    const typing = (t) => {
+      const tag = t && t.tagName ? t.tagName.toLowerCase() : "";
+      return tag === "input" || tag === "textarea" || tag === "select" || !!(t && t.isContentEditable);
+    };
+    const onKey = (e) => {
+      if (e.key !== "=" || e.metaKey || e.ctrlKey || e.altKey || e.isComposing || e.repeat || typing(e.target)) return;
+      // A hidden composer may have taken the key already (it armed or
+      // disarmed); "=" while pointing only turns pointing off.
+      const handled = e.defaultPrevented;
+      if (!handled) {
+        e.preventDefault();
+        if (pointWP.mode().armed) { pointWP.disarm(); return; }
+        pointArmPendingRef.current = true;
+      } else if (!pointWP.mode().armed) return;
+      try { window.dispatchEvent(new CustomEvent("th:chat-claim", { detail: { owner: "main" } })); } catch {}
+      if (!chatExists && onOpenNewChat) onOpenNewChat();
+      setLeftPanel("chat");
+      setRunsOverlay(false);
+    };
+    return listenKeysWithFocusedFrame(onKey, true);
+  }, [embedded, pointChatShown, chatExists, onOpenNewChat]);
+  useEffect(() => {
+    if (!pointArmPendingRef.current || !pointWP || !pointChatShown || !pointThread) return;
+    pointArmPendingRef.current = false;
+    if (!pointWP.mode().armed) pointWP.arm({ threadKey: pointThread, oneShot: true });
+  }, [pointChatShown, pointThread]);
   // Pointer -> point target on the canvas (shared by hover and click).
   const pointHitAtEvent = (e) => {
     const world = screenToWorld(e.clientX, e.clientY);
