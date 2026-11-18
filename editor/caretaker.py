@@ -591,15 +591,47 @@ def _create_thread(text: str):
     return rid, None
 
 
+def _close_lost_jobs(st) -> None:
+    """Close the jobs of an agent that is gone. A subagent lives inside its
+    thread's CLI process, so once that process is gone (the daemon stopped
+    mid-review, every restart reloads such a job as `unknown`) the job can
+    never finish. Left open, it holds the thread busy for good: the fresh
+    session the handoff needs refuses while a job is open, so no run ever
+    reaches the Caretaker again. Closed the way Stop closes them."""
+    if st is None:
+        return
+    proc = getattr(st, "proc", None)
+    gone = proc is None or proc.poll() is not None
+    with st.lock:
+        lost = [dict(j) for j in st.jobs.values()
+                if j.get("source") == "native" and j.get("status") not in S.run_jobs.TERMINAL
+                and (gone or j.get("status") == "unknown")]
+    for job in lost:
+        st.append("agent", {**job, "status": "stopped", "detail": "its agent stopped with the daemon"})
+    if lost:
+        print("[caretaker] closed %d job%s left open by a stopped agent" % (
+            len(lost), "" if len(lost) == 1 else "s"), flush=True)
+
+
+def _handoff_busy(st) -> bool:
+    """Busy by the rule the handoff itself applies (serve _compact_commit):
+    mid-turn, or one of its agents still at work. Checking less made the
+    loop retry a refused handoff every minute while the queue never moved."""
+    if st is None:
+        return False
+    _close_lost_jobs(st)
+    return _thread_busy(st) or bool(S._pending_run_jobs(st))
+
+
 def _manager_busy() -> bool:
-    return _thread_busy(_thread()[1])
+    return _handoff_busy(_thread()[1])
 
 
 def _wake_manager(key: str, text: str, label: str) -> dict:
     """Hand a run to the manager: a fresh session in the one Caretaker thread
     (or the thread itself, the first time) whose first message is `text`."""
     tid, st = _thread()
-    if _thread_busy(st):
+    if _handoff_busy(st):
         return {"ok": False, "error": "Caretaker is busy in its thread; try again when it is idle", "busy": True}
     with _LOCK:
         d = load()
@@ -3683,7 +3715,7 @@ def _refresh_manager() -> None:
     if not changed and not idle:
         return
     if st is not None:
-        if _thread_busy(st):
+        if _handoff_busy(st):
             return   # next tick
         try:
             _fresh_session(st, "", "Caretaker updated" if changed else "New conversation")
