@@ -245,10 +245,13 @@ def _cuttable(u: Dict[str, Any]) -> bool:
     return u["kind"] == "component" or bool(u.get("ask") and u["ask"] != checklist.ALWAYS)
 
 
-def mode_leaves_out(us: Iterable[Dict[str, Any]], mode: Optional[str]) -> set:
-    """The ids `mode` leaves out without asking (checklist.MODE_LEAVES_OUT),
-    with the components of a catalog it leaves out."""
+def mode_leaves_out(us: Iterable[Dict[str, Any]], mode: Optional[str],
+                    facts: Optional[Dict[str, Any]] = None) -> set:
+    """The ids left out without asking: the parts `mode` leaves out
+    (checklist.MODE_LEAVES_OUT) and the parts whose fact (checklist.FACTS)
+    is known to be false, with the components of a catalog left out."""
     asks = set(checklist.MODE_LEAVES_OUT.get(mode or "", ()))
+    asks |= {k for k, v in (facts or {}).items() if k in checklist.FACTS and v is False}
     us = list(us)
     out = {u["id"] for u in us if u.get("ask") in asks}
     for c in [u for u in us if u["kind"] == "catalog" and u["id"] in out]:
@@ -285,18 +288,21 @@ def _noul(a: Any) -> Optional[float]:
 
 
 def judge_units(text: str, state: str, judge: Optional[Callable[..., Dict[str, Any]]],
-                only: Optional[Iterable[str]] = None, mode: Optional[str] = None) -> Optional[Dict[str, Any]]:
+                only: Optional[Iterable[str]] = None, mode: Optional[str] = None,
+                facts: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
     """Ask the judge about every gated unit of `text` (or only the ids in
-    `only`). The parts the chat `mode` leaves out are not asked: they are
-    left out. A catalog left out takes its components with it.
-    {"skip": [ids it may leave out], "judge": name} or None when no question
-    was answered (no judge, nothing to ask, every call failed)."""
+    `only`). The parts the chat `mode` leaves out, and the parts whose fact
+    is false in `facts`, are not asked: they are left out. A part whose fact
+    is true or unknown is kept. A catalog left out takes its components with
+    it. {"skip": [ids it may leave out], "judge": name} or None when no
+    question was answered (no judge, nothing to ask, every call failed)."""
     if judge is None:
         return None
     want = set(only) if only is not None else None
     every = units(text)
-    us = [u for u in every if _qid(u) and (want is None or u["id"] in want)]
-    forced = mode_leaves_out(every, mode)
+    us = [u for u in every if (_qid(u) or u.get("ask") in checklist.FACTS)
+          and (want is None or u["id"] in want)]
+    forced = mode_leaves_out(every, mode, facts)
     qs = questions(u for u in us if u["id"] not in forced)
     if not qs and not any(u["id"] in forced for u in us):
         return None

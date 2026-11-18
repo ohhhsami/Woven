@@ -120,6 +120,22 @@ QUESTIONS = {
         "type": "noul",
         "instructions": "The work being asked for needs facts, references or research from the web.",
     },
+    "new_build": {
+        "type": "noul",
+        "instructions": "The work being asked for builds a new app, website, game or prototype from nothing, or its first screens.",
+        "criteria": {
+            "true": "It asks for an app, site, page, dashboard, game, simulation or interactive piece to be built from nothing, or asks for screens while none are built yet.",
+            "false": "It changes, adds to or asks about screens that already exist, works on the canvas, on documents or data, or only asks a question.",
+        },
+    },
+}
+
+# Things the daemon KNOWS about the project when a message is sent, so no
+# judge is asked: a row naming one is kept while it is true or unknown and
+# left out while it is false. serve.py `_preamble_facts` reads them.
+FACTS = {
+    # pipeline.json is locked and still has gates to pass: a build to drive.
+    "plan_open": "A build plan is locked for this project and not complete.",
 }
 
 # `## ` sections, keyed by the start of the header line.
@@ -157,8 +173,11 @@ SECTIONS = {
 # file's own and are never parts.
 SUBSECTIONS = {
     "### Rules:": ALWAYS,
-    "### Role A": ALWAYS,
-    "### Role B": ALWAYS,
+    # The NORMAL thread's roles: driving a locked plan, deciding a new build,
+    # anything else. The stub's opening (always kept) says to fetch a role
+    # that the work needs and the thread was started without.
+    "### Role A": "plan_open",
+    "### Role B": "new_build",
     "### Role C": ALWAYS,
     # Switched on by the user for this thread: they hold whatever it asks.
     "### REQUIREMENT QA - mandatory gate": ALWAYS,
@@ -191,7 +210,7 @@ DS_CATALOG = "screens"
 # applies and the preamble is the full one.
 MODE_LEAVES_OUT = {
     "plan": ("builds_now",),
-    "triage": ("builds_now", "screens"),
+    "triage": ("builds_now", "screens", "new_build"),
 }
 
 # Bold-titled blocks of the App capabilities and visual-verification
@@ -203,6 +222,7 @@ BLOCKS = {
     # ## Verify your visual work: how to check a change, not the rule to.
     "Screens you changed: the `visual-qa` subagent.": "builds_now",
     "The preview MCP (`mcp__claude_preview__*`": "builds_now",
+    "Running `/__qa/run` yourself.": "acts",
     "Workflow nodes you can BUILD & AUTHOR": "acts",
     "Blend node (`iterator-blend`).": "acts",
     "Building an interactive / reactive app (the Logic graph).": "acts",

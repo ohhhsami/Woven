@@ -104,8 +104,10 @@ class ChecklistCoversThePreamble(unittest.TestCase):
         rows = (list(checklist.SECTIONS.values()) + list(checklist.SUBSECTIONS.values())
                 + list(checklist.BLOCKS.values()) + [checklist.DS_CATALOG])
         for ask in rows:
-            self.assertTrue(ask == checklist.ALWAYS or ask in checklist.QUESTIONS, ask)
+            self.assertTrue(ask == checklist.ALWAYS or ask in checklist.QUESTIONS or ask in checklist.FACTS, ask)
         self.assertEqual(set(checklist.QUESTIONS) - set(rows), set())
+        self.assertEqual(set(checklist.FACTS) - set(rows), set())
+        self.assertFalse(set(checklist.FACTS) & set(checklist.QUESTIONS))
         for mode, asks in checklist.MODE_LEAVES_OUT.items():
             self.assertTrue(set(asks) <= set(checklist.QUESTIONS), mode)
 
@@ -296,6 +298,38 @@ class PickAndApply(unittest.TestCase):
             raise typed_judge.JudgeUnavailable("no key")
         self.assertIsNone(preamble_pick.judge_units(self.full, "x", broken, mode="triage"))
 
+    def test_a_false_fact_leaves_its_part_out_and_an_unknown_one_keeps_it(self):
+        role_a = "role-a"
+        self.assertIn(role_a, [u["id"] for u in preamble_pick.units(self.full)])
+        calls = []
+        r = preamble_pick.judge_units(self.full, "x", _judge(0.9, calls), facts={"plan_open": False})
+        self.assertIn(role_a, r["skip"])
+        self.assertNotIn("q.plan_open", {q for _s, qs in calls for q in qs})
+        for facts in ({"plan_open": True}, {"plan_open": None}, None):
+            self.assertNotIn(role_a, preamble_pick.judge_units(self.full, "x", _judge(0.0), facts=facts)["skip"])
+        # Role B hangs on the new_build question; Role C always stays.
+        r = preamble_pick.judge_units(self.full, "x", _judge(lambda q: 0.0 if q == "q.new_build" else 0.9))
+        self.assertIn("role-b", r["skip"])
+        cut = caps.capabilities_preamble(self.root, tier="normal", pick=r)
+        self.assertIn("### Role C", cut)
+        self.assertNotIn("### Role B", cut)
+        self.assertIn("A role your work needs may have been left out", cut)
+        self.assertIn("`role-b`", cut)
+        # Triage leaves Role B out without asking.
+        calls = []
+        r = preamble_pick.judge_units(self.full, "x", _judge(0.9, calls), mode="triage")
+        self.assertIn("role-b", r["skip"])
+        self.assertNotIn("q.new_build", {q for _s, qs in calls for q in qs})
+
+    def test_the_qa_manual_is_a_guide_with_a_pointer(self):
+        self.assertNotIn("Pick the target:", self.full)
+        self.assertIn("**Running `/__qa/run` yourself.**", self.full)
+        self.assertIn("/__qa/guide?project=$TH_PROJECT_ID", self.full)
+        self.assertIn("Only a `pass` lets you say it is done", self.full)
+        for text in ("Pick the target:", "CAMERA / VISION pieces ARE verifiable", "Read the `verdict`", "`judge=<plain-English"):
+            self.assertIn(text, caps.QA_RUN_GUIDE)
+        self.assertIn("never Read a captured frame or a screenshot in a chat thread", caps.QA_RUN_GUIDE)
+
     def test_extract_returns_the_parts_left_out(self):
         text = preamble_pick.extract(self.full, ["local-font-library", "app.animated-sprite-sheets", "ds.field",
                                                  "verify.screens-you-changed-the-visual-qa-subagent",
@@ -402,6 +436,39 @@ class DaemonSeams(unittest.TestCase):
         self.assertIn("<design-system-index>", send)
         self.assertRegex(send, r"\nButton +\.btn")
         self.assertNotRegex(send, r"\nField +\.field")
+
+    def test_a_plan_locked_later_brings_role_a_with_the_next_message(self):
+        self._with_judge(_judge(0.9))
+        st = _fake_run(self.root, {"skip": ["role-a"], "judge": "clef"})
+        with patch.object(self.serve, "_pipeline_open", return_value=False):
+            _, fields = self.serve._mode_send(st, "what next?", None)
+        self.assertNotIn("preambleAdded", fields)
+        with patch.object(self.serve, "_pipeline_open", return_value=True):
+            send, fields = self.serve._mode_send(st, "continue the build", None)
+        self.assertEqual(fields.get("preambleAdded"), ["role-a"])
+        self.assertIn("### Role A - a plan is locked", send)
+
+    def test_spawn_reads_the_plan_fact(self):
+        calls = []
+        self._with_judge(_judge(0.9, calls))
+        with patch.object(self.serve, "_pipeline_open", return_value=False):
+            pick = self.serve._preamble_pick_for(self.root, "normal", None, {}, "what does the sidebar do?")
+        self.assertIn("role-a", pick["skip"])
+        self.assertEqual(self.serve._preamble_facts(self.root), {"plan_open": False})   # no pipeline.json
+
+    def test_the_qa_guide_route_serves_the_manual(self):
+        h = object.__new__(self.serve.H)
+        out = {"headers": {}}
+        h.send_response = lambda code: out.update(code=code)
+        h.send_header = lambda k, v: out["headers"].update({k: v})
+        h.end_headers = lambda: None
+        import io
+        h.wfile = io.BytesIO()
+        h._qa_guide()
+        self.assertEqual(out["code"], 200)
+        self.assertIn("text/plain", out["headers"]["Content-Type"])
+        self.assertIn("CAMERA / VISION pieces ARE verifiable", h.wfile.getvalue().decode("utf-8"))
+        self.assertIn('url_path == "/__qa/guide"', (EDITOR / "serve.py").read_text())
 
     def test_mode_rules_ride_in_full_once_per_session(self):
         st = _fake_run(self.root, None)

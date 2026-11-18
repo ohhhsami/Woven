@@ -17463,6 +17463,27 @@ def _mode_send(state, text: str, raw_mode, raw_critic=None):
 # Planner subagents keep the full preamble: their briefs describe a check,
 # not work, and the DS checks need the whole component vocabulary.
 
+def _pipeline_open(project_root):
+    """True while the project's pipeline.json is locked and still has gates
+    to pass, False when there is none or it is complete, None when it cannot
+    be read (unknown: the parts that hang on it stay)."""
+    try:
+        path = _safe_join(project_root, "pipeline.json")
+        if not os.path.exists(path):
+            return False
+        with open(path, encoding="utf-8") as f:
+            manifest = json.load(f)
+        return bool(_pipeline_outstanding(manifest))
+    except Exception:
+        return None
+
+
+def _preamble_facts(project_root):
+    """What the daemon knows about the project for the preamble checklist
+    (kinds/preamble_checklist.py FACTS): no judge is asked about these."""
+    return {"plan_open": _pipeline_open(project_root) if project_root else None}
+
+
 def _preamble_pick_for(project_root, tier, prototype, guards, message, mode=None):
     """The pick for a spawn whose first message is `message`, sent in chat
     `mode`, or None (the full preamble)."""
@@ -17475,7 +17496,9 @@ def _preamble_pick_for(project_root, tier, prototype, guards, message, mode=None
         from kinds.capabilities import capabilities_preamble
         full = capabilities_preamble(project_root=project_root, tier=tier,
                                      prototype=prototype, guards=guards)
-        r = preamble_pick.judge_units(full, auto_mode.state_for(message), judge, mode=mode)
+        r = preamble_pick.judge_units(
+            full, auto_mode.state_for(message, unbuilt=_prototype_unbuilt(project_root, prototype)), judge,
+            mode=mode, facts=_preamble_facts(project_root))
     except Exception as e:
         print(f"[preamble-pick] full preamble kept: {type(e).__name__}: {e}", flush=True)
         return None
@@ -17588,16 +17611,18 @@ def _preamble_send(state, send, text, mode=None):
         full = capabilities_preamble(project_root=state.project_root, tier=tier,
                                      prototype=proto, guards=guards)
         judge = _typed_text_judge(guards, "preamble_pick")
+        facts = _preamble_facts(state.project_root)
         r = None
         if judge is not None:
             earlier, reply, _work = _auto_context(state)
+            unbuilt = _prototype_unbuilt(state.project_root, proto)
             r = preamble_pick.judge_units(
-                full, auto_mode.state_for(text, earlier=earlier, last_reply=reply), judge,
-                only=left, mode=mode)
+                full, auto_mode.state_for(text, earlier=earlier, last_reply=reply, unbuilt=unbuilt), judge,
+                only=left, mode=mode, facts=facts)
         if r:
             need = [i for i in left if i not in set(r["skip"])]
         else:
-            held = preamble_pick.mode_leaves_out(preamble_pick.units(full), mode)
+            held = preamble_pick.mode_leaves_out(preamble_pick.units(full), mode, facts)
             need = [i for i in left if i not in held]
         body = preamble_pick.extract(full, need, drop=[i for i in left if i not in need]) if need else ""
     except Exception as e:
@@ -18982,6 +19007,8 @@ class H(http.server.SimpleHTTPRequestHandler):
         # Visual-QA endpoints. Let an agent verify a node's interactive piece
         # by node-id (no hand-pasted URL): resolve the bakedPath to the same
         # runtime URL an iframe loads, then run editor/tools/qa/visual_qa.py.
+        if url_path == "/__qa/guide":
+            return self._qa_guide()
         if url_path == "/__qa/resolve":
             return self._qa_resolve(urllib.parse.parse_qs(parsed.query))
         if url_path == "/__qa/run":
@@ -30560,6 +30587,24 @@ class H(http.server.SimpleHTTPRequestHandler):
         except Exception as e:
             return self._reply(404, {"error": "logic guide unavailable: " + str(e)})
         data = (guide or "").encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        with contextlib.suppress(Exception):
+            self.wfile.write(data)
+
+    # GET /__qa/guide - how to run /__qa/run by hand (targets, the camera
+    # mock, every verdict, judge=). Kept out of the preamble, which carries a
+    # pointer here plus the rules every thread needs, so a thread that never
+    # runs the QA itself never carries the manual.
+    def _qa_guide(self):
+        try:
+            from kinds.capabilities import QA_RUN_GUIDE
+        except Exception as e:
+            return self._reply(404, {"error": "qa guide unavailable: " + str(e)})
+        data = QA_RUN_GUIDE.encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "text/plain; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
