@@ -206,3 +206,43 @@ function boot({ search = '?project=demo', storage } = {}) {
 }
 
 console.log('test-points: ok');
+
+// ── notes + attachments: said and added at the spot, sent once ──
+{
+  const { WP } = boot();
+  const a = WP.add('t', { kind: 'node', nodeId: 'n1', nodeTitle: 'Home', nodeKind: 'prototype' });
+  WP.add('t', { kind: 'wb', wbId: 'w1', wbType: 'sticky' });
+  WP.update('t', a.n, { note: 'make this\n  wider', atts: { images: [{ path: 'attachments/a.png' }], pads: [{ id: 'p1', path: 'workflow/scratch/p1.json' }] } });
+  assert.equal(WP.noteOf(WP.get('t', 1)), 'make this\n  wider');
+  assert.equal(WP.attCount(WP.get('t', 1)), 2);
+  assert.equal(WP.attCount(WP.get('t', 2)), 0);
+  const block = WP.formatPointedTargets(WP.list('t'));
+  assert.ok(block.includes('[1] canvas node n1 ("Home", prototype)\n    my note: "make this wider"\n    attached to it: attachments/a.png, workflow/scratch/p1.json\n[2] whiteboard sticky w1\n'), block);
+  assert.ok(block.includes('Keep the change scoped to them.\nA note under a number is what I say about that one, and a file attached to it belongs to that note.\n</pointed-targets>'), block);
+  // a point named again in a later message does not repeat its note
+  WP.markSent('t', [1]);
+  const again = WP.formatPointedTargets([WP.get('t', 1)]);
+  assert.ok(!again.includes('my note') && !again.includes('attached to it') && !again.includes('A note under'), again);
+}
+
+// ── the note box: one unsent point at a time, closed by send / remove ──
+{
+  const { WP } = boot();
+  const a = WP.add('t', { kind: 'node', nodeId: 'n1' });
+  const b = WP.add('t', { kind: 'node', nodeId: 'n2' });
+  assert.equal(WP.editing(), null);
+  assert.equal(WP.edit('t', a.n), true);
+  assert.deepEqual(JSON.parse(JSON.stringify(WP.editing())), { threadKey: 't', n: 1 });
+  WP.edit('t', b.n);
+  assert.equal(WP.editing().n, 2);
+  WP.remove('t', 2);
+  assert.equal(WP.editing(), null, 'removing the point closes its box');
+  WP.edit('t', 1);
+  WP.markSent('t', [1]);
+  assert.equal(WP.editing(), null, 'a sent point has no box');
+  assert.equal(WP.edit('t', 1), false);
+  const c = WP.add('draft', { kind: 'node', nodeId: 'n3' });
+  WP.edit('draft', c.n);
+  WP.migrate('draft', 'run9');
+  assert.deepEqual(JSON.parse(JSON.stringify(WP.editing())), { threadKey: 'run9', n: c.n }, 'the box follows the draft onto its run');
+}

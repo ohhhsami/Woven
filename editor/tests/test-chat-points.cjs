@@ -4,7 +4,9 @@
    of it, a drag or a double click points at the selected text, a link under
    the press does not fire, and the "=" one-shot disarms after one point.
    Badges sit on the messages and the selected words are highlighted; the
-   send carries the chat lines in <pointed-targets>, the badges then leave,
+   A new point opens its note box at the spot and sits in the message box
+   as an attachment that carries the note; the attachment reopens the box.
+   The send carries the chat lines and the notes in <pointed-targets>, the badges then leave,
    and a sent [n] parses back, previews the words and jumps to the message.
    A new chat's first send keeps the tool on for the spawned run.
    Pictures: a send uploads one sheet (a tile per pictured point: an image,
@@ -59,9 +61,21 @@ function ChatPointsHarness() {
   const [run, setRun] = useState(() => ({ runId: 'run1', title: 'Fixture chat', historical: true }));
   window.__harnessSetRun = setRun;
   const spawn = async () => { const r = { runId: 'run2', title: 'New chat', historical: true }; setRun(r); return r; };
-  return html\`<div style=\${{ width: '460px', height: '1460px', display: 'flex', flexDirection: 'column' }}>
-    <\${ChatDrawer} run=\${run} variant="tile" embedded=\${true} pointTool=\${true}
-      onClose=\${() => {}} onStop=\${() => {}} onStartNewChat=\${spawn}/>
+  // The canvas mounts on demand (step 14), beside the drawer like the app.
+  const [canvas, setCanvas] = useState(false);
+  window.__harnessCanvas = setCanvas;
+  const [data, setData] = useState({ pan: { x: 40, y: 60 }, zoom: 1, edges: [],
+    nodes: [{ id: 'n-brief', kind: 'prompt', title: 'Brief', text: 'A short brief', x: 40, y: 320, w: 280, h: 200 }],
+    wb: [{ id: 'wb-s', type: 'sticky', x: 60, y: 40, w: 180, h: 180, text: 'Idea one' }] });
+  const selected = useRef(null), deleted = useRef(new Set()), deletedWb = useRef(new Set());
+  return html\`<div style=\${{ display: 'flex', height: '1460px' }}>
+    <div style=\${{ width: '460px', flex: 'none', height: '1460px', display: 'flex', flexDirection: 'column' }}>
+      <\${ChatDrawer} run=\${run} variant="tile" embedded=\${true} pointTool=\${true}
+        onClose=\${() => {}} onStop=\${() => {}} onStartNewChat=\${spawn}/>
+    </div>
+    \${canvas && html\`<div id="canvas-host" style=\${{ position: 'relative', flex: '1 1 0', minWidth: 0, height: '700px', transform: 'translateZ(0)', overflow: 'hidden' }}>
+      <\${WorkflowSurface} data=\${data} setData=\${setData} selectionRef=\${selected} deletedIdsRef=\${deleted} deletedWbIdsRef=\${deletedWb} history=\${[]} openKinds=\${[]}/>
+    </div>\`}
   </div>\`;
 }`;
 (async () => {
@@ -155,8 +169,35 @@ function ChatPointsHarness() {
     assert.equal(pts.length, 1, 'one point');
     assert.deepEqual([pts[0].kind, pts[0].seq, pts[0].role, !!pts[0].quote], ['chat', 1, 'assistant', false]);
     assert.ok(pts[0].excerpt.startsWith('Here is the plan. First the header grows to 64px.'), 'excerpt is the start of the reply: ' + pts[0].excerpt);
-    assert.ok((await ta.inputValue()).includes('[1]'), 'chip in the composer');
+    assert.equal(await ta.inputValue(), '', 'nothing lands in the message text');
+    const att = n => page.locator('.chat-composer-pointnote[data-pointnote-n="' + n + '"]');
+    const box = page.locator('.wf-point-note');
+    assert.equal(await att(1).count(), 1, 'the point is an attachment of the message');
     assert.deepEqual(await badges(), ['1']);
+    // 2b. Its note box is open at the spot with the caret in it: typing is
+    // the note, Enter keeps it, and the attachment then shows the note.
+    await box.waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement.className), 'wf-point-note-input', 'typing goes to the note');
+    const boxAt = await box.boundingBox();
+    const colAt = await page.locator('.chat-body').boundingBox();
+    assert.ok(boxAt.x >= colAt.x + colAt.width, 'the box stands beside the transcript, not over the message ' + JSON.stringify({ boxAt, colAt }));
+    await page.keyboard.type('shorter please');
+    await shot('0-note-box');
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(100);
+    assert.equal(await box.count(), 0, 'Enter closes the box');
+    assert.equal((await points())[0].note, 'shorter please', 'the note is on the point');
+    assert.equal(await att(1).locator('.chat-composer-pointnote-text').textContent(), 'shorter please', 'the attachment shows the note');
+    assert.equal(await page.evaluate(() => document.activeElement.className), 'chat-composer-input', 'focus returns to the message box');
+    // 2c. The attachment opens the box again with the note in it.
+    await att(1).locator('.chat-composer-pointnote-open').click();
+    await box.waitFor();
+    assert.equal(await box.locator('textarea').inputValue(), 'shorter please');
+    await page.keyboard.type(', and warmer');
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(100);
+    assert.equal((await points())[0].note, 'shorter please, and warmer', 'Escape keeps what was typed');
+    assert.equal(await page.locator('.chat-body').getAttribute('data-point-mode'), 'true', 'still pointing');
     const plan2 = await phraseBox(1, 'Here is the plan');
     const geo1 = await page.evaluate(() => {
       const b = document.querySelector('.chat-point-layer .wf-point-badge .wf-point-num').getBoundingClientRect();
@@ -173,6 +214,7 @@ function ChatPointsHarness() {
     await page.waitForTimeout(450);
     assert.equal(context.pages().length, 1, 'no page opened by the link');
     assert.equal((await points()).length, 1, 'same message again names the same point');
+    assert.equal(await box.locator('textarea').inputValue(), 'shorter please, and warmer', 'and opens its note again');
 
     // 4. Dragging over words points at exactly those words, highlighted.
     const tone = await phraseBox(1, 'footer gets a darker tone');
@@ -249,7 +291,7 @@ function ChatPointsHarness() {
     assert.deepEqual([pts[1].n, pts[1].quote], [2, 'footer gets a darker tone. See the docs'], 'the end moved to the word under it');
     assert.deepEqual(await hlText(), ['footer gets a darker tone. See the docs'], 'the highlight follows');
     assert.equal(context.pages().length, 1, 'releasing on a link does not open it');
-    assert.ok((await ta.inputValue()).includes('[2]'), 'the chip stays');
+    assert.equal(await att(2).count(), 1, 'the attachment stays');
     await dragKnob('start', 1, 'details', 'mid');
     assert.equal((await points())[1].quote, 'docs', 'the start never crosses the end: one word stays');
     await dragKnob('start', 1, 'footer', 'start');
@@ -281,12 +323,7 @@ function ChatPointsHarness() {
     await shot('1-chat-points');
 
     // 7. The hover card names the words.
-    const chip3 = await page.evaluate(() => {
-      const sp = document.querySelector('.chat-composer-mirror [data-point-n="3"]');
-      const r = sp.getBoundingClientRect();
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-    });
-    await page.mouse.move(chip3.x, chip3.y);
+    await att(3).locator('.chat-composer-pointnote-open').hover();
     await page.locator('.wf-point-hover .chat-point-quote').waitFor();
     assert.equal(await page.locator('.wf-point-hover .chat-point-quote').textContent(), 'banana');
     await page.mouse.move(5, 5);
@@ -305,14 +342,16 @@ function ChatPointsHarness() {
     assert.ok(text.startsWith('<pointed-targets>\n'), 'block first');
     for (const line of [
       '[1] your reply in this chat (msg 1), starting "Here is the plan. First the header grows to 64px.',
+      '\n    my note: "shorter please, and warmer"\n[2] ',
       '[2] your reply in this chat (msg 1), starting "Here is the plan.',
       '    only this part: "footer gets a darker tone"\n',
       '[3] your reply in this chat (msg 4), starting "Second reply, with one word to pick: banana split here."\n    only this part: "banana"\n',
       '[4] my message in this chat (msg 0), starting "Make the header bigger and the footer darker."\n',
-      'In the message, [1] [2] [3] [4] point at exactly these parts of the chat.\n</pointed-targets>',
+      'In the message, [1] [2] [3] [4] point at exactly these parts of the chat.\nA note under a number is what I say about that one, and a file attached to it belongs to that note.\n</pointed-targets>',
     ]) assert.ok(text.includes(line), 'block has: ' + line + '\n---\n' + text);
     await page.waitForTimeout(300);
     assert.deepEqual(await badges(), [], 'sent points leave the transcript');
+    assert.equal(await page.locator('.chat-composer-pointnote').count(), 0, 'and the message box');
     assert.equal(await page.evaluate(() => CSS.highlights.has('woven-point')), false, 'and so does the highlight');
 
     // 9. A sent bubble parses the block back, badges [n], and a chat [n]
@@ -325,13 +364,17 @@ function ChatPointsHarness() {
       document.querySelector('.chat-body').appendChild(host);
       ReactDOM.createRoot(host).render(html`<${ChatBlock} block=${{ kind: 'user_message', data: { text: t }, key: 'um-x', seq: 99 }} runId="run-elsewhere" answers=${{}} onAnswered=${() => {}} processEnded=${true}/>`);
     }, text);
+    assert.equal(await page.evaluate((t) => __pointsInMessage(t).get(1).note, text), 'shorter please, and warmer', 'the note parses back');
+    assert.deepEqual(await page.locator('#sent-host .chat-bubble-point').first().waitFor().then(() => page.locator('#sent-host .chat-bubble-point-note').allTextContents()).then(a => a.slice(0, 2)),
+      ['shorter please, and warmer', 'footer gets a darker tone'], 'the bubble lists each point with its note, or what it names');
     const sentNum = page.locator('#sent-host .wf-point-num.is-jump', { hasText: '3' }).first();
     await sentNum.waitFor();
     await sentNum.hover();
     await page.locator('.wf-point-hover .chat-point-quote').waitFor();
     assert.equal(await page.locator('.wf-point-hover .chat-point-quote').textContent(), 'banana', 'parsed-back preview');
     await sentNum.click();
-    assert.equal(await page.locator('[data-chat-seq="4"]').evaluate(el => el.classList.contains('chat-row-hit')), true, 'jumped to the message');
+    // A point at words flashes those words; a whole message flashes its row.
+    assert.equal(await page.evaluate(() => CSS.highlights.has('woven-point-hit') || document.querySelector('[data-chat-seq="4"]').classList.contains('chat-row-hit')), true, 'jumped to the message');
 
     // 10. "=" arms a one-shot: one point replaces the token and disarms.
     await ta.click();
@@ -340,7 +383,9 @@ function ChatPointsHarness() {
     const second = await phraseBox(4, 'Second reply');
     await page.mouse.click(second.x0 + 10, second.y0);
     await page.waitForTimeout(450);
-    assert.ok(/also \[5\]/.test(await ta.inputValue()), 'chip replaced the "=": ' + await ta.inputValue());
+    assert.equal(await ta.inputValue(), 'also ', 'the "=" is spent: ' + JSON.stringify(await ta.inputValue()));
+    assert.equal(await att(5).count(), 1, 'the point is an attachment');
+    assert.equal(await box.locator('.wf-point-num').textContent(), '5', 'with its note box open');
     assert.equal(await page.locator('.chat-body').getAttribute('data-point-mode'), null, 'one-shot disarmed');
     await shot('2-one-shot');
 
@@ -391,11 +436,7 @@ function ChatPointsHarness() {
     // Before the send, the image point's chip shows the picture in memory.
     const imgN = pts[2].n;
     await page.waitForFunction((n) => { const e = WF_POINT_SHOTS.get('run1:' + n); return e && e.shot; }, imgN);
-    const imgChip = await page.evaluate((n) => {
-      const r = document.querySelector('.chat-composer-mirror [data-point-n="' + n + '"]').getBoundingClientRect();
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-    }, imgN);
-    await page.mouse.move(imgChip.x, imgChip.y);
+    await att(imgN).locator('.chat-composer-pointnote-open').hover();
     await page.locator('.wf-point-hover [data-kind="tile"] img').waitFor();
     assert.ok((await page.locator('.wf-point-hover [data-kind="tile"] img').getAttribute('src')).startsWith('data:image/png'), 'unsent: the picture in memory');
     await page.mouse.move(900, 40);
@@ -515,6 +556,96 @@ function ChatPointsHarness() {
     });
     assert.equal(dg.type, 'diagram');
     assert.ok(dg.px && dg.px[0] > 150 && dg.px[1] < 80, 'the diagram is drawn ' + JSON.stringify(dg));
+
+    // 14. On the canvas: a point opens its note box beside its badge. What
+    //     is typed and pasted there belongs to the point, the next press
+    //     points again and keeps the note, and the send carries each note
+    //     and file with its number.
+    await page.evaluate(() => { window.WovenPoints.setActive('run2'); window.__harnessCanvas(true); });
+    await page.locator('#canvas-host .workflow-canvas-wrap').waitFor();
+    await page.waitForTimeout(400);
+    await page.locator('.chat-composer-point').click();
+    const sticky = await page.locator('#canvas-host [data-wb-id="wb-s"]').boundingBox();
+    await page.mouse.click(sticky.x + sticky.width / 2, sticky.y + sticky.height / 2);
+    await box.waitFor();
+    const run2 = () => page.evaluate(() => JSON.parse(JSON.stringify(window.WovenPoints.list('run2').filter(p => !p.sent))));
+    let cp = await run2();
+    assert.deepEqual(cp.map(p => [p.n, p.kind, p.wbId]), [[2, 'wb', 'wb-s']], 'the sticky is pointed');
+    const near = async () => {
+      const b = await page.locator('#canvas-host .wf-point-badge[data-point-id="' + (await run2()).pop().id + '"] .wf-point-num').boundingBox();
+      const n = await box.boundingBox();
+      return { dx: Math.round(n.x - (b.x + b.width)), dy: Math.round(n.y - b.y) };
+    };
+    const at1 = await near();
+    assert.ok(at1.dx >= 0 && at1.dx <= 12 && Math.abs(at1.dy) <= 12, 'the box opens beside the badge ' + JSON.stringify(at1));
+    assert.equal(await page.evaluate(() => document.activeElement.className), 'wf-point-note-input', 'ready to type');
+    await page.keyboard.type('turn this into a card');
+    // An image pasted into the note belongs to the point.
+    await box.locator('textarea').evaluate((el) => {
+      const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='), c => c.charCodeAt(0));
+      const dt = new DataTransfer();
+      dt.items.add(new File([png], 'ref.png', { type: 'image/png' }));
+      el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    });
+    await box.locator('.chat-composer-attachment.is-image').waitFor();
+    await shot('6-canvas-note-box');
+    assert.equal(await page.locator('.chat-composer > .chat-composer-attachments .is-image, .chat-composer-attachments:not(.wf-point-note-atts) .is-image').count(), 0, 'not on the message itself');
+    // The next press points at the node; the first note is kept.
+    const nodeBox = await page.locator('#canvas-host [data-node-id="n-brief"]').boundingBox();
+    await page.mouse.click(nodeBox.x + nodeBox.width / 2, nodeBox.y + nodeBox.height / 2);
+    await page.waitForTimeout(300);
+    cp = await run2();
+    assert.deepEqual(cp.map(p => [p.n, p.kind, p.note || '']), [[2, 'wb', 'turn this into a card'], [3, 'node', '']], JSON.stringify(cp));
+    assert.equal(cp[0].atts.images.length, 1, 'the image is on the point');
+    assert.equal(await box.locator('.wf-point-num').textContent(), '3', 'the box moved to the new point');
+    const at2 = await near();
+    assert.ok(at2.dx >= 0 && at2.dx <= 12 && Math.abs(at2.dy) <= 12, 'beside the new badge ' + JSON.stringify(at2));
+    assert.equal(await att(2).locator('.chat-composer-pointnote-text').textContent(), 'turn this into a card');
+    assert.equal((await att(2).locator('.chat-composer-queue-meta').textContent()).trim(), '1', 'the attachment counts its file');
+    // Panning moves the box with its badge.
+    await page.keyboard.type('shorter');
+    await page.mouse.move(nodeBox.x + 400, nodeBox.y + 300);
+    await page.mouse.wheel(0, 60);
+    await page.waitForTimeout(500);
+    const at3 = await near();
+    assert.ok(at3.dx >= 0 && at3.dx <= 12 && Math.abs(at3.dy) <= 12, 'the box follows a pan ' + JSON.stringify(at3));
+    await shot('7-canvas-two-points');
+    // The box's own Send sends the whole message.
+    const before = posts.length;
+    await box.locator('textarea').focus();
+    await page.keyboard.press('Control+Enter');
+    await page.waitForTimeout(900);
+    const sent3 = posts.slice(before).filter(p => /^\/__run\/run2\/(resume|user-message)$/.test(p.path)).pop();
+    assert.ok(sent3, 'sent from the box: ' + JSON.stringify(posts.slice(before).map(p => p.path)));
+    const text3 = JSON.parse(sent3.body).text;
+    const imgPath = cp[0].atts.images[0].path;
+    for (const line of [
+      '[2] whiteboard sticky wb-s: "Idea one"\n    my note: "turn this into a card"\n    attached to it: ' + imgPath + '\n',
+      '    my note: "shorter"\n',
+      'A note under a number is what I say about that one, and a file attached to it belongs to that note.\n</pointed-targets>',
+      'User attached 1 image for vision:\n  \u2022 ' + imgPath + '\n',
+    ]) assert.ok(text3.includes(line), 'message has: ' + line + '\n---\n' + text3);
+    assert.equal(await box.count(), 0, 'the box closes with the send');
+    assert.equal(await page.locator('#canvas-host .wf-point-badge').count(), 0, 'sent badges leave the canvas');
+    assert.equal(await page.locator('.chat-composer-pointnote').count(), 0, 'and the message box');
+
+    // 15. The box's side chat button asks about that one point in a side
+    //     chat: the note is the question, the point leaves the draft.
+    await page.mouse.click(sticky.x + sticky.width / 2, sticky.y + sticky.height / 2);
+    await box.waitFor();
+    assert.equal(await box.locator('.chat-composer-side').isDisabled(), true, 'nothing to ask yet');
+    await page.keyboard.type('why is this grey?');
+    const beforeSide = posts.length;
+    await box.locator('.chat-composer-side').click();
+    await page.waitForTimeout(900);
+    // The side chat is created, then asked: the two requests together.
+    const sidePosts = posts.slice(beforeSide).filter(p => p.path === '/__run/run2/side');
+    assert.ok(sidePosts.length, 'asked in a side chat: ' + JSON.stringify(posts.slice(beforeSide).map(p => p.path)));
+    const sideBody = sidePosts.map(p => p.body).join('\n');
+    assert.ok(/whiteboard sticky wb-s/.test(sideBody) && /why is this grey\?/.test(sideBody) && !/my note/.test(sideBody), 'the point and the question, said once: ' + sideBody.slice(0, 600));
+    assert.equal(await box.count(), 0, 'the box closes');
+    assert.equal(await page.locator('.chat-composer-pointnote').count(), 0, 'the point left the draft');
+    assert.equal(posts.slice(beforeSide).some(p => /\/(resume|user-message)$/.test(p.path)), false, 'nothing went to the thread');
 
     assert.deepEqual(errors, [], 'no page errors');
     console.log('ok - chat points');

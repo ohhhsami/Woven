@@ -38372,6 +38372,99 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
   line-height: 1;
 }
 .wf-point-badge-x:hover { background: var(--surface-2); color: var(--text); }
+.wf-point-badge:not([data-sent="true"]) { cursor: pointer; }
+.wf-point-badge-note { max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
+
+/* The note box of a point (PointNoteBox): a small message box at the spot.
+   Fixed, placed beside the badge; under the menus it opens (9650). */
+.wf-point-note {
+  position: fixed;
+  z-index: 9600;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
+  color: var(--text);
+  font-size: 12px;
+}
+.wf-point-note:focus-within { border-color: var(--wf-point-ring); }
+.wf-point-note-head { display: flex; align-items: center; gap: 6px; min-width: 0; line-height: 18px; }
+.wf-point-note-label {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wf-point-note-where { flex: none; margin-right: auto; white-space: nowrap; color: var(--text-faint); font-size: 11px; }
+.wf-point-note[data-lost="true"] .wf-point-num { background: oklch(60% 0.02 60); }
+.wf-point-note-input {
+  display: block;
+  width: 100%;
+  min-height: 34px;
+  max-height: 132px;
+  box-sizing: border-box;
+  resize: none;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+  outline: none;
+}
+.wf-point-note-input::placeholder { color: var(--text-faint); }
+.wf-point-note-atts { padding: 0; }
+.wf-point-note-bar { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.wf-point-note-bar .composer-add { margin-left: 0; }
+.wf-point-note-bar .chat-composer-send { margin-left: 4px; }
+.wf-point-note-bar .chat-composer-send[disabled],
+.wf-point-note-bar .chat-composer-side[disabled] { opacity: 0.5; cursor: not-allowed; }
+.wf-point-note-keep svg { width: 15px; height: 15px; }
+
+/* A point in the message box's attachment row: its number and its note. */
+.chat-composer-pointnote {
+  padding: 2px 4px 2px 3px;
+  border-color: color-mix(in oklab, var(--wf-point-ring) 45%, var(--border));
+  background: color-mix(in oklab, var(--wf-point-bg) 7%, var(--surface-2));
+}
+.chat-composer-pointnote[data-open="true"] { border-color: var(--wf-point-ring); }
+.chat-composer-pointnote-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.chat-composer-pointnote-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+.chat-composer-pointnote-text.is-empty { font-family: var(--font-mono); font-size: 10.5px; color: var(--text-faint); }
+.chat-composer-pointnote.is-lost .wf-point-num { background: oklch(60% 0.02 60); }
+
+/* Sent bubble: the points the message carried, each with its note. */
+.chat-bubble-points { display: flex; flex-direction: column; gap: 3px; margin-top: 6px; }
+.chat-bubble-points[data-alone="true"] { margin-top: 0; }
+.chat-bubble-point { display: flex; align-items: baseline; gap: 5px; min-width: 0; }
+.chat-bubble-point-note { min-width: 0; overflow-wrap: anywhere; }
+.chat-bubble-point-note.is-empty { font-family: var(--font-mono); font-size: 0.9em; opacity: 0.75; }
 
 /* Hover ring while pointing: fixed box in the canvas chrome layer, or
    absolute inside the Preview stage layer. */

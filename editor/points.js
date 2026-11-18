@@ -5,9 +5,11 @@
    node iframe or the Preview viewer), or a message of the open chat (all of
    it, the text selected in it, or one part of it: a table cell, a code
    block, an image, a diagram, an HTML preview or an element inside one).
-   Points belong to a CHAT THREAD: the
-   composer shows each one as an inline [n] chip, and every send carries a
-   <pointed-targets> block that spells out exactly what each number means.
+   Points belong to a CHAT THREAD. A point carries a NOTE (what the user
+   typed at the spot) and its own attachments; the composer lists each
+   unsent point as an attachment, and every send carries a
+   <pointed-targets> block that spells out what each number means and what
+   was said about it. A typed [n] names a point again as an inline chip.
 
    Plain JS, no React: the composer (chips), the canvas (badges, hit-testing)
    and the preview viewer (badges, hit-testing) all read and write the same
@@ -24,8 +26,8 @@
    Persistence: localStorage per project + thread, the 40 most recently
    touched threads kept. Skipped under ?embed=1, which shares localStorage
    with the outer editor. Only SENT points are stored: an unsent point lives
-   exactly as long as its chip in the composer draft, and the draft itself is
-   not kept across a reload, so neither is the point. */
+   exactly as long as the composer draft it is attached to, and the draft
+   itself is not kept across a reload, so neither is the point. */
 (function () {
   "use strict";
 
@@ -147,6 +149,7 @@
     rec.points = rec.points.filter(function (x) { return x.n !== n; });
     if (p.sent && rec.tomb.indexOf(n) < 0) rec.tomb = rec.tomb.concat([n]);
     save(tk);
+    if (editState && editState.threadKey === tk && editState.n === n) editState = null;
     emit({ type: "removed", threadKey: tk, n: n, point: p });
     return true;
   }
@@ -177,6 +180,7 @@
     if (!gone.length) return;
     rec.points = rec.points.filter(function (p) { return gone.indexOf(p) < 0; });
     save(tk);
+    if (editState && editState.threadKey === tk && !get(tk, editState.n)) editState = null;
     for (var i = 0; i < gone.length; i++) emit({ type: "removed", threadKey: tk, n: gone[i].n, point: gone[i] });
   }
 
@@ -194,6 +198,7 @@
     });
     if (!changed) return;
     save(tk);
+    if (editState && editState.threadKey === tk && ns.indexOf(editState.n) >= 0) editState = null;
     emit({ type: "sent", threadKey: tk, ns: ns.slice() });
   }
 
@@ -280,6 +285,7 @@
     save(from);
     save(to);
     if (activeKey === from) activeKey = to;
+    if (editState && editState.threadKey === from) editState = { threadKey: to, n: editState.n };
     emit({ type: "migrated", from: from, to: to });
   }
 
@@ -307,6 +313,43 @@
     emit({ type: "mode", mode: modeState });
   }
 
+  // ── The point whose note box is open ────────────────────────────────────
+  // One at a time, unsent only. The composer of that thread draws the box
+  // at the point's badge (editor/app.js PointNoteBox).
+  var editState = null;   // { threadKey, n }
+  function editing() { return editState; }
+  function edit(tk, n) {
+    var p = get(tk, n);
+    if (!p || p.sent) return false;
+    if (editState && editState.threadKey === tk && editState.n === n) return true;
+    editState = { threadKey: tk, n: n };
+    emit({ type: "edit", threadKey: tk, n: n });
+    return true;
+  }
+  function endEdit() {
+    if (!editState) return;
+    var was = editState;
+    editState = null;
+    emit({ type: "edit", threadKey: was.threadKey, n: null });
+  }
+
+  // What a point carries besides its target: the note typed at the spot and
+  // the files added there. Always the same shape, whatever the point holds.
+  function attsOf(p) {
+    var a = (p && p.atts) || {};
+    return {
+      images: Array.isArray(a.images) ? a.images : [],    // [{ path, mime, size, name }]
+      uploads: Array.isArray(a.uploads) ? a.uploads : [],  // [{ name, path, mime, bytes }]
+      refs: Array.isArray(a.refs) ? a.refs : [],           // [{ path, name, ... }]
+      pads: Array.isArray(a.pads) ? a.pads : [],           // [{ id, name, path, image, nodes, items }]
+    };
+  }
+  function attCount(p) {
+    var a = attsOf(p);
+    return a.images.length + a.uploads.length + a.refs.length + a.pads.length;
+  }
+  function noteOf(p) { return p && typeof p.note === "string" ? p.note.trim() : ""; }
+
   // ── Active thread (the one whose badges the canvas / preview draw) ──────
   var activeKey = null;
   function setActive(tk) {
@@ -314,6 +357,7 @@
     if (tk === activeKey) return;
     activeKey = tk;
     if (modeState.armed && modeState.threadKey !== tk) disarm();
+    if (editState && editState.threadKey !== tk) editState = null;
     emit({ type: "active", threadKey: tk });
   }
   function active() { return activeKey; }
@@ -391,6 +435,18 @@
       lines.push("[" + p.n + "] canvas node " + p.nodeId + " (" + (p.nodeTitle ? q(p.nodeTitle) + ", " : "") + (p.nodeKind || "node") + ")"
         + (p.page ? ", showing " + p.page : ""));
     }
+    // What was said and added at the spot goes with the first send only: a
+    // point named again later was already read with it.
+    if (!p.sent) {
+      if (noteOf(p)) lines.push("    my note: " + q(noteOf(p)));
+      var a = attsOf(p);
+      var paths = a.images.map(function (x) { return x.path; })
+        .concat(a.uploads.map(function (x) { return x.path; }))
+        .concat(a.refs.map(function (x) { return x.path; }))
+        .concat(a.pads.map(function (x) { return x.path; }))
+        .filter(Boolean);
+      if (paths.length) lines.push("    attached to it: " + paths.join(", "));
+    }
     return lines.join("\n");
   }
   function formatPointedTargets(points) {
@@ -400,6 +456,7 @@
     // A chat point names words, not something to change, so a block made of
     // chat points only drops the "keep the change scoped" line.
     var onlyChat = sorted.every(function (p) { return p.kind === "chat"; });
+    var noted = sorted.some(function (p) { return !p.sent && (noteOf(p) || attCount(p)); });
     // The picture line names only points sent for the first time: one an
     // earlier message already carried was seen then.
     var pics = [];
@@ -420,6 +477,7 @@
         ? (sorted.length === 1 ? "this part of the chat" : "these parts of the chat") + ".\n"
         : (sorted.length === 1 ? "this target" : "these targets")
           + ". Keep the change scoped to " + (sorted.length === 1 ? "it" : "them") + ".\n")
+      + (noted ? "A note under a number is what I say about that one, and a file attached to it belongs to that note.\n" : "")
       + "</pointed-targets>\n\n";
   }
 
@@ -461,6 +519,12 @@
     disarm: disarm,
     setActive: setActive,
     active: active,
+    edit: edit,
+    endEdit: endEdit,
+    editing: editing,
+    attsOf: attsOf,
+    attCount: attCount,
+    noteOf: noteOf,
     resolve: resolve,
     fpOk: fpOk,
     formatPointedTargets: formatPointedTargets,

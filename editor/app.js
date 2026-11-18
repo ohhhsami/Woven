@@ -21372,6 +21372,245 @@ function PointChipHoverCard({ point, threadKey, rect, onEnter, onLeave }) {
   `, document.body);
 }
 
+// Files added at a point (its note box, a paste there, Ramble) join that
+// point's own attachments. False when the point is gone or already sent, so
+// the caller can keep the files on the message instead.
+function wfPointAddAtts(tk, n, kind, items) {
+  const WP = window.WovenPoints;
+  const p = WP && tk ? WP.get(tk, n) : null;
+  if (!p || p.sent || !items || !items.length) return false;
+  const a = WP.attsOf(p);
+  const key = kind === "pads" ? "id" : "path";
+  const next = [...a[kind].filter(x => !items.some(i => i[key] === x[key])), ...items];
+  return !!WP.update(tk, n, { atts: { ...a, [kind]: next } });
+}
+function wfPointDropAtt(tk, n, kind, item) {
+  const WP = window.WovenPoints;
+  const p = WP && tk ? WP.get(tk, n) : null;
+  if (!p || p.sent) return;
+  const a = WP.attsOf(p);
+  WP.update(tk, n, { atts: { ...a, [kind]: a[kind].filter(x => x !== item) } });
+}
+
+/* PointNoteBox - the box that opens where a point was made: a small copy of
+   the message box for ONE point. What is typed here is the point's note,
+   files added here are the point's own, and the point then sits in the
+   message box as an attachment (click it to come back here). Enter keeps
+   the note, ⌘/Ctrl+Enter sends the whole message, ⌥/Alt+Enter asks it in a
+   side chat. The composer of the thread renders it (it owns the file
+   pickers, Ramble, the side chat and Send); the box only finds its place:
+   beside the point's badge while that is on screen, else above the point's
+   attachment in the message box. Placed on events and a slow timer, never
+   per frame. */
+const POINT_NOTE_W = 300;
+function PointNoteBox({ point, threadKey, addBusy, onAttach, onUpload, onScratchpad, onPasteImage, onRamble, onSide, onSend, canSend, onDone, flushRef }) {
+  const WP = window.WovenPoints;
+  const [draft, setDraft] = useState(point.note || "");
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const savedRef = useRef(point.note || "");
+  // The note changed from outside (Ramble added to it): show that.
+  useEffect(() => {
+    const cur = point.note || "";
+    if (cur !== savedRef.current) { savedRef.current = cur; setDraft(cur); }
+  }, [point.note]);
+  // The store re-renders the canvas on every change, so the note is written
+  // when the box is left (blur, Enter, a press outside, a send), not per key.
+  const flush = useCallback(() => {
+    const v = draftRef.current;
+    if (v === savedRef.current) return;
+    savedRef.current = v;
+    WP.update(threadKey, point.n, { note: v });
+  }, [threadKey, point.n]);
+  if (flushRef) flushRef.current = flush;
+  useEffect(() => () => {
+    flush();
+    if (flushRef && flushRef.current === flush) flushRef.current = null;
+  }, [flush]);
+
+  const boxRef = useRef(null);
+  const taRef = useRef(null);
+  const [pos, setPos] = useState(null);
+  useLayoutEffect(() => {
+    let off = false;
+    const P = 8, W = POINT_NOTE_W;
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    // A new badge is drawn a moment after its point is made (its layer
+    // measures first), so the first placing waits for it briefly rather
+    // than opening by the message box and jumping.
+    let waits = 0;
+    const place = () => {
+      const box = boxRef.current;
+      if (off || !box) return;
+      if (waits < 8 && !document.querySelector('.wf-point-badge[data-point-id="' + point.id + '"]')) {
+        waits++;
+        setTimeout(place, 30);
+        return;
+      }
+      waits = 8;
+      const h = box.offsetHeight || 120;
+      const vw = window.innerWidth, vh = window.innerHeight;
+      const badge = document.querySelector('.wf-point-badge[data-point-id="' + point.id + '"] .wf-point-num');
+      const r = badge ? badge.getBoundingClientRect() : null;
+      let next;
+      if (r && r.width > 0 && r.right > 0 && r.left < vw && r.bottom > 0 && r.top < vh) {
+        // A point on the transcript: outside the chat column, so the box
+        // never covers the message being pointed at.
+        const col = badge.closest(".chat-body");
+        const cr = col ? col.getBoundingClientRect() : null;
+        let left = cr && cr.right + 8 + W <= vw - P ? cr.right + 8 : r.right + 8;
+        if (left + W > vw - P) left = r.left - 8 - W;
+        next = { left: clamp(left, P, vw - W - P), top: clamp(r.top - 6, P, vh - h - P) };
+      } else {
+        const chip = document.querySelector('[data-pointnote-n="' + point.n + '"]');
+        const cr = chip ? chip.getBoundingClientRect() : null;
+        next = cr && cr.width > 0
+          ? { left: clamp(cr.left, P, vw - W - P), top: clamp(cr.top - h - 8, P, vh - h - P) }
+          : { left: P, top: clamp(vh - h - 160, P, vh - h - P) };
+      }
+      next = { left: Math.round(next.left), top: Math.round(next.top) };
+      setPos(prev => (prev && prev.left === next.left && prev.top === next.top ? prev : next));
+    };
+    place();
+    const later = () => setTimeout(place, 0);
+    window.addEventListener("resize", later);
+    window.addEventListener("scroll", later, true);
+    window.addEventListener("wheel", later, { capture: true, passive: true });
+    window.addEventListener("pointerup", later, true);
+    const iv = setInterval(place, 400);
+    const ro = new ResizeObserver(place);
+    if (boxRef.current) ro.observe(boxRef.current);
+    return () => {
+      off = true;
+      clearInterval(iv);
+      ro.disconnect();
+      window.removeEventListener("resize", later);
+      window.removeEventListener("scroll", later, true);
+      window.removeEventListener("wheel", later, { capture: true });
+      window.removeEventListener("pointerup", later, true);
+    };
+  }, [point.id, point.n]);
+  // Typing starts at once: the press that made the point never took focus.
+  // Once the box has its place: a hidden box cannot take focus.
+  const placed = !!pos;
+  useEffect(() => {
+    const el = taRef.current;
+    if (!el || !placed) return;
+    try { el.focus({ preventScroll: true }); el.setSelectionRange(el.value.length, el.value.length); } catch {}
+  }, [point.id, placed]);
+  useLayoutEffect(() => {
+    const el = taRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = Math.min(el.scrollHeight, 132) + "px";
+  }, [draft]);
+  // A press anywhere else keeps the note and closes the box. Capture phase:
+  // the same press may make the next point, whose own box then opens.
+  const doneRef = useRef(onDone);
+  doneRef.current = onDone;
+  useEffect(() => {
+    const onDown = (e) => {
+      const t = e.target;
+      if (!t || !t.closest) return;
+      if (boxRef.current && boxRef.current.contains(t)) return;
+      if (t.closest(".perm-menu, .chat-slash-menu, [data-pointnote-n], .wf-point-badge")) return;
+      flush();
+      const n = point.n;
+      setTimeout(() => doneRef.current(n, false), 0);
+    };
+    window.addEventListener("mousedown", onDown, true);
+    return () => window.removeEventListener("mousedown", onDown, true);
+  }, [flush, point.n]);
+
+  const a = WP.attsOf(point);
+  const count = WP.attCount(point);
+  const done = (refocus) => { flush(); onDone(point.n, refocus); };
+  const onKeyDown = (e) => {
+    e.stopPropagation();
+    if (e.isComposing) return;
+    if (e.key === "Escape") { e.preventDefault(); done(true); return; }
+    if (e.key !== "Enter" || e.shiftKey) return;
+    e.preventDefault();
+    if (e.altKey) { if (onSide && draft.trim()) { flush(); onSide(point.n); } return; }
+    if (e.metaKey || e.ctrlKey) { if (canSend) { flush(); onSend(); } return; }
+    done(true);
+  };
+  const fileChip = (kind, x, icon) => html`
+    <span key=${kind + ":" + x.path} className="chat-composer-attachment" title=${x.path}>
+      <span className="chat-composer-attachment-icon"><${icon}/></span>
+      <span className="chat-composer-attachment-name">${x.name || String(x.path || "").split("/").pop()}</span>
+      <button type="button" className="chat-composer-attachment-rm" title="Remove" onClick=${() => wfPointDropAtt(threadKey, point.n, kind, x)}><${Icon.Close}/></button>
+    </span>`;
+  return createPortal(html`
+    <div ref=${boxRef} className="wf-point-note" role="dialog" aria-label=${"Note for point " + point.n}
+      data-lost=${point.lost ? "true" : null}
+      style=${{ left: (pos ? pos.left : 0) + "px", top: (pos ? pos.top : 0) + "px", width: POINT_NOTE_W + "px", visibility: pos ? "visible" : "hidden" }}
+      onKeyDown=${(e) => e.stopPropagation()}>
+      <div className="wf-point-note-head">
+        <span className="wf-point-num">${point.n}</span>
+        <span className="wf-point-note-label">${WP.labelOf(point)}</span>
+        <span className="wf-point-note-where">${point.lost ? "not on this page anymore" : WP.whereOf(point)}</span>
+        <button type="button" className="chat-composer-attachment-rm" title="Remove point" aria-label="Remove point"
+          onClick=${() => WP.remove(threadKey, point.n)}><${Icon.Close}/></button>
+      </div>
+      <textarea
+        ref=${taRef}
+        className="wf-point-note-input"
+        rows=${1}
+        value=${draft}
+        placeholder="Say what you want here"
+        onInput=${(e) => setDraft(e.target.value)}
+        onBlur=${flush}
+        onKeyDown=${onKeyDown}
+        onPaste=${(e) => {
+          e.stopPropagation();
+          for (const it of (e.clipboardData && e.clipboardData.items) || []) {
+            if (it.kind === "file" && it.type && it.type.startsWith("image/")) {
+              const f = it.getAsFile();
+              if (f) { e.preventDefault(); onPasteImage(f); }
+            }
+          }
+        }}
+      />
+      ${count > 0 && html`
+        <div className="chat-composer-attachments wf-point-note-atts">
+          ${a.images.map(x => html`<${ComposerImageChip} key=${"i:" + x.path} att=${x} cls="chat-composer-attachment"
+            onRemove=${() => wfPointDropAtt(threadKey, point.n, "images", x)}/>`)}
+          ${a.uploads.map(x => fileChip("uploads", x, Icon.Folder))}
+          ${a.refs.map(x => fileChip("refs", x, Icon.Clip))}
+          ${a.pads.map(x => html`
+            <span key=${"p:" + x.id} className="chat-composer-attachment chat-composer-scratchpad" title=${x.path}>
+              <button type="button" className="chat-composer-scratchpad-open" disabled=${!x.image}
+                onClick=${() => x.image && dispatchChatImageZoom(chatAttachmentSrc(x.image), x.name)}>
+                <span className="chat-composer-attachment-icon"><${Icon.NotesDoc}/></span>
+                <span className="chat-composer-attachment-name">${x.name}</span>
+              </button>
+              <button type="button" className="chat-composer-attachment-rm" title="Remove board" onClick=${() => wfPointDropAtt(threadKey, point.n, "pads", x)}><${Icon.Close}/></button>
+            </span>`)}
+        </div>
+      `}
+      <div className="wf-point-note-bar">
+        <${ChatComposerAddMenu} busy=${false} attachBusy=${addBusy} pickBusy=${false} uploadBusy=${false}
+          onAttach=${onAttach} onUpload=${onUpload} onScratchpad=${onScratchpad}/>
+        <span className="chat-composer-toolbar-spacer"/>
+        ${onSide && html`
+          <button type="button" className="chat-composer-side" title="Ask in a side chat  ⌥/Alt+Enter" aria-label="Ask about this point in a side chat"
+            disabled=${!draft.trim()}
+            onClick=${() => { flush(); onSide(point.n); }}><${Icon.ChatQuestion}/></button>
+        `}
+        ${onRamble && html`
+          <button type="button" className="chat-composer-ramble" title="Ramble - talk the note" aria-label="Ramble into this note"
+            onClick=${() => { flush(); onRamble(point.n); }}><${Icon.Wave}/></button>
+        `}
+        <button type="button" className="chat-composer-attach wf-point-note-keep" title="Keep note  Enter" aria-label="Keep note"
+          onClick=${() => done(true)}><${Icon.Check}/></button>
+        <button type="button" className="chat-composer-send" disabled=${!canSend} title="Send message  ⌘/Ctrl+Enter" aria-label="Send message"
+          onClick=${() => { flush(); onSend(); }}><${Icon.ArrowUp}/></button>
+      </div>
+    </div>
+  `, document.body);
+}
+
 // Code chips that name something the project has: a class (".field__label",
 // ".btn.btn--primary", from the design system or a page's own CSS) or a page ("x.html",
 // "<branch>/x.html"). Anything else stays a plain chip. A file extension
@@ -21647,6 +21886,17 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
   const pointMode = WP ? WP.mode() : null;
   const pointArmed = !!(pointMode && pointMode.armed && pointThreadKey && pointMode.threadKey === pointThreadKey);
   const threadPoints = WP && pointThreadKey ? WP.list(pointThreadKey) : [];
+  // Points not sent yet ride the next message as attachments (the row above
+  // the box); the one whose note box is open, if any.
+  const unsentPoints = threadPoints.filter(p => !p.sent);
+  const pointEdit = WP ? WP.editing() : null;
+  const editingPoint = pointEdit && pointEdit.threadKey === pointThreadKey ? (WP.get(pointThreadKey, pointEdit.n) || null) : null;
+  const pointTkRef = useRef(null);
+  pointTkRef.current = pointThreadKey;
+  const pointNoteFlushRef = useRef(null);
+  // The hidden file inputs serve the note box too: the point they were
+  // opened for, read once by their onChange.
+  const pickForPointRef = useRef(null);
   // ">>" names one of the project's references (sources of truth), or a
   // folder of them. Read from the session cache; opening the menu re-reads
   // it (updateSlashMenu).
@@ -21810,7 +22060,10 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
       ? prev.filter(q => !deliveredRef.current.has(q.id)) : prev);
   }, [deliveredQueueIds]);
 
-  const uploadAttachment = useCallback(async (file) => {
+  // `opts.point`: the file was added in a point's note box, so it joins that
+  // point (the message keeps it when the point is gone by then).
+  const uploadAttachment = useCallback(async (file, opts) => {
+    const forPoint = opts && typeof opts === "object" && opts.point ? opts.point : null;
     if (!file) return;
     if (!file.type || !file.type.startsWith("image/")) {
       setError("Only image files can be attached");
@@ -21831,7 +22084,8 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
       });
       const j = await resp.json().catch(() => ({}));
       if (!resp.ok) throw new Error(j.error || `HTTP ${resp.status}`);
-      setAttachments(prev => [...prev, { path: j.path, mime: j.mime, size: j.size, name: file.name || "" }]);
+      const att = { path: j.path, mime: j.mime, size: j.size, name: file.name || "" };
+      if (!forPoint || !wfPointAddAtts(pointTkRef.current, forPoint, "images", [att])) setAttachments(prev => [...prev, att]);
     } catch (e) {
       setError("Attach failed: " + (e.message || e));
     } finally {
@@ -21843,7 +22097,8 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
   // we don't pay the 33% base64 tax and the daemon's stdlib email.parser path
   // can stream the bytes through. One round-trip per call regardless of
   // file count, so dropping a folder of sketches stays cheap.
-  const uploadProjectFiles = useCallback(async (files) => {
+  const uploadProjectFiles = useCallback(async (files, opts) => {
+    const forPoint = opts && typeof opts === "object" && opts.point ? opts.point : null;
     if (!files || !files.length) return;
     setUploadBusy(true); setError(null);
     try {
@@ -21858,7 +22113,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
       const j = await resp.json().catch(() => ({}));
       if (!resp.ok) throw new Error(j.error || `HTTP ${resp.status}`);
       if (Array.isArray(j.files) && j.files.length) {
-        setUploads(prev => [...prev, ...j.files]);
+        if (!forPoint || !wfPointAddAtts(pointTkRef.current, forPoint, "uploads", j.files)) setUploads(prev => [...prev, ...j.files]);
       }
       if (Array.isArray(j.skipped) && j.skipped.length) {
         setError(`${j.skipped.length} file(s) skipped: ${j.skipped.map(s => s.name + " (" + s.reason + ")").join(", ")}`);
@@ -21875,21 +22130,24 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
   // stages as an image pill for vision; anything else stages as a
   // by-reference chip the agent Reads where it lives. No native picker
   // (not macOS) falls back to the browser's image input.
-  const pickLocalFiles = useCallback(async () => {
+  const pickLocalFiles = useCallback(async (opts) => {
+    const forPoint = opts && typeof opts === "object" && opts.point ? opts.point : null;
     setPickBusy(true); setError(null);
     try {
       const resp = await fetch(apiUrl("/__native_file_picker?images=attach"), { method: "POST" });
       const j = await resp.json().catch(() => ({}));
-      if (resp.status === 501) { fileInputRef.current && fileInputRef.current.click(); return; }
+      if (resp.status === 501) { pickForPointRef.current = forPoint; fileInputRef.current && fileInputRef.current.click(); return; }
       if (!resp.ok) throw new Error(j.error || `HTTP ${resp.status}`);
       if (j.cancelled) return;
       const picked = Array.isArray(j.files) ? j.files.filter(f => f && f.path) : [];
       const images = picked.filter(f => f.attachment);
+      const tk = pointTkRef.current;
       if (images.length) {
-        setAttachments(prev => [...prev, ...images.map(f => ({ ...f.attachment, name: f.name || "" }))]);
+        const atts = images.map(f => ({ ...f.attachment, name: f.name || "" }));
+        if (!forPoint || !wfPointAddAtts(tk, forPoint, "images", atts)) setAttachments(prev => [...prev, ...atts]);
       }
       const refs = picked.filter(f => !f.attachment);
-      if (refs.length) {
+      if (refs.length && !(forPoint && wfPointAddAtts(tk, forPoint, "refs", refs))) {
         setFileRefs(prev => {
           const seen = new Set(prev.map(r => r.path));
           return [...prev, ...refs.filter(f => !seen.has(f.path))];
@@ -21928,7 +22186,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
   const dropFiles = useCallback((files) => {
     const images = files.filter(isComposerImageFile);
     const rest = files.filter(f => !isComposerImageFile(f));
-    images.forEach(uploadAttachment);
+    images.forEach(f => uploadAttachment(f));
     if (rest.length) uploadProjectFiles(rest);
   }, [uploadAttachment, uploadProjectFiles]);
   if (dropRef) dropRef.current = dropFiles;
@@ -21971,8 +22229,15 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
       window.removeEventListener("th:scratch-deleted", onPadDeleted);
     };
   }, []);
+  // A board opened from a point's note box (miniPad.point) attaches to that
+  // point; the message takes it when the point is gone by then.
+  const miniPadRef = useRef(null);
+  miniPadRef.current = miniPad;
   const onMiniCommit = useCallback((detail) => {
-    if (detail) setScratchpads(prev => [...prev.filter(p => p.id !== detail.id), detail]);
+    const forPoint = miniPadRef.current && miniPadRef.current.point;
+    if (detail && !(forPoint && wfPointAddAtts(pointTkRef.current, forPoint, "pads", [detail]))) {
+      setScratchpads(prev => [...prev.filter(p => p.id !== detail.id), detail]);
+    }
     setMiniPad(null);
   }, []);
   const onMiniMaterialized = useCallback((oldId, id) => {
@@ -21980,12 +22245,13 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
   }, []);
   // The scratchpad picker pins above the input wrap like the / and @ menus
   // (one-shot measure: it is a transient menu).
-  const openScratchPick = useCallback(() => {
+  const openScratchPick = useCallback((opts) => {
     const el = wrapRef.current;
     if (!el) return;
     const r = el.getBoundingClientRect();
     const maxW = Math.min(620, window.innerWidth - 32);
     setScratchPick({
+      point: opts && typeof opts === "object" && opts.point ? opts.point : null,
       left: Math.round(Math.max(8, Math.min(r.left, window.innerWidth - 16 - maxW))),
       bottom: Math.round(window.innerHeight - r.top + 6),
       minWidth: Math.round(Math.min(r.width, maxW)),
@@ -22009,12 +22275,14 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
   };
   const sendRefs = () => (chips.length ? [...fileRefs, ...chipRefs()] : fileRefs);
 
-  // Points the message names: one entry per distinct [n] chip, resolved
+  // Points the message carries: every point not sent yet (the attachments
+  // above the box) plus any earlier one a typed [n] names again, resolved
   // against the store at send time so the block carries the latest anchor.
   const pointsForSend = () => {
-    if (!WP || !pointThreadKey || !chips.length) return [];
-    const ns = [...new Set(chips.filter(c => c.kind === "point").map(c => c.n))];
-    return ns.map(n => WP.get(pointThreadKey, n)).filter(Boolean);
+    if (!WP || !pointThreadKey) return [];
+    const ns = new Set(chips.filter(c => c.kind === "point").map(c => c.n));
+    for (const p of WP.list(pointThreadKey)) if (!p.sent) ns.add(p.n);
+    return [...ns].sort((a, b) => a - b).map(n => WP.get(pointThreadKey, n)).filter(Boolean);
   };
   const markPointsSent = (pts) => {
     if (WP && pointThreadKey && pts && pts.length) WP.markSent(pointThreadKey, pts.map(p => p.n));
@@ -22039,6 +22307,8 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
   // on them before any send path composes the block. A failure only costs
   // the picture: the message still goes.
   const pointPictureForSend = async () => {
+    // A note still being typed in the box goes with this send.
+    if (pointNoteFlushRef.current) pointNoteFlushRef.current();
     const held = pointsForSend();
     if (held.length) sendingPointsRef.current = { tk: pointThreadKey, ns: new Set(held.map(p => p.n)) };
     const pts = held.filter(p => !p.sent && !p.picture);
@@ -22058,6 +22328,17 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
     // The <pointed-targets> block goes FIRST so stripChatPreamble can hide it
     // in the transcript bubble (it only strips leading blocks).
     const head = pts && pts.length && window.WovenPoints ? window.WovenPoints.formatPointedTargets(pts) : "";
+    // Files added at a point go out with the message's own, the first time
+    // the point is sent; the block says which point each belongs to.
+    for (const p of pts || []) {
+      if (!p || p.sent || !window.WovenPoints) continue;
+      const a = window.WovenPoints.attsOf(p);
+      const more = (have, add, key) => [...have, ...add.filter(x => !have.some(h => h[key] === x[key]))];
+      atts = more(atts, a.images, "path");
+      ups = more(ups, a.uploads, "path");
+      refs = more(refs, a.refs, "path");
+      pads = more(pads, a.pads, "id");
+    }
     if (!atts.length && !ups.length && !refs.length && !pads.length) return head + body;
     const lines = [];
     if (atts.length) {
@@ -22158,10 +22439,13 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
     });
   }, [text]);
 
-  // ── Point tool: chips follow the store ────────────────────────────────
-  // A point made on the canvas / preview lands as an [n] chip: replacing the
-  // "=" token when "=" armed it, else at the last caret. A point removed
-  // (badge x, or deleted elsewhere) takes its chips and their text with it.
+  // ── Point tool: the draft follows the store ───────────────────────────
+  // A point made on the canvas / preview opens its note box there and sits
+  // above the box as an attachment; the "=" that armed it leaves the text.
+  // Pointing again at something an earlier message carried names it as an
+  // [n] chip: replacing the "=" token when "=" armed it, else at the last
+  // caret. A point removed (badge x, attachment x) takes its chips and
+  // their text with it.
   const pointLiveRef = useRef({});
   pointLiveRef.current = { text, chips, threadKey: pointThreadKey };
   const insertPointChip = (p) => {
@@ -22227,6 +22511,20 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
   };
   const insertPointChipRef = useRef(insertPointChip);
   insertPointChipRef.current = insertPointChip;
+  // The "=" typed to point once is spent by the point it made.
+  const consumePointToken = () => {
+    const cur = pointLiveRef.current.text;
+    const mode = WP ? WP.mode() : null;
+    if (!mode || !mode.armed || !mode.oneShot || mode.insertAt < 0 || cur[mode.insertAt] !== "=") return;
+    const m = /^=[A-Za-z0-9_:.\/-]*/.exec(cur.slice(mode.insertAt));
+    let end = mode.insertAt + (m ? m[0].length : 1);
+    if (cur[end] === " " && (mode.insertAt === 0 || /\s/.test(cur[mode.insertAt - 1]))) end++;
+    lastCaretRef.current = mode.insertAt;
+    setText(cur.slice(0, mode.insertAt) + cur.slice(end));
+    setSlashOpen(false);
+  };
+  const consumePointTokenRef = useRef(consumePointToken);
+  consumePointTokenRef.current = consumePointToken;
   const stripPointChipsRef = useRef(stripPointChips);
   stripPointChipsRef.current = stripPointChips;
   useEffect(() => {
@@ -22234,8 +22532,10 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
     return WP.subscribe((evt) => {
       const tk = pointLiveRef.current.threadKey;
       if (!tk || !evt || evt.threadKey !== tk) return;
-      if (evt.type === "added" && evt.point) insertPointChipRef.current(evt.point);
-      else if (evt.type === "removed") stripPointChipsRef.current(evt.n);
+      if (evt.type === "added" && evt.point) {
+        if (evt.existing) insertPointChipRef.current(evt.point);
+        else consumePointTokenRef.current();
+      } else if (evt.type === "removed") stripPointChipsRef.current(evt.n);
     });
   }, [WP]);
   // Thread change. The new-chat shell becoming a real run carries its points
@@ -22248,28 +22548,13 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
     if (!WP || prev === pointThreadKey) return;
     if (prev === "draft" && pointThreadKey) { WP.migrate("draft", pointThreadKey); return; }
     const ns = new Set(pointLiveRef.current.chips.filter(c => c.kind === "point").map(c => c.n));
-    if (ns.size && stripPointChipsRef.current(ns)) skipPointPruneRef.current = true;
-    // The thread we left loses its unsent points with its chips; the one we
+    if (ns.size) stripPointChipsRef.current(ns);
+    // The thread we left loses its unsent points with its draft; the one we
     // arrived in starts with an empty draft, so it keeps none either.
     if (prev) WP.pruneUnsent(prev, heldPointsFor(prev));
     if (pointThreadKey) WP.pruneUnsent(pointThreadKey, heldPointsFor(pointThreadKey));
     if (WP.mode().armed) WP.disarm();
   }, [pointThreadKey]);
-  // A point chip that leaves the message by ANY edit (Backspace, a
-  // selection deleted or cut, the box cleared) deletes its point when it was
-  // never sent, so the badge leaves the page with it. Sends mark points sent
-  // before they clear the box, and a thread switch says so (skip flag), so
-  // neither one deletes anything; a composer that unmounts runs no effect.
-  const pointChipNsRef = useRef(new Set());
-  const skipPointPruneRef = useRef(false);
-  useEffect(() => {
-    const now = new Set(chips.filter(c => c.kind === "point").map(c => c.n));
-    const before = pointChipNsRef.current;
-    pointChipNsRef.current = now;
-    if (skipPointPruneRef.current) { skipPointPruneRef.current = false; return; }
-    if (!WP || !pointThreadKey) return;
-    for (const n of before) if (!now.has(n)) WP.removeIfUnsent(pointThreadKey, n);
-  }, [chips]);
   // A live point that a typed "[n]" names becomes a chip without an edit.
   const pointNsKey = threadPoints.map(p => p.n).join(",");
   useEffect(() => {
@@ -22277,10 +22562,10 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
     const live = new Set(threadPoints.map(p => p.n));
     setChips(cs => __autoPointChips(cs, pointLiveRef.current.text, live));
   }, [pointNsKey]);
-  // An unsent point lives exactly as long as its chip. The draft starts
-  // empty on mount and is lost on unmount (drawer closed, the column taken
-  // by whiteboard mode or Layers), so both drop the thread's unsent points -
-  // a badge never outlives its chip. Leaving also disarms, so a canvas click
+  // An unsent point lives exactly as long as the draft it is attached to.
+  // The draft starts empty on mount and is lost on unmount (drawer closed,
+  // the column taken by whiteboard mode or Layers), so both drop the
+  // thread's unsent points. Leaving also disarms, so a canvas click
   // can never make a point with no chat to land in.
   const pointKeyRef = useRef(pointThreadKey);
   pointKeyRef.current = pointThreadKey;
@@ -22408,7 +22693,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
   // is still active and the click ENQUEUES the message into the local
   // `queue` (Claude-Code-style). `wouldQueue` is the disambiguator used by
   // the button label / tooltip.
-  const canSend = (!!text.trim() || attachments.length > 0 || fileRefs.length > 0 || scratchpads.length > 0 || (!!miniPad && !miniEmptyDraft)) && !busy
+  const canSend = (!!text.trim() || attachments.length > 0 || fileRefs.length > 0 || scratchpads.length > 0 || unsentPoints.length > 0 || (!!miniPad && !miniEmptyDraft)) && !busy
                   && (isNew ? !!onStartNewChat : !!runId);
   // isNew always has disabled=false (parent gates `disabled` on
   // `!isNew && (streaming || connecting)`), so queueing only ever applies
@@ -22579,8 +22864,9 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
     let pads = scratchpads;
     if (miniPad && miniEmptyDraft) setMiniPad(null);
     else if (miniPad && miniCommitRef.current) {
+      const forPoint = miniPad.point;
       const d = await miniCommitRef.current();
-      if (d) pads = [...scratchpads.filter(p => p.id !== d.id), d];
+      if (d && !forPoint) pads = [...scratchpads.filter(p => p.id !== d.id), d];
     }
     await pointPictureForSend();
     const pts = pointsForSend();
@@ -22612,6 +22898,41 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
   const send = async () => {
     try { await sendNow(); } finally { releaseSendPoints(); }
   };
+  // ── The note box of a point (PointNoteBox) ────────────────────────────
+  const pointNoteDone = (n, refocus) => {
+    const ed = WP ? WP.editing() : null;
+    if (ed && ed.threadKey === pointThreadKey && ed.n === n) WP.endEdit();
+    if (refocus && taRef.current) { try { taRef.current.focus({ preventScroll: true }); } catch { /* fine */ } }
+  };
+  // Its side chat button: this one point, its note as the question, its own
+  // files and picture. The message being written stays as it is, and the
+  // point leaves the draft like any sent one.
+  const sidePoint = async (n) => {
+    if (!WP || !onSide || side || !pointThreadKey) return;
+    const tk = pointThreadKey;
+    let p = WP.get(tk, n);
+    if (!p || p.sent || !WP.noteOf(p)) return;
+    sendingPointsRef.current = { tk, ns: new Set([n]) };
+    try {
+      if (!p.picture) {
+        try {
+          const pic = await wfPointPicture(tk, [p]);
+          if (pic) WP.setPicture(tk, pic.ns, pic.path, pic.tiles);
+        } catch (e) { console.warn("[points] picture not attached:", e); }
+        p = WP.get(tk, n);
+        if (!p) return;
+      }
+      const a = WP.attsOf(p);
+      const typed = WP.noteOf(p);
+      const images = [...new Set([...a.images.map(x => x.path), ...a.pads.map(x => x.image), p.picture].filter(Boolean))];
+      const body = composeWithAttachments(typed, [], [], [], [], [{ ...p, note: "" }]);
+      if (onSide(typed, { newChat: true, send: body, images }) === false) { setError("Wait for the answer in the side chat first."); return; }
+      WP.markSent(tk, [n]);
+      setError(null);
+    } finally {
+      releaseSendPoints();
+    }
+  };
   const sendNow = async () => {
     if (!canSend) return;
     // A side chat (ChatDrawer's onSide -> POST /__run/<id>/side): a send while
@@ -22635,8 +22956,9 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
     let pads = scratchpads;
     if (miniPad && miniEmptyDraft) setMiniPad(null);
     else if (miniPad && miniCommitRef.current) {
+      const forPoint = miniPad.point;
       const d = await miniCommitRef.current();
-      if (d) pads = [...scratchpads.filter(p => p.id !== d.id), d];
+      if (d && !forPoint) pads = [...scratchpads.filter(p => p.id !== d.id), d];
     }
     await pointPictureForSend();
     // A staged change this thread can't take (today: the per-thread checks,
@@ -22746,6 +23068,21 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
     rambleSendRef.current = false;
     send();
   });
+  // Ramble from a point's note box: its Send to chat adds to that point's
+  // note and files, and nothing is sent yet.
+  const ramblePoint = (n) => {
+    const tk = pointThreadKey;
+    window.dispatchEvent(new CustomEvent("th:ramble-open", { detail: { onSend: ({ text: t, attachments: atts, files }) => {
+      const p = rambleMountedRef.current && WP && tk ? WP.get(tk, n) : null;
+      if (!p || p.sent) return false;
+      const had = (p.note || "").replace(/\s+$/, "");
+      WP.update(tk, n, { note: (had ? had + "\n\n" : "") + (t || "") });
+      if (atts && atts.length) wfPointAddAtts(tk, n, "images", atts);
+      if (files && files.length) wfPointAddAtts(tk, n, "refs", files);
+      WP.edit(tk, n);
+      return true;
+    } } }));
+  };
   // ⌥/Alt+R opens it from anywhere on the page while this composer is on
   // screen (hidden composers stay mounted, so they check; the first one
   // takes it). Inside the popup the same keys minimise it (RambleView), and
@@ -23201,10 +23538,6 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
         setText(next);
         setSlashOpen(false);
         setTimeout(() => { try { el.setSelectionRange(hit.start, hit.start); } catch {} }, 0);
-        if (hit.kind === "point" && WP && pointThreadKey && !chips.some(c => c.id !== hit.id && c.kind === "point" && c.n === hit.n)) {
-          const tk = pointThreadKey, n = hit.n;
-          setTimeout(() => WP.removeIfUnsent(tk, n), 0);
-        }
         return;
       }
     }
@@ -23324,8 +23657,31 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
           ${peekedQ && html`<${QueuedMessagePeek} q=${peekedQ} pos=${qPeek.pos}/>`}
         </div>
       `}
-      ${(attachments.length > 0 || uploads.length > 0 || fileRefs.length > 0 || scratchpads.length > 0) && html`
+      ${(attachments.length > 0 || uploads.length > 0 || fileRefs.length > 0 || scratchpads.length > 0 || unsentPoints.length > 0) && html`
         <div className="chat-composer-attachments">
+          ${unsentPoints.map(p => {
+            // A point with its note: click to write or change the note at the spot.
+            const note = WP.noteOf(p), files = WP.attCount(p);
+            return html`
+            <span key=${"pt" + p.id} className=${"chat-composer-attachment chat-composer-pointnote" + (p.lost ? " is-lost" : "")}
+              data-pointnote-n=${p.n} data-open=${editingPoint && editingPoint.n === p.n ? "true" : null}>
+              <button type="button" className="chat-composer-pointnote-open"
+                aria-label=${"Point " + p.n + (note ? ": " + note : "") + " - edit note"}
+                onClick=${() => { setPointHover(null); WP.edit(pointThreadKey, p.n); }}
+                onMouseEnter=${(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  pointHoverHold.hold();
+                  setPointHover({ n: p.n, rect: { left: r.left, top: r.top, width: r.width, height: r.height } });
+                }}
+                onMouseLeave=${pointHoverHold.drop}>
+                <span className="wf-point-num wf-point-num-inline">${p.n}</span>
+                <span className=${"chat-composer-pointnote-text" + (note ? "" : " is-empty")}>${note || WP.labelOf(p)}</span>
+                ${files > 0 && html`<span className="chat-composer-queue-meta"><${Icon.Clip}/>${files}</span>`}
+              </button>
+              <button type="button" className="chat-composer-attachment-rm" title="Remove point" aria-label=${"Remove point " + p.n}
+                onClick=${() => WP.remove(pointThreadKey, p.n)}><${Icon.Close}/></button>
+            </span>`;
+          })}
           ${attachments.map((a, i) => html`
             <${ComposerImageChip} key=${"a"+i} att=${a} cls="chat-composer-attachment"
               onRemove=${() => setAttachments(prev => prev.filter((_, j) => j !== i))}/>
@@ -23385,7 +23741,9 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
         style=${{ display: "none" }}
         onChange=${(e) => {
           const fs = Array.from(e.target.files || []);
-          fs.forEach(uploadAttachment);
+          const point = pickForPointRef.current;
+          pickForPointRef.current = null;
+          fs.forEach(f => uploadAttachment(f, { point }));
           e.target.value = "";
         }}
       />
@@ -23396,7 +23754,9 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
         style=${{ display: "none" }}
         onChange=${(e) => {
           const fs = Array.from(e.target.files || []);
-          if (fs.length) uploadProjectFiles(fs);
+          const point = pickForPointRef.current;
+          pickForPointRef.current = null;
+          if (fs.length) uploadProjectFiles(fs, { point });
           e.target.value = "";
         }}
       />
@@ -23404,7 +23764,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
         onCommit=${onMiniCommit} onClose=${() => setMiniPad(null)} commitRef=${miniCommitRef}
         onMaterialized=${onMiniMaterialized} onEmptyDraft=${setMiniEmptyDraft}/>`}
       ${scratchPick && html`<${ScratchPadPicker} pos=${scratchPick} onClose=${closeScratchPick}
-        onPick=${(pad) => { setScratchPick(null); setMiniPad({ id: pad.id, name: pad.name }); }}/>`}
+        onPick=${(pad) => { setMiniPad({ id: pad.id, name: pad.name, point: scratchPick.point || null }); setScratchPick(null); }}/>`}
       ${(targetBar || showStop) && html`
         <div className="chat-composer-top">
           ${targetBar}
@@ -23718,9 +24078,9 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
           attachBusy=${attachBusy}
           pickBusy=${pickBusy}
           uploadBusy=${uploadBusy}
-          onAttach=${pickLocalFiles}
-          onUpload=${() => uploadInputRef.current && uploadInputRef.current.click()}
-          onScratchpad=${openScratchPick}
+          onAttach=${() => pickLocalFiles()}
+          onUpload=${() => { pickForPointRef.current = null; uploadInputRef.current && uploadInputRef.current.click(); }}
+          onScratchpad=${() => openScratchPick()}
           capture=${capture}
         />
         ${WP && pointThreadKey && html`
@@ -23739,7 +24099,19 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
         ${toolbarRight}
       </div>
       ${error && html`<div className="chat-composer-error">${error}</div>`}
-      ${pointHover && WP && pointThreadKey && WP.get(pointThreadKey, pointHover.n) && html`
+      ${editingPoint && !editingPoint.sent && html`
+        <${PointNoteBox} key=${editingPoint.id} point=${editingPoint} threadKey=${pointThreadKey}
+          addBusy=${attachBusy || pickBusy || uploadBusy}
+          onAttach=${() => pickLocalFiles({ point: editingPoint.n })}
+          onUpload=${() => { pickForPointRef.current = editingPoint.n; uploadInputRef.current && uploadInputRef.current.click(); }}
+          onScratchpad=${() => openScratchPick({ point: editingPoint.n })}
+          onPasteImage=${(f) => uploadAttachment(f, { point: editingPoint.n })}
+          onRamble=${side ? null : ramblePoint}
+          onSide=${onSide && !side ? sidePoint : null}
+          onSend=${send} canSend=${canSend}
+          onDone=${pointNoteDone} flushRef=${pointNoteFlushRef}/>
+      `}
+      ${pointHover && !(editingPoint && editingPoint.n === pointHover.n) && WP && pointThreadKey && WP.get(pointThreadKey, pointHover.n) && html`
         <${PointChipHoverCard} point=${WP.get(pointThreadKey, pointHover.n)} threadKey=${pointThreadKey} rect=${pointHover.rect}
           onEnter=${pointHoverHold.hold} onLeave=${pointHoverHold.drop}/>
       `}
@@ -28309,6 +28681,9 @@ function __pointsInMessage(text) {
       out.set(n, cur);
       continue;
     }
+    const note = cur ? /^\s+my note: "(.*)"$/.exec(line) : null;
+    if (note) { cur.note = note[1]; continue; }
+    if (cur && /^\s+attached to it: /.test(line)) continue;
     if (cur && cur.kind === "chat") {
       const om = /^\s+only this (.+?): (.*)$/.exec(line);
       const sm = /^\s+selector in the preview: (.*)$/.exec(line);
@@ -28953,11 +29328,17 @@ function ChatBlock({ block, runId, answers, onAnswered, processEnded }) {
           nums = new Set(window.WovenPoints.list(runId).map(p => p.n));
         }
         const shown = sent.text;
-        if (!shown) return null;
-        if (!nums.size) return html`<${Markdown} text=${shown} inline=${!rich}/>`;
+        if (!nums.size) return shown ? html`<${Markdown} text=${shown} inline=${!rich}/>` : null;
         const parsed = __pointsInMessage(block.data.text);
         const pointFor = (n) => (runId && window.WovenPoints && window.WovenPoints.get(runId, n)) || parsed.get(n) || null;
-        return html`<${Markdown} text=${shown} inline=${!rich} mapInline=${(nodes) => __badgePointNums(nodes, nums, pointFor)}/>`;
+        // A point's note was typed at the spot, not in the message: each
+        // one shows under the text as its number and what was said there.
+        // A point the text names itself ([n]) needs no row of its own.
+        const rows = [...parsed.values()].filter(p => p.note || !new RegExp("\\[" + p.n + "\\]").test(shown || ""));
+        return html`${shown ? html`<${Markdown} text=${shown} inline=${!rich} mapInline=${(nodes) => __badgePointNums(nodes, nums, pointFor)}/>` : null}${
+          rows.length ? html`<span className="chat-bubble-points" data-alone=${shown ? null : "true"}>${rows.map(p => html`
+            <span key=${p.n} className="chat-bubble-point"><${PointNumBadge} n=${p.n} point=${pointFor(p.n)}/><span className=${"chat-bubble-point-note" + (p.note ? "" : " is-empty")}>${p.note || (window.WovenPoints ? window.WovenPoints.labelOf(pointFor(p.n)) : "")}</span></span>
+          `)}</span>` : null}`;
       })()}</div>`;
     }
     case "tool_answer": {
@@ -49829,10 +50210,14 @@ function wfPointCommit(hit) {
   const now = Date.now();
   if (__wfPointLastClick.sig === sig && now - __wfPointLastClick.t < 500) return null;
   __wfPointLastClick = { sig, t: now };
-  const existing = WP.list(m.threadKey).find(p => wfPointSameTarget(p, d));
-  if (existing) { WP.reference(m.threadKey, existing.n); return existing; }
+  // A point opens its note box at the spot: the one this draft already has
+  // on the target, else a new one. Something an earlier message pointed at
+  // gets a new point too (a new number and a new note); its old number is
+  // still there to name from the "=" menu or by typing [n].
+  const existing = WP.list(m.threadKey).find(p => !p.sent && wfPointSameTarget(p, d));
+  if (existing) { WP.edit(m.threadKey, existing.n); return existing; }
   const made = WP.add(m.threadKey, d);
-  if (made) wfPointShotStart(m.threadKey, made.n, hit);
+  if (made) { wfPointShotStart(m.threadKey, made.n, hit); WP.edit(m.threadKey, made.n); }
   return made;
 }
 // Screen rect of a hit, for the hover ring.
@@ -50947,17 +51332,22 @@ function WorkflowPointLayer({ points, nodes, wbItems, zoom, threadKey }) {
 }
 function WorkflowPointBadge({ point, x, y, scale, parked, threadKey, onRemove, alignRight }) {
   const WP = window.WovenPoints;
+  const note = WP ? WP.noteOf(point) : "";
   return html`
     <div
       className="wf-point-badge"
       data-parked=${parked ? "true" : null}
       data-lost=${point.lost ? "true" : null}
       data-sent=${point.sent ? "true" : null}
+      data-point-id=${point.id}
+      data-noted=${note ? "true" : null}
       style=${{ left: x + "px", top: y + "px", transform: "translate(" + (alignRight ? "-100%" : "-50%") + ", -50%) scale(" + scale + ")" }}
       onMouseDown=${(e) => e.stopPropagation()}
+      onClick=${(e) => { e.stopPropagation(); if (WP && !point.sent && !e.target.closest(".wf-point-badge-x")) WP.edit(threadKey, point.n); }}
     >
       <span className="wf-point-num">${point.n}</span>
       <span className="wf-point-badge-tip">
+        ${note && html`<span className="wf-point-badge-note">${note}</span>`}
         <span className="wf-point-badge-label">${WP ? WP.labelOf(point) : ""}</span>
         <span className="wf-point-badge-where">${WP ? WP.whereOf(point) : ""}</span>
         <button
