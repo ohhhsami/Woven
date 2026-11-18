@@ -17235,12 +17235,44 @@ def _thread_chat_mode(state) -> str:
     return "plan" if (getattr(state, "guards", None) or {}).get("plan") else "normal"
 
 
-def _mode_text(mode, prev_mode, text: str, unbuilt: bool = False) -> str:
+def _mode_text(mode, prev_mode, text: str, unbuilt: bool = False, repeat: bool = False) -> str:
     try:
         from kinds.capabilities import chat_mode_message
-        return chat_mode_message(mode, prev_mode, text, unbuilt=unbuilt)
+        return chat_mode_message(mode, prev_mode, text, unbuilt=unbuilt, repeat=repeat)
     except Exception:
         return text
+
+
+# The chat modes whose rules ride on the message. The first message in one
+# carries them in full and its echo stamps `modeRules`; the next messages in
+# the same mode get a one-line reminder while the session still holds them.
+_MODE_RULE_MODES = ("plan", "triage")
+
+
+def _mode_rules_held(state, mode) -> bool:
+    """Whether this thread's session already holds the full rules of chat
+    `mode`: a message of the same session carried them, with no message in
+    another mode since. A compact starts a new session and a run with no
+    session to continue replays only the user's words, so both get the
+    rules in full again."""
+    if mode not in _MODE_RULE_MODES or not getattr(state, "session_id", None):
+        return False
+    try:
+        with state.lock:
+            evs = list(state.events)
+    except Exception:
+        return False
+    for ev in reversed(evs):
+        d = ev.get("data") if isinstance(ev.get("data"), dict) else {}
+        if ev.get("type") == "status" and d.get("label") == "compacted":
+            return False
+        if ev.get("type") == "user_message":
+            if d.get("modeRules") == mode:
+                return True
+            m = _norm_chat_mode(d.get("mode"))
+            if m and m != mode:
+                return False
+    return False
 
 
 def _has_page(base) -> bool:
@@ -17403,13 +17435,16 @@ def _mode_send(state, text: str, raw_mode, raw_critic=None):
         critic = _thread_critic(state)
     else:
         fields = dict(fields, critic=critic)
-    send = _critic_send(state, _mode_text(fields["mode"], prev, text, unbuilt=unbuilt), critic)
+    repeat = fields["mode"] == prev and _mode_rules_held(state, fields["mode"])
+    send = _critic_send(state, _mode_text(fields["mode"], prev, text, unbuilt=unbuilt, repeat=repeat), critic)
+    if fields["mode"] in _MODE_RULE_MODES and not repeat:
+        fields = dict(fields, modeRules=fields["mode"])
     if getattr(state, "kind", None) == "freeform":
         send, refs = _refs_send(send, fields["mode"], _thread_refs_digest(state),
                                 getattr(state, "project_root", None))
         if refs is not None:
             fields = dict(fields, refs=refs)
-    send, added = _preamble_send(state, send, text)
+    send, added = _preamble_send(state, send, text, mode=fields.get("mode"))
     if added:
         fields = dict(fields, preambleAdded=added)
     return send, fields
@@ -17428,9 +17463,9 @@ def _mode_send(state, text: str, raw_mode, raw_critic=None):
 # Planner subagents keep the full preamble: their briefs describe a check,
 # not work, and the DS checks need the whole component vocabulary.
 
-def _preamble_pick_for(project_root, tier, prototype, guards, message):
-    """The pick for a spawn whose first message is `message`, or None (the
-    full preamble)."""
+def _preamble_pick_for(project_root, tier, prototype, guards, message, mode=None):
+    """The pick for a spawn whose first message is `message`, sent in chat
+    `mode`, or None (the full preamble)."""
     judge = _typed_text_judge(guards, "preamble_pick")
     if judge is None or not (message or "").strip():
         return None
@@ -17440,7 +17475,7 @@ def _preamble_pick_for(project_root, tier, prototype, guards, message):
         from kinds.capabilities import capabilities_preamble
         full = capabilities_preamble(project_root=project_root, tier=tier,
                                      prototype=prototype, guards=guards)
-        r = preamble_pick.judge_units(full, auto_mode.state_for(message), judge)
+        r = preamble_pick.judge_units(full, auto_mode.state_for(message), judge, mode=mode)
     except Exception as e:
         print(f"[preamble-pick] full preamble kept: {type(e).__name__}: {e}", flush=True)
         return None
@@ -17533,10 +17568,11 @@ def _rebuild_resume_prompt(state, message):
     )
 
 
-def _preamble_send(state, send, text):
+def _preamble_send(state, send, text, mode=None):
     """(`send` with the left-out preamble parts this message needs put in
-    front, the ids added or None). No judge answer (typed judgment turned
-    off since the spawn, a failed call) adds every part still left out."""
+    front, the ids added or None). The parts this message's chat `mode`
+    leaves out stay out. No judge answer (typed judgment turned off since
+    the spawn, a failed call) adds every other part still left out."""
     skip = (getattr(state, "preamble_pick", None) or {}).get("skip") or []
     if not skip:
         return send, None
@@ -17556,9 +17592,14 @@ def _preamble_send(state, send, text):
         if judge is not None:
             earlier, reply, _work = _auto_context(state)
             r = preamble_pick.judge_units(
-                full, auto_mode.state_for(text, earlier=earlier, last_reply=reply), judge, only=left)
-        need = [i for i in left if i not in set(r["skip"])] if r else left
-        body = preamble_pick.extract(full, need) if need else ""
+                full, auto_mode.state_for(text, earlier=earlier, last_reply=reply), judge,
+                only=left, mode=mode)
+        if r:
+            need = [i for i in left if i not in set(r["skip"])]
+        else:
+            held = preamble_pick.mode_leaves_out(preamble_pick.units(full), mode)
+            need = [i for i in left if i not in held]
+        body = preamble_pick.extract(full, need, drop=[i for i in left if i not in need]) if need else ""
     except Exception as e:
         print(f"[preamble-pick] no parts added: {type(e).__name__}: {e}", flush=True)
         return send, None
@@ -39641,6 +39682,8 @@ class H(http.server.SimpleHTTPRequestHandler):
         _chat_mode = _chat_mode_fields.get("mode")
         if _chat_mode:
             prompt_text = _mode_text(_chat_mode, "normal", prompt_text, unbuilt=_chat_unbuilt)
+            if _chat_mode in _MODE_RULE_MODES:
+                _chat_mode_fields = dict(_chat_mode_fields, modeRules=_chat_mode)
         # The persona critique armed in the composer rides the first message
         # the same way (see _mode_send), stamped on its echo.
         _chat_critic = _personas.norm_critic(body.get("critic")) if kind == "freeform" else None
@@ -39723,7 +39766,8 @@ class H(http.server.SimpleHTTPRequestHandler):
         # The checklist pick (see _preamble_pick_for): the parts of the
         # preamble this thread's first message does not need. Fixed at spawn
         # like the tier, persisted on the banner, re-used on resume.
-        _chat_preamble_pick = (_preamble_pick_for(project_root, _chat_tier, _chat_proto, _chat_guards, user_prompt)
+        _chat_preamble_pick = (_preamble_pick_for(project_root, _chat_tier, _chat_proto, _chat_guards, user_prompt,
+                                                  mode=_chat_mode)
                                if kind == "freeform" else None)
         if agent_id == "claude":
             # Shared with /resume via _chat_system_prompt so a resumed chat

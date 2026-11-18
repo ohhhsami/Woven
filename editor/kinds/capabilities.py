@@ -1354,6 +1354,11 @@ _MODE_LEAD = ("[Woven mode for THIS message: %s. The user picks the mode next to
               "between messages: follow the rules below for this message only, and ignore any mode rules that came "
               "with earlier messages.]\n\n")
 _MODE_USER = "\n\n===== THE USER'S MESSAGE =====\n"
+# A message in the same Plan or Triage mode as the one before it, while the
+# session still holds the full rules an earlier message carried (serve.py,
+# _mode_rules_held): the reminder replaces a second full copy.
+_MODE_AGAIN = ("[Woven mode for THIS message: %s, as for the user's previous message. The %s rules that came "
+               "with an earlier message of this thread hold for this message too: follow them again.]\n\n")
 # Said ONCE, on the first Normal message after a Plan or Triage one - after
 # that the conversation itself shows the agent building again. It also covers
 # a thread spawned with the old system-prompt plan gate.
@@ -1386,12 +1391,16 @@ Write the plan below once the direction is locked and art direction is done or s
 
 
 def chat_mode_message(mode: Optional[str], prev_mode: Optional[str], text: str,
-                      unbuilt: bool = False) -> str:
+                      unbuilt: bool = False, repeat: bool = False) -> str:
     """The text one user message reaches the agent as, under the composer's
     mode. `prev_mode` is the mode the thread's previous message ran in;
-    `unbuilt` means the prototype has no page yet."""
+    `unbuilt` means the prototype has no page yet; `repeat` means the
+    session already holds this mode's full rules from an earlier message of
+    the same mode, so a short reminder stands in for them."""
     mode = normalize_chat_mode(mode) or "normal"
     prev = normalize_chat_mode(prev_mode) or "normal"
+    if mode in ("plan", "triage") and repeat and prev == mode:
+        return _MODE_AGAIN % (mode.upper(), mode.upper()) + _MODE_USER + text
     if mode == "plan":
         return (_MODE_LEAD % "PLAN" + (PLAN_UNBUILT_MESSAGE if unbuilt else "")
                 + PLAN_MODE_MESSAGE + _MODE_USER + text)

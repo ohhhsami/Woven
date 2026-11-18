@@ -191,7 +191,8 @@ class DaemonTests(unittest.TestCase):
     def test_a_card_answer_keeps_the_mode_and_the_auto_pick(self):
         st = fake_state([("user_message", {"text": "add a filter bar", "mode": "plan", "modePick": "auto"})])
         send, fields = serve._mode_send(st, "[decision:plan-next-1] execute - Execute the plan", None)
-        self.assertEqual(fields, {"mode": "plan", "modePick": "auto"})
+        # The earlier message predates the `modeRules` stamp, so the rules ride in full.
+        self.assertEqual(fields, {"mode": "plan", "modePick": "auto", "modeRules": "plan"})
         self.assertEqual(self.seen, [])          # never re-judged
         self.assertIn("PLAN FIRST", send)
 

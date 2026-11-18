@@ -147,7 +147,7 @@ class ThreadModeTests(unittest.TestCase):
     def test_a_message_without_a_mode_keeps_the_threads(self):
         # a card answer, a daemon nudge: no `mode` on the body
         send, mode = serve._mode_send(fake_state(modes=("triage",)), "[decision:x] a", None)
-        self.assertEqual(mode, {"mode": "triage"})
+        self.assertEqual(mode, {"mode": "triage", "modeRules": "triage"})
         self.assertIn("TRIAGE - report only", send)
 
     def test_switching_mid_thread(self):
@@ -215,7 +215,7 @@ class DeliveryTests(unittest.TestCase):
         sent = frame["message"]["content"][0]["text"]
         self.assertIn("TRIAGE - report only", sent)
         self.assertTrue(sent.endswith("Drop the due date"))
-        self.assertEqual(st.events[-1]["data"], {"text": "Drop the due date", "mode": "triage"})
+        self.assertEqual(st.events[-1]["data"], {"text": "Drop the due date", "mode": "triage", "modeRules": "triage"})
 
     def test_enqueue_keeps_the_mode_it_was_typed_in(self):
         st = fake_state()

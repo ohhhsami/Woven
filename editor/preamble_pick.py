@@ -41,6 +41,13 @@ CHUNK = 64
 PARALLEL = 4
 INDEX_HEADER = "## Parts of these rules not loaded yet"
 APP_SECTION = "## App capabilities"
+# Sections whose bold-titled paragraphs are blocks of their own: (header
+# start, id prefix, the name a block is given when it travels alone).
+BLOCK_SECTIONS = (
+    (APP_SECTION, "app.", "App capabilities"),
+    ("## Verify your visual work", "verify.", "Verify your visual work"),
+)
+CATALOG_ID = "ds-catalog"
 ENTRY_MAX = 300
 
 _EMBED_OPEN = ("<design-system-index>", "<design-system-catalog>")
@@ -70,10 +77,10 @@ def _lines(text: str) -> List[tuple]:
     return out
 
 
-def _section_starts(text: str) -> List[tuple]:
-    """(offset, header line) of each `## ` header of the preamble itself:
-    never one inside a code fence or inside an embedded design-system
-    catalog (those headers belong to the DS file)."""
+def _heads(text: str, marker: str) -> List[tuple]:
+    """(offset, header line) of each header of the preamble itself that
+    opens with `marker` (`## ` or `### `): never one inside a code fence or
+    inside an embedded design-system catalog (those belong to the DS file)."""
     out, fence, embed = [], False, False
     for pos, ln in _lines(text):
         s = ln.strip()
@@ -83,15 +90,20 @@ def _section_starts(text: str) -> List[tuple]:
             embed = False
         elif not embed and ln.lstrip().startswith("```"):
             fence = not fence
-        elif not embed and not fence and ln.startswith("## "):
+        elif not embed and not fence and ln.startswith(marker):
             out.append((pos, ln))
     return out
 
 
-def _blocks(text: str, start: int, end: int) -> List[Dict[str, Any]]:
-    """The bold-titled blocks of the App capabilities section: a paragraph
-    opening with `**Title**` (or `> **Title**`) starts one, and it runs to
-    the next such paragraph or the section end."""
+def _section_starts(text: str) -> List[tuple]:
+    """(offset, header line) of each `## ` header of the preamble itself."""
+    return _heads(text, "## ")
+
+
+def _blocks(text: str, start: int, end: int, prefix: str = "app.", within: str = "App capabilities") -> List[Dict[str, Any]]:
+    """The bold-titled blocks of a section: a paragraph opening with
+    `**Title**` (or `> **Title**`) starts one, and it runs to the next such
+    paragraph or the section end."""
     heads = []
     for m in re.finditer(r"(?:^|\n[ \t]*\n)((?:> )?\*\*(.+?)\*\*)", text[start:end]):
         heads.append((start + m.start(1), m.group(2)))
@@ -99,9 +111,30 @@ def _blocks(text: str, start: int, end: int) -> List[Dict[str, Any]]:
     for i, (pos, title) in enumerate(heads):
         stop = heads[i + 1][0] if i + 1 < len(heads) else end
         key = _row(checklist.BLOCKS, title)
-        out.append({"id": "app." + _slug(key or title, 50), "kind": "block", "name": title.rstrip(":."),
-                    "start": pos, "end": stop, "ask": checklist.BLOCKS.get(key) if key else None})
+        out.append({"id": prefix + _slug(key or title, 50), "kind": "block", "name": title.rstrip(":."),
+                    "start": pos, "end": stop, "ask": checklist.BLOCKS.get(key) if key else None,
+                    "within": within})
     return out
+
+
+def _parts(text: str, start: int, end: int, header: str, subs: List[tuple]) -> List[Dict[str, Any]]:
+    """The `### ` parts of one section: each runs to the next `### ` header
+    or the section end."""
+    inner = [(p, h) for p, h in subs if start < p < end]
+    out = []
+    for i, (pos, h) in enumerate(inner):
+        stop = inner[i + 1][0] if i + 1 < len(inner) else end
+        key = _row(checklist.SUBSECTIONS, h)
+        out.append({"id": _slug((key or h)[4:]), "kind": "part", "name": h[4:].strip(),
+                    "start": pos, "end": stop, "ask": checklist.SUBSECTIONS.get(key) if key else None,
+                    "parent": header})
+    return out
+
+
+def _inside(u: Dict[str, Any], v: Dict[str, Any]) -> bool:
+    """Whether unit `u` lies within unit `v` (and is not `v`)."""
+    return u is not v and v["start"] <= u["start"] and u["end"] <= v["end"] and \
+        (u["start"], u["end"]) != (v["start"], v["end"])
 
 
 # The label a DESIGN.md catalog row opens with: a short capitalised name,
@@ -176,25 +209,50 @@ def _component(u: Dict[str, Any], text: str, seen: set) -> Dict[str, Any]:
 
 def units(text: str) -> List[Dict[str, Any]]:
     """Every part of the preamble the checklist knows about, in order:
-    sections (`## `), the App capabilities blocks and the design-system
-    components. Each unit is {id, kind, name, start, end, ask} where `ask`
-    is a QUESTIONS id, ALWAYS, or None (no row: never left out). Components
-    carry `entry` (their catalog text) instead."""
+    sections (`## `), their `### ` parts, the bold-titled blocks of the App
+    capabilities and visual-verification sections, the embedded
+    design-system catalog as a whole, and its components. Each unit is
+    {id, kind, name, start, end, ask} where `ask` is a QUESTIONS id, ALWAYS,
+    or None (no row: never left out). Components carry `entry` (their
+    catalog text) instead. A part, block or component lies inside its
+    section, and a component inside the catalog."""
     heads = _section_starts(text)
+    subs = _heads(text, "### ")
     out, seen = [], set()
     for i, (pos, header) in enumerate(heads):
         stop = heads[i + 1][0] if i + 1 < len(heads) else len(text)
         key = _row(checklist.SECTIONS, header)
         out.append({"id": _slug((key or header)[3:]), "kind": "section", "name": header[3:].strip(),
                     "start": pos, "end": stop, "ask": checklist.SECTIONS.get(key) if key else None})
-        if header.startswith(APP_SECTION):
-            out.extend(_blocks(text, pos, stop))
+        for start, prefix, within in BLOCK_SECTIONS:
+            if header.startswith(start):
+                out.extend(_blocks(text, pos, stop, prefix, within))
+        out.extend(_parts(text, pos, stop, header, subs))
     for tag_open, tag_close, split in (("<design-system-index>", "</design-system-index>", _doc_components),
                                        ("<design-system-catalog>", "</design-system-catalog>", _block_components)):
         a = text.find(tag_open)
         b = text.find(tag_close, a + 1) if a >= 0 else -1
         if a >= 0 and b > a:
+            uid = CATALOG_ID if CATALOG_ID not in seen else CATALOG_ID + "-2"
+            seen.add(uid)
+            out.append({"id": uid, "kind": "catalog", "name": "Design-system catalog",
+                        "start": a, "end": b + len(tag_close), "ask": checklist.DS_CATALOG})
             out.extend(split(text, a, b, seen))
+    return out
+
+
+def _cuttable(u: Dict[str, Any]) -> bool:
+    return u["kind"] == "component" or bool(u.get("ask") and u["ask"] != checklist.ALWAYS)
+
+
+def mode_leaves_out(us: Iterable[Dict[str, Any]], mode: Optional[str]) -> set:
+    """The ids `mode` leaves out without asking (checklist.MODE_LEAVES_OUT),
+    with the components of a catalog it leaves out."""
+    asks = set(checklist.MODE_LEAVES_OUT.get(mode or "", ()))
+    us = list(us)
+    out = {u["id"] for u in us if u.get("ask") in asks}
+    for c in [u for u in us if u["kind"] == "catalog" and u["id"] in out]:
+        out.update(u["id"] for u in us if u["kind"] == "component" and _inside(u, c))
     return out
 
 
@@ -227,42 +285,64 @@ def _noul(a: Any) -> Optional[float]:
 
 
 def judge_units(text: str, state: str, judge: Optional[Callable[..., Dict[str, Any]]],
-                only: Optional[Iterable[str]] = None) -> Optional[Dict[str, Any]]:
+                only: Optional[Iterable[str]] = None, mode: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """Ask the judge about every gated unit of `text` (or only the ids in
-    `only`). {"skip": [ids it may leave out], "judge": name} or None when no
-    question was answered (no judge, nothing to ask, every call failed)."""
+    `only`). The parts the chat `mode` leaves out are not asked: they are
+    left out. A catalog left out takes its components with it.
+    {"skip": [ids it may leave out], "judge": name} or None when no question
+    was answered (no judge, nothing to ask, every call failed)."""
     if judge is None:
         return None
     want = set(only) if only is not None else None
-    us = [u for u in units(text) if _qid(u) and (want is None or u["id"] in want)]
-    qs = questions(us)
-    if not qs:
+    every = units(text)
+    us = [u for u in every if _qid(u) and (want is None or u["id"] in want)]
+    forced = mode_leaves_out(every, mode)
+    qs = questions(u for u in us if u["id"] not in forced)
+    if not qs and not any(u["id"] in forced for u in us):
         return None
-    ids = list(qs)
-    chunks = [{q: qs[q] for q in ids[i:i + CHUNK]} for i in range(0, len(ids), CHUNK)]
-
-    def ask(chunk):
-        try:
-            r = judge(state, chunk)
-            return r if isinstance(r, dict) and isinstance(r.get("answers"), dict) else None
-        except Exception:
-            return None
-
-    with ThreadPoolExecutor(max_workers=min(PARALLEL, len(chunks))) as pool:
-        results = list(pool.map(ask, chunks))
     answers, name = {}, None
-    for r in results:
-        if r:
-            answers.update(r["answers"])
-            name = name or r.get("provider")
-    if not answers:
-        return None
+    if qs:
+        ids = list(qs)
+        chunks = [{q: qs[q] for q in ids[i:i + CHUNK]} for i in range(0, len(ids), CHUNK)]
+
+        def ask(chunk):
+            try:
+                r = judge(state, chunk)
+                return r if isinstance(r, dict) and isinstance(r.get("answers"), dict) else None
+            except Exception:
+                return None
+
+        with ThreadPoolExecutor(max_workers=min(PARALLEL, len(chunks))) as pool:
+            results = list(pool.map(ask, chunks))
+        for r in results:
+            if r:
+                answers.update(r["answers"])
+                name = name or r.get("provider")
+        if not answers:
+            return None
     skip = []
     for u in us:
+        if u["id"] in forced:
+            skip.append(u["id"])
+            continue
         v = _noul(answers.get(_qid(u)))
         if v is not None and v < SKIP_BELOW:
             skip.append(u["id"])
-    return {"skip": skip, "judge": name}
+    left = set(skip)
+    for c in [u for u in us if u["kind"] == "catalog" and u["id"] in left]:
+        for u in us:
+            if u["kind"] == "component" and _inside(u, c) and u["id"] not in left:
+                skip.append(u["id"])
+                left.add(u["id"])
+    out = {"skip": skip, "judge": name}
+    if mode and any(u["id"] in forced for u in us):
+        out["mode"] = mode
+    return out
+
+
+def _outermost(us: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """`us` without the units that lie inside another of them."""
+    return [u for u in us if not any(_inside(u, v) for v in us)]
 
 
 def apply(text: str, pick: Optional[Dict[str, Any]]) -> str:
@@ -273,8 +353,7 @@ def apply(text: str, pick: Optional[Dict[str, Any]]) -> str:
     if not skip:
         return text
     us = units(text)
-    cut = [u for u in us if u["id"] in skip and (u["kind"] == "component" or
-                                                 (u.get("ask") and u["ask"] != checklist.ALWAYS))]
+    cut = _outermost([u for u in us if u["id"] in skip and _cuttable(u)])
     if not cut:
         return text
     app = next((u for u in us if u["kind"] == "section" and u["name"].startswith(APP_SECTION[3:])), None)
@@ -290,6 +369,13 @@ def apply(text: str, pick: Optional[Dict[str, Any]]) -> str:
     return out[:at] + index + out[at:]
 
 
+def _short(name: str, n: int = 56) -> str:
+    """A part's title as the index names it: up to its first " - " or
+    "(" aside, at most `n` characters."""
+    s = re.split(r" - | \(", name, 1)[0].strip().rstrip(":.")
+    return s if len(s) <= n else s[:n].rsplit(" ", 1)[0] + "..."
+
+
 def _index(text: str, cut: List[Dict[str, Any]]) -> str:
     parts = [u for u in cut if u["kind"] != "component"]
     comps = [u for u in cut if u["kind"] == "component"]
@@ -299,9 +385,12 @@ def _index(text: str, cut: List[Dict[str, Any]]) -> str:
     if parts:
         lines[-1] += (" If you need one before then, fetch it: "
                       "`curl -s \"$TH_DAEMON_URL/__capabilities?section=part&id=<id>&run=$TH_RUN_ID&project=$TH_PROJECT_ID\"`.")
-        lines += ["- `%s`: %s" % (u["id"], u["name"]) for u in parts]
+        lines += ["- `%s`: %s" % (u["id"], _short(u["name"])) for u in parts]
+    src = re.search(r"\(embedded from `([^`]+)`\)", text)
+    if any(u["kind"] == "catalog" for u in parts):
+        lines.append("The design system is still bound: before you place or style anything on a screen, "
+                     "fetch `%s`%s." % (CATALOG_ID, (" or Grep `%s`" % src.group(1)) if src else ""))
     if comps:
-        src = re.search(r"\(embedded from `([^`]+)`\)", text)
         where = ("its full entry is in `%s`: Grep its name there before you place it" % src.group(1)) if src else \
                 "its full entry is in the design system's catalog file: Grep its name there before you place it"
         lines.append("Design-system components not loaded (each is still part of the design system; %s): %s."
@@ -309,19 +398,29 @@ def _index(text: str, cut: List[Dict[str, Any]]) -> str:
     return "\n".join(lines) + "\n\n"
 
 
-def extract(text: str, ids: Iterable[str]) -> str:
+def extract(text: str, ids: Iterable[str], drop: Iterable[str] = ()) -> str:
     """The full text of the units named by `ids`, in preamble order: what a
-    later message gets when it needs a part the first one did not."""
-    want = set(ids)
+    later message gets when it needs a part the first one did not. A unit
+    inside another one named is not repeated, and the units named by `drop`
+    are cut out of the units that hold them (a catalog sent without the
+    components the message still does not need)."""
+    want, dropped = set(ids), set(drop)
+    every = units(text)
+    named = _outermost([u for u in every if u["id"] in want])
     chunks = []
-    for u in units(text):
-        if u["id"] not in want:
-            continue
-        body = text[u["start"]:u["end"]].strip("\n")
+    for u in named:
+        holes = _outermost([v for v in every if v["id"] in dropped and _cuttable(v) and _inside(v, u)])
+        body, at = "", u["start"]
+        for h in sorted(holes, key=lambda h: h["start"]):
+            body += text[at:h["start"]]
+            at = h["end"]
+        body = (body + text[at:u["end"]]).strip("\n")
         if u["kind"] == "block":
-            body = "From App capabilities:\n" + body
+            body = "From %s:\n%s" % (u.get("within") or "App capabilities", body)
         elif u["kind"] == "component":
             body = "Design-system component `%s` (catalog entry):\n%s" % (u["name"], body)
+        elif u["kind"] == "catalog":
+            body = "The design-system catalog:\n" + body
         chunks.append(body)
     return "\n\n".join(chunks)
 

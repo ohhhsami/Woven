@@ -2,10 +2,11 @@
 needs, decided by a FIXED checklist read by the typed judge before the CLI
 starts (editor/preamble_pick.py does the reading).
 
-REPO RULE: every `## ` section of the preamble (kinds/capabilities.py) and
-every bold-titled block of its App capabilities section has ONE row here,
-either ALWAYS or the id of a question in QUESTIONS. When you add, rename or
-split a section or block, add or update its row in the same change.
+REPO RULE: every `## ` section of the preamble (kinds/capabilities.py),
+every `### ` part of it, and every bold-titled block of its App
+capabilities and visual-verification sections has ONE row here, either
+ALWAYS or the id of a question in QUESTIONS. When you add, rename or split
+a section, part or block, add or update its row in the same change.
 editor/tests/test_preamble_pick.py builds the preamble across tiers and
 checks and fails on any part with no row, and on any row that matches
 nothing. Routing sections the tiers already cut (the orchestrator blocks,
@@ -45,10 +46,18 @@ QUESTIONS = {
     },
     "screens": {
         "type": "noul",
-        "instructions": "The work being asked for builds or changes the screens of a prototype.",
+        "instructions": "The work being asked for builds or changes the screens of a prototype, or plans that change.",
         "criteria": {
-            "true": "It adds, changes or fixes pages, screens, sections, components, layout, styles or copy on screens.",
-            "false": "It works only on the canvas, on assets, on documents or data files, or only asks a question.",
+            "true": "It adds, changes or fixes pages, screens, sections, components, layout, styles or copy on screens, or asks for a plan of such a change.",
+            "false": "It draws a flow chart, diagram, chart or table in the chat or on the canvas, works only on the canvas, on assets, on documents or data files, or only asks a question.",
+        },
+    },
+    "builds_now": {
+        "type": "noul",
+        "instructions": "The work being asked for changes the prototype's pages or code files in this reply.",
+        "criteria": {
+            "true": "It edits, adds or fixes pages, screens, styles, scripts, or the files behind an interactive piece, a game or an app node, now.",
+            "false": "It asks for a plan, a report, an analysis, a review or an answer, draws a chart or diagram in the chat, or works only on canvas notes, documents or data files.",
         },
     },
     "media": {
@@ -56,7 +65,7 @@ QUESTIONS = {
         "instructions": "The work being asked for makes, edits or checks a generated image, video, sound, voice, music or 3D model.",
         "criteria": {
             "true": "It asks for a new or changed picture, photo, illustration, icon, texture, background, cut-out, video, animation clip, voiceover, sound effect, music or 3D model, or for a screen or piece that needs one made.",
-            "false": "It changes only layout, text, code, data or styles, or only asks a question.",
+            "false": "It changes only layout, text, code, data or styles, draws a flow chart, diagram or chart with mermaid, HTML or code, or only asks a question.",
         },
     },
     "same_subject": {
@@ -139,10 +148,69 @@ SECTIONS = {
     "## Parts of these rules not loaded yet": ALWAYS,
 }
 
-# Bold-titled blocks of the App capabilities section, keyed by the start of
-# the bold title (a paragraph opening with `**Title**` or `> **Title**`). A
-# block runs to the next bold-titled paragraph.
+# `### ` parts, keyed by the start of the header line. A part runs to the
+# next `### ` or `## ` header, so the procedure blocks appended after the
+# design-system catalog (or after the thread's role stub when no design
+# system is bound) are each their own part. The `### ` headers inside the
+# setup tier's orchestrator sections belong to those sections (the tier owns
+# them) and need no row. Headers inside the embedded catalog are the DS
+# file's own and are never parts.
+SUBSECTIONS = {
+    "### Rules:": ALWAYS,
+    "### Role A": ALWAYS,
+    "### Role B": ALWAYS,
+    "### Role C": ALWAYS,
+    # Switched on by the user for this thread: they hold whatever it asks.
+    "### REQUIREMENT QA - mandatory gate": ALWAYS,
+    "### IMPACT QA - mandatory gate": ALWAYS,
+    "### PLAN FIRST - mandatory gate": ALWAYS,
+    # Hard rule: no screenshots or image reads in the thread itself.
+    "### Visual verification + bulk retrieval - ALWAYS delegate": ALWAYS,
+    "### Visual verification - turned OFF": ALWAYS,
+    "### Chat gate cards - EXACT syntax": "acts",
+    "### Durability - write as you go": "acts",
+    "### Content fidelity - reflect before every concept gate": "screens",
+    "### The checks before you say a changed screen is done": "builds_now",
+    "### Typed judgment is available on this install": "builds_now",
+    "### DS GUARD - mandatory drift gate": "builds_now",
+    "### DS GUARD - component design system": "builds_now",
+    "### Pasting components - design system": "builds_now",
+}
+
+# The embedded design-system catalog as a whole (the text between its
+# `<design-system-index>` or `<design-system-catalog>` tags): tokens,
+# utilities, reuse rules, templates and every component. Left out, it takes
+# its components with it; kept, each component is still asked on its own.
+DS_CATALOG = "screens"
+
+# The parts a chat mode leaves out without asking, by the question their row
+# names. Plan and Triage change nothing in the prototype, so the procedures
+# for changing it wait for a message that does (the later-message check adds
+# them then). Triage reports in plain words, so it needs no design-system
+# vocabulary either. Without a judge there is no pick, so none of this
+# applies and the preamble is the full one.
+MODE_LEAVES_OUT = {
+    "plan": ("builds_now",),
+    "triage": ("builds_now", "screens"),
+}
+
+# Bold-titled blocks of the App capabilities and visual-verification
+# sections, keyed by the start of the bold title (a paragraph opening with
+# `**Title**` or `> **Title**`). A block runs to the next bold-titled
+# paragraph. The verification section's own opening (the hard rule) is not a
+# block and always stays.
 BLOCKS = {
+    # ## Verify your visual work: how to check a change, not the rule to.
+    "Screens you changed: the `visual-qa` subagent.": "builds_now",
+    "The preview MCP (`mcp__claude_preview__*`": "builds_now",
+    "Workflow nodes you can BUILD & AUTHOR": "acts",
+    "Blend node (`iterator-blend`).": "acts",
+    "Building an interactive / reactive app (the Logic graph).": "acts",
+    "Workflow nodes.": ALWAYS,
+    "Workspace custom skills": ALWAYS,
+    "MCP servers": ALWAYS,
+    # ## App capabilities
+
     "Editable composition drafts for still images.": "media",
     "Editable 3D drafts for image and video.": "media",
     "Named-reference fidelity": "real_named",

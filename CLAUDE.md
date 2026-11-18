@@ -10,7 +10,7 @@ Project-agent protocol lives in [AGENTS.md](AGENTS.md); this file is for session
 
 ## Preamble checklist rule
 
-Every `## ` section of the capabilities preamble (`editor/kinds/capabilities.py`) and every bold-titled block of its App capabilities section has a row in `editor/kinds/preamble_checklist.py`: `ALWAYS`, or a question the typed judge asks before a spawn to decide whether that part is loaded (`docs/features/preamble-pick.md`). When you add, rename or split one, add or update its row in the same change; `editor/tests/test_preamble_pick.py` fails otherwise. Hard rules and role stubs stay `ALWAYS`.
+Every `## ` section of the capabilities preamble (`editor/kinds/capabilities.py`), every `### ` part of it, and every bold-titled block of its App capabilities and visual-verification sections has a row in `editor/kinds/preamble_checklist.py`: `ALWAYS`, or a question the typed judge asks before a spawn to decide whether that part is loaded (`docs/features/preamble-pick.md`). When you add, rename or split one, add or update its row in the same change; `editor/tests/test_preamble_pick.py` fails otherwise. Hard rules and role stubs stay `ALWAYS`; how-to procedures go behind a question, so a thread that does not do that work does not carry them.
 
 ## Canvas rule: two object families, always
 

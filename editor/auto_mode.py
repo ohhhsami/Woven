@@ -78,7 +78,7 @@ QUESTIONS = {
         "instructions": "The work being asked for needs a new layout, or a new or changed interaction, on a screen.",
         "criteria": {
             "true": "It adds or rearranges sections, screens or controls, or changes how a person clicks, drags, navigates or moves through steps.",
-            "false": "It keeps the layout and the way people interact with it as they are.",
+            "false": "It keeps the layout and the way people interact with it as they are, or it asks for a flow chart, diagram or chart drawn in the chat or on the canvas rather than a screen.",
         },
     },
     "straightforward": {

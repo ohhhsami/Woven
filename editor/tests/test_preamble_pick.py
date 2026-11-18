@@ -73,9 +73,12 @@ class ChecklistCoversThePreamble(unittest.TestCase):
     def test_every_section_and_block_has_a_row(self):
         missing = set()
         for key, text, u in self._units():
-            if u["kind"] == "component":
+            if u["kind"] in ("component", "catalog"):
                 continue
             if u["kind"] == "section" and any(text[u["start"]:].startswith(h) for h in self.tier_owned):
+                continue
+            # The `### ` parts of the setup tier's orchestrator sections are the tier's.
+            if u["kind"] == "part" and any(u["parent"].startswith(h) for h in self.tier_owned):
                 continue
             if u["ask"] is None:
                 missing.add("%s: %s" % (u["kind"], u["name"]))
@@ -83,22 +86,28 @@ class ChecklistCoversThePreamble(unittest.TestCase):
                                               "(ALWAYS or a question id) for each of these")
 
     def test_every_row_still_matches_something(self):
-        headers, titles = set(), set()
+        headers, parts, titles = set(), set(), set()
         for key, text, u in self._units():
             if u["kind"] == "section":
                 headers.add(text[u["start"]:u["end"]].split("\n", 1)[0])
+            elif u["kind"] == "part":
+                parts.add(text[u["start"]:u["end"]].split("\n", 1)[0])
             elif u["kind"] == "block":
                 titles.add(u["name"])
         stale = [k for k in checklist.SECTIONS if k != preamble_pick.INDEX_HEADER
                  and not any(h.startswith(k) for h in headers)]
+        stale += [k for k in checklist.SUBSECTIONS if not any(h.startswith(k) for h in parts)]
         stale += [k for k in checklist.BLOCKS if not any((t + ".").startswith(k) or t.startswith(k.rstrip(":.")) for t in titles)]
         self.assertEqual(stale, [], "these checklist rows match no part of the preamble any more")
 
     def test_rows_name_real_questions_and_every_question_is_used(self):
-        rows = list(checklist.SECTIONS.values()) + list(checklist.BLOCKS.values())
+        rows = (list(checklist.SECTIONS.values()) + list(checklist.SUBSECTIONS.values())
+                + list(checklist.BLOCKS.values()) + [checklist.DS_CATALOG])
         for ask in rows:
             self.assertTrue(ask == checklist.ALWAYS or ask in checklist.QUESTIONS, ask)
         self.assertEqual(set(checklist.QUESTIONS) - set(rows), set())
+        for mode, asks in checklist.MODE_LEAVES_OUT.items():
+            self.assertTrue(set(asks) <= set(checklist.QUESTIONS), mode)
 
     def test_hard_rules_and_roles_are_never_asked(self):
         for prefix in ("## Never use em dashes", "## Product voice", "## Verify your visual work",
@@ -106,6 +115,23 @@ class ChecklistCoversThePreamble(unittest.TestCase):
                        "## Style cues are non-negotiable"):
             rows = [v for k, v in checklist.SECTIONS.items() if k.startswith(prefix)]
             self.assertEqual(rows, [checklist.ALWAYS], prefix)
+        for prefix in ("### Visual verification + bulk retrieval", "### Visual verification - turned OFF",
+                       "### REQUIREMENT QA", "### IMPACT QA", "### PLAN FIRST"):
+            rows = [v for k, v in checklist.SUBSECTIONS.items() if k.startswith(prefix)]
+            self.assertEqual(rows, [checklist.ALWAYS], prefix)
+
+    def test_parts_never_overlap_except_inside_their_holder(self):
+        # A part lies inside its section and a component inside the catalog;
+        # two units that can be left out never half-overlap, or a cut would
+        # leave half of one behind.
+        for (name, tier, i, j), text in self.built.items():
+            us = [u for u in preamble_pick.units(text) if preamble_pick._cuttable(u)]
+            for a in us:
+                for b in us:
+                    if a is b or a["end"] <= b["start"] or b["end"] <= a["start"]:
+                        continue
+                    self.assertTrue(preamble_pick._inside(a, b) or preamble_pick._inside(b, a),
+                                    "%s / %s overlap in %s" % (a["id"], b["id"], (name, tier, i, j)))
 
     def test_an_asked_section_holds_no_subsection(self):
         # Cutting a section cuts to the next `## `: a `### ` block appended
@@ -195,24 +221,41 @@ class PickAndApply(unittest.TestCase):
     def test_a_cut_keeps_every_always_part_and_names_what_it_left_out(self):
         r = preamble_pick.judge_units(self.full, "x", _judge(0.0))
         cut = caps.capabilities_preamble(self.root, tier="normal", pick=r)
-        self.assertLess(len(cut), len(self.full) * 0.8)
-        for key, ask in checklist.SECTIONS.items():
-            if ask == checklist.ALWAYS and key in self.full:
-                self.assertIn(key, cut)
+        self.assertLess(len(cut), len(self.full) * 0.5)
+        for table in (checklist.SECTIONS, checklist.SUBSECTIONS):
+            for key, ask in table.items():
+                if ask == checklist.ALWAYS and key in self.full:
+                    self.assertIn(key, cut)
         self.assertIn("WORKSPACE MODE - every daemon URL needs", cut)
         self.assertNotIn("## Local font library", cut)
         self.assertNotIn("**Animated sprite sheets", cut)
         self.assertIn(preamble_pick.INDEX_HEADER, cut)
         self.assertIn("`local-font-library`", cut)
         self.assertIn("section=part&id=<id>&run=$TH_RUN_ID", cut)
-        # Components leave the catalog but stay named, with where to find them.
+        # The hard rule to verify stays; how to run the checks goes.
+        self.assertIn("## Verify your visual work", cut)
+        self.assertNotIn("**Screens you changed: the `visual-qa` subagent.**", cut)
+        self.assertIn("`verify.screens-you-changed-the-visual-qa-subagent`", cut)
+        self.assertNotIn("### The checks before you say a changed screen is done", cut)
+        self.assertNotIn("### DS GUARD", cut)
+        # The catalog goes whole: the frame stays, with where to find it.
+        self.assertIn("## Committed design-system vocabulary", cut)
+        self.assertNotIn("<design-system-index>", cut)
+        self.assertNotRegex(cut, r"\nButton +\.btn")
+        self.assertIn("`ds-catalog`", cut)
+        self.assertIn("design-systems/default/DESIGN.md", cut)
+        self.assertNotIn("Design-system components not loaded", cut)
+        self.assertTrue(all(u["id"] in r["skip"] for u in preamble_pick.units(self.full) if u["kind"] == "component"))
+        self.assertEqual(cut.count(preamble_pick.INDEX_HEADER), 1)
+
+    def test_screens_kept_cuts_components_one_by_one(self):
+        r = preamble_pick.judge_units(self.full, "x", _judge(lambda q: 0.9 if q == "q.screens" else 0.0))
+        self.assertNotIn(preamble_pick.CATALOG_ID, r["skip"])
+        cut = caps.capabilities_preamble(self.root, tier="normal", pick=r)
+        self.assertIn("<design-system-index>", cut)
         self.assertNotRegex(cut, r"\nButton +\.btn")
         self.assertRegex(cut, r"Design-system components not loaded .*Button")
         self.assertIn("design-systems/default/DESIGN.md", cut)
-        # The DS frame and its rules stay.
-        self.assertIn("## Committed design-system vocabulary", cut)
-        self.assertIn("<design-system-index>", cut)
-        self.assertEqual(cut.count(preamble_pick.INDEX_HEADER), 1)
 
     def test_the_judge_asks_one_question_per_component(self):
         calls = []
@@ -223,18 +266,57 @@ class PickAndApply(unittest.TestCase):
         self.assertEqual(len(asked), len(set(asked)))
 
     def test_keeping_a_component_keeps_its_entry(self):
-        r = preamble_pick.judge_units(self.full, "add a button", _judge(lambda q: 0.9 if q == "c.button" else 0.0))
+        r = preamble_pick.judge_units(self.full, "add a button",
+                                      _judge(lambda q: 0.9 if q in ("c.button", "q.screens") else 0.0))
         self.assertNotIn("ds.button", r["skip"])
         cut = caps.capabilities_preamble(self.root, tier="normal", pick=r)
         self.assertRegex(cut, r"\nButton +\.btn")
         self.assertNotRegex(cut, r"\nField +\.field")
 
+    def test_a_mode_leaves_its_parts_out_without_asking(self):
+        calls = []
+        r = preamble_pick.judge_units(self.full, "x", _judge(0.9, calls), mode="triage")
+        asked = {q for _s, qs in calls for q in qs}
+        self.assertNotIn("q.screens", asked)
+        self.assertNotIn("q.builds_now", asked)
+        self.assertFalse([q for q in asked if q.startswith("c.")])
+        self.assertIn(preamble_pick.CATALOG_ID, r["skip"])
+        self.assertIn("verify.screens-you-changed-the-visual-qa-subagent", r["skip"])
+        self.assertIn("ds.button", r["skip"])
+        self.assertNotIn("local-font-library", r["skip"])   # asked, and the answer was yes
+        self.assertEqual(r["mode"], "triage")
+        # Plan keeps the catalog for the judge, and leaves the build procedures out.
+        r = preamble_pick.judge_units(self.full, "x", _judge(0.9), mode="plan")
+        self.assertNotIn(preamble_pick.CATALOG_ID, r["skip"])
+        self.assertIn("the-checks-before-you-say-a-changed-screen-is-done", r["skip"])
+        # No mode, nothing is left out unasked.
+        self.assertEqual(preamble_pick.judge_units(self.full, "x", _judge(0.9))["skip"], [])
+        # A failing judge still means the full preamble, whatever the mode.
+        def broken(state, questions):
+            raise typed_judge.JudgeUnavailable("no key")
+        self.assertIsNone(preamble_pick.judge_units(self.full, "x", broken, mode="triage"))
+
     def test_extract_returns_the_parts_left_out(self):
-        text = preamble_pick.extract(self.full, ["local-font-library", "app.animated-sprite-sheets", "ds.field"])
+        text = preamble_pick.extract(self.full, ["local-font-library", "app.animated-sprite-sheets", "ds.field",
+                                                 "verify.screens-you-changed-the-visual-qa-subagent",
+                                                 "the-checks-before-you-say-a-changed-screen-is-done"])
         self.assertIn("## Local font library", text)
         self.assertIn("From App capabilities:\n**Animated sprite sheets", text)
+        self.assertIn("From Verify your visual work:\n**Screens you changed", text)
+        self.assertIn("### The checks before you say a changed screen is done", text)
         self.assertIn("Design-system component `Field`", text)
         self.assertEqual(preamble_pick.extract(self.full, ["gone"]), "")
+
+    def test_extract_sends_the_catalog_without_the_components_still_left_out(self):
+        comps = [u["id"] for u in preamble_pick.units(self.full) if u["kind"] == "component"]
+        text = preamble_pick.extract(self.full, [preamble_pick.CATALOG_ID, "ds.button"],
+                                     drop=[c for c in comps if c != "ds.button"])
+        self.assertTrue(text.startswith("The design-system catalog:\n<design-system-index>"))
+        self.assertRegex(text, r"\nButton +\.btn")
+        self.assertNotRegex(text, r"\nField +\.field")
+        self.assertNotIn("Design-system component `Button`", text)   # inside the catalog, not repeated
+        # The fetch route names the catalog alone and gets all of it.
+        self.assertRegex(preamble_pick.extract(self.full, [preamble_pick.CATALOG_ID]), r"\nField +\.field")
 
 
 def _fake_run(root, pick, events=(), guards=None):
@@ -291,6 +373,63 @@ class DaemonSeams(unittest.TestCase):
         send2, fields2 = self.serve._mode_send(st, "and the body font", None)
         self.assertNotIn("preambleAdded", fields2)
         self.assertNotIn("<harness-rules-added>", send2)
+
+    def test_a_later_message_keeps_out_what_its_mode_leaves_out(self):
+        calls = []
+        self._with_judge(_judge(0.9, calls))
+        skip = ["local-font-library", "the-checks-before-you-say-a-changed-screen-is-done"]
+        st = _fake_run(self.root, {"skip": skip, "judge": "clef"})
+        send, fields = self.serve._mode_send(st, "plan the font change", "plan")
+        self.assertEqual(fields.get("preambleAdded"), ["local-font-library"])
+        self.assertNotIn("q.builds_now", {q for _s, qs in calls for q in qs})
+        st.events.append({"type": "user_message", "data": self.serve._user_echo("plan the font change", mode=fields)})
+        send, fields = self.serve._mode_send(st, "go ahead and change it", "normal")
+        self.assertEqual(fields.get("preambleAdded"), ["the-checks-before-you-say-a-changed-screen-is-done"])
+        # Without a judge, a Plan message still leaves the build procedures out.
+        self._with_judge(None)
+        st = _fake_run(self.root, {"skip": skip})
+        send, fields = self.serve._mode_send(st, "hello", "plan")
+        self.assertEqual(fields.get("preambleAdded"), ["local-font-library"])
+
+    def test_a_later_message_gets_the_catalog_without_unneeded_components(self):
+        import preamble_pick as pp
+        full = caps.capabilities_preamble(self.root, tier="normal")
+        comps = [u["id"] for u in pp.units(full) if u["kind"] == "component"]
+        self._with_judge(_judge(lambda q: 0.9 if q in ("q.screens", "c.button") else 0.0))
+        st = _fake_run(self.root, {"skip": [pp.CATALOG_ID] + comps, "judge": "clef"})
+        send, fields = self.serve._mode_send(st, "add a button to the form", None)
+        self.assertEqual(sorted(fields["preambleAdded"]), sorted([pp.CATALOG_ID, "ds.button"]))
+        self.assertIn("<design-system-index>", send)
+        self.assertRegex(send, r"\nButton +\.btn")
+        self.assertNotRegex(send, r"\nField +\.field")
+
+    def test_mode_rules_ride_in_full_once_per_session(self):
+        st = _fake_run(self.root, None)
+        send, fields = self.serve._mode_send(st, "plan a filter", "plan")
+        self.assertIn(caps.PLAN_MODE_MESSAGE, send)
+        self.assertEqual(fields.get("modeRules"), "plan")
+        st.events.append({"type": "user_message", "data": self.serve._user_echo("plan a filter", mode=fields)})
+        send, fields = self.serve._mode_send(st, "and a sort", "plan")
+        self.assertNotIn(caps.PLAN_MODE_MESSAGE, send)
+        self.assertIn("PLAN, as for the user's previous message", send)
+        self.assertTrue(send.endswith("and a sort"))
+        self.assertNotIn("modeRules", fields)
+        st.events.append({"type": "user_message", "data": self.serve._user_echo("and a sort", mode=fields)})
+        # A compact starts a new session: the rules come in full again.
+        st.events.append({"type": "status", "data": {"label": "compacted"}})
+        send, fields = self.serve._mode_send(st, "and a search", "plan")
+        self.assertIn(caps.PLAN_MODE_MESSAGE, send)
+        st.events.append({"type": "user_message", "data": self.serve._user_echo("and a search", mode=fields)})
+        # Another mode in between: in full again on the way back.
+        st.events.append({"type": "user_message", "data": self.serve._user_echo("why?", mode={"mode": "triage", "modeRules": "triage"})})
+        send, _ = self.serve._mode_send(st, "plan it", "plan")
+        self.assertIn(caps.PLAN_MODE_MESSAGE, send)
+        # No session to continue (a replayed run): in full.
+        st2 = _fake_run(self.root, None)
+        st2.session_id = None
+        st2.events.append({"type": "user_message", "data": {"text": "x", "mode": "triage", "modeRules": "triage"}})
+        send, _ = self.serve._mode_send(st2, "y", "triage")
+        self.assertIn(caps.TRIAGE_MODE_MESSAGE, send)
 
     def test_no_judge_answer_adds_everything_still_left_out(self):
         self._with_judge(None)
