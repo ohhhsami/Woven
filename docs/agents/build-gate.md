@@ -20,7 +20,8 @@ styleCue, antiPatterns).
 ```
 for round in 1..3:
   # 1. CODE CHECKS - deterministic, no model
-  qa = GET $TH_DAEMON_URL/__qa/run?node=<containerNode>&mode=interactive&project=$TH_PROJECT_ID
+  qa = GET $TH_DAEMON_URL/__qa/run?page=<prototype>/<familyDir>/<slotId>/runtime.html&mode=interactive&project=$TH_PROJECT_ID
+       # by page, not node: the container has no bakedPath until the editor bakes it
        # runs the seam test (games), every case in test-cases.json - journeys, matrix,
        # abuse, soak, control-semantics AND deliverable cases - plus blank / console checks
   plates = grep -RInE '_artdir|artdirection' source/<prototype>/ --include='*.html' --include='*.css' --include='*.js'

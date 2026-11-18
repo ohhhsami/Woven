@@ -82,7 +82,7 @@ Rules that hold everywhere: no allocation in the tick or per input event; fixed 
 
 ## 4. Self-check before you hand over
 
-1. `GET $TH_DAEMON_URL/__qa/run?node=game_<gameId>&mode=interactive&project=$TH_PROJECT_ID` - the seam test, every test case (deliverables included), the matrix, abuse and soak. Fix until it passes. A failing case is either a product bug (fix the code) or a wrong case (fix the case and say why in research.md); never weaken a deliverable case to pass.
+1. `GET $TH_DAEMON_URL/__qa/run?page=<branch>/games/<gameId>/runtime.html&mode=interactive&project=$TH_PROJECT_ID` (by page: the container has no `bakedPath` until the editor bakes it; the call can take several minutes) - the seam test, every test case (deliverables included), the matrix, abuse and soak. Fix until it passes. A failing case is either a product bug (fix the code) or a wrong case (fix the case and say why in research.md); never weaken a deliverable case to pass.
 2. Run the reference §2 control sweep and §10 HUD binding sweep through the harness.
 3. One `visual-verifier` pass: the game at rest (alive, not flat), mid-play, the end card, at 1440 px and 390 px. Fix what it reports.
 4. Walk the reference §13 checklist.
