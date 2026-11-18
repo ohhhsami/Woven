@@ -209,12 +209,58 @@ function WovenComponentPicker({ doc, lib, definitions, scopes, autoFocus, onPick
   </div>`;
 }
 
+/* A popup beside the panel its trigger sits in, for a pick that should not
+   take a panel over (Add, Switch component). Portaled to the body so no
+   panel column clips it; React events still bubble to the panel, whose own
+   guards keep the canvas from reading them. Escape or a press outside closes. */
+function WovenPopup({ anchor, title, closeLabel, onClose, className, children }) {
+  const ref = React.useRef(null);
+  const [pos, setPos] = useState(null);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || !anchor?.isConnected) return;
+    const place = () => {
+      const a = anchor.getBoundingClientRect(), m = 8, w = el.offsetWidth, h = el.offsetHeight;
+      const host = (anchor.closest('.workflow-inspector-panel,.zoom-inspector-panel,.woven-layers-panel,.zoom-toolbar') || anchor).getBoundingClientRect();
+      // Beside the panel, on the side with room (the page side first).
+      const sides = host.left + host.width / 2 > window.innerWidth / 2 ? [host.left - w - m, host.right + m] : [host.right + m, host.left - w - m];
+      let left = sides.find(x => x >= m && x + w <= window.innerWidth - m);
+      if (left == null) left = Math.max(m, Math.min(a.left, window.innerWidth - w - m));
+      const top = Math.max(m, Math.min(a.top - 6, window.innerHeight - h - m));
+      setPos(prev => prev && Math.abs(prev.left - left) < 1 && Math.abs(prev.top - top) < 1 ? prev : { left, top });
+    };
+    place();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(place) : null;
+    ro?.observe(el);
+    window.addEventListener('resize', place);
+    return () => { ro?.disconnect(); window.removeEventListener('resize', place); };
+  }, [anchor]);
+  useEffect(() => {
+    const key = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose(); } };
+    const down = e => { if (!ref.current?.contains(e.target) && !anchor?.contains?.(e.target)) onClose(); };
+    window.addEventListener('keydown', key, true); window.addEventListener('mousedown', down, true);
+    return () => { window.removeEventListener('keydown', key, true); window.removeEventListener('mousedown', down, true); };
+  }, [anchor, onClose]);
+  return ReactDOM.createPortal(html`<div ref=${ref} role="dialog" aria-label=${title} data-scroll-internally="true"
+    className=${'zoom-popover is-picker woven-popup woven-inspector' + (className ? ' ' + className : '')}
+    style=${{ left: (pos ? pos.left : 0) + 'px', top: (pos ? pos.top : 0) + 'px', visibility: pos ? 'visible' : 'hidden' }}
+    onMouseDown=${e => e.stopPropagation()} onClick=${e => e.stopPropagation()} onWheel=${e => e.stopPropagation()}>
+    <div className="woven-popup-title"><strong>${title}</strong><${WovenIconButton} icon="close" label=${closeLabel || 'Close'} onClick=${onClose}/></div>
+    ${children}
+  </div>`, document.body);
+}
+// Add (insert text, a frame or a component) lives in the Layers panel, which
+// both surfaces always mount; any Add button opens it there, beside itself.
+function wovenOpenAdd(anchor) { window.dispatchEvent(new CustomEvent('woven:add-open', { detail: { anchor } })); }
+
 function WovenSelectionTools({ element, picked, onCommand, onStyle }) {
   const [position, setPosition] = useState("after");
   const [error, setError] = useState("");
   const [property, setProperty] = useState("color");
   const [variablesOpen, setVariablesOpen] = useState(false);
-  const [swapOpen, setSwapOpen] = useState(false);
+  const [swapAnchor, setSwapAnchor] = useState(null);
+  const swapOpen = !!swapAnchor, setSwapOpen = () => setSwapAnchor(null);
+  const closeSwap = React.useCallback(() => setSwapAnchor(null), []);
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [, setSessionTick] = useState(0);
@@ -321,7 +367,7 @@ function WovenSelectionTools({ element, picked, onCommand, onStyle }) {
     <div className="woven-inspector-header"><strong>Design</strong>
       <span className="woven-inspector-status">${session?.saving ? "Saving..." : session?.dirty ? "Unsaved" : ""}</span>
       <${WovenIconButton} icon="variables" label="Variables" active=${variablesOpen} onClick=${() => setVariablesOpen(v => !v)}/>
-      <button className="woven-insert-trigger" type="button" onClick=${() => wovenFindSet({tab:'library'})}><${WovenInspectorIcon} name="plus"/>Add</button>
+      <button className="woven-insert-trigger" type="button" onClick=${e => wovenOpenAdd(e.currentTarget)}><${WovenInspectorIcon} name="plus"/>Add</button>
     </div>
     <div className="woven-selection-heading"><${WovenInspectorIcon} name=${current ? "instance" : "frame"}/>
       <strong title=${picked?.label || selectionName}>${selectionName}</strong>
@@ -332,15 +378,14 @@ function WovenSelectionTools({ element, picked, onCommand, onStyle }) {
       <${WovenIconButton} icon="cut" label="Cut" disabled=${isRoot} onClick=${() => perform("cut")}/>
       <${WovenIconButton} icon="paste" label="Paste" onClick=${() => perform("paste", { position })}/>
       <${WovenIconButton} icon="duplicate" label="Duplicate" disabled=${isRoot} onClick=${() => perform("duplicate")}/>
-      <${WovenIconButton} icon="replace" label="Switch component" active=${swapOpen} disabled=${isRoot} onClick=${() => setSwapOpen(v => !v)}/>
+      <${WovenIconButton} icon="replace" label="Switch component" active=${swapOpen} disabled=${isRoot} onClick=${e => { const at = e.currentTarget; setSwapAnchor(a => a ? null : at); }}/>
       <span className="woven-selection-kind" title=${matched ? "Design-system component: " + matched.name : undefined}>${current ? "Component instance" : matched ? matched.title : element.tagName.toLowerCase()}</span>
     </div>
-    ${swapOpen && !isRoot && html`<div className="woven-edit-swap woven-edit-drawer">
-      <div className="woven-section-heading"><strong>Switch component</strong><${WovenIconButton} icon="close" label="Close component list" onClick=${() => setSwapOpen(false)}/></div>
+    ${swapOpen && !isRoot && html`<${WovenPopup} anchor=${swapAnchor} title="Switch component" closeLabel="Close component list" onClose=${closeSwap} className="woven-edit-swap">
       <small className="woven-edit-note">${current ? "Swaps this instance. Its text and style overrides stay." : "Replaces " + selectionName + " with the component you pick."}</small>
-      <${WovenComponentPicker} key=${WovenEdit.identify(element)} doc=${element.ownerDocument} lib=${lib} scopes=${true} onPick=${swap}
+      <${WovenComponentPicker} key=${WovenEdit.identify(element)} doc=${element.ownerDocument} lib=${lib} scopes=${true} autoFocus=${true} onPick=${swap}
         initialQuery=${current ? (current.name || "").split(" / ")[0] : matched ? matched.title : ""}/>
-    </div>`}
+    <//>`}
     ${session?.error && html`<div role="alert" className="woven-edit-error">${session.error}
       <div className="woven-edit-actions">
         ${!session.baselineReady && html`<button onClick=${() => WovenEdit.retry(element.ownerDocument).catch(() => {})}>Retry editing services</button>`}
@@ -1055,7 +1100,9 @@ function WovenPropertiesPanel({ picked, styles, computedStyles, onStyle, onNavig
 // Elements a layer cannot be dropped into.
 const WOVEN_NO_CHILDREN = /^(INPUT|IMG|BR|HR|AREA|BASE|LINK|META|SOURCE|TRACK|WBR|EMBED|PARAM|COL|TEXTAREA|SELECT|SVG|CANVAS|IFRAME|VIDEO|AUDIO|PICTURE|OBJECT)$/i;
 function WovenLayersPanel({ element, onNavigate, find, onCommand }) {
-  const library=useWovenComponentLibrary(element,{ds:wovenFindMemo.tab==='library',project:wovenFindMemo.tab==='library'});
+  const [addAnchor,setAddAnchor]=useState(null);
+  const closeAdd=React.useCallback(()=>setAddAnchor(null),[]);
+  const library=useWovenComponentLibrary(element,{ds:!!addAnchor,project:!!addAnchor});
   const [libraryPosition,setLibraryPosition]=useState('after');
   const [libraryError,setLibraryError]=useState('');
   const [query, setQuery] = useState('');
@@ -1092,6 +1139,18 @@ function WovenLayersPanel({ element, onNavigate, find, onCommand }) {
     WovenComponents.prime(doc, apiUrl).then(() => { if (live) refresh(n => n + 1); });
     return () => { live = false; };
   }, [doc]);
+  // An Add button anywhere opens the popup here. With the preview overlay
+  // open over the canvas, only the overlay's own panel answers.
+  useEffect(() => {
+    const open = e => {
+      const overlay = document.querySelector('.zoom-overlay');
+      if (overlay && !overlay.contains(ref.current)) return;
+      const anchor = e.detail?.anchor;
+      setLibraryError(''); setAddAnchor(prev => prev === anchor ? null : anchor);
+    };
+    window.addEventListener('woven:add-open', open);
+    return () => window.removeEventListener('woven:add-open', open);
+  }, []);
   // Drag a layer onto another row: before it, after it, or inside it. The
   // same drop serves a drag that starts on the page (the canvas picker reads
   // `__wovenLayers` off the tree element under the pointer).
@@ -1236,23 +1295,24 @@ function WovenLayersPanel({ element, onNavigate, find, onCommand }) {
     else if (e.key === 'ArrowLeft') { if (row.children.length && row.open) toggle(row); else focus(rows.findIndex(n => n.id === row.parentId)); }
     else onNavigate(row.el);
   };
-  const tab = wovenFindMemo.tab;
+  const tab = wovenFindMemo.tab === 'find' ? 'find' : 'layers';
   const tabs = html`<div className="woven-layers-header" role="tablist" aria-label="Layers panel">
-    ${[['layers', 'Layers'], ['library','Library'], ['find', 'Find']].map(([id, label]) => html`<button key=${id} type="button" role="tab" className="woven-layers-tab"
+    ${[['layers', 'Layers'], ['find', 'Find']].map(([id, label]) => html`<button key=${id} type="button" role="tab" className="woven-layers-tab"
       aria-selected=${tab === id} onClick=${() => setFind({ tab: id })}>${label}</button>`)}
   </div>`;
-  if(tab==='library')return html`<div className="woven-layers" ref=${ref}>${tabs}
-    <div className="woven-edit-library woven-section-content">
+  // Add: a popup beside the button that opened it; the panel keeps its tab.
+  const adding = addAnchor && html`<${WovenPopup} anchor=${addAnchor} title="Add" closeLabel="Close insert" onClose=${closeAdd} className="woven-edit-library">
       <label className="woven-labeled-row">Insert <select aria-label="Insert position" value=${libraryPosition} onChange=${e=>setLibraryPosition(e.target.value)}><option value="before">Before selection</option><option value="after">After selection</option><option value="inside">Inside selection</option></select></label>
       <small className="woven-edit-note">Inserts ${libraryPosition} ${element?.tagName?.toLowerCase() || 'selection'} using its CSS layout.</small>
-      <div className="woven-edit-actions">${[['Text','<p>Text</p>'],['Frame','<div style="display:flex;gap:8px;padding:16px;min-width:80px;min-height:48px"></div>']].map(([label,markup])=>html`<button onClick=${async()=>{try{await onCommand('insert',{html:markup,position:libraryPosition});}catch(e){setLibraryError(e.message);}}}>${label}</button>`)}</div>
-      <${WovenComponentPicker} doc=${doc} lib=${library} scopes=${true} onPick=${async definition=>{try{await onCommand('insert-component',{definition,position:libraryPosition});}catch(e){setLibraryError(e.message);}}}/>
+      <div className="woven-edit-actions">${[['Text','<p>Text</p>'],['Frame','<div style="display:flex;gap:8px;padding:16px;min-width:80px;min-height:48px"></div>']].map(([label,markup])=>html`<button key=${label} onClick=${async()=>{try{await onCommand('insert',{html:markup,position:libraryPosition});}catch(e){setLibraryError(e.message);}}}>${label}</button>`)}</div>
+      <${WovenComponentPicker} doc=${doc} lib=${library} scopes=${true} autoFocus=${true} onPick=${async definition=>{try{await onCommand('insert-component',{definition,position:libraryPosition});}catch(e){setLibraryError(e.message);}}}/>
       ${library.libraryError && html`<div role="alert" className="woven-edit-error">${library.libraryError}<button onClick=${library.retryLibrary}>Retry component library</button></div>`}
       ${library.dsError && html`<div role="alert" className="woven-edit-error">${library.dsError}<button onClick=${library.retryDs}>Retry design system</button></div>`}
       ${libraryError && html`<div role="alert" className="woven-edit-error">${libraryError}</div>`}
-    </div></div>`;
+    <//>`;
   if (tab === 'find') return html`<div className="woven-layers" ref=${ref}>${tabs}
     <${WovenFindPanel} doc=${doc} find=${find} memo=${wovenFindMemo} setFind=${setFind} onNavigate=${findNavigate}/>
+    ${adding}
   </div>`;
   return html`<div className="woven-layers" ref=${ref}>
     ${tabs}
@@ -1266,6 +1326,7 @@ function WovenLayersPanel({ element, onNavigate, find, onCommand }) {
       ${!rows.length && html`<small>No matching layers.</small>`}
     </div>
     ${moveError && html`<div role="alert" className="woven-edit-error">${moveError}<button onClick=${() => setMoveError('')}>Dismiss</button></div>`}
+    ${adding}
   </div>`;
 }
 

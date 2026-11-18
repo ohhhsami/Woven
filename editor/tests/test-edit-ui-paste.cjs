@@ -74,7 +74,7 @@ const server = http.createServer(async (req,res)=>{
     assert.equal(await logo.getAttribute('src'), '../../design-systems/woven/assets/logo.svg');
     await page.waitForFunction(()=>[...document.querySelector('.zoom-overlay iframe').contentDocument.querySelectorAll('[data-ds-paste] img')].every(i=>i.complete&&i.naturalWidth>0));
     const baked = await frame.locator('[data-ds-paste]').evaluateAll(ns => ns.map(n => n.outerHTML).join('\n'));
-    await page.getByRole('tab',{name:'Layers',exact:true}).click();
+    await page.getByRole('button',{name:'Close insert'}).click();
     await page.getByRole('button',{name:'Save',exact:true}).click();
     await page.waitForFunction(()=>document.querySelector('.zoom-tool-save').dataset.dirty==='false');
     assert.ok(/<script data-th-patch="1">/.test(source), 'the inserts are saved as editor edits');

@@ -143,7 +143,7 @@ const server = http.createServer(async (req, res) => {
     }
     assert.equal(await frame.locator('[data-ds="button"].btn--primary').count(), 1);
     assert.equal(await frame.locator('[data-ds="filter-chip"]').count(), 1);
-    await page.getByRole('tab', { name: 'Layers', exact: true }).click();
+    await page.getByRole('button',{name:'Close insert'}).click();
     const placed = await frame.locator('main > [data-ds]').evaluateAll(ns => ns.map(n => n.getAttribute('data-ds')));
     assert.deepEqual([...placed].sort(), ['button', 'card', 'filter-chip']);
     await save(page);

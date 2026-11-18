@@ -77160,7 +77160,7 @@ function ZoomOverlay({ filePath, branch, sourceNode, data, setData, onClose, onR
         </button>
         ${t.sepAfter && html`<div key=${t.id + "-sep"} className="zoom-toolbar-sep" role="separator"/>`}
       `)}
-      <button className="zoom-tool" aria-label="Insert" title="Insert text, frame or component" onClick=${()=>{chooseTool('select');wovenFindSet({tab:'library'});}}><${Icon.Plus}/></button>
+      <button className="zoom-tool" aria-label="Insert" title="Insert text, frame or component" onClick=${(e)=>{const at=e.currentTarget;chooseTool('select');setTimeout(()=>wovenOpenAdd(at),0);}}><${Icon.Plus}/></button>
       <div className="zoom-toolbar-spacer"/>
       <button
         className="zoom-tool zoom-tool-save"

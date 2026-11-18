@@ -124,7 +124,7 @@ const server = http.createServer(async (req,res)=>{
     await page.getByRole('button',{name:'Add',exact:true}).click();
     await page.getByRole('button',{name:'Retry component library'}).waitFor();
     assert.ok((await page.locator('.woven-edit-error').innerText()).includes('Restart Woven'));
-    assert.ok(!(await page.locator('.woven-inspector').innerText()).includes('Unexpected token'));
+    assert.ok(!(await page.locator('.woven-popup').innerText()).includes('Unexpected token'));
     componentsUnavailable=false;
     await page.getByRole('button',{name:'Retry component library'}).click();
     await page.waitForFunction(()=>!document.querySelector('.woven-edit-error'));
@@ -135,7 +135,7 @@ const server = http.createServer(async (req,res)=>{
     assert.equal(await frame.locator('[data-woven-component]').count(),1);
     assert.equal(await frame.locator('[data-woven-component]').evaluate(n=>JSON.parse(n.getAttribute('data-woven-definition')).dsVersion),'live-2');
     await page.waitForFunction(()=>getComputedStyle(document.querySelector('.zoom-overlay iframe').contentDocument.querySelector('[data-woven-component]')).backgroundColor==='rgb(12, 110, 90)');
-    await page.getByRole('tab',{name:'Layers',exact:true}).click();
+    await page.getByRole('button',{name:'Close insert'}).click();
     await page.getByLabel('Component text part-1').fill('My label');
     await page.getByLabel('Component text part-1').press('Tab');
     galleryRevision=3;
@@ -196,7 +196,6 @@ const server = http.createServer(async (req,res)=>{
     await page.getByLabel('Bind variable',{exact:true}).selectOption('--space');
     assert.equal(await workflowFrame.locator('p').last().evaluate(n=>n.style.padding),'var(--space)');
     await page.getByRole('button',{name:'Close variables'}).click();
-    await page.getByRole('tab',{name:'Layers',exact:true}).click();
     await page.getByRole('treeitem',{name:'Main',exact:true}).click();
     await page.getByRole('button',{name:'Grid layout',exact:true}).click();
     await page.locator('.woven-inspector-more > summary').click();

@@ -39004,6 +39004,10 @@ button.critique-row:hover .critique-row-go { color: var(--text-muted); }
 .woven-inspector .woven-selection-actions .woven-icon-button:disabled { opacity: .45; cursor: default; }
 .woven-selection-kind { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Layers: where a dragged layer will land. */
+/* Add / Switch component popup (WovenPopup): above the app chrome, scrolls inside. */
+.zoom-popover.woven-popup { z-index: 9650; padding: 10px; display: grid; gap: 8px; max-height: calc(100vh - 16px); overflow: auto; }
+.woven-popup-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
+.woven-popup .woven-edit-component-list { max-height: min(52vh, 460px); }
 .zoom-hover-ring.is-component { border-color: #9747ff; outline-color: #9747ff; }
 .woven-layer-row.is-drop-before { box-shadow: inset 0 2px 0 var(--accent, #3b82f6); }
 .woven-layer-row.is-drop-after { box-shadow: inset 0 -2px 0 var(--accent, #3b82f6); }

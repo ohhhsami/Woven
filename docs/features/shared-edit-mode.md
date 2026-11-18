@@ -190,6 +190,9 @@ component links and variable bindings. Each pasted descendant remains editable.
 Pasting again does not change the clipboard. Removing an earlier pasted sibling
 reconnects the anchors of later copies when commands are saved.
 
+Add and Switch component open as a popup beside the panel their button sits
+in; the Layers panel keeps its tab (Layers or Find). Escape or a press outside
+closes it, and Add stays open across several inserts.
 Add supports Text, Frame, design-system components, and project components.
 Insert position is explicit: before, after, or inside the selection. Invalid
 HTML nesting is rejected or moved to a valid sibling anchor. Typing fields retain
