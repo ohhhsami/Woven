@@ -1,18 +1,36 @@
-"""Image bytes a chat log does not keep: a subagent's own image reads.
+"""Image bytes the Caretaker's chat logs do not keep: a subagent's own image reads.
 
-A subagent that Reads screenshots (a visual-verifier) gets each image back as
-base64 in its tool_result. Nothing shows them: the chat renders a subagent's
-work only as its Tasks & subagents entry, and the subagent hands its verdict
-back as text. Kept, each read costs 300 to 600 KB in memory, on every SSE
-replay and in the chat JSONL that each daemon start rescans (one system log
-reached 1.5 GB, 99% of it these images).
+A Caretaker subagent that Reads screenshots (a visual-verifier) gets each image
+back as base64 in its tool_result. Nothing shows them: the chat renders a
+subagent's work only as its Tasks & subagents entry, and the subagent hands its
+verdict back as text. Kept, each read costs 300 to 600 KB in memory, on every
+SSE replay and in the chat JSONL that each daemon start rescans (the Caretaker
+log reached 1.5 GB, 99% of it these images).
 
-The daemon applies omit_subagent_images to every event it appends
-(RunState.append); slim_log applies the same rule to a log written before that.
-The thread's own tool_result images stay: the chat shows those inline.
+Caretaker threads only (applies_to). Normal Woven chats keep every image.
+The daemon applies omit_subagent_images to every event a Caretaker run appends
+(RunState.append); slim_log applies the same rule to a Caretaker log written
+before that. The thread's own tool_result images stay: the chat shows them.
 """
 import json
 import os
+
+# The Caretaker's manager thread and its workers' transcripts
+# (caretaker.WORKER_SECTION), both under <workspace>/.system-chats/.
+CARETAKER_SECTIONS = ("caretaker", "caretaker-work")
+
+
+def applies_to(scope, section) -> bool:
+    """Whether a run's chat log drops its subagents' image bytes."""
+    return scope == "system" and section in CARETAKER_SECTIONS
+
+
+def is_caretaker_log(path: str) -> bool:
+    """<workspace>/.system-chats/<a Caretaker section>.jsonl"""
+    path = os.path.abspath(path)
+    name = os.path.basename(path)
+    return (os.path.basename(os.path.dirname(path)) == ".system-chats"
+            and name.endswith(".jsonl") and name[:-len(".jsonl")] in CARETAKER_SECTIONS)
 
 
 def omit_subagent_images(sidechain_ids: set, data: dict) -> dict:
@@ -48,9 +66,9 @@ def omit_subagent_images(sidechain_ids: set, data: dict) -> dict:
 
 
 def slim_log(src: str, dst: str = None) -> dict:
-    """Stream `src` (a chat JSONL, any size) and apply omit_subagent_images to
-    every line, per run. Writes the result to `dst` when given; never touches
-    `src`. Lines it does not change are copied byte for byte, unparseable ones
+    """Stream `src` (a Caretaker chat JSONL, any size) and apply
+    omit_subagent_images to every line, per run. Writes the result to `dst`
+    when given; never touches `src`. Lines it does not change are copied byte for byte, unparseable ones
     included. Returns {lines, slimmed, images, srcBytes, dstBytes}."""
     ids_by_run = {}
     stats = {"lines": 0, "slimmed": 0, "images": 0, "srcBytes": os.path.getsize(src), "dstBytes": 0}

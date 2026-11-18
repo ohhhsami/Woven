@@ -12932,8 +12932,9 @@ class RunState:
                  # vs write after a respawn, then clears it. A miss there means
                  # the resume did not rebuild a byte-identical prefix.
                  "_resume_probe",
-                 # Ids of tool calls a subagent made (sidechain tool_use). Their
-                 # tool_results keep no image bytes: see chat_images.py.
+                 # Ids of tool calls a subagent made (sidechain tool_use). In a
+                 # Caretaker thread their tool_results keep no image bytes:
+                 # see chat_images.py.
                  "sidechain_tool_ids")
 
     def __init__(self, run_id, proc, agent_id, branch, kind, title, project_id=None, project_root=None):
@@ -13087,7 +13088,8 @@ class RunState:
     def append(self, ev_type: str, data) -> None:
         derived = None
         with self.lock:
-            if ev_type == "agent" and isinstance(data, dict):
+            if (ev_type == "agent" and isinstance(data, dict)
+                    and chat_images.applies_to(self.scope, self.section)):
                 data = chat_images.omit_subagent_images(self.sidechain_tool_ids, data)
             if ev_type == "agent" and isinstance(data, dict) and not data.get("stale"):
                 derived = run_jobs.observe(self.jobs, data, self.agent_id)
@@ -14124,7 +14126,7 @@ def _normalize_frame(agent_id: str, frame: dict) -> list:
                     event["images"] = images
                 # A subagent's tool results stream on the same stdout with
                 # parent_tool_use_id set, like its assistant frames: tag them
-                # the same way (RunState.append drops their image bytes,
+                # the same way (a Caretaker run drops their image bytes,
                 # see chat_images.py).
                 if frame.get("parent_tool_use_id"):
                     event["parentToolUseId"] = frame["parent_tool_use_id"]

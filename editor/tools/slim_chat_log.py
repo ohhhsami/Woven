@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Drop a subagent's image bytes from a chat log written before the daemon
-stopped keeping them (see editor/chat_images.py for the rule).
+"""Drop a subagent's image bytes from a Caretaker chat log written before the
+daemon stopped keeping them (see editor/chat_images.py for the rule). Only
+<workspace>/.system-chats/caretaker*.jsonl: normal Woven chats keep every image.
 
     python3 editor/tools/slim_chat_log.py <log.jsonl>           # report only
     python3 editor/tools/slim_chat_log.py <log.jsonl> --write   # + <log.jsonl>.slim
@@ -8,7 +9,7 @@ stopped keeping them (see editor/chat_images.py for the rule).
 
 The report and --write never change the log. --write puts the slim copy next
 to it as <log>.jsonl.slim (not *.jsonl, so the daemon never reads it as a chat
-log). --swap renames the log to <log>.jsonl.pre-slim and moves the slim copy
+log). --swap keeps the log as <log>.jsonl.pre-slim and moves the slim copy
 in its place; the original stays until you delete it. Swap while the thread
 is idle (best: daemon stopped): it refuses if the log grew during the pass.
 """
@@ -31,6 +32,9 @@ def main(argv=None):
     ap.add_argument("--swap", action="store_true", help="write, then swap the slim copy in")
     a = ap.parse_args(argv)
     src = os.path.abspath(a.log)
+    if not chat_images.is_caretaker_log(src):
+        sys.exit(f"{src} is not a Caretaker log (.system-chats/{'|'.join(chat_images.CARETAKER_SECTIONS)}.jsonl):"
+                 " normal chats keep their images")
     slim, kept = src + ".slim", src + ".pre-slim"
     if a.swap and os.path.exists(kept):
         sys.exit(f"{kept} already exists: delete or move it first")

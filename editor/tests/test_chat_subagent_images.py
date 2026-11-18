@@ -1,9 +1,11 @@
-"""A subagent's image reads keep no base64 in memory or in the chat JSONL.
+"""In a Caretaker thread a subagent's image reads keep no base64 in memory or
+in the chat JSONL.
 
 A visual-verifier subagent Reading screenshots returns each image as base64 in
 its tool_result. Nothing renders a subagent's own results, so persisting them
-only grew a system log to 1.5 GB that every daemon start rescans. The thread's
-own image results stay: the chat shows those inline. No CLI or model calls.
+only grew the Caretaker log to 1.5 GB that every daemon start rescans. Normal
+Woven chats keep every image, and so does the thread's own image results. No
+CLI or model calls.
 
 Run from editor/: python3 -m unittest tests.test_chat_subagent_images
 """
@@ -17,6 +19,7 @@ from unittest.mock import patch
 _EDITOR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, _EDITOR)
 sys.path.insert(0, os.path.join(_EDITOR, "tools"))
+import caretaker  # noqa: E402
 import chat_images  # noqa: E402
 import serve  # noqa: E402
 import slim_chat_log  # noqa: E402
@@ -94,6 +97,26 @@ class SubagentImageTests(unittest.TestCase):
         self.assertNotIn("sidechain", res)
         self.assertNotIn("omittedImages", res)
 
+    def test_worker_transcripts_are_caretaker_too(self):
+        self.assertIn(caretaker.WORKER_SECTION, chat_images.CARETAKER_SECTIONS)
+        self.st.section = caretaker.WORKER_SECTION
+        self.feed(_assistant_tool_use("toolu_w", parent="toolu_agent"))
+        self.feed(_user_image_result("toolu_w", parent="toolu_agent"))
+        [res] = [e["data"] for e in self.st.events if e["data"].get("type") == "tool_result"]
+        self.assertNotIn("images", res)
+
+    def test_normal_chats_keep_subagent_images(self):
+        for scope, section in ((None, None), ("system", "design-systems")):
+            st = serve.RunState("si%014d" % 2, None, "claude", "main", "freeform", "Chat",
+                                project_root=self.tmp.name)
+            st.scope, st.section = scope, section
+            for frame in (_assistant_tool_use("toolu_n", parent="toolu_agent"),
+                          _user_image_result("toolu_n", parent="toolu_agent")):
+                for ev in serve._normalize_frame("claude", frame):
+                    st.append("agent", ev)
+            [res] = [e["data"] for e in st.events if e["data"].get("type") == "tool_result"]
+            self.assertEqual(res["images"], [{"mediaType": "image/png", "data": B64}], section)
+
     def test_slim_log_rehydrates(self):
         self.st.append("status", {"label": "spawned", "agentId": "claude"})
         self.st.append("agent", {"type": "status", "label": "starting", "sessionId": "sess-1"})
@@ -113,7 +136,8 @@ class SlimLogTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.log = os.path.join(self.tmp.name, "caretaker.jsonl")
+        os.makedirs(os.path.join(self.tmp.name, ".system-chats"))
+        self.log = os.path.join(self.tmp.name, ".system-chats", "caretaker.jsonl")
         img = [{"mediaType": "image/png", "data": B64}]
         rows = [
             {"runId": "r1", "data": {"type": "tool_use", "id": "t_sub", "name": "Read", "sidechain": True,
@@ -152,6 +176,17 @@ class SlimLogTests(unittest.TestCase):
         self.assertFalse(os.path.exists(self.log + ".slim"))
         with self.assertRaises(SystemExit):
             slim_chat_log.main([self.log, "--swap"])   # never overwrites a kept original
+
+    def test_refuses_a_normal_chat_log(self):
+        chat = os.path.join(self.tmp.name, "proj", "editor", "chat.jsonl")
+        os.makedirs(os.path.dirname(chat))
+        with open(self.log, "rb") as src, open(chat, "wb") as dst:
+            dst.write(src.read())
+        with self.assertRaises(SystemExit):
+            slim_chat_log.main([chat, "--swap"])
+        with open(chat, "rb") as f:
+            self.assertEqual(f.read(), self.original)
+        self.assertEqual(os.listdir(os.path.dirname(chat)), ["chat.jsonl"])
 
 
 if __name__ == "__main__":
