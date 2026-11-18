@@ -46741,9 +46741,11 @@ function WorkflowNodeStagePill({ nodeId }) {
       const node = document.querySelector('.workflow-node[data-node-id="' + anchorId + '"]');
       if (node) {
         const r = node.getBoundingClientRect();
+        // Whether the node's floating strip is up: the pill stacks above it.
+        const strip = !!document.querySelector('.workflow-node-top-actions[data-node-id="' + anchorId + '"]');
         if (!last || last.top !== r.top || last.right !== r.right
-            || last.width !== r.width || last.height !== r.height) {
-          last = { top: r.top, right: r.right, width: r.width, height: r.height };
+            || last.width !== r.width || last.height !== r.height || last.strip !== strip) {
+          last = { top: r.top, right: r.right, width: r.width, height: r.height, strip };
           setRect(last);
         }
       } else if (last) {
@@ -46765,8 +46767,21 @@ function WorkflowNodeStagePill({ nodeId }) {
   // rect.right - 32 .. rect.right, so the pill's left edge sits 6px past the
   // badge's right edge. Fall back to the wrap's top-left when there's no rect
   // yet so the user can still hit Save / Revert.
-  let pillLeft, pillTop;
-  if (rect) {
+  // A prototype frame has no badge: its floating strip (Play, Detach, code,
+  // share) ends flush at the frame's right edge, so the pill stacks ABOVE that
+  // strip, right-aligned with it, or takes the strip's place while the strip
+  // is down (frame not selected).
+  const anchorEl = rect && document.querySelector('.workflow-node[data-node-id="' + (nodeId.includes(":") ? nodeId.split(":")[0] : nodeId) + '"]');
+  const overStrip = !!(anchorEl && anchorEl.classList.contains("workflow-node-proto"));
+  let pillLeft, pillTop, pillShift = null;
+  if (rect && overStrip) {
+    const PILL_H = 32, GAP = 6;
+    const stripTop = rect.top - 40 - nodeFloatingBarClearance(nodeId);
+    const stripUp = !!rect.strip;
+    pillLeft = rect.right;
+    pillTop  = Math.max(stripUp ? stripTop - GAP - PILL_H : stripTop, wrapRect.top + SLACK);
+    pillShift = "translateX(-100%)";
+  } else if (rect) {
     pillLeft = rect.right + SLACK;
     pillTop  = Math.max(rect.top - 40 - nodeFloatingBarClearance(nodeId), wrapRect.top + SLACK);
   } else {
@@ -46778,6 +46793,7 @@ function WorkflowNodeStagePill({ nodeId }) {
     top:  pillTop  + "px",
     left: pillLeft + "px",
     zIndex: 40,
+    ...(pillShift ? { transform: pillShift } : null),
   };
   const onSaveClick = (e) => {
     e.stopPropagation();
