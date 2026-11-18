@@ -53456,7 +53456,10 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
       if (n.locked && !includeLocked) return;     // locked = pointer-invisible
       const w = n.w || 200, h = n.h || 120;
       if (wx < n.x || wx > n.x + w || wy < n.y || wy > n.y + h) return;
-      const key = depth(n) * 1000000 + idx;
+      // The paint ladder is the stacking answer; the old depth + array-order
+      // key only stands in for a node the ladder does not know.
+      const pz = paintOrderRef.current && paintOrderRef.current.get(n.id);
+      const key = typeof pz === "number" ? pz : depth(n) * 1000000 + idx;
       if (n.kind === "section") { if (key > hitSectionKey) { hitSection = n.id; hitSectionKey = key; } }
       else                      { if (key > hitKey) { hit = n.id; hitKey = key; } }
     });
@@ -53706,23 +53709,28 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
     // ── select ── unified: wb items first (they draw on top), then nodes,
     // then the unified marquee that selects BOTH kinds.
     if (tool === "select") {
-      const hitId = wbHitTest(wbItemsRef.current, wp.x, wp.y, zoomRef.current, { order: paintOrderRef.current });
-      if (hitId) { wbSelectPointerDown(e, hitId); return; }
-      // Resolve the node under the pointer. Geometry (nodeHitAt) first; then fall
-      // back to the DOM ancestor's data-node-id - which catches a SECTION dragged
-      // by its title BAR (the bar sits ABOVE the node box, outside its AABB) and a
-      // TABLE dragged by its frame / move-grip. Without this they miss the AABB and
-      // drop through to a marquee. stopPropagation so the node's own bubble drag
-      // handler (section bar / table) doesn't ALSO fire and double-drag.
-      let nHit = nodeHitAt(wp.x, wp.y);
-      if (!nHit && e.target && e.target.closest) {
-        const domEl = e.target.closest("[data-node-id]");
-        const did = domEl && domEl.getAttribute("data-node-id");
-        // Locked nodes are skipped here too - otherwise a locked section's
-        // title bar (which sits outside the AABB nodeHitAt tests) stayed
-        // grabbable and the lock would read as broken.
-        if (did && (dataNodesRef.current || []).some(n => n && n.id === did && !n.locked)) nHit = did;
-      }
+      const order = paintOrderRef.current;
+      const hitId = wbHitTest(wbItemsRef.current, wp.x, wp.y, zoomRef.current, { order });
+      // Resolve the node under the pointer. The DOM target first: it is what
+      // is PAINTED under the pointer, so it sees a title bar that floats
+      // outside its node's box (prototype / frames / asset / section bars, a
+      // table's frame and move-grip). Geometry (nodeHitAt) tests boxes only,
+      // so a press on a bar lying over another node went to that other node.
+      // Geometry stays as the fallback for what the DOM cannot report: a
+      // section's body (pointer-events:none) and whatever sits under a wb item.
+      let nHit = null;
+      const domEl = e.target && e.target.closest ? e.target.closest("[data-wb-id], [data-node-id]") : null;
+      const did = domEl && domEl.getAttribute("data-node-id");
+      // Locked nodes are skipped here too - otherwise a locked section's
+      // title bar stayed grabbable and the lock would read as broken.
+      if (did && (dataNodesRef.current || []).some(n => n && n.id === did && !n.locked)) nHit = did;
+      if (!nHit) nHit = nodeHitAt(wp.x, wp.y);
+      // Both families under the pointer: the one painted on top takes the
+      // press. A wb item lying under a node is hidden there.
+      const nodeOnTop = hitId && nHit && (order.get(nHit) ?? -1) > (order.get(hitId) ?? -1);
+      if (hitId && !nodeOnTop) { wbSelectPointerDown(e, hitId); return; }
+      // stopPropagation so the node's own bubble drag handler (title bar /
+      // table) doesn't ALSO fire and double-drag.
       if (nHit) { e.stopPropagation(); nodeSelectPointerDown(e, nHit); return; }
       setMarquee({
         x0: wp.x, y0: wp.y, x1: wp.x, y1: wp.y,
@@ -66800,19 +66808,25 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
                 && !(e.target.closest && e.target.closest('[data-wb-id="' + editingWbIdRef.current + '"]'))) {
               commitWbEditingNowRef.current && commitWbEditingNowRef.current();
             }
-            // Whiteboard items PAINT above every node (the wb layer is the
-            // canvas's last child), so they get FIRST claim on the pointer in
-            // build mode too - same visual-truth rule as whiteboard mode.
-            // They're pointer-events:none in build mode, so the DOM target is
-            // the node underneath and only a geometric test can see them;
+            // A whiteboard item painted over a node gets the press in build
+            // mode too - same visual-truth rule as whiteboard mode. Items are
+            // pointer-events:none in build mode, so the DOM target is the node
+            // under the pointer and only a geometric test can see them;
             // without this, a sticky sitting on a table/prompt was
-            // unselectable outside whiteboard mode. Pan gestures + form
-            // controls keep priority (the exemptions above already returned).
+            // unselectable outside whiteboard mode. The two families share one
+            // paint ladder, so an item lying UNDER that node is hidden there
+            // and the press stays with the node. Pan gestures + form controls
+            // keep priority (the exemptions above already returned).
             if (e.button === 0 && !e.altKey && !e.metaKey && !e.ctrlKey && !spaceHeld
                 && !e.target.closest("input, textarea, select, [contenteditable], button, .workflow-wb-handle, .workflow-group-handle, .workflow-node-section-resize, .workflow-node-resize-corner, .workflow-port-zone, .workflow-edge-hit")) {
               const wpGrab = screenToWorld(e.clientX, e.clientY);
               const wbGrabId = wbHitTest(wbItemsRef.current, wpGrab.x, wpGrab.y, zoom, { order: paintOrderRef.current });
-              if (wbGrabId) {
+              const overEl = wbGrabId ? e.target.closest("[data-node-id]") : null;
+              const overId = overEl && overEl.getAttribute("data-node-id");
+              const nodeOnTop = !!overId
+                && (dataNodesRef.current || []).some(n => n && n.id === overId && !n.locked)
+                && (paintOrderRef.current.get(overId) ?? -1) > (paintOrderRef.current.get(wbGrabId) ?? -1);
+              if (wbGrabId && !nodeOnTop) {
                 // Stop the capture DESCENT: in build mode the DOM target is
                 // the node underneath (items are pointer-events:none), so the
                 // node's own onMouseDownCapture select would fire next and
