@@ -11658,7 +11658,7 @@ body[data-wf-bulk-active="true"] .workflow-node-bulk-check { opacity: 1; }
    own rounded edge + shadow no longer pokes past the now-squared content.
    Mirrors the body corner-squaring; only the floating-bar node kinds. */
 .workflow-node-asset:hover, .workflow-node-asset[data-selected="true"],
-.workflow-node-proto:hover, .workflow-node-proto[data-selected="true"], .workflow-node-proto[data-playing="true"],
+.workflow-node-proto:hover, .workflow-node-proto[data-selected="true"],
 .workflow-node-frames:hover, .workflow-node-frames[data-selected="true"] {
   border-top-left-radius: 0;
   border-top-right-radius: 0;
@@ -12366,7 +12366,8 @@ body:not([data-wf-no-simplify]) .workflow-node-fmttext[data-quiet="bare"]:not(:h
    it the running page for a while. The playing frame carries the accent so it
    is clear which frame takes clicks as a page and not as edits. */
 /* The ring itself is the selection ring (bar + page + versions, below) drawn
-   in the full accent, so it wraps the bar the playing frame keeps up. */
+   in the full accent. Unhovered and unselected, the bar is hidden, so the
+   page box closes the ring on its own top edge. */
 .workflow-node-pin-miss {
   flex: 0 0 auto;
   font: 500 11px var(--font-mono);
@@ -12516,8 +12517,7 @@ body:not([data-wf-no-simplify]) .workflow-node-fmttext[data-quiet="bare"]:not(:h
 }
 /* Square the body corners that meet an attached bar on reveal. */
 .workflow-node-proto:hover .workflow-node-iframe-scale,
-.workflow-node-proto[data-selected="true"] .workflow-node-iframe-scale,
-.workflow-node-proto[data-playing="true"] .workflow-node-iframe-scale {
+.workflow-node-proto[data-selected="true"] .workflow-node-iframe-scale {
   border-top-left-radius: 0;
   border-top-right-radius: 0;
 }
@@ -12526,8 +12526,7 @@ body:not([data-wf-no-simplify]) .workflow-node-fmttext[data-quiet="bare"]:not(:h
   border-bottom-left-radius: 0;
   border-bottom-right-radius: 0;
 }
-/* A playing frame keeps its bar, selected or not: it must always show Stop. */
-.workflow-node-proto:not(:hover):not([data-selected="true"]):not([data-playing="true"]) > .workflow-node-bar {
+.workflow-node-proto:not(:hover):not([data-selected="true"]) > .workflow-node-bar {
   opacity: 0;
   pointer-events: none;
 }
@@ -12536,11 +12535,6 @@ body:not([data-wf-no-simplify]) .workflow-node-fmttext[data-quiet="bare"]:not(:h
 .workflow-node-proto > .workflow-node-bar > .workflow-node-bar-menu,
 .workflow-node-proto > .workflow-node-bar > .workflow-node-close { flex: none; }
 .workflow-node-bar-menu { display: inline-flex; }
-/* Play turns into Stop, in the accent the playing frame's border carries. */
-.workflow-node-proto .workflow-node-action-play.is-active {
-  background: var(--accent-soft);
-  color: var(--accent-text);
-}
 /* A detached frame shows its own copy of the page: a dashed edge and the
    accent on its label and Apply set it apart from the shared frames. */
 .workflow-node-proto[data-proto-detached="true"] .workflow-node-iframe-scale::before {
@@ -12557,7 +12551,7 @@ body:not([data-wf-no-simplify]) .workflow-node-fmttext[data-quiet="bare"]:not(:h
   inset: 2px;
 }
 .workflow-node-proto[data-proto-detached="true"] .workflow-node-label,
-.workflow-node-proto .workflow-node-action-apply { color: var(--accent-text); }
+.workflow-node-top-action-apply { color: var(--accent-text); }
 .workflow-detach-apply .workflow-modal-row { grid-template-columns: 28px 1fr auto; }
 .workflow-detach-apply .workflow-modal-row[data-applied="true"] { opacity: 0.55; }
 .workflow-detach-note {
@@ -12805,6 +12799,11 @@ body:not([data-wf-no-simplify]) .workflow-node-fmttext[data-quiet="bare"]:not(:h
 .workflow-node-proto[data-playing="true"] .workflow-node-iframe-scale::after,
 .workflow-node-proto[data-playing="true"] .workflow-node-asset-versions::after {
   border-color: var(--accent);
+}
+.workflow-node-proto[data-playing="true"]:not(:hover):not([data-selected="true"]) .workflow-node-iframe-scale::after {
+  border-top-width: 2px;
+  border-top-left-radius: 10px;
+  border-top-right-radius: 10px;
 }
 
 /* Same spanning ring for FRAMES (group) nodes - floating bar + body, no bottom

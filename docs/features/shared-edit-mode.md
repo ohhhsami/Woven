@@ -54,22 +54,23 @@ as the authoring copy, so a click on the selected frame picks an element to
 edit; no mode has to be entered first. HTML assets, browser nodes and drafts
 still need selection mode.
 
-Every control of a frame sits on its title bar; nothing floats above it. Play
-is first on the bar. It swaps in the running page, starting from the pinned
-screen, and turns into Stop; the bar stays up for the whole Play, selected or
-not. Stop keeps the screen the user reached: it becomes the frame's pin and
-comes back as the authoring copy, ready to edit. A frame that never left its
-pin just returns to it. Play is refused while the frame has unsaved edits.
-While playing, the bar also carries New frame, Back, Forward and Home. New
-frame adds a prototype node next to this one pinned to the reached screen, so
-one prototype can be laid out as several frames, one per screen or use case.
+Play sits first in the strip of buttons that floats above the selected frame,
+with Detach (or Apply and Re-attach on a detached frame), code and share. It
+swaps in the running page, starting from the pinned screen, and turns into
+Stop; the strip stays up for the whole Play, selected or not. Stop keeps the
+screen the user reached: it becomes the frame's pin and comes back as the
+authoring copy, ready to edit. A frame that never left its pin just returns to
+it. Play is refused while the frame has unsaved edits. While playing, the
+strip also carries New frame, Back, Forward and Home. New frame adds a
+prototype node next to this one pinned to the reached screen, so one prototype
+can be laid out as several frames, one per screen or use case. On a frame too
+narrow for the whole strip, Play, Stop, New frame, Detach and Apply remain.
 
-The right end of the bar holds code, share, the architecture views menu (user
-flow, information architecture, timeline and screen flows), zoom and the
-prototype tools. On a narrow frame that cluster folds into a More menu, then
-the label and the device toggle go, and on a very narrow frame Back, Forward,
-Home and Re-attach join the menu. Play, Stop, New frame, Detach, Apply and
-close always stay on the bar.
+The title bar holds the architecture views menu (user flow, information
+architecture, timeline and screen flows) and zoom, with the prototype tools.
+On a narrow frame the label and the device toggle go first, then that cluster
+folds into a More menu. The floating strips clear the title bar at its
+on-screen height, which follows the canvas zoom.
 
 A pin is `lockedState = { pathname, hash, search?, steps?, scroll? }`. A screen
 with its own address needs only the address. A state reached by using the page

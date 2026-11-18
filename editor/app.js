@@ -84458,17 +84458,15 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
 
   // Narrow-node handling for the floating title bar. The bar is pinned to the
   // node width (left:0; right:0); without this its flex children spill out past
-  // the node's right edge once the node is dragged narrow. The right-hand
-  // cluster (code / share / views / zoom / DS / manage / export / figma) folds
-  // into a ⋯ overflow menu first, then the label and the device toggle go,
-  // and on a very narrow frame the playing nav and Re-attach join the menu.
-  // Play / Stop, New frame, Detach / Apply and close always stay inline.
-  // Thresholds are in node-space px (the bar lays out in node space; canvas
-  // zoom scales the whole thing uniformly).
-  const barOverflow   = w < 640;
-  const barHideLabel  = w < 500;
-  const barHideDevice = w < 420;
-  const barTight      = w < 300;
+  // the node's right edge once the node is dragged narrow. We shed the lowest-
+  // value controls first (the path label, then the device toggle), and finally
+  // fold the right-hand cluster (views / zoom / DS / manage / export / figma)
+  // into a ⋯ overflow menu so nothing becomes unreachable - the close button
+  // always stays inline. Thresholds are in node-space px (the bar lays out in
+  // node space; canvas zoom scales the whole thing uniformly).
+  const barHideLabel  = w < 560;
+  const barHideDevice = w < 460;
+  const barOverflow   = w < 400;
   // Close the overflow menu on any outside pointer-down.
   useEffect(() => {
     if (!overflowOpen) return;
@@ -84515,9 +84513,9 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
     });
   }, [node.viewport, node.w, node.h, onChange]);
 
-  // Title-bar controls. Everything a frame does sits on its bar (no floating
-  // strip): Play / Stop and what playing offers on the left with Detach, the
-  // views and tools on the right.
+  // Title-bar controls: the architecture views and zoom sit with the frame's
+  // tools on its bar. Play, Detach, code and share float above the frame (see
+  // the top-action strip below).
   const barButton = (a) => html`
     <${HoverTip}
       key=${a.key}
@@ -84529,21 +84527,6 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
       onMouseDown=${(e) => e.stopPropagation()}
     >${a.icon}<//>
   `;
-  const playNav = html`
-    <${React.Fragment}>
-      ${barButton({ key: "back", cls: "workflow-node-action-nav", icon: html`<${Icon.Back}/>`, tip: "Back", aria: "Back", onClick: () => goBack() })}
-      ${barButton({ key: "forward", cls: "workflow-node-action-nav", icon: html`<${Icon.Forward}/>`,
-        tip: canGoForward ? "Forward" : "Forward - nothing to go forward to", aria: "Forward",
-        disabled: !canGoForward, onClick: () => goForward() })}
-      ${barButton({ key: "home", cls: "workflow-node-action-nav", icon: html`<${Icon.Home}/>`,
-        tip: "Home - the prototype's start page", aria: "Prototype home", onClick: () => goHome() })}
-    <//>
-  `;
-  const reattachButton = barButton({
-    key: "reattach", cls: "workflow-node-action-reattach", icon: html`<${Icon.Link}/>`,
-    tip: "Re-attach - back to the shared page", aria: "Re-attach to the shared page",
-    onClick: () => reattach(),
-  });
   // The architecture views and Screen flows share one menu.
   const viewItems = [
     onOpenPrototypeView && { key: "userflow", icon: html`<${Icon.Flow}/>`, label: "User flow", onClick: () => onOpenPrototypeView(node, "userflow") },
@@ -84555,16 +84538,6 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
   // its own button.
   const viewActions = (flat) => html`
     <${React.Fragment}>
-      ${onToggleCode && barButton({
-        key: "code", cls: "workflow-node-action-code", icon: html`<${Icon.Code}/>`,
-        tip: codeOpen ? "Hide code" : "Show code - the source files of this prototype",
-        aria: "Show prototype source code", active: codeOpen, onClick: () => onToggleCode(),
-      })}
-      ${onToggleComments && barButton({
-        key: "share", cls: "workflow-node-action-share", icon: html`<${Icon.Share}/>`,
-        tip: commentsOpen ? "Hide share panel" : "Share - a link reviewers can comment on",
-        aria: "Share prototype", active: commentsOpen, onClick: () => onToggleComments(),
-      })}
       ${viewItems.length === 0 ? null : flat
         ? viewItems.map(it => barButton({ key: "view-" + it.key, cls: "workflow-node-action-view", icon: it.icon, tip: it.label, aria: "Open " + it.label, onClick: it.onClick }))
         : html`<${WorkflowNodeBarMenu}
@@ -84596,32 +84569,6 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
       data-node-id=${node.id} style=${{ left: node.x + "px", top: node.y + "px", width: w + "px", height: h + "px" }}
     >
       <div className="workflow-node-bar" onMouseDown=${onHandleDown}>
-        ${barButton({
-          key: "play",
-          cls: "workflow-node-action-play",
-          icon: playing ? html`<${Icon.Stop}/>` : html`<${Icon.Play}/>`,
-          tip: playing ? "Stop - keep this screen and edit it" : "Play - use the page",
-          aria: playing ? "Stop playing" : "Play",
-          active: playing,
-          onClick: () => { playing ? stop() : play(); },
-        })}
-        ${playing && onSpawnFrame && barButton({
-          key: "new-frame", cls: "workflow-node-action-new-frame", icon: html`<${Icon.Plus}/>`,
-          tip: "New frame - this screen as its own frame", aria: "New frame from this screen",
-          onClick: () => spawnFrame(),
-        })}
-        ${playing && !barTight && playNav}
-        ${!playing && !detached && onChange && barButton({
-          key: "detach", cls: "workflow-node-action-detach" + (detaching ? " is-loading" : ""), icon: html`<${Icon.Fork}/>`,
-          tip: "Detach - edit a copy of this page", aria: "Detach this frame",
-          disabled: detaching, onClick: () => detach(),
-        })}
-        ${!playing && detached && barButton({
-          key: "apply", cls: "workflow-node-action-apply", icon: html`<${Icon.Merge}/>`,
-          tip: "Apply - carry edits to the original", aria: "Apply to the original",
-          onClick: () => openApply(),
-        })}
-        ${!playing && detached && !barTight && reattachButton}
         ${!barHideDevice && html`
         <span className="workflow-node-device-toggle" onMouseDown=${(e) => e.stopPropagation()}>
           ${PROTO_DEVICE_PRESETS.map(d => {
@@ -84664,8 +84611,6 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
           // controls never spill past the node edge.
           const secondary = html`
             <${React.Fragment}>
-              ${barOverflow && barTight && playing && playNav}
-              ${barOverflow && barTight && !playing && detached && reattachButton}
               ${viewActions(barOverflow)}
               ${onChange && html`
                 <${React.Fragment}>
@@ -84718,7 +84663,7 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
             <span className="workflow-node-overflow" onMouseDown=${(e) => e.stopPropagation()}>
               <${HoverTip}
                 className=${"workflow-node-action" + (overflowOpen ? " is-active" : "")}
-                tip="More actions - code, share, views, zoom, audit, manage assets, export, send to Figma."
+                tip="More actions - views, zoom, audit, manage assets, export, send to Figma."
                 ariaLabel="More actions"
                 onClick=${(e) => { e.stopPropagation(); setOverflowOpen(o => !o); }}
               ><${Icon.More}/><//>
@@ -84876,6 +84821,110 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
          floating strip is the switch, and the stage pill still shows unsaved
          edits. */ null}
       <${WorkflowNodeStagePill} nodeId=${node.id}/>
+      ${(selected || playing) && html`<${WorkflowNodeTopActions}
+        nodeId=${node.id}
+        selected=${selected || playing}
+        flush=${true}
+        actions=${[
+          // Every Play control floats with the strip, and the strip stays up
+          // for the whole Play, selected or not: a playing frame must always
+          // show its Stop. Detach / Apply / Re-attach sit beside Play: they
+          // also change what the frame shows.
+          {
+            key: "play",
+            icon: playing ? html`<${Icon.Stop}/>` : html`<${Icon.Play}/>`,
+            tip: playing ? "Stop - keep this screen and edit it" : "Play - use the page",
+            ariaLabel: playing ? "Stop playing" : "Play",
+            active: playing,
+            keep: true,
+            onClick: () => { playing ? stop() : play(); },
+            className: "workflow-node-top-action-play",
+          },
+          playing && onSpawnFrame && {
+            key: "new-frame",
+            icon: html`<${Icon.Plus}/>`,
+            tip: "New frame - this screen as its own frame",
+            ariaLabel: "New frame from this screen",
+            keep: true,
+            onClick: () => spawnFrame(),
+            className: "workflow-node-top-action-new-frame",
+          },
+          playing && {
+            key: "back",
+            icon: html`<${Icon.Back}/>`,
+            tip: "Back",
+            ariaLabel: "Back",
+            onClick: () => goBack(),
+            className: "workflow-node-top-action-nav",
+          },
+          playing && {
+            key: "forward",
+            icon: html`<${Icon.Forward}/>`,
+            tip: canGoForward ? "Forward" : "Forward - nothing to go forward to",
+            ariaLabel: "Forward",
+            disabled: !canGoForward,
+            onClick: () => goForward(),
+            className: "workflow-node-top-action-nav",
+          },
+          playing && {
+            key: "home",
+            icon: html`<${Icon.Home}/>`,
+            tip: "Home - the prototype's start page",
+            ariaLabel: "Prototype home",
+            onClick: () => goHome(),
+            className: "workflow-node-top-action-nav",
+          },
+          !playing && !detached && onChange && {
+            key: "detach",
+            icon: html`<${Icon.Fork}/>`,
+            tip: "Detach - edit a copy of this page",
+            ariaLabel: "Detach this frame",
+            keep: true,
+            disabled: detaching,
+            onClick: () => detach(),
+            className: "workflow-node-top-action-detach",
+          },
+          !playing && detached && {
+            key: "apply",
+            icon: html`<${Icon.Merge}/>`,
+            tip: "Apply - carry edits to the original",
+            ariaLabel: "Apply to the original",
+            keep: true,
+            onClick: () => openApply(),
+            className: "workflow-node-top-action-apply",
+          },
+          !playing && detached && {
+            key: "reattach",
+            icon: html`<${Icon.Link}/>`,
+            tip: "Re-attach - back to the shared page",
+            ariaLabel: "Re-attach to the shared page",
+            onClick: () => reattach(),
+            className: "workflow-node-top-action-reattach",
+          },
+          onToggleCode && {
+            key: "code",
+            icon: html`<${Icon.Code}/>`,
+            tip: codeOpen
+              ? "Hide code - close the source-file tabs docked to the right of this prototype."
+              : "Show code - dock a tabbed source-file viewer next to this prototype (every text file under source/" + branch + "/).",
+            ariaLabel: "Show prototype source code",
+            active: codeOpen,
+            onClick: onToggleCode,
+            className: "workflow-node-top-action-code",
+          },
+          onToggleComments && {
+            key: "share",
+            icon: html`<${Icon.Share}/>`,
+            tip: commentsOpen
+              ? "Hide share panel."
+              : "Share - publish this prototype via a Cloudflare tunnel so anyone with the link can review it. Reviewer comments land in the same panel.",
+            ariaLabel: "Share prototype",
+            active: commentsOpen,
+            onClick: onToggleComments,
+            className: "workflow-node-top-action-share",
+          },
+        ]}
+      />`}
       ${applyOpen && detached && html`<${WorkflowDetachApplyDialog}
         detached=${detached}
         frameDoc=${(() => { try { return iframeRef.current && iframeRef.current.contentDocument; } catch { return null; } })()}

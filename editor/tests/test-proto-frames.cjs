@@ -101,19 +101,27 @@ const server = http.createServer(async (req, res) => {
     // 2. A click on the resting frame picks the element for editing.
     await page.locator('.workflow-node[data-node-id="proto-one"]').click({ position: { x: 360, y: 300 } });
     await page.waitForFunction(() => document.querySelector('.workflow-node[data-node-id="proto-one"]').getAttribute('data-selected') === 'true');
-    // The frame's own controls sit on its title bar; nothing floats above it
-    // on the right. The left bar starts at the frame's left edge, and picking
-    // an element swaps it in place (it does not drop onto the title bar).
-    const box = sel => page.locator(sel).first().evaluate(n => { const r = n.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top }; });
+    // The floating bars line up with the frame: the left bar starts at its left
+    // edge, the right strip (Play, Detach, code, share) ends at its right edge,
+    // and both clear the title bar, which holds the views and zoom. Picking an
+    // element swaps the left bar in place (it does not drop onto the title bar).
+    const box = sel => page.locator(sel).first().evaluate(n => { const r = n.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; });
+    const strip = '.workflow-node-top-actions[data-node-id="proto-one"]';
+    await page.locator(strip).waitFor();
     await page.locator('.workflow-asset-action-bar').waitFor();
-    assert.equal(await page.locator('.workflow-node-top-actions[data-node-id="proto-one"]').count(), 0, 'no floating strip on a frame');
-    for (const name of ['Play', 'Detach this frame', 'Show prototype source code', 'Share prototype', 'Open architecture view', 'Zoom'])
+    for (const name of ['Play', 'Detach this frame', 'Show prototype source code', 'Share prototype'])
+      assert.equal(await page.locator(strip + ' button[aria-label="' + name + '"]').count(), 1, name + ' floats in the strip');
+    for (const name of ['Open architecture view', 'Zoom'])
       assert.equal(await page.locator('.workflow-node[data-node-id="proto-one"] .workflow-node-bar button[aria-label="' + name + '"]').count(), 1, name + ' is on the title bar');
+    for (const name of ['Play', 'Show prototype source code', 'Share prototype'])
+      assert.equal(await page.locator('.workflow-node[data-node-id="proto-one"] .workflow-node-bar button[aria-label="' + name + '"]').count(), 0, name + ' is not on the title bar');
     const frameBox = await box('.workflow-node[data-node-id="proto-one"]');
     const barBox = await box('.workflow-node[data-node-id="proto-one"] .workflow-node-bar');
+    const stripBox = await box(strip);
     const leftBox = await box('.workflow-asset-action-bar');
-    assert.ok(Math.abs(barBox.right - frameBox.right) <= 1 && Math.abs(barBox.left - frameBox.left) <= 1, 'the title bar spans the frame');
+    assert.ok(Math.abs(stripBox.right - frameBox.right) <= 1, 'the right strip ends at the frame edge');
     assert.ok(Math.abs(leftBox.left - frameBox.left) <= 1, 'the left bar starts at the frame edge');
+    assert.ok(stripBox.bottom <= barBox.top && leftBox.bottom <= barBox.top, 'the floating bars clear the title bar');
     // Screen flows sits in the architecture views menu.
     await page.locator('.workflow-node[data-node-id="proto-one"] button[aria-label="Open architecture view"]').click();
     assert.deepEqual(await page.locator('.workflow-node-top-menu .workflow-node-top-menu-label').allTextContents(),
@@ -131,7 +139,7 @@ const server = http.createServer(async (req, res) => {
     // 3. Play: the live page, from the pinned screen.
     await page.locator('.workflow-node[data-node-id="proto-one"]').click({ position: { x: 360, y: 300 } });
     await page.waitForFunction(() => document.querySelector('.workflow-node[data-node-id="proto-one"]').getAttribute('data-selected') === 'true');
-    await page.locator('.workflow-node[data-node-id="proto-one"] .workflow-node-bar button[aria-label="Play"]').click();
+    await page.locator('.workflow-node-top-actions[data-node-id="proto-one"] button[aria-label="Play"]').click();
     await page.waitForFunction(() => {
       const d = document.querySelector('iframe[data-prototype-id="proto-one"]').contentDocument;
       return d && d.readyState === 'complete' && d.location.protocol !== 'about:' && !d.querySelector('meta[name="woven-authoring"]');
@@ -146,8 +154,8 @@ const server = http.createServer(async (req, res) => {
 
     // 4. The reached screen becomes its own frame.
     for (const name of ['Stop playing', 'New frame from this screen', 'Back', 'Forward', 'Prototype home'])
-      assert.equal(await page.locator('.workflow-node[data-node-id="proto-one"] .workflow-node-bar button[aria-label="' + name + '"]').count(), 1, name + ' is on the bar while playing');
-    assert.equal(await page.locator('.workflow-node[data-node-id="proto-one"] button[aria-label="Detach this frame"]').count(), 0, 'no Detach while playing');
+      assert.equal(await page.locator('.workflow-node-top-actions[data-node-id="proto-one"] button[aria-label="' + name + '"]').count(), 1, name + ' floats while playing');
+    assert.equal(await page.locator('button[aria-label="Detach this frame"]').count(), 0, 'no Detach while playing');
     await page.getByRole('button', { name: 'New frame from this screen' }).click();
     const nodes = await page.evaluate(() => window.fixtureData.nodes);
     assert.equal(nodes.length, 2, 'New frame adds a prototype node');
@@ -184,7 +192,7 @@ const server = http.createServer(async (req, res) => {
     const keys = () => page.evaluate(() => [...document.querySelectorAll('iframe[data-prototype-id]')].map(f => (WovenEdit.state(f.contentDocument) || {}).key));
     const same = await keys();
     assert.equal(same.length, 2); assert.equal(same[0], same[1], 'frames in the same state share a session');
-    await page.locator('.workflow-node[data-node-id="proto-one"] .workflow-node-bar button[aria-label="Play"]').click();
+    await page.locator('.workflow-node-top-actions[data-node-id="proto-one"] button[aria-label="Play"]').click();
     await page.waitForFunction(() => { const d = document.querySelector('iframe[data-prototype-id="proto-one"]').contentDocument; return d && d.readyState === 'complete' && d.location.protocol !== 'about:' && !d.querySelector('meta[name="woven-authoring"]'); });
     await page.waitForFunction(() => document.querySelector('iframe[data-prototype-id="proto-one"]').contentDocument.getElementById('out').textContent === 'Saved for Ada', null, { timeout: 8000 });
     await page.waitForTimeout(250);
@@ -204,8 +212,7 @@ const server = http.createServer(async (req, res) => {
     const twoNode = page.locator('.workflow-node[data-node-id="' + spun.id + '"]');
     await twoNode.click({ position: { x: 200, y: 300 } });
     await page.waitForFunction((id) => document.querySelector('.workflow-node[data-node-id="' + id + '"]').getAttribute('data-selected') === 'true', spun.id);
-    await page.keyboard.press('Escape');
-    await twoNode.locator('.workflow-node-bar button[aria-label="Detach this frame"]').click();
+    await page.locator('.workflow-node-top-actions[data-node-id="' + spun.id + '"] button[aria-label="Detach this frame"]').click();
     const copyPath = 'source/demo/.detached-' + spun.id + '-index.html';
     await page.waitForFunction((p) => {
       const f = [...document.querySelectorAll('iframe[data-prototype-id]')][1];
@@ -229,7 +236,7 @@ const server = http.createServer(async (req, res) => {
     assert.equal(files.get(from), page1, 'the original is untouched');
 
     // 9. Apply lists the copy's edits and carries the chosen ones back.
-    await twoNode.locator('.workflow-node-bar button[aria-label="Apply to the original"]').click();
+    await page.locator('.workflow-node-top-actions[data-node-id="' + spun.id + '"] button[aria-label="Apply to the original"]').click();
     await page.locator('.workflow-detach-apply .workflow-modal-row').first().waitFor();
     assert.equal(await page.locator('.workflow-detach-apply .workflow-modal-row').count(), 1);
     assert.match(await page.locator('.workflow-detach-apply .workflow-modal-name').first().textContent(), /h1 "Orders v2"/);
@@ -237,14 +244,14 @@ const server = http.createServer(async (req, res) => {
     await page.locator('.workflow-detach-apply').waitFor({ state: 'detached' });
     assert.ok(files.get(from).includes('data-th-patch') && files.get(from).includes('Orders v2'), 'Apply writes the edit into the original');
     assert.equal(await twoNode.getAttribute('data-proto-detached'), 'true', 'the frame stays detached after Apply');
-    await twoNode.locator('.workflow-node-bar button[aria-label="Apply to the original"]').click();
+    await page.locator('.workflow-node-top-actions[data-node-id="' + spun.id + '"] button[aria-label="Apply to the original"]').click();
     await page.locator('.workflow-detach-apply .workflow-modal-tag').first().waitFor();
     assert.equal(await page.locator('.workflow-detach-apply .workflow-modal-tag').first().textContent(), 'in original', 'an applied edit is marked');
     if (shot) { await page.waitForTimeout(300); await page.screenshot({ path: path.join(shot, 'proto-frames-apply.png') }); }
     await page.getByRole('button', { name: 'Cancel' }).click();
 
     // 10. Re-attach goes back to the shared page.
-    await twoNode.locator('.workflow-node-bar button[aria-label="Re-attach to the shared page"]').click();
+    await page.locator('.workflow-node-top-actions[data-node-id="' + spun.id + '"] button[aria-label="Re-attach to the shared page"]').click();
     await page.getByRole('button', { name: 'Re-attach', exact: true }).click();
     await page.waitForFunction((p) => {
       const f = [...document.querySelectorAll('iframe[data-prototype-id]')][1];
