@@ -64632,6 +64632,28 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
   // A screen reached while playing a prototype frame becomes its own frame:
   // same prototype, same size and device, pinned to that screen, placed in
   // the first free slot to the right so a run of them lines up as a flow.
+  // Detached copies follow their frames: a copy no frame on this board points
+  // at any more (Re-attach, Replace page, the frame deleted, a reset) is
+  // deleted. The short wait lets an undo, or a move to another board, claim
+  // it first; the copy's bytes are stashed so a later undo can restore them.
+  const detachedCopiesRef = useRef(null);
+  useEffect(() => {
+    const now = new Set();
+    for (const n of data.nodes || []) if (n && n.kind === "prototype" && n.detached && n.detached.path) now.add(n.detached.path);
+    const prev = detachedCopiesRef.current;
+    detachedCopiesRef.current = now;
+    if (!prev) return;
+    for (const path of prev) {
+      if (now.has(path)) continue;
+      setTimeout(() => {
+        if (detachedCopiesRef.current && detachedCopiesRef.current.has(path)) return;
+        let claimed = false;
+        try { claimed = [...document.querySelectorAll(".workflow-node-proto[data-proto-copy]")].some(el => el.getAttribute("data-proto-copy") === path); } catch {}
+        if (!claimed) protoDeleteDetachedCopy(path);
+      }, 1500);
+    }
+  }, [data.nodes]);
+
   const spawnProtoFrame = useCallback((originId, lockedState) => {
     if (!lockedState) return;
     setData(d => {
@@ -83349,6 +83371,31 @@ function protoDetachedPath(from, nodeId) {
   const base = from.slice(slash + 1).replace(/[^a-zA-Z0-9._-]+/g, "-").slice(0, 80) || "screen.html";
   return from.slice(0, slash + 1) + ".detached-" + String(nodeId).replace(/[^a-zA-Z0-9_-]+/g, "-") + "-" + base;
 }
+// A detached copy is deleted as soon as no frame points at it (Re-attach,
+// Replace page, the frame removed from the canvas). Its saved bytes are kept
+// here first, so an undo that brings the frame back can write them again.
+// Only paths shaped like a copy can ever be deleted.
+const PROTO_DETACHED_RE = /^source\/(?:[^/]+\/)*\.detached-[A-Za-z0-9_-]+-[A-Za-z0-9._-]+$/;
+const PROTO_DETACHED_STASH = new Map();
+async function protoDeleteDetachedCopy(path) {
+  if (!PROTO_DETACHED_RE.test(path || "")) return false;
+  try {
+    const src = await WovenEdit.readSource(path, apiUrl);
+    PROTO_DETACHED_STASH.delete(path);
+    PROTO_DETACHED_STASH.set(path, src.html);
+    while (PROTO_DETACHED_STASH.size > 20) PROTO_DETACHED_STASH.delete(PROTO_DETACHED_STASH.keys().next().value);
+  } catch {}
+  try { WovenEdit.forget(path, apiUrl); } catch {}
+  const cut = path.lastIndexOf("/");
+  try {
+    const r = await fetch(apiUrl("/__fs_delete"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ root: path.slice(0, cut), name: path.slice(cut + 1) }),
+    });
+    return r.ok || r.status === 404;
+  } catch { return false; }
+}
 // A page's markup without Woven's edit blocks, to tell copy markup changes
 // (a chat or hand edit) from the edits Apply can list one by one.
 function protoStripPatch(html) {
@@ -84319,11 +84366,40 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
   const reattach = useCallback(async () => {
     const d = nodeRef.current.detached;
     if (!d || !onChange || playingRef.current) return;
-    const ok = await uiConfirm("Re-attach this frame? It goes back to the shared page and leaves the copy's edits behind. Apply them first to keep any.", { okLabel: "Re-attach" });
+    const ok = await uiConfirm("Re-attach this frame? It goes back to the shared page and deletes the copy with its edits. Apply them first to keep any.", { okLabel: "Re-attach" });
     if (!ok) return;
     try { WovenEdit.forget(d.path, apiUrl); } catch (err) { onNotice && onNotice(err.message); return; }
     onChange({ detached: null });
   }, [onChange, onNotice]);
+  // The copy must exist. An undo can bring back a frame whose copy was
+  // already deleted: its saved bytes are written again from the stash. With
+  // nothing to restore, the frame goes back to the shared page.
+  const detachedPath = detached ? detached.path : null;
+  useEffect(() => {
+    if (!detachedPath) return;
+    let cancelled = false;
+    (async () => {
+      let missing = false;
+      try { missing = (await fetch(apiUrl("/" + detachedPath), { method: "HEAD", cache: "no-store" })).status === 404; } catch { return; }
+      if (cancelled || !missing) return;
+      const saved = PROTO_DETACHED_STASH.get(detachedPath);
+      if (saved != null) {
+        try {
+          const r = await fetch(apiUrl("/__component_export"), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ path: detachedPath, html: saved, overwrite: true, project: activeProjectId() }),
+          });
+          if (r.ok) { PROTO_DETACHED_STASH.delete(detachedPath); if (!cancelled) setNonce(n => n + 1); return; }
+        } catch {}
+      }
+      if (cancelled || !nodeRef.current.detached || nodeRef.current.detached.path !== detachedPath) return;
+      onNotice && onNotice("This frame's detached copy is gone, so it shows the shared page again.");
+      onChange && onChange({ detached: null });
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detachedPath]);
   const openApply = useCallback(() => {
     if (!nodeRef.current.detached || playingRef.current) return;
     if (frameDirty()) { onNotice && onNotice("Save or revert your edits first. Apply carries the saved copy."); return; }
@@ -84578,6 +84654,7 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
       data-locked=${locked ? "true" : "false"}
       data-playing=${playing ? "true" : "false"}
       data-proto-detached=${detached ? "true" : "false"}
+      data-proto-copy=${detached ? detached.path : undefined}
       data-selected=${selected ? "true" : "false"}
       data-run-status=${node.runStatus || ""}
       onMouseDownCapture=${() => onSelect && onSelect()}
@@ -84949,7 +85026,6 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
         onApplied=${(n) => { setApplyOpen(false); onDone && onDone("Applied " + n + (n === 1 ? " edit" : " edits") + " to " + detached.from); }}
         onReplaced=${() => {
           setApplyOpen(false);
-          try { WovenEdit.forget(detached.path, apiUrl); } catch {}
           if (onChange) onChange({ detached: null });
           onDone && onDone("Replaced " + detached.from + " with the copy");
         }}

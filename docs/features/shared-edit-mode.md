@@ -95,6 +95,11 @@ copy of the page to experiment on: `node.detached = { path, from, fromHash,
 baseHash }`. The copy is a dot-prefixed sibling of the page,
 `.detached-<node id>-<file>`, so relative assets resolve the same and shares
 and the file watcher skip it; detaching the same node again overwrites it.
+The copy lives only as long as a frame points at it: once none does (Re-attach,
+Replace page, the frame deleted from the canvas), the canvas deletes the file
+after a short wait. Its saved bytes are kept in memory first, so an undo that
+brings the detached frame back writes the copy again. A detached frame whose
+copy is missing and cannot be restored goes back to the shared page.
 The pin keeps naming the original page, and its steps replay on the copy.
 Edits on a detached frame save into the copy. Playing it plays the copy; Stop
 keeps the reached screen while it is still the copy, and returns to the copy
@@ -108,7 +113,7 @@ and the frame stays detached for more experiments. Replace page writes the
 whole copy over the original instead, for a copy changed beyond its edit list
 (a chat or hand edit, which Apply flags), and re-attaches. Apply warns when the
 original changed since the detach. Re-attach drops `detached`; the frame shows
-the shared page again and the copy's edits stay behind in the copy file.
+the shared page again and the copy is deleted with its edits.
 Detach and Apply are refused while the frame has unsaved edits.
 
 Edits are recorded as commands against persistent `data-woven-id` identities.

@@ -37,12 +37,12 @@ const bootstrap = `
 function FramesFixture() {
   const [data,setData]=useState({pan:{x:40,y:120},zoom:1,nodes:[{id:'proto-one',kind:'prototype',prototype:'demo',x:0,y:0,w:720,h:450}],edges:[],wb:[]});
   const selected=useRef(null), deleted=useRef(new Set()), deletedWb=useRef(new Set());
-  window.fixtureData=data;
+  window.fixtureData=data; window.fixtureSetData=setData;
   return html\`<\${WorkflowSurface} data=\${data} setData=\${setData} selectionRef=\${selected} deletedIdsRef=\${deleted} deletedWbIdsRef=\${deletedWb} history=\${[]} openKinds=\${[]} />\`;
 }
 createRoot(document.getElementById('root')).render(html\`<\${React.Fragment}><\${FramesFixture}/><\${DialogHost}/><//>\`);
 `;
-const app = fs.readFileSync(path.join(root, 'app.js'), 'utf8').replace('createRoot(document.getElementById("root")).render(html`<${React.Fragment}><${Root}/><${DialogHost}/><//>`);', bootstrap);
+const app = fs.readFileSync(process.env.APP_JS || path.join(root, 'app.js'), 'utf8').replace('createRoot(document.getElementById("root")).render(html`<${React.Fragment}><${Root}/><${DialogHost}/><//>`);', bootstrap);
 const scripts = ['context-policy.js', 'edit-engine.js', 'proto-steps.js', 'edit-components.js', 'edit-controls.js'];
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://fixture');
@@ -63,11 +63,19 @@ const server = http.createServer(async (req, res) => {
       files.set(body.path, body.html);
       return res.end(JSON.stringify({ ok: true, version: revision(body.html) }));
     }
+    if (url.pathname === '/__fs_delete') {
+      const body = JSON.parse(await new Promise(r => { let b = ''; req.on('data', c => b += c); req.on('end', () => r(b)); }));
+      const at = body.root + '/' + body.name;
+      if (!files.has(at)) { res.statusCode = 404; return res.end('{"error":"no such entry"}'); }
+      files.delete(at);
+      return res.end('{"ok":true}');
+    }
     if (url.pathname === '/__projects') return res.end('{"projects":[]}');
     return res.end('{}');
   }
   let file = url.pathname.slice(1);
   if (file.endsWith('/')) file += 'index.html';
+  if (file.startsWith('source/') && !files.has(file)) { res.statusCode = 404; return res.end('missing'); }
   if (files.has(file)) { const html = files.get(file); res.setHeader('content-type', 'text/html'); return res.end(html.replace('<head>', '<head><meta name="woven-source-revision" content="' + revision(html) + '">')); }
   if (url.pathname === '/editor/app.js') { res.setHeader('content-type', 'text/javascript'); return res.end(app); }
   if (url.pathname === '/editor/kinds/logic_nodes.js') { res.setHeader('content-type', 'text/javascript'); return res.end(fs.readFileSync(path.join(root, 'kinds', 'logic_nodes.js'))); }
@@ -260,6 +268,32 @@ const server = http.createServer(async (req, res) => {
     }, from, { timeout: 8000 }).catch(() => assert.fail('Re-attach shows the original page again'));
     assert.equal(await twoNode.getAttribute('data-proto-detached'), 'false');
     assert.equal((await page.evaluate((id) => window.fixtureData.nodes.find(n => n.id === id), spun.id)).detached, null);
+    // ...and deletes the copy, no trash left behind.
+    for (let i = 0; i < 40 && files.has(copyPath); i++) await page.waitForTimeout(100);
+    assert.equal(files.has(copyPath), false, 'Re-attach deletes the copy');
+
+    // 11. An undo that brings the detached frame back writes the copy again,
+    //     edits included, from what was kept when it was deleted.
+    const detachedState = { path: copyPath, from, fromHash: 'x', baseHash: 'y' };
+    await page.evaluate(([id, d]) => window.fixtureSetData(x => ({ ...x, nodes: x.nodes.map(n => n.id === id ? { ...n, detached: d } : n) })), [spun.id, detachedState]);
+    for (let i = 0; i < 40 && !files.has(copyPath); i++) await page.waitForTimeout(100);
+    assert.ok(files.has(copyPath) && files.get(copyPath).includes('Orders v2'), 'undo restores the deleted copy with its edits');
+    await page.waitForFunction((p) => {
+      const f = [...document.querySelectorAll('iframe[data-prototype-id]')][1];
+      const d = f && f.contentDocument;
+      return d && d.querySelector('meta[name="woven-authoring"]')?.content === p;
+    }, copyPath, { timeout: 8000 }).catch(() => assert.fail('the restored frame shows its copy'));
+
+    // 12. Removing a detached frame from the canvas deletes its copy too.
+    await page.evaluate((id) => window.fixtureSetData(x => ({ ...x, nodes: x.nodes.filter(n => n.id !== id) })), spun.id);
+    for (let i = 0; i < 40 && files.has(copyPath); i++) await page.waitForTimeout(100);
+    assert.equal(files.has(copyPath), false, 'removing the frame deletes its copy');
+
+    // 13. A frame whose copy is gone, with nothing to restore, goes back to the
+    //     shared page.
+    await page.evaluate((f) => window.fixtureSetData(x => ({ ...x, nodes: x.nodes.map(n => n.id === 'proto-one' ? { ...n, detached: { path: 'source/demo/.detached-gone-index.html', from: f } } : n) })), from);
+    await page.waitForFunction(() => window.fixtureData.nodes.find(n => n.id === 'proto-one').detached === null, null, { timeout: 5000 })
+      .catch(() => assert.fail('a frame with a missing copy re-attaches'));
 
     assert.deepEqual(errors, [], 'no page errors');
     console.log('proto frames: ok');
