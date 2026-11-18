@@ -46,6 +46,15 @@ class Rows(unittest.TestCase):
         with self.assertRaises(ValueError):
             mp.validate_mid({"other": "x"}, ok, ("claude",))
 
+    def test_the_writer_row_keeps_its_own_setting(self):
+        self.assertEqual(mp.policy({})["writer"], mp.ECONOMY)
+        self.assertEqual(mp.policy({"contractWriterModel": "fast"})["writer"], mp.ECONOMY)
+        self.assertEqual(mp.policy({"contractWriterModel": "inherit"})["writer"], mp.DEFAULT)
+        self.assertEqual(mp.policy({"contractWriterModel": "claude-sonnet-5-5"})["writer"], "claude-sonnet-5-5")
+        with self.assertRaises(ValueError):
+            mp.validate_policy({"writer": "economy"})        # saved as contractWriterModel
+        self.assertNotIn("summary", [p["id"] for p in mp.PARTS])  # its own row on the Context tab
+
     def test_parts_for_the_settings_rows(self):
         rows = mp.parts_for_ui()
         self.assertEqual([r["id"] for r in rows], [p["id"] for p in mp.PARTS])

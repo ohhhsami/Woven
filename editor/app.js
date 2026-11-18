@@ -109896,14 +109896,31 @@ function ContractWriterModelControl({ config, save, disabled, orchestratorId }) 
 
 // The runtime a model id runs on, by the catalog's provider.
 const RUNTIME_PROVIDERS = { claude: "anthropic", codex: "openai", opencode: "opencode", gemini: "gemini" };
+const RUNTIME_NAMES = { claude: "Claude", codex: "Codex", opencode: "OpenCode", gemini: "Gemini" };
+// The current Claude models, so the dropdowns offer them before the media
+// catalog lists them.
+const RUNTIME_KNOWN_MODELS = { claude: [
+  { id: "claude-opus-5-5", label: "Claude Opus 5.5" }, { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
+  { id: "claude-haiku-5-5", label: "Claude Haiku 5.5" }, { id: "claude-haiku-4-5", label: "Claude Haiku 4.5" },
+] };
+// A model by name: a known label, else "claude-sonnet-5-5" read as "Claude Sonnet 5.5", else the ID.
+function modelName(id, label) {
+  const known = Object.values(RUNTIME_KNOWN_MODELS).flat().find(m => m.id === id);
+  if (known) return known.label;
+  const m = /^claude-([a-z]+)-(\d+)(?:-(\d+))?$/.exec(id || "");
+  if (m) return "Claude " + m[1][0].toUpperCase() + m[1].slice(1) + " " + m[2] + (m[3] ? "." + m[3] : "");
+  if (/-default$/.test(id || "")) return "Runtime default";
+  return label || id || "";
+}
 
-/* One runtime's model as a dropdown: the catalog's models for that runtime
-   (built in, discovered, registered), the saved value when it is none of
-   them, and a custom ID. Economy and mid models use it. */
+/* One runtime's model as a dropdown: the current models Woven knows for that
+   runtime, the catalog's (built in, discovered, registered), the saved value
+   when it is none of them, and a custom ID. Shown by name, never a raw ID. */
 function RuntimeTierSelect({ config, runtime, current, disabled, onChange, label, emptyLabel }) {
   useRuntimeModelCatalog();
   const provider = RUNTIME_PROVIDERS[runtime];
   const choices = [
+    ...(RUNTIME_KNOWN_MODELS[runtime] || []),
     ...((window.TH_MEDIA || {}).textModels || []).filter(m => m.provider === provider && (!m.cliOnly || m.runtimeRegistered) && m.integrated !== false),
     ...(config?.modelCatalog || []).filter(m => m.runtime === runtime),
   ].filter((m, i, all) => all.findIndex(x => x.id === m.id) === i);
@@ -109911,23 +109928,42 @@ function RuntimeTierSelect({ config, runtime, current, disabled, onChange, label
     onChange=${async e => {
       const value = e.target.value;
       if (value !== "__custom__") return onChange(value);
-      const custom = await uiPrompt("Exact " + runtime + " model ID.", current || "");
+      const custom = await uiPrompt("Exact " + (RUNTIME_NAMES[runtime] || runtime) + " model ID.", current || "");
       if (custom?.trim()) onChange(custom.trim());
     }}>
     ${emptyLabel != null && html`<option value="">${emptyLabel}</option>`}
     ${emptyLabel == null && !current && html`<option value="" disabled>Choose a model</option>`}
-    ${current && !choices.some(m => m.id === current) && html`<option value=${current}>${current}</option>`}
-    ${choices.map(m => html`<option key=${m.id} value=${m.id}>${m.label || m.id}</option>`)}
-    <option value="__custom__">Custom model...</option>
+    ${current && !choices.some(m => m.id === current) && html`<option value=${current}>${modelName(current)}</option>`}
+    ${choices.map(m => html`<option key=${m.id} value=${m.id}>${modelName(m.id, m.label)}</option>`)}
+    <option value="__custom__">Custom model ID...</option>
   </select>`;
 }
 
-const MODEL_TIER_LABELS = { default: "Thread model", economy: "Economy", auto: "Auto (judge picks)" };
-
-/* Settings > Context and cost: which model each part of Woven runs on. The
+/* Settings > Context and cost: which tier each part of Woven runs on. The
    rows come from the daemon (model_policy.py PARTS), so labels, defaults and
-   the choices each part allows live in one place. */
-function ModelPolicySettings({ config, save, disabled }) {
+   the choices each part allows live in one place. Tier words match the
+   Models card: Strong, Economy, Auto. A check runs inside a thread, so its
+   default is the thread's model, whatever that thread runs on. */
+function modelTierLabel(part, choice, judgeOn) {
+  if (choice === "auto") return judgeOn ? "Auto" : "Auto (needs judge)";
+  if (choice === "economy") return "Economy";
+  if (choice !== "default") return modelName(choice);
+  if (part.kind === "surface") return "Same as its mode";
+  if (part.id === "writer") return "Orchestrator model";
+  return part.kind === "thread" ? "Strong" : "Same as thread";
+}
+// A row's tier. A part with its own settings key stores "fast" (Economy),
+// "inherit" (the thread's model) or an exact model ID there.
+function modelRowValue(config, part) {
+  if (!part.configKey) return config?.modelPolicy?.[part.id] || part.default;
+  const v = config?.[part.configKey];
+  return !v || v === "fast" ? "economy" : v === "inherit" ? "default" : v;
+}
+function modelRowPatch(part, value) {
+  if (!part.configKey) return { modelPolicy: { [part.id]: value } };
+  return { [part.configKey]: value === "economy" ? "fast" : value === "default" ? "inherit" : value };
+}
+function ModelPolicySettings({ config, save, disabled, shown = "claude" }) {
   const parts = config?.modelPolicyParts;
   if (!Array.isArray(parts) || !parts.length) return html`<div className="workflow-default-providers">
     <div className="workflow-settings-section-group-head">Model per part</div>
@@ -109935,102 +109971,150 @@ function ModelPolicySettings({ config, save, disabled }) {
   const judgeOn = !!(config?.jevJudge || config?.typedJudgeVisual);
   const groups = [];
   parts.forEach(p => { let g = groups.find(x => x.name === p.group); if (!g) { g = { name: p.group, rows: [] }; groups.push(g); } g.rows.push(p); });
+  // Two columns of whole groups, split where the row counts are closest.
+  let split = 1, best = Infinity;
+  for (let k = 1; k < groups.length; k++) {
+    const left = groups.slice(0, k).reduce((n, g) => n + g.rows.length, 0);
+    const d = Math.abs(left - (parts.length - left));
+    if (d < best) { best = d; split = k; }
+  }
+  const cols = [groups.slice(0, split), groups.slice(split)];
+  const names = runtimeTierNames(config, shown);
   return html`<div className="workflow-default-providers">
     <div className="workflow-settings-section-group-head">Model per part</div>
     <div className="workflow-settings-section-group-sub">
-      Thread model: the model picked for agents, or for a check the model of its thread. Economy: the runtime's economy model.
-      Auto: the typed judge reads the request when the thread starts and picks the thread, mid or economy model of its runtime.
-      The pick is made once per thread, so its cache is kept, and a model you choose in the composer for a chat always wins.
-      Follow mode: a chat uses the row of its first message's mode. Checks and user tests run inside a thread, so they have no Auto.
+      ${tierLegend(names)} Auto: Typed judgment picks one when a thread starts.
     </div>
     ${!judgeOn && parts.some(p => config?.modelPolicy?.[p.id] === "auto") && html`<div className="workflow-settings-section-group-sub">
-      Typed judgment is off, so the rows set to Auto run on the thread model until you turn it back on.
-    </div>`}
-    ${groups.map(g => html`<div key=${g.name} className="model-part-group">
-      <div className="model-part-group-head">${g.name}</div>
-      ${g.rows.map(p => html`<div key=${p.id} className="workflow-default-provider-row model-part-row">
-        <label className="workflow-default-provider-label" htmlFor=${"model-part-" + p.id}>${p.label}</label>
-        <select className="workflow-default-provider-select" id=${"model-part-" + p.id} disabled=${disabled}
-          value=${config?.modelPolicy?.[p.id] || p.default}
-          onChange=${e => save({ modelPolicy: { [p.id]: e.target.value } })}>
-          ${(p.choices || []).map(c => html`<option key=${c} value=${c} disabled=${c === "auto" && !judgeOn}>${
-            p.kind === "surface" && c === "default" ? "Follow mode"
-              : c === "auto" && !judgeOn ? "Auto (needs judge)" : MODEL_TIER_LABELS[c]}</option>`)}
-        </select>
-      </div>`)}
-    </div>`)}
+      Typed judgment is off, so Auto rows run on the strong model until you turn it on.</div>`}
+    <div className="model-part-columns model-part-list">
+      ${cols.map((col, i) => html`<div key=${i}>${col.map(g => html`<div key=${g.name} className="model-part-group">
+        <div className="model-part-group-head">${g.name}</div>
+        ${g.rows.map(p => html`<div key=${p.id} className="workflow-default-provider-row model-part-row">
+          <label className="workflow-default-provider-label" htmlFor=${"model-part-" + p.id}>${p.label}</label>
+          <select className="workflow-default-provider-select" id=${"model-part-" + p.id} disabled=${disabled}
+            value=${modelRowValue(config, p)}
+            onChange=${e => save(modelRowPatch(p, e.target.value))}>
+            ${[...(p.choices || []), ...((p.choices || []).includes(modelRowValue(config, p)) ? [] : [modelRowValue(config, p)])].map(c => html`<option key=${c} value=${c} disabled=${c === "auto" && !judgeOn}>${modelTierLabel(p, c, judgeOn)}</option>`)}
+          </select>
+        </div>`)}
+      </div>`)}</div>`)}
+    </div>
   </div>`;
 }
 
-function RuntimeModelSettings({ config, save, disabled }) {
+// "Strong and Mid: X. Economy: Y." for the legend under Model per part.
+function tierLegend(names) {
+  const groups = [];
+  [["Strong", names.strong], ["Mid", names.mid], ["Economy", names.economy]].forEach(([tier, model]) => {
+    const g = groups.find(x => x.model === model);
+    if (g) g.tiers.push(tier); else groups.push({ model, tiers: [tier] });
+  });
+  const join = t => t.length > 1 ? t.slice(0, -1).join(", ") + " and " + t[t.length - 1] : t[0];
+  return groups.map(g => join(g.tiers) + ": " + g.model + ".").join(" ");
+}
+// The models a runtime's tiers run on, by name, for the Models card and the
+// legend under Model per part. Strong is the agent model picked in Settings
+// when it belongs to that runtime, else the runtime's own default.
+function runtimeTierNames(config, runtime) {
+  let agent = null;
+  try { agent = getDefaultForCapability("agent"); } catch {}
+  const strong = agent && agent.provider === RUNTIME_PROVIDERS[runtime] && agent.model && !/-default$/.test(agent.model)
+    ? modelName(agent.model) : RUNTIME_NAMES[runtime] + "'s default model";
+  const mid = config?.midModels?.[runtime] ? modelName(config.midModels[runtime]) : strong;
+  const economy = config?.economyModels?.[runtime] ? modelName(config.economyModels[runtime]) : strong;
+  return { strong, mid, economy };
+}
+function RuntimeModelSettings({ config, save, disabled, shown, setShown }) {
   useRuntimeModelCatalog();
-  const [runtime, setRuntime] = useState("codex");
+  const runtimes = ["claude", "codex", "opencode", "gemini"];
+  const name = RUNTIME_NAMES[shown];
+  const names = runtimeTierNames(config, shown);
+  return html`<div className="workflow-default-providers">
+    <div className="workflow-settings-section-group-head">Models</div>
+    <div className="workflow-settings-section-group-sub">What strong, mid and economy mean for each runtime.</div>
+    <div className="workflow-node-ds-segmented model-runtime-switch" role="tablist" aria-label="Runtime">
+      ${runtimes.map(id => html`<button key=${id} type="button" role="tab" aria-selected=${shown === id}
+        className=${"workflow-node-ds-seg" + (shown === id ? " is-active" : "")} onClick=${() => setShown(id)}>${RUNTIME_NAMES[id]}</button>`)}
+    </div>
+    <div className="model-solo"><div>
+      <div className="workflow-default-provider-row model-part-row">
+        <span className="workflow-default-provider-label">Strong</span>
+        <span className="model-tier-readonly" aria-label=${name + " strong model"}>${names.strong}</span>
+      </div>
+      <div className="workflow-default-provider-row model-part-row">
+        <span className="workflow-default-provider-label">Mid</span>
+        <${RuntimeTierSelect} config=${config} runtime=${shown} current=${config?.midModels?.[shown] || ""} disabled=${disabled}
+          label=${name + " mid model"} emptyLabel="Same as strong" onChange=${value => { if (value !== (config?.midModels?.[shown] || "")) save({ midModels: { [shown]: value } }); }}/>
+      </div>
+      <div className="workflow-default-provider-row model-part-row">
+        <span className="workflow-default-provider-label">Economy</span>
+        <${RuntimeTierSelect} config=${config} runtime=${shown} current=${config?.economyModels?.[shown] || ""} disabled=${disabled}
+          label=${name + " economy model"} onChange=${value => { if (value && value !== config?.economyModels?.[shown]) save({ economyModels: { [shown]: value } }); }}/>
+      </div>
+    </div></div>
+  </div>`;
+}
+
+/* Settings > Context and cost > Models, last and folded: how Woven runs each
+   CLI, how many helper jobs run at once, and model IDs the lists miss (for
+   the runtime picked on the Models card). */
+function RuntimeAdvancedSettings({ config, save, disabled, shown }) {
   const [discovery, setDiscovery] = useState("");
   const [refreshing, setRefreshing] = useState(false);
-  return html`<div className="workflow-default-providers">
-    <div className="workflow-settings-section-group-head">Models and economy presets</div>
-    ${[["codex", "exec", "app-server"], ["opencode", "run", "http"], ["gemini", "headless", "acp"]].map(([id, cli, persistent]) => html`<div key=${id} className="workflow-default-provider-row">
-      <label htmlFor=${"driver-" + id}>${id} connection</label>
-      <select className="workflow-default-provider-select" id=${"driver-" + id} disabled=${disabled} value=${config?.runtimeDrivers?.[id] || cli}
-        onChange=${e => { __steerableAgentsPromise = null; save({ runtimeDrivers: { [id]: e.target.value } }); }}>
-        <option value=${cli}>CLI command</option>
-        <option value=${persistent}>Persistent session (preview)</option>
-      </select>
-    </div>`)}
-    <div className="workflow-settings-section-group-sub">Connection changes apply to new conversations. Existing conversations retain their connection. Persistent Codex sessions support steering; OpenCode uses queued follow-ups. Persistent Gemini sessions steer by restarting the turn after the running tool finishes.</div>
-    <div className="workflow-settings-section-group-sub">
-      Choose the model used by the economy preset for each runtime. Exact IDs are passed unchanged.
-      Which parts run on it is set under Model per part.
-      OpenCode uses provider/model IDs. Its default follows OpenCode's configuration until you choose an economy model.
-      Gemini accepts its aliases (pro, flash, flash-lite) or an exact ID.
+  const runtimes = ["claude", "codex", "opencode", "gemini"];
+  const name = RUNTIME_NAMES[shown];
+  return html`<details className="model-advanced">
+    <summary>Advanced<span className="model-advanced-hint">connections, helpers, extra models</span></summary>
+    <div className="model-part-columns">
+      <div className="model-part-group">
+        <div className="model-part-group-head">Connection</div>
+        ${[["codex", "exec", "app-server"], ["opencode", "run", "http"], ["gemini", "headless", "acp"]].map(([id, cli, persistent]) => html`<div key=${id} className="workflow-default-provider-row model-part-row">
+          <label className="workflow-default-provider-label" htmlFor=${"driver-" + id}>${RUNTIME_NAMES[id]}</label>
+          <select className="workflow-default-provider-select" id=${"driver-" + id} disabled=${disabled} value=${config?.runtimeDrivers?.[id] || cli}
+            onChange=${e => { __steerableAgentsPromise = null; save({ runtimeDrivers: { [id]: e.target.value } }); }}>
+            <option value=${cli}>CLI command</option>
+            <option value=${persistent}>Persistent (preview)</option>
+          </select>
+        </div>`)}
+      </div>
+      <div className="model-part-group">
+        <div className="model-part-group-head">Helper jobs at once</div>
+        ${runtimes.map(id => html`<div key=${"limit-" + id} className="workflow-default-provider-row model-part-row">
+          <label className="workflow-default-provider-label" htmlFor=${"helper-limit-" + id}>${RUNTIME_NAMES[id]}</label>
+          <input className="workflow-default-provider-select" id=${"helper-limit-" + id} type="number" min="1" max="16" disabled=${disabled}
+            value=${config?.helperConcurrency?.[id] || 2} aria-label=${id + " concurrent helpers"}
+            onChange=${e => { const value = Number(e.target.value); if (Number.isInteger(value) && value >= 1 && value <= 16) save({ helperConcurrency: { [id]: value } }); }}/>
+        </div>`)}
+      </div>
     </div>
-    ${["claude", "codex", "opencode", "gemini"].map(id => html`<div key=${id} className="workflow-default-provider-row">
-      <span className="workflow-default-provider-label">${id}</span>
-      <${RuntimeTierSelect} config=${config} runtime=${id} current=${config?.economyModels?.[id] || ""} disabled=${disabled}
-        label=${id + " economy model"} onChange=${value => { if (value && value !== config?.economyModels?.[id]) save({ economyModels: { [id]: value } }); }}/>
-    </div>`)}
-    <div className="workflow-settings-section-group-sub">
-      Mid model per runtime: what Auto picks for routine work, between the thread's own model and the economy model. Not set: Auto uses the thread's own model there.
-    </div>
-    ${["claude", "codex", "opencode", "gemini"].map(id => html`<div key=${"mid-" + id} className="workflow-default-provider-row">
-      <span className="workflow-default-provider-label">${id} mid</span>
-      <${RuntimeTierSelect} config=${config} runtime=${id} current=${config?.midModels?.[id] || ""} disabled=${disabled}
-        label=${id + " mid model"} emptyLabel="Not set" onChange=${value => { if (value !== (config?.midModels?.[id] || "")) save({ midModels: { [id]: value } }); }}/>
-    </div>`)}
-    ${["claude", "codex", "opencode", "gemini"].map(id => html`<div key=${"limit-" + id} className="workflow-default-provider-row">
-      <label htmlFor=${"helper-limit-" + id}>${id} helper limit</label>
-      <input className="workflow-default-provider-select" id=${"helper-limit-" + id} type="number" min="1" max="16" disabled=${disabled}
-        value=${config?.helperConcurrency?.[id] || 2} aria-label=${id + " concurrent helpers"}
-        onChange=${e => { const value = Number(e.target.value); if (Number.isInteger(value) && value >= 1 && value <= 16) save({ helperConcurrency: { [id]: value } }); }}/>
-    </div>`)}
-    <div className="workflow-settings-section-group-sub">Models are loaded automatically from installed Codex and OpenCode runtimes, and Gemini CLI lists its model aliases. Refresh to check for new models now, or register an exact ID manually. Claude models can be added manually.</div>
-    <div className="workflow-default-provider-row">
-      <select className="workflow-default-provider-select" aria-label="New model runtime" value=${runtime} disabled=${disabled} onChange=${e => setRuntime(e.target.value)}>
-        ${["codex", "claude", "opencode", "gemini"].map(id => html`<option key=${id} value=${id}>${id}</option>`)}
-      </select>
-      <button className="workflow-default-provider-select" disabled=${disabled || refreshing} onClick=${async () => {
-        setRefreshing(true); setDiscovery("");
-        try {
-          const value = await refreshRuntimeModels(runtime);
-          if (value.models) {
-            setDiscovery(value.models.length + " models: " + value.source);
-          } else setDiscovery(value.message || "Discovery unavailable");
-        } catch (e) { setDiscovery(e.message); }
-        finally { setRefreshing(false); }
-      }}>${refreshing ? "Refreshing..." : "Refresh models"}</button>
-      <button className="workflow-default-provider-select" disabled=${disabled} onClick=${async () => {
-        const model = await uiPrompt("Exact model ID for " + runtime, "");
-        if (!model?.trim()) return;
-        const id = runtime + ":" + model.trim();
-        save({ modelCatalog: [...(config?.modelCatalog || []).filter(m => m.id !== id), { id, runtime, model: model.trim(), label: model.trim() }] });
-      }}>Add model</button>
+    <div className="model-part-group"><div className="model-part-group-head">Extra ${name} models</div></div>
+    <div className="workflow-default-provider-row model-part-row">
+      <span className="workflow-default-provider-label">Model IDs the lists miss</span>
+      <span className="model-extra-actions">
+        <button className="workflow-default-provider-select" disabled=${disabled || refreshing} onClick=${async () => {
+          setRefreshing(true); setDiscovery("");
+          try {
+            const value = await refreshRuntimeModels(shown);
+            if (value.models) setDiscovery(value.models.length + " models: " + value.source);
+            else setDiscovery(value.message || "Discovery unavailable");
+          } catch (e) { setDiscovery(e.message); }
+          finally { setRefreshing(false); }
+        }}>${refreshing ? "Finding..." : "Find new"}</button>
+        <button className="workflow-default-provider-select" disabled=${disabled} onClick=${async () => {
+          const model = await uiPrompt("Exact " + name + " model ID", "");
+          if (!model?.trim()) return;
+          const id = shown + ":" + model.trim();
+          save({ modelCatalog: [...(config?.modelCatalog || []).filter(m => m.id !== id), { id, runtime: shown, model: model.trim(), label: model.trim() }] });
+        }}>Add ID</button>
+      </span>
     </div>
     <div role="status" className="workflow-settings-localhint">${discovery}</div>
-    ${(config?.modelCatalog || []).map(m => html`<div key=${m.id} className="workflow-default-provider-row">
-      <span>${m.runtime}: ${m.model}</span>
+    ${(config?.modelCatalog || []).filter(m => m.runtime === shown).map(m => html`<div key=${m.id} className="workflow-default-provider-row model-part-row">
+      <span className="workflow-default-provider-label">${m.model}</span>
       <button className="workflow-default-provider-select" disabled=${disabled} aria-label=${"Remove " + m.id} onClick=${() => save({ modelCatalog: config.modelCatalog.filter(x => x.id !== m.id) })}>Remove</button>
     </div>`)}
-  </div>`;
+  </details>`;
 }
 
 function OrchestratorWriterSettings({ orchestratorId, disabled }) {
@@ -110071,15 +110155,23 @@ function useJudgeStatus(deps) {
 /* `mediaConfig` (from /__media_config) is passed in for the typed-judgment rows:
    a switch with no judge set up is inert, and a switch that silently does
    nothing is worse than no switch. The status line says which judge answers. */
+// Settings > Context and cost, split in three: which models run what, the
+// typed judge, and how long chats are carried into a fresh context.
+const CTXCOST_TABS = [["models", "Models"], ["judge", "Typed judgment"], ["context", "Context"]];
+// The summary model keeps its own settings key, read by context_policy.py.
+const SUMMARY_PART = { id: "summary", kind: "helper", configKey: "summaryModel", default: "economy" };
 function WorkflowContextCostSection({ mediaConfig }) {
   const { config, saving, error, save } = useContextCostConfig();
+  const [tab, setTab] = useState(() => { try { return localStorage.getItem("th.settings.ctxcost.tab") || "models"; } catch { return "models"; } });
+  const pickTab = id => { setTab(id); try { localStorage.setItem("th.settings.ctxcost.tab", id); } catch {} };
+  const [shown, setShown] = useState(() => { try { return pickAgentIdForChat() || "claude"; } catch { return "claude"; } });
   const judges = useJudgeStatus([mediaConfig, config?.typedJudgeTextProvider, config?.typedJudgeImageProvider]);
   const disabled = !config || saving;
   const thresholds = [...new Set([50000, 100000, 200000, 400000, 600000, 800000, 1000000, 2000000,
     config?.thresholdTokens || 400000])].sort((a, b) => a - b);
-  const toggle = (key, label, hint) => html`
+  const toggle = (key, label, hint, off = false) => html`
     <label className="chat-ctx-auto-toggle chat-ctx-auto-settings settings-guard-row">
-      <input type="checkbox" checked=${!!config?.[key]} disabled=${disabled}
+      <input type="checkbox" checked=${!!config?.[key]} disabled=${disabled || off}
         onChange=${e => save({ [key]: e.target.checked })}/>
       <span className="settings-guard-body">
         <span className="settings-guard-label">${label}</span>
@@ -110088,88 +110180,51 @@ function WorkflowContextCostSection({ mediaConfig }) {
     </label>`;
   // One "Judge" select per tier: Auto (named by what it resolves to) first,
   // then only the judges that are set up and can serve that tier.
-  const judgeSelect = (tier, key, id) => {
+  const judgeSelect = (tier, key, id, label = "Judge", off = false) => {
     const auto = judges?.auto?.[tier];
     const options = (judges?.providers || []).filter(p => p.keyed && (p.tiers || []).includes(tier));
     const current = options.some(p => p.id === config?.[key]) ? config[key] : "auto";
-    return html`
-      <div className="workflow-default-provider-row">
-        <label className="workflow-default-provider-label" htmlFor=${id}>Judge</label>
-        <div className="workflow-default-provider-controls">
-          <select id=${id} className="workflow-default-provider-select" style=${{ gridColumn: "1 / -1" }}
-            disabled=${disabled} value=${current} onChange=${e => save({ [key]: e.target.value })}>
-            <option value="auto">Auto: ${auto ? auto.name : "none set up"}</option>
-            ${options.map(p => html`<option key=${p.id} value=${p.id}>${p.name}</option>`)}
-          </select>
-        </div>
-      </div>`;
+    return html`<div className="model-solo">
+      <div className="workflow-default-provider-row model-part-row">
+        <label className="workflow-default-provider-label" htmlFor=${id}>${label}</label>
+        <select id=${id} className="workflow-default-provider-select"
+          disabled=${disabled || off} value=${current} onChange=${e => save({ [key]: e.target.value })}>
+          <option value="auto">Auto: ${auto ? auto.name : "none set up"}</option>
+          ${options.map(p => html`<option key=${p.id} value=${p.id}>${p.name}</option>`)}
+        </select>
+      </div></div>`;
   };
   return html`
     <section aria-label="Context and cost">
-      <${RuntimeModelSettings} config=${config} save=${save} disabled=${disabled}/>
-      <${ModelPolicySettings} config=${config} save=${save} disabled=${disabled}/>
-      <div className="workflow-default-providers">
-        <div className="workflow-settings-section-group-head">Contract and brief writing</div>
-        <div className="workflow-settings-section-group-sub">
-          A separate writer makes contracts and subagent briefs concise for every orchestrator.
-          Creative decisions and review stay with the orchestrator's own model.
-        </div>
-        <${ContractWriterModelControl} config=${config} save=${save} disabled=${disabled}/>
-        <div className="workflow-settings-section-group-sub">
-          This is the default for all orchestrators. Override it on an expanded Orchestrators card.
-          Writers receive selected descriptions, preserve exact values, and return edits for review.
-        </div>
+      <div className="workflow-library-subtabs ctxcost-subtabs" role="tablist" aria-label="Context and cost">
+        ${CTXCOST_TABS.map(([id, label]) => html`<button key=${id} type="button" role="tab" aria-selected=${tab === id}
+          className=${"workflow-library-subtab" + (tab === id ? " is-active" : "")} onClick=${() => pickTab(id)}>${label}</button>`)}
       </div>
-      <div className="workflow-default-providers">
-        <div className="workflow-settings-section-group-head">Conversation summaries</div>
-        <div className="workflow-settings-section-group-sub">
-          Carries decisions, constraints, and next steps into a fresh context.
-          Used for setup to prototype work, QA-setting changes, and compaction.
-        </div>
-        <div className="workflow-default-provider-row">
-          <label className="workflow-default-provider-label" htmlFor="context-summary-model">Summary model</label>
-          <div className="workflow-default-provider-controls">
-            <${RuntimeModelSelect} config=${config} current=${config?.summaryModel || "fast"}
-              disabled=${disabled} label="Summary model" onChange=${value => save({ summaryModel: value })}/>
-
-          </div>
-        </div>
-        <div className="workflow-settings-section-group-sub">
-          Normal resume uses the saved session or context. It does not request another summary.
-        </div>
-      </div>
-      <div className="workflow-default-providers">
-        <div className="workflow-settings-section-group-head">Reuse and evidence</div>
-        ${toggle("referenceReuse", "Reuse unchanged reference extractions",
-          "Image descriptions reuse matching image content, request, and model. Figma readers can reuse saved notes after verifying the same node revision and request.")}
-        ${toggle("compactQa", "Concise QA results",
-          "Keeps failures, measurements, and image evidence available. Passing cases use short receipts; the complete report stays on disk. All required checks still run.")}
-      </div>
+      ${tab === "models" && html`
+        <${RuntimeModelSettings} config=${config} save=${save} disabled=${disabled} shown=${shown} setShown=${setShown}/>
+        <${ModelPolicySettings} config=${config} save=${save} disabled=${disabled} shown=${shown}/>
+        <${RuntimeAdvancedSettings} config=${config} save=${save} disabled=${disabled} shown=${shown}/>`}
+      ${tab === "judge" && html`
       <div className="workflow-default-providers">
         <div className="workflow-settings-section-group-head">Typed judgment</div>
         <div className="workflow-settings-section-group-sub">
-          A judgment model that answers many small typed questions about one state at once, instead of
-          one long read. It runs the checks you already have, not new ones, so a long requirement list
-          gets checked item by item rather than skimmed. It never decides on its own: it narrows what
-          the agent considers, and the agent still writes every report.
+          Answers many small questions about one state at once. It runs your existing checks and never decides alone.
         </div>
         ${toggle("jevJudge", "Use typed judgment for text checks",
           "Requirement QA and design-system conformance. Off, or with no judge set up, each keeps the behaviour it has today.")}
-        ${judgeSelect("text", "typedJudgeTextProvider", "typed-judge-text")}
+        ${judgeSelect("text", "typedJudgeTextProvider", "typed-judge-text", "Text judge", !config?.jevJudge)}
         ${toggle("typedJudgeVisual", "Use typed judgment for visual checks",
           "Frame judge, sprite facing and visual requirement items. Shadow records its answer next to the current judge and changes nothing. Flag adds a finding when it is confident something failed.")}
-        ${judgeSelect("image", "typedJudgeImageProvider", "typed-judge-image")}
-        <div className="workflow-default-provider-row">
-          <label className="workflow-default-provider-label" htmlFor="typed-judge-mode">Mode</label>
-          <div className="workflow-default-provider-controls">
-            <select id="typed-judge-mode" className="workflow-default-provider-select" style=${{ gridColumn: "1 / -1" }}
-              disabled=${disabled} value=${config?.typedJudgeVisualMode || "shadow"}
-              onChange=${e => save({ typedJudgeVisualMode: e.target.value })}>
-              <option value="shadow">Shadow</option>
-              <option value="flag">Flag</option>
-            </select>
-          </div>
-        </div>
+        ${judgeSelect("image", "typedJudgeImageProvider", "typed-judge-image", "Visual judge", !config?.typedJudgeVisual)}
+        <div className="model-solo"><div className="workflow-default-provider-row model-part-row">
+          <label className="workflow-default-provider-label" htmlFor="typed-judge-mode">Visual mode</label>
+          <select id="typed-judge-mode" className="workflow-default-provider-select"
+            disabled=${disabled || !config?.typedJudgeVisual} value=${config?.typedJudgeVisualMode || "shadow"}
+            onChange=${e => save({ typedJudgeVisualMode: e.target.value })}>
+            <option value="shadow">Shadow</option>
+            <option value="flag">Flag</option>
+          </select>
+        </div></div>
         ${judges && html`
           <div role="status" className="workflow-settings-section-group-sub">
             Text: ${judges.text ? judges.text.name : "none set up"}.${" "}
@@ -110178,35 +110233,43 @@ function WorkflowContextCostSection({ mediaConfig }) {
           </div>
         `}
       </div>
+      `}
+      ${tab === "context" && html`
+      <div className="workflow-default-providers">
+        <div className="workflow-settings-section-group-head">Conversation summaries</div>
+        <div className="workflow-settings-section-group-sub">Carries a long chat into a fresh context.</div>
+        <div className="model-solo"><div className="workflow-default-provider-row model-part-row">
+          <label className="workflow-default-provider-label" htmlFor="context-summary-model">Summary model</label>
+          <select id="context-summary-model" className="workflow-default-provider-select" disabled=${disabled}
+            value=${modelRowValue(config, SUMMARY_PART)} onChange=${e => save(modelRowPatch(SUMMARY_PART, e.target.value))}>
+            ${["economy", "default", ...(["economy", "default"].includes(modelRowValue(config, SUMMARY_PART)) ? [] : [modelRowValue(config, SUMMARY_PART)])]
+              .map(c => html`<option key=${c} value=${c}>${modelTierLabel(SUMMARY_PART, c, true)}</option>`)}
+          </select>
+        </div></div>
+      </div>
       <div className="workflow-default-providers">
         <div className="workflow-settings-section-group-head">Automatic compaction</div>
         ${toggle("autoCompact", "Compact long conversations automatically",
-          "At the next turn boundary, replace older history with a working-state summary using the model above.")}
-        <div className="workflow-default-provider-row">
-          <label className="workflow-default-provider-label" htmlFor="context-threshold">Context threshold</label>
-          <div className="workflow-default-provider-controls">
-            <select id="context-threshold" className="workflow-default-provider-select"
-              style=${{ gridColumn: "1 / -1" }} disabled=${disabled} value=${config?.thresholdTokens || 400000}
-              onChange=${e => save({ thresholdTokens: +e.target.value })}>
-              ${thresholds.map(value => html`<option key=${value} value=${value}>${fmtTokens(value)} tokens</option>`)}
-            </select>
-          </div>
-        </div>
+          "At the next turn boundary, replace older history with a working-state summary using the summary model.")}
+        <div className="model-solo"><div className="workflow-default-provider-row model-part-row">
+          <label className="workflow-default-provider-label" htmlFor="context-threshold">Compact at</label>
+          <select id="context-threshold" className="workflow-default-provider-select"
+            disabled=${disabled || !config?.autoCompact} value=${config?.thresholdTokens || 400000}
+            onChange=${e => save({ thresholdTokens: +e.target.value })}>
+            ${thresholds.map(value => html`<option key=${value} value=${value}>${value >= 1e6 ? (value / 1e6) + "M" : Math.round(value / 1e3) + "k"} tokens</option>`)}
+          </select>
+        </div></div>
         ${toggle("autoContinue", "Continue after automatic compaction",
-          "Resume the work once the summary is ready.")}
+          "Resume the work once the summary is ready.", !config?.autoCompact)}
       </div>
       <div className="workflow-default-providers">
-        <div className="workflow-settings-section-group-head">Creative work and worker briefs</div>
-        <div className="workflow-settings-section-group-sub">
-          Research, creative direction, and QA judgment keep their assigned task models, set in Orchestrators.
-          Contract and brief prose uses the writer above. Shared fields are assembled by code;
-          exact tokens, references, constraints, and approved exceptions are retained.
-        </div>
-        <div className="workflow-settings-section-group-sub">
-          DS QA on includes the full bound DESIGN.md during generation and QA. DS QA off leaves it out of the prompt.
-          Change QA checks in Preferences or the chat controls.
-        </div>
+        <div className="workflow-settings-section-group-head">Reuse and evidence</div>
+        ${toggle("referenceReuse", "Reuse unchanged reference extractions",
+          "Image descriptions reuse matching image content, request, and model. Figma readers can reuse saved notes after verifying the same node revision and request.")}
+        ${toggle("compactQa", "Concise QA results",
+          "Keeps failures, measurements, and image evidence available. Passing cases use short receipts; the complete report stays on disk. All required checks still run.")}
       </div>
+      `}
       <div role="status" className="workflow-settings-localhint">${saving ? "Saving..." : config ? "Settings apply to new requests across this Woven installation." : "Loading settings..."}</div>
       ${error && html`<div role="alert" className="workflow-settings-localhint">${error}</div>`}
     </section>

@@ -34,22 +34,27 @@ DEFAULT, ECONOMY, AUTO = "default", "economy", "auto"
 #            thread starts, so no auto): default / economy
 #   helper   a short daemon-side job: default / economy
 PARTS: List[Dict[str, Any]] = [
-    {"id": "normal", "group": "Chat threads", "label": "Normal threads", "kind": "thread", "default": DEFAULT},
-    {"id": "plan", "group": "Chat threads", "label": "Plan threads", "kind": "thread", "default": DEFAULT},
-    {"id": "triage", "group": "Chat threads", "label": "Triage threads", "kind": "thread", "default": DEFAULT},
-    {"id": "split", "group": "Chat threads", "label": "Split threads (running a plan)", "kind": "thread", "default": DEFAULT},
-    {"id": "check", "group": "Chat threads", "label": "Plan check threads", "kind": "thread", "default": DEFAULT},
-    {"id": "preview", "group": "Where the chat starts", "label": "Chats started from the preview", "kind": "surface", "default": DEFAULT},
-    {"id": "canvas", "group": "Where the chat starts", "label": "Chats started from the canvas", "kind": "surface", "default": DEFAULT},
-    {"id": "nodes", "group": "Background work", "label": "Canvas node runs", "kind": "thread", "default": DEFAULT},
-    {"id": "caretaker", "group": "Background work", "label": "Caretaker", "kind": "thread", "default": DEFAULT},
+    {"id": "normal", "group": "Threads", "label": "Normal", "kind": "thread", "default": DEFAULT},
+    {"id": "plan", "group": "Threads", "label": "Plan", "kind": "thread", "default": DEFAULT},
+    {"id": "triage", "group": "Threads", "label": "Triage", "kind": "thread", "default": DEFAULT},
+    {"id": "split", "group": "Threads", "label": "Running a plan", "kind": "thread", "default": DEFAULT},
+    {"id": "check", "group": "Threads", "label": "Plan check", "kind": "thread", "default": DEFAULT},
+    {"id": "preview", "group": "Started from", "label": "Preview", "kind": "surface", "default": DEFAULT},
+    {"id": "canvas", "group": "Started from", "label": "Canvas", "kind": "surface", "default": DEFAULT},
     {"id": "visual-qa", "group": "Checks", "label": "Visual QA", "kind": "agent", "agents": ["visual-qa"], "default": ECONOMY},
-    {"id": "ds-compare", "group": "Checks", "label": "Design-system compare", "kind": "agent", "agents": ["ds-compare"], "default": ECONOMY},
+    {"id": "ds-compare", "group": "Checks", "label": "DS compare", "kind": "agent", "agents": ["ds-compare"], "default": ECONOMY},
     {"id": "visual-verifier", "group": "Checks", "label": "Visual verifier", "kind": "agent", "agents": ["visual-verifier"], "default": DEFAULT},
     {"id": "ds-guardian", "group": "Checks", "label": "DS guardian", "kind": "agent", "agents": ["ds-guardian"], "default": DEFAULT},
-    {"id": "lenses", "group": "Checks", "label": "Build quality reviewers",
+    {"id": "lenses", "group": "Checks", "label": "Quality reviewers",
      "kind": "agent", "agents": ["craft-lens", "aesthetic-lens", "concept-lens", "experience-reviewer"], "default": DEFAULT},
-    {"id": "personas", "group": "User tests", "label": "Persona critique and simulated tests", "kind": "helper", "default": ECONOMY},
+    {"id": "nodes", "group": "Other", "label": "Canvas nodes", "kind": "thread", "default": DEFAULT},
+    {"id": "caretaker", "group": "Other", "label": "Caretaker", "kind": "thread", "default": DEFAULT},
+    {"id": "personas", "group": "Other", "label": "Persona tests", "kind": "helper", "default": ECONOMY},
+    # Keeps its own settings key (read by contract_writer.py; an orchestrator
+    # card can override it): "fast" is Economy, "inherit" the orchestrator's
+    # model, anything else an exact model the row shows by name. The summary
+    # model has its own row on the Context tab.
+    {"id": "writer", "group": "Other", "label": "Contract and brief writer", "kind": "helper", "default": ECONOMY, "configKey": "contractWriterModel"},
 ]
 _BY_ID = {p["id"]: p for p in PARTS}
 _ALLOWED = {"thread": (DEFAULT, ECONOMY, AUTO), "surface": (DEFAULT, ECONOMY, AUTO),
@@ -72,6 +77,8 @@ def validate_policy(value: Any) -> Dict[str, str]:
     if not isinstance(value, dict):
         raise ValueError("modelPolicy must be an object of part: tier")
     for k, v in value.items():
+        if _BY_ID.get(k, {}).get("configKey"):
+            raise ValueError("modelPolicy: %r is saved as %s" % (k, _BY_ID[k]["configKey"]))
         if v not in allowed(k):
             raise ValueError("modelPolicy: %r cannot be %r" % (k, v))
     return dict(value)
@@ -87,8 +94,16 @@ def validate_mid(value: Any, valid_model: Callable[[Any], bool], runtimes: Itera
 
 def policy(cfg: Optional[Dict[str, Any]]) -> Dict[str, str]:
     """Every part's tier: the saved row, else the part's default."""
-    saved = (cfg or {}).get("modelPolicy") or {}
-    return {p["id"]: (saved.get(p["id"]) if saved.get(p["id"]) in _ALLOWED[p["kind"]] else p["default"]) for p in PARTS}
+    cfg = cfg or {}
+    saved = cfg.get("modelPolicy") or {}
+    out = {}
+    for p in PARTS:
+        if p.get("configKey"):
+            v = cfg.get(p["configKey"])
+            out[p["id"]] = ECONOMY if v in (None, "", "fast") else DEFAULT if v == "inherit" else v
+        else:
+            out[p["id"]] = saved.get(p["id"]) if saved.get(p["id"]) in _ALLOWED[p["kind"]] else p["default"]
+    return out
 
 
 def parts_for_ui() -> List[Dict[str, Any]]:

@@ -8976,6 +8976,22 @@ input[type="color"]:not(.wac-color)::-webkit-color-swatch { border: 0; border-ra
 .model-part-group-head { font-size: 12px; font-weight: 600; color: var(--text); margin-bottom: 2px; }
 .model-part-row { grid-template-columns: minmax(0, 1fr) minmax(140px, 1fr); padding: 4px 0; }
 .model-part-row .workflow-default-provider-label { font-weight: 400; }
+.model-part-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); column-gap: 28px; }
+/* A lone row as wide as one of those columns, so labels and controls line up on every tab. */
+.model-solo { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); column-gap: 28px; }
+.model-solo::after { content: ""; }
+.model-runtime-switch { margin: 2px 0 6px; }
+.model-tier-readonly { font-size: 12px; color: var(--text-muted); padding: 5px 0 5px 13px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* lines up with select text, one line */
+/* Settings > Context and cost: the sub-tabs, and the fields most people never
+   touch, folded under one Advanced row. */
+.ctxcost-subtabs { margin: 0 0 14px; padding: 0; }
+.model-advanced { margin: 0; }
+.model-advanced > summary { cursor: pointer; font-size: 13px; color: var(--text); padding: 4px 0; }
+.model-advanced[open] > summary { margin-bottom: 8px; }
+.model-advanced-hint { color: var(--text-muted); font-size: 12px; margin-left: 8px; }
+.model-extra-row { grid-template-columns: minmax(0, 1fr) auto auto; }
+.model-extra-actions { display: flex; gap: 6px; justify-content: flex-end; }
+.model-extra-actions > button { width: auto; }
 /* Read-only counterpart of the select, for a capability the daemon resolves
    on its own (speech to text). Same metrics so the rows line up, no control
    affordance so it never reads as a broken dropdown. */
