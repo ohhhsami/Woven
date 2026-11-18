@@ -52936,7 +52936,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
     let lastX = e.clientX, lastY = e.clientY, moved = false;
     const onMove = (ev) => {
       if (isReleasedDuringMove(ev)) { onUp(); return; }
-      if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 3) return;
+      if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 4) return;
       const dx = (ev.clientX - lastX) / zoomNow();
       const dy = (ev.clientY - lastY) / zoomNow();
       lastX = ev.clientX; lastY = ev.clientY;
@@ -83888,12 +83888,16 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
     onDragStart && onDragStart();
     const onMv = (ev) => {
       if (isReleasedDuringMove(ev)) { onUp(); return; }
+      // Same shield as every other node bar (dragHandler): raised on the first
+      // move, so the page under the cursor can never take the gesture.
+      installDragShield("grabbing");
       const dx = (ev.clientX - lastX) / zoom;
       const dy = (ev.clientY - lastY) / zoom;
       lastX = ev.clientX; lastY = ev.clientY;
       onMove(dx, dy);
     };
     const onUp = () => {
+      removeDragShield();
       setDragging(false);
       setCanvasDraggingSync(false);
       onDragEnd && onDragEnd();
@@ -83917,12 +83921,14 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
     onDragStart && onDragStart();
     const onMv = (ev) => {
       if (isReleasedDuringMove(ev)) { onUp(); return; }
+      installDragShield("nwse-resize");
       const dw = (ev.clientX - lastX) / zoom;
       const dh = (ev.clientY - lastY) / zoom;
       lastX = ev.clientX; lastY = ev.clientY;
       onResize && onResize(dw, dh);
     };
     const onUp = () => {
+      removeDragShield();
       setCanvasDraggingSync(false);
       onDragEnd && onDragEnd();
       window.removeEventListener("mousemove", onMv);
