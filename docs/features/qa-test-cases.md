@@ -45,7 +45,7 @@ intent.
 ```json
 {
   "id": "<kebab-case-id>",
-  "kind": "journey | matrix | abuse | regression",
+  "kind": "journey | matrix | abuse | regression | deliverable",
   "title": "<one sentence: the behavior under test>",
   "given": [ <steps that put the piece INTO the state under test> ],
   "steps": [ <the interaction being tested> ],
@@ -99,6 +99,15 @@ Reuses the five that `visual_qa.py` already executes, plus new ones:
 - **regression**: appended AFTER a live bug is fixed. Every crash fixed in
   chat gets its reproduction written back as a case so it can never
   silently return. (Pairs with the crash-forensics ring buffer, §4.)
+- **deliverable**: one case per user-visible FORMAT promise in the plan
+  (this world is real 3D, the hero is an animated sprite, the HUD is a
+  slice9 skin). Its `expect` is an `eval` on real runtime state that is
+  false when the promise is broken, e.g. `!!window.__scene3d &&
+  window.__scene3d.subjects.length > 0`, or
+  `performance.getEntriesByType('resource').some(r => ...)` for an asset
+  that must actually load. This puts the promise in code: a silent
+  substitution fails the gate like a crash. A check that is true by
+  construction (a flag the builder sets itself) is not a deliverable case.
 - **soak** (top-level block, not a case): seeded monkey run. N seconds of
   random-but-replayable intents, fast-forwarded when the loop supports
   `tick`. Catches the combinations nobody wrote down. Reproducible by seed.
@@ -114,7 +123,7 @@ fall out of that commitment almost mechanically. Seams:
 
 | family | researcher agent | typical case vocabulary |
 |--------|------------------|--------------------------|
-| game-experience | game-research-technique | intents x phases, win/lose journeys, spam |
+| game-experience | game-builder (plans before it builds) | intents x phases, win/lose journeys, spam, control semantics, deliverables |
 | simulation | sim-research-technique | every control at min/max, pause mid-tick, long fast-forward, entity-count extremes |
 | interactive-media | im-research-technique | each input granted/denied, fallback input, permission-gate journey |
 | scene-3d | s3d-research-technique | pointer storm, resize, WebGL-context-lost recovery, reduced-motion, fallback ladder rungs |

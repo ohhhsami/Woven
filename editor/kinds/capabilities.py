@@ -2829,7 +2829,7 @@ Per-slot builder cardinality varies by family. **The heavy families below list t
 - **simulation** - seven drawers per slot (`sim_research_<simId>`, `sim_entities_<simId>`, `sim_scene_<simId>`, `sim_loop_<simId>`, `sim_controls_<simId>`, `sim_overlay_<simId>`, `sim_runtime_<simId>`).
 - **interactive-media** - five-to-seven drawers per slot (`im_research_<imId>`, one or more `im_input_<imId>_<modality>`, `im_mapping_<imId>`, one or more `im_output_<imId>_<medium>`, `im_runtime_<imId>`).
 - **narrative-experience** - seven drawers per slot (`nx_research_<nxId>`, `nx_spine_<nxId>`, `nx_scene_<nxId>`, `nx_ambient_<nxId>`, `nx_reveal_<nxId>`, `nx_overlay_<nxId>`, `nx_runtime_<nxId>`).
-- **game-experience** - eight-to-nine drawers per slot (`game_research_<gameId>`, `game_objective_<gameId>`, `game_world_<gameId>`, `game_physics_<gameId>`, one or more `game_input_<gameId>_<modality>`, `game_feedback_<gameId>`, `game_loop_<gameId>`, `game_overlay_<gameId>`, `game_runtime_<gameId>`).
+- **game-experience** - ONE builder per slot (`game_build_<gameId>`, the `game-builder` agent: it plans, builds every file and self-checks in one context, spawning subagents only for assets, a 3d-environment world and screenshots) + the `game_<gameId>` container + `qa_gate_<gameId>`. No tiers, no per-concern drawers. Its gate follows `docs/agents/build-gate.md` (code checks, then ONE independent `experience-reviewer`, findings back to the builder), not contract 3 below.
 - **scrapbook-experience** - whole-page build mode (NOT a per-slot owns-surface family). Passes over the REAL page: `sb_research_<sbId>` (aesthetic + image inventory), `sb_composition_<sbId>` (freeform/animated/maximalist layout into the real index.html), `sb_typography_<sbId>` (raster headline strips), `sb_motion_<sbId>` (PNG-sequence loops + drift) PLUS N visual-orchestrator sub-dispatches per inventory entry (typically 15-45) to commission the cutouts - the most visual-orchestrator-heavy build in the system. There is no `sb_runtime_<sbId>` (no iframe runtime); the real index.html is the artefact.
 - **motion-studio** - seven drawers per slot (`ms_research_<msId>`, `ms_storyboard_<msId>`, `ms_concept_<msId>`, `ms_scenes_<msId>`, `ms_motion_<msId>`, `ms_interactions_<msId>`, `ms_runtime_<msId>`) PLUS ~2 visual-orchestrator sub-dispatches per scene (1 concept plate + 1 production asset; more for raster sequences / parallax layers; typically 6-16 per slot). The concept plates are a MANDATORY user-review gate: cheap hi-res stills of each composed frame (UI included) get approved BEFORE any video generation fires.
 - **interactive-polish** - POST-PASS orchestrator (different shape). Up to six drawers per project (`polish_research_<polishId>`, `polish_microanimation_<polishId>`, `polish_pointer_<polishId>`, `polish_hover_<polishId>`, `polish_shader_<polishId>`, `polish_runtime_<polishId>`). Drawers may be SKIPPED if their opportunity type has zero sites. No slot tag - operates on the whole project. Optionally co-dispatches visual-orchestrator's shader skill for one procedural overlay.
@@ -2897,7 +2897,7 @@ An orchestrator only RESEARCHES, SCAFFOLDS the node graph, and HANDS BACK. It ne
    §10). Builders: the same rule applies to you - research.md read from DISK at spawn wins over
    any paraphrase in your dispatch prompt.
 
-3. **Final QA+lens gate - judged ONCE on the assembled runtime, not per drawer.** Quality is decided on the thing the user actually sees. **The gate runs INSIDE the chained `qa_gate_<slotId>` NODE** (the orchestrator scaffolds it right after the container; contract 2's chain dispatches it last), NOT in the build-driver chat: a gate loop is hundreds of tool calls, and in-thread it runs at the chat's full accumulated context (observed: half a build's entire spend). The loop below is the GATE NODE's playbook; the chat only relays its result. (Chat-inline execution of this loop is the legacy FALLBACK, permitted only when dispatching the gate node itself errors.)
+3. **Final QA+lens gate - judged ONCE on the assembled runtime, not per drawer.** (Single-builder families - today game-experience - run `docs/agents/build-gate.md` instead: code checks, one independent reviewer, findings back to the builder.) Quality is decided on the thing the user actually sees. **The gate runs INSIDE the chained `qa_gate_<slotId>` NODE** (the orchestrator scaffolds it right after the container; contract 2's chain dispatches it last), NOT in the build-driver chat: a gate loop is hundreds of tool calls, and in-thread it runs at the chat's full accumulated context (observed: half a build's entire spend). The loop below is the GATE NODE's playbook; the chat only relays its result. (Chat-inline execution of this loop is the legacy FALLBACK, permitted only when dispatching the gate node itself errors.)
 
    **The lens trio runs as WORKFLOW NODES - never as Agent/Task subagents.** Same rule, same reasons as the builders in contract 2: `addNodes [craft_lens_<slotId>_<iter>, aesthetic_lens_<slotId>_<iter>, concept_lens_<slotId>_<iter>]` then `POST /run` each in parallel. A Task-dispatched lens has no node anchor: the canvas shows nothing, the per-lens re-run affordance is orphaned, and when the lens playbook posts status to its contract node id the POST 404s and the verdict write is silently dropped. Audit 2026-07-24: across 31 projects and thousands of lens dispatches, zero lens nodes were ever scaffolded - every driver reached for Task. Do not continue that pattern.
 
@@ -3051,7 +3051,7 @@ Task(interactive-polish-orchestrator, …)   # 1 dispatch IFF the polish gate pa
 A woodland pet feed-the-forest project - 1 playable feed surface, 12 illustration assets (woodland pet, foods, friends, icons, backgrounds) - dispatches:
 ```
 Task(visual-orchestrator, …)             # 1 dispatch → 12 illustration assets → 12 drawers
-Task(game-experience-orchestrator, …)    # 1 dispatch → 1 feed-game slot → 8-9 drawers
+Task(game-experience-orchestrator, …)    # 1 dispatch → 1 feed-game slot → 1 builder + gate
 Task(interactive-polish-orchestrator, …) # 1 dispatch IFF the polish gate passes (storybook watercolor is expressive → dispatches; if a storybook DS was committed, polish is skipped)
 ```
 = **two-or-three dispatches** depending on the gate. NOT visual-orchestrator alone (the feed loop is a GAME - objective + feedback). The fact that it's drawn in storybook watercolor doesn't change the surface family - the game-mount iframe holds the playable loop; visual-orchestrator fills the illustrated `<img>` slots around it.
@@ -3114,7 +3114,7 @@ Which orchestrator passes run is a taste + budget decision, and it belongs to th
 ```
 <decision-request id="orchestrator-plan" multiSelect="true" minPicks="1" prompt="Here's the orchestrator plan I propose for this build - untick anything you don't want, tick anything extra, then Send. I'll build with exactly that roster.">
   <option value="visual-orchestrator" checked>visual-orchestrator - 12 illustrated slots (woodland pet, foods, friends, icons, backgrounds) across index + den pages; every slot inherits the watercolor-storybook cue</option>
-  <option value="game-experience-orchestrator" checked>game-experience-orchestrator - the feed-the-forest loop as one game-mount iframe on index (~8-9 drawers); the objective + feedback loop is the heart of the brief</option>
+  <option value="game-experience-orchestrator" checked>game-experience-orchestrator - the feed-the-forest loop as one game-mount iframe on index (one builder + gate); the objective + feedback loop is the heart of the brief</option>
   <option value="interactive-polish-orchestrator">interactive-polish-orchestrator - optional post-pass: hover wobbles + pointer trails matching the playful register (off by default; the expressive genre would allow it)</option>
   <option value="none">None - skip every orchestrator pass; CSS/SVG-only build</option>
 </decision-request>
@@ -3637,27 +3637,27 @@ Illustrative examples (not a vocabulary list - match the predicate, not these wo
 
 ### THE STRUCTURE - exactly visual-orchestrator's shape
 
-Standard slot-fill contract (§"THE MENTAL MODEL" + §"What the agent writes in its HTML" above): YOU write the page HTML + the `<iframe class="game-mount" data-game="<gameId>" ... src="games/<gameId>/runtime.html">` slot - carrying `allow="gyroscope; accelerometer"` for mobile-tilt games (full tag in §"What the agent writes"); game-experience-orchestrator writes ONLY `source/<prototype>/games/<gameId>/` and never touches your HTML. Use distinct `gameId`s. Dispatch ONCE; it enumerates every game slot and fans out per-slot drawers.
+Standard slot-fill contract (§"THE MENTAL MODEL" + §"What the agent writes in its HTML" above): YOU write the page HTML + the `<iframe class="game-mount" data-game="<gameId>" ... src="games/<gameId>/runtime.html">` slot - carrying `allow="gyroscope; accelerometer"` for mobile-tilt games (full tag in §"What the agent writes"); the game builder writes `source/<prototype>/games/<gameId>/` and fits only the iframe tag and its wrapper in your page (height, `allow`, the exit affordance). Use distinct `gameId`s. Dispatch ONCE; it enumerates every game slot and scaffolds one builder per slot.
 
 ```
 Task(subagent_type: "game-experience-orchestrator",
      description: "Enumerate + build every game slot in this project",
-     prompt: "prototype=<prototype>, projectRoot=<absolute>. Walk every *.html under source/<prototype>/ and find every <iframe class~='game-mount'> (or every iframe whose data-game is set). For EACH: read gameId from data-game, paradigm hint from data-paradigm-hint, objective from data-objective, inputs from data-inputs, juice from data-juice, success-feel from data-success-feel. Per slot: pick paradigm + physics engine + tick rate + render strategy + multi-draft cruxes. Write source/<prototype>/games/<gameId>/research.md. Scaffold + build the per-slot drawer set (research, objective, world, physics, input(s), feedback, loop, overlay, runtime) + container. User's overall intent: <verbatim>. Return hand-off envelope with slot list + per-slot drawer node ids.")
+     prompt: "prototype=<prototype>, projectRoot=<absolute>. Walk every *.html under source/<prototype>/ and find every <iframe class~='game-mount'> (or every iframe whose data-game is set). For EACH: read gameId from data-game, paradigm hint from data-paradigm-hint, objective from data-objective, inputs from data-inputs, juice from data-juice, success-feel from data-success-feel. Per slot: check the objective and success feel, then scaffold the builder, container and gate nodes. User's overall intent: <verbatim>. Return hand-off envelope with slot list + per-slot node ids.")
 ```
 
 ### Do NOT do any of these:
 
 - ❌ **Skipping the app shell.** Without `source/<prototype>/index.html`, the user has no way to open the piece. ALWAYS scaffold the shell first.
 - ❌ **Shipping the art-direction plate as the shell's keyart/backdrop** (`<img src="_artdir/north-star-1.png">` on the title screen - the grandauto / battle-team bug). The plate is a planning artefact with fake UI baked in (literal hero, fake stat numbers, painted HUD). When the title/boot screen needs a full-bleed backdrop, commission a dedicated asset via `/__asset_generate`, i2i-conditioned on the plate, per §"The north-star plate is a PLANNING artefact" in the gate contract.
-- ❌ "What physics engine - matter.js or planck?" → Dispatch; research picks.
-- ❌ "What objective shape - score or progress?" → Dispatch; the user's brief tells you the objective; research formalises the shape.
+- ❌ "What physics engine - matter.js or planck?" → Dispatch; the builder's plan picks.
+- ❌ "What objective shape - score or progress?" → Dispatch; the user's brief tells you the objective; the builder's plan formalises the shape.
 - ❌ Calling matter.js / cannon-es from chat-rendered HTML → Game-experience runs as a composed piece inside the orchestrator's territory.
 - ❌ Writing a `<canvas>` with the game drawn inline each rAF → the game surface is a slot. Dispatch.
 - ❌ Treating this as `interactive-media-orchestrator` because there's input → `interactive-media-orchestrator` is for input → mapping → output with NO objective; game-experience HAS an objective.
 - ❌ Treating this as `narrative-experience-orchestrator` because the scene is 3D → narrative is for emotional presence; game is for agentic objective. If there's a score, it's game.
-- ❌ Accepting "a fun game" as `successFeel` → push back via `<question-form>` asking for concrete prose ("every throw feels weighty and the world rewards it"; "swirls accumulate; the cake batter remembers"). Generic = guaranteed concept-lens fail.
+- ❌ Accepting "a fun game" as `successFeel` → push back via `<question-form>` asking for concrete prose ("every throw feels weighty and the world rewards it"; "swirls accumulate; the cake batter remembers"). Generic = the reviewer has nothing to judge against.
 - ❌ Accepting "no clear objective" → push back. Game-experience without an objective is the wrong orchestrator. Either commit an objective via `<question-form>` OR redirect to `interactive-media-orchestrator`.
-- ❌ Cost- or perf-motivated paradigm steers in envelopes or `data-paradigm-hint` → paradigm follows the vision: match the referenced genre's real presentation (a DOTA-like is 3D at a fixed-angle camera; a pixel platformer is 2D). Perf is engineered inside the paradigm; a genuine tension goes to the user at the research gate.
+- ❌ Cost- or perf-motivated paradigm steers in envelopes or `data-paradigm-hint` → paradigm follows the vision: match the referenced genre's real presentation (a DOTA-like is 3D at a fixed-angle camera; a pixel platformer is 2D). Perf is engineered inside the paradigm; a genuine tension goes to the user as a card from the builder.
 
 ### Decision rule:
 

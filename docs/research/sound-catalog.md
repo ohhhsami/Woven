@@ -4,7 +4,7 @@
 >
 > Per-entry source files: `catalog/sound-<registerId>.md` (YAML frontmatter for routing + markdown body for the prompt grammar). Machine index: `docs/research/sound-catalog.index.json` (regenerate via `python3 scripts/build-catalog-indexes.py`). **The index is the runtime read; this file is the primer.**
 >
-> Distinct from the live WebAudio drawers (`im-output-audio`, `game-feedback-author`): those SYNTHESISE sound in the browser from oscillators and envelopes. This library is about COMMISSIONED audio - real generated `.mp3` files written to `source/<branch>/audio/` and decoded into the same graph. The two coexist: synth for anything parametric per hit, generated clips for fixed characterful one-shots, narration and beds.
+> Distinct from the live WebAudio drawers (`im-output-audio`, `game-builder`): those SYNTHESISE sound in the browser from oscillators and envelopes. This library is about COMMISSIONED audio - real generated `.mp3` files written to `source/<branch>/audio/` and decoded into the same graph. The two coexist: synth for anything parametric per hit, generated clips for fixed characterful one-shots, narration and beds.
 
 ---
 
@@ -171,7 +171,7 @@ These hold regardless of register.
 
 Downstream readers of `pe_sound_<surfaceId>`:
 
-- **`game-feedback-author`** reads it for the juice register, the impact and pickup cues, and the gain budget it applies to `_audioBus.fx`. It keeps its WebAudio synth path as the no-key fallback.
+- **`game-builder`** reads it for the juice register, the impact and pickup cues, and the gain budget it applies to `_audioBus.fx`. It keeps its WebAudio synth path as the no-key fallback.
 - **The narrative-experience ambient drawer** reads it for the bed, the room tone, and the narration clips the spine triggers and cross-fades.
 - **`im-output-audio`** reads it for the register's palette and gain budget when an interactive piece's output medium is sound, so a synthesised output still lands in the same world as the commissioned clips.
 

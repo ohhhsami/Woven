@@ -363,6 +363,10 @@ KINDS = {
                     "a missing ledger is reconstructed from research.md, never waived)",
                     "QUALITY_REPORT.json carries a verdict entry from ALL THREE lenses "
                     "for the committed iteration (explicit skip counts; absent does not)",
+                    "single-builder families (game-experience): /__qa/run passes "
+                    "(deliverable cases included, so no DELIVERABLES_AUDIT.json) and "
+                    "QUALITY_REPORT.json carries a passing `reviewer` entry for the "
+                    "committed round",
                 ]},
                 "notes": (
                     "THE final QA+lens gate as a chained leaf node - one per container, "
@@ -383,7 +387,10 @@ KINDS = {
                     "<decision-request> in its FINAL MESSAGE for the chat to relay - "
                     "node runs cannot render chat gate cards. Supersedes the "
                     "chat-inline gate loop (legacy fallback only when this node's "
-                    "dispatch errors)."
+                    "dispatch errors). Single-builder families (game-experience) "
+                    "follow docs/agents/build-gate.md instead: code checks, ONE "
+                    "experience-reviewer subagent, findings sent back to the "
+                    "builder node, 3 rounds."
                 ),
             },
 
@@ -518,112 +525,26 @@ KINDS = {
             },
 
             # ──────────────────────────────────────────────────────────────────
-            # GAME-EXPERIENCE orchestrator (the fifth sibling).
-            # See docs/features/game-experience-orchestrator.md.
-            # Inherits simulation-orchestrator's contract shape with three
-            # substitutions: objective (goal/score/win-condition) is first-
-            # class; physics is its own engine module; feedback (juice -
-            # particles/screen-shake/audio) is its own drawer. Node-id convention: game_<component>_<gameId>
-            #   game_world_paper_plane_throw   (NOT game_paper_plane_throw_world)
+            # GAME-EXPERIENCE orchestrator - single-builder family.
+            # See .claude/agents/game-experience-orchestrator.md. Per slot:
+            # game_build_<gameId> (game-builder) -> game_<gameId> container ->
+            # qa_gate_<gameId> (docs/agents/build-gate.md).
             # ──────────────────────────────────────────────────────────────────
 
-            # ── Game component drawers (wildcard prefixes) ────────────────────
-            "game_research_": {
-                "outputsRoot": "source/{prototype}/games/{gameId}/research.md",
-                "completion": {"requires": ["files: research.md exists, non-empty"]},
-                "notes": (
-                    "Single tech-stack researcher. Picks paradigm + render "
-                    "strategy + physics engine + tick rate + input modalities "
-                    "+ objective shape + juice register + multi-draft cruxes."
-                ),
-            },
-            "game_objective_": {
-                "outputsRoot": "source/{prototype}/games/{gameId}/objective.js",
-                "completion": {"requires": [
-                    "files: objective.js exists, non-empty",
-                ]},
-                "notes": (
-                    "Single source of truth for score / streak / progress / "
-                    "win-condition / lose-condition / round reset. Read by every "
-                    "other game drawer."
-                ),
-            },
-            "game_world_": {
-                "outputsRoot": "source/{prototype}/games/{gameId}/world.html",
-                "completion": {"requires": [
-                    "files: world.html exists, non-empty",
-                ]},
-                "notes": (
-                    "Full-bleed living scene. Must have ambient motion at rest (no "
-                    "flat resting state)."
-                ),
-            },
-            "game_physics_": {
-                "outputsRoot": "source/{prototype}/games/{gameId}/physics.js",
-                "completion": {"requires": [
-                    "files: physics.js exists, non-empty",
-                ]},
-                "notes": (
-                    "Physics engine setup (matter.js / planck.js / cannon-es / "
-                    "rapier3d-compat / custom verlet)."
-                ),
-            },
-            "game_input_": {
-                "outputsRoot": "source/{prototype}/games/{gameId}/input-{modality}.js",
-                "completion": {"requires": [
-                    "files: input-{modality}.js exists, non-empty",
-                ]},
-                "notes": (
-                    "Per-modality input drawer. {modality} ∈ {pointer, touch, "
-                    "multi-touch, gyro, gamepad}."
-                ),
-            },
-            "game_feedback_": {
-                "outputsRoot": "source/{prototype}/games/{gameId}/feedback.js",
-                "completion": {"requires": [
-                    "files: feedback.js exists, non-empty",
-                ]},
-                "notes": (
-                    "Juice / particles / screen-shake / audio cues. The drawer that "
-                    "decides between Vlambeer-juicy and contemplative-restraint."
-                ),
-            },
-            "game_loop_": {
-                "outputsRoot": "source/{prototype}/games/{gameId}/loop.js",
-                "completion": {"requires": [
-                    "files: loop.js exists, non-empty",
-                ]},
-                "notes": (
-                    "Master tick loop - fixed-step accumulator composing "
-                    "physics.step → objective.update → feedback.dispatch + spawn "
-                    "rules + win/lose check."
-                ),
-            },
-            "game_overlay_": {
-                "outputsRoot": "source/{prototype}/games/{gameId}/overlay.svg",
-                "completion": {"requires": [
-                    "files: overlay.svg exists",
-                    "files: overlay.js exists, non-empty",
-                ]},
-                "notes": (
-                    "Minimal UI peek (score corner, progress edge, control hint, "
-                    "win/lose card)."
-                ),
-            },
-            "game_runtime_": {
+            "game_build_": {
                 "outputsRoot": "source/{prototype}/games/{gameId}/runtime.html",
                 "completion": {"requires": [
-                    "files: runtime.html exists, non-empty",
+                    "files: research.md, test-cases.json and runtime.html exist, non-empty",
                 ]},
                 "notes": (
-                    "Glue file - composes world + physics + input(s) + objective + "
-                    "feedback + loop + overlay + §12.3 dev harness + two-gate "
-                    "permission UX (audio + gyro). This IS the composed user-facing "
-                    "artefact."
+                    "The ONE builder (game-builder). Writes the plan (research.md) "
+                    "and test-cases.json first - including one deliverable case "
+                    "per format promise - then every game file, one per concern, "
+                    "assembled by runtime.html with the seam harness. Fits the "
+                    "iframe and its wrapper in the host page. Runs the code checks "
+                    "itself; the final gate re-runs it with findings."
                 ),
             },
-
-            # ── Multi-draft pick checkpoints ──────────────────────────────────
 
             # ── Family release gate ───────────────────────────────────────────
             "cp_game_gate_": {
@@ -2315,10 +2236,9 @@ KINDS = {
 
     # ── game-experience (fifth sibling of simulation/interactive/narrative)
     # The user-facing artefact container for one game-like immersive piece.
-    # Same shape as `simulation` with three substitutions: objective (goal /
-    # score / win-condition) is first-class; physics is its own engine module;
-    # feedback (juice - particles / screen-shake / audio) is its own
-    # drawer. See `game-experience-orchestrator.md`.
+    # Built by ONE builder node (game_build_<gameId>, game-builder) and gated by
+    # qa_gate_<gameId> (docs/agents/build-gate.md). See
+    # `game-experience-orchestrator.md`.
     "game-experience": {
         "title":        "Game experience (live iframe)",
         "category":     "container",
@@ -2354,7 +2274,7 @@ KINDS = {
         "fanOut":       None,
         "visibility":   {"transcript": False, "chatPanel": False, "perChildKill": False},
         "extendsGraph": True,
-        "graphExtensionScope": "component children (research/objective/world/physics/input(s)/feedback/loop/overlay/runtime)",
+        "graphExtensionScope": "the builder node (game_build_) and the final gate (qa_gate_)",
         "runStatusFlow": ["queued", "done"],
         "completion":   {"requires": [
             "outputs.lensVerdict in {pass}",
@@ -2362,11 +2282,9 @@ KINDS = {
         ]},
         "pauseAfter":   False,
         "notes": (
-            "Live iframe of a game-like immersive piece. Same shape as "
-            "`simulation` / `narrative-experience` with three substitutions in "
-            "the drawer family: objective (goal/score/win-condition) is "
-            "first-class; physics is its own engine module; feedback (juice "
-            "- particles/shake/audio) is its own drawer. The world is full-bleed with NO flat resting state "
+            "Live iframe of a game-like immersive piece, built by one builder "
+            "(game-builder) as separate files per concern assembled by "
+            "runtime.html. The world is full-bleed with NO flat resting state "
             "- ambient motion always plays. The overlay PEEKS at the edges "
             "(score corner, progress edge, control hint) - never frames the "
             "action. Permission UX gates audio (and gyro on mobile) via the "
@@ -2710,7 +2628,7 @@ KINDS = {
             "Soundscape container. Commissioned audio lands in "
             "source/<branch>/audio/ and the glue that plays it in a plain "
             "prototype is soundscape.js (one script tag per page). "
-            "game-feedback-author, the narrative-experience ambient drawer and "
+            "game-builder, the narrative-experience ambient drawer and "
             "im-output-audio read pe_sound_<surfaceId> by id pattern; no edges "
             "connect them. Degrade-gracefully: when this container is absent "
             "those drawers fall back to their own WebAudio synth paths. "

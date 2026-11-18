@@ -4422,8 +4422,8 @@ def run(args: argparse.Namespace) -> int:
             "url": url, "mode": args.mode, "verdict": "fail",
             "reasons": [
                 "game runtime has no test-cases.json - the generic battery "
-                "is not a valid gate for games. game-research-technique "
-                "writes test-cases.json next to research.md; re-dispatch it. "
+                "is not a valid gate for games. game-builder writes "
+                "test-cases.json next to research.md before it builds; re-run it. "
                 "(docs/agents/game-seam-contract.md)"],
         }
         report_path = os.path.join(out_dir, "report.json")

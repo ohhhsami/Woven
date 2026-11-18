@@ -10,7 +10,8 @@ before any lens runs - there is no fallback path.
 ## Fixed conventions (never negotiable, never restated)
 
 1. **Model forward is -Z.** Every authored/generated character or vehicle mesh faces
-   world -Z at rest, so `object3D.getWorldDirection()` IS its forward. A subsystem author
+   world -Z at rest, so its forward is the NEGATED `object3D.getWorldDirection()` (three.js
+   returns the +Z axis; `qa.modelForward()` in `game-seam.js` does the negation). A subsystem author
    who receives a +Z-facing mesh wraps it in a group rotated PI once, at build time.
 2. **Facing crosses the seam as a VECTOR, never a bare angle.** `setPose(position, forward)`
    takes `{x,z}` / `[x,z]` (sim heading, unnormalized ok). The renderer converts internally

@@ -5,7 +5,7 @@ scene-3d render layer (`scene-3d-orchestrator`, `s3d-research-technique`,
 `s3d-subsystem-author`, `s3d-runtime-composer` - the WebGPU/TSL escalation in
 §1.4 is theirs first; every family's 3D scene routes through it, including
 `hero-3d-orchestrator`), the generic `3d` drawer, and the research drawers that
-commit the fields in §4 (`sim-research-technique`, `game-research-technique`,
+commit the fields in §4 (`sim-research-technique`, `game-builder`,
 `im-research-technique`, `s3d-research-technique`). The "3D must feel 3D"
 contract (capabilities.py HARD CHECK D) applies to
 EVERYTHING in this file - a textured, particle-dusted scene that is static and
