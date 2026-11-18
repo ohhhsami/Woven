@@ -226,6 +226,72 @@ class FindListTests(Workspace):
         self.assertNotIn("p:" + pid, ids)
 
 
+class PartsTests(Workspace):
+    """Parts of a card the user said yes or no to: kept as pins of their own,
+    read by the digest and the Caretaker's workers, and left behind when the
+    card they came from is removed."""
+
+    DATA_URL = "data:image/png;base64," + base64.b64encode(PNG_1x1).decode()
+
+    def _find(self, pid="aesthetic-sample-new"):
+        d = self.work / ".caretaker" / "proposals" / pid
+        d.mkdir(parents=True)
+        (d / "proposal.json").write_text(json.dumps({
+            "id": pid, "kind": "entry", "status": "pending", "family": "aesthetic", "title": "Sample new"}),
+            encoding="utf-8")
+        return "p:" + pid
+
+    def _part(self, pol, tag="", note="", box=(0.1, 0.1, 0.4, 0.3)):
+        return {"image": self.DATA_URL, "img": "/__caretaker/file/aesthetic-sample-new/cap-1.png", "box": list(box),
+                "pol": pol, "tag": tag, "note": note, "scope": "aesthetic", "source": "https://studio.example/work"}
+
+    def test_parts_stay_when_the_find_is_removed(self):
+        cid = self._find()
+        parts = [self._part(1, "hairline-grid", "the rule weight"), self._part(-1, "stock-photo", box=(0.5, 0.5, 0.4, 0.4))]
+        taste.save_marks({"id": cid, "family": "aesthetic", "title": "Sample new",
+                          "regions": [dict(p, image=None) for p in parts]})
+        res = taste.keep_parts({"id": cid, "title": "Sample new", "family": "aesthetic", "parts": parts, "remove": True})
+        self.assertEqual(res["removed"], [cid])
+        self.assertEqual(caretaker._load_prop("aesthetic-sample-new")["status"], "dismissed")
+        self.assertFalse((self.work / ".caretaker" / "rejections.jsonl").exists(), "letting a find go is not a no")
+        self.assertEqual(taste.load_note(cid), {}, "its boxes moved to the parts")
+        items = {i["id"]: i for i in taste.board()["items"]}
+        self.assertNotIn(cid, items)
+        kept = [items[i["id"]] for i in res["items"]]
+        self.assertEqual([(k["part"]["of"], k["part"]["title"], k["family"], k["taste"]["pol"]) for k in kept],
+                         [(cid, "Sample new", "aesthetic", 1), (cid, "Sample new", "aesthetic", -1)])
+        self.assertEqual(kept[0]["title"], "Hairline grid, from Sample new")
+        self.assertEqual(kept[0]["sourceUrl"], "https://studio.example/work")
+        self.assertEqual(kept[0]["taste"]["tags"][0]["tag"], "hairline-grid")
+        self.assertTrue(taste.resolve_src(kept[0]["images"][0]["src"]))
+
+    def test_parts_reach_the_digest_and_the_workers(self):
+        cid = self._find()
+        taste.keep_parts({"id": cid, "title": "Sample new", "family": "aesthetic", "remove": True,
+                          "parts": [self._part(1, "hairline-grid", "the rule weight"), self._part(-1, "", "too glossy")]})
+        text = taste.digest()
+        self.assertIn('Parts kept from references (only this part was wanted, the rest was thrown away): '
+                      '#hairline-grid ("the rule weight") from "Sample new"', text)
+        self.assertIn('Parts turned down on references: a part ("too glossy") from "Sample new"', text)
+        self.assertIn("Liked tags: hairline-grid (aesthetic)", text)
+        self.assertNotIn("Liked cards", text, "a part is not listed as a card too")
+        self.assertNotIn("hairline-grid", taste.digest("photo"), "a part's scope holds like any mark's")
+        worker = "\n".join(caretaker._memory_blocks(for_worker=True))
+        self.assertIn("LIKED #hairline-grid", worker)
+        self.assertIn("image-1.png", worker)
+        self.assertNotIn("image-1.png", "\n".join(caretaker._memory_blocks()), "the manager never opens pictures")
+
+    def test_parts_need_a_mark_a_box_and_a_picture(self):
+        cid = self._find()
+        with self.assertRaises(ValueError):
+            taste.keep_parts({"id": cid, "parts": [self._part(0)]})
+        with self.assertRaises(ValueError):
+            taste.keep_parts({"id": cid, "parts": [dict(self._part(1), image="data:image/png;base64,AAAA")]})
+        with self.assertRaises(ValueError):
+            taste.keep_parts({"id": cid, "parts": [dict(self._part(1), box=[0, 0, 0, 0])]})
+        self.assertEqual(caretaker._load_prop("aesthetic-sample-new")["status"], "pending")
+
+
 class ImageTests(Workspace):
     def test_sizes_from_headers(self):
         d = Path(self.tmp.name)

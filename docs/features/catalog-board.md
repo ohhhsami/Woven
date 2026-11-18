@@ -54,6 +54,14 @@ and why. Agents read that taste when they pick a direction, imagery or type.
   where `#tag` and `[[link]]` complete as you type. Arrow keys step through
   the filtered board. Catalog words (roster mood words, index category and
   era) and the Caretaker's suggestions show as one-click tags.
+- **Keep the parts only**: a find is not only a yes or a no. Draw a box on
+  each part that matters (a new box is a yes; flip it to not my taste, tag
+  it, say why), then "Keep N parts only" in the detail. Each marked part is
+  cut out and joins My taste as a card of its own (it names the reference it
+  came from), and the rest of the find is removed, which is never a dislike
+  (Undo brings the find back; the parts stay). The same button is on an own
+  pin with marked parts. Parts steer the search: the digest lists them and
+  the Caretaker's workers open the pictures.
 - **Add to catalog**: a Caretaker find is added as before, and the marks made
   on it move to the catalog entry (or the installed font); an own pin goes to
   Muse, which drafts a catalog entry from it, checked like any draft, and
@@ -157,8 +165,19 @@ opens on Projects instead.
   entries wait in `<workspace>/.catalog-removed/` and are taken out again at
   boot after an update. Every write under `/__taste/*` is page-only (Origin
   or editor Referer); agents only read.
+- **Parts** (`POST /__taste/parts {id, taste, title, family, parts, remove}`,
+  page only): the page cuts each marked box out of the picture on a canvas
+  (`bdCropPart`, at most 1600 px) and sends it with the box's mark, tag,
+  scope and reason. `keep_parts` saves each as an own pin whose record
+  carries `part` (`of`, `title`, `img`, `box`), with the mark saved in the
+  taste it was made for; with `remove` the boxes leave the card's note and
+  the card is removed like any other. The digest lists parts kept and parts
+  turned down (tag, reason, the reference) and leaves them out of the card
+  lists; a worker's brief adds the eight newest with the file to open
+  (`parts_brief`), the manager's does not.
 - **Digest** (`GET /__taste/digest?family=&project=`): plain text for
-  agents. Liked and disliked tags and cards, recent notes, named regions,
+  agents. Liked and disliked tags and cards, parts kept from references,
+  recent notes, named regions,
   what was removed, and (with embeddings) unmarked cards nearest to what is
   liked. With a family, only marks whose scope covers it. A project that
   follows a brand gets the brand first (its description, then its marks;
@@ -279,7 +298,7 @@ opens on Projects instead.
 `editor/tests/test_catalog.py`, `test_taste.py`, `test_brand_taste.py`, `test_caretaker_research.py`, `test_caretaker_runtimes.py`, `test_caretaker_failures.py`, `test_gfonts.py` (Python,
 no network) and `test-catalog-board.cjs` (the board against a stub built
 from the repo's catalog: the three lists, masonry, chips, detail, regions,
-remove, a find turned down, the empty Suggestions, a brand made from the
+remove, a find let go with only its marked parts kept, a find turned down, the empty Suggestions, a brand made from the
 picker with its own marks and pins, the Catalog showing the user's own marks
 with a brand picked and its detail marking for the brand, finds per taste,
 fonts, map with a fake embedder). `SHOTS=<dir>` saves screenshots;

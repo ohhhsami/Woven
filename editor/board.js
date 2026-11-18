@@ -307,6 +307,20 @@ async function bdSaveMarks(item, patch, taste) {
   return j.note;
 }
 
+/* Cut one box (fractions of the picture) out of an image the daemon serves,
+   as a data URL: at most 1600 px on its long side. */
+async function bdCropPart(src, box) {
+  const im = new Image();
+  im.src = apiUrl(src);
+  await im.decode();
+  const sw = Math.max(1, Math.round(box[2] * im.naturalWidth)), sh = Math.max(1, Math.round(box[3] * im.naturalHeight));
+  const k = Math.min(1, 1600 / Math.max(sw, sh));
+  const c = document.createElement("canvas");
+  c.width = Math.max(1, Math.round(sw * k)); c.height = Math.max(1, Math.round(sh * k));
+  c.getContext("2d").drawImage(im, Math.round(box[0] * im.naturalWidth), Math.round(box[1] * im.naturalHeight), sw, sh, 0, 0, c.width, c.height);
+  return /\.jpe?g($|\?)/i.test(src) ? c.toDataURL("image/jpeg", 0.92) : c.toDataURL("image/png");
+}
+
 async function bdUploadFiles(files) {
   const added = [];
   for (const file of files) {
@@ -868,7 +882,16 @@ function CatalogBoard({ onOpenCaretaker, setupNeeded, onFinishSetup }) {
         }}
         onCaretaker=${onOpenCaretaker}
         onFontsChanged=${(msg) => { load(); try { window.dispatchEvent(new CustomEvent("th:fonts-changed")); } catch {} if (msg) { setOpen(null); showToast(msg); } }}
-        onSamplesChanged=${load} onToast=${showToast}/>`}
+        onSamplesChanged=${load} onToast=${showToast}
+        onPartsKept=${(j) => {
+          const n = (j.items || []).length, gone = j.removed || [];
+          stepFrom(openItem.id);
+          load();
+          showToast(`Kept ${n} part${n === 1 ? "" : "s"} in ${viewTaste === BD_MINE ? "My taste" : "this taste"}`, gone.length ? async () => {
+            try { await boardPost("/__taste/restore", { ids: gone }); load(); } catch (e) { uiAlert(e.message || String(e), { title: "Could not restore" }); }
+          } : null);
+          if (gone.some(id => id.startsWith("p:"))) try { window.dispatchEvent(new Event("th:caretaker-changed")); } catch {}
+        }}/>`}
     </div>`;
 }
 
@@ -910,7 +933,7 @@ function BoardCard({ item, data, selected, onOpen, onPol, onAccept, onRemove, fo
           <span className="bd-card-title">${item.title}</span>
           <span className="bd-card-fam">
             ${item.source === "proposal" && html`<span className="bd-card-new" title=${bdPending(item) ? "New from Caretaker" : "From Caretaker"}><${Icon.Spark}/></span>`}
-            ${item.source === "own" && html`<span className="bd-card-own" title="Your pin"><${Icon.Pin}/></span>`}
+            ${item.source === "own" && html`<span className="bd-card-own" title=${item.part ? "A part you kept from " + (item.part.title || "a reference") : "Your pin"}>${item.part ? html`<${Icon.Crop}/>` : html`<${Icon.Pin}/>`}</span>`}
             ${bdFamilyLabel(data, item.family)}
             ${forName && html`<span className="bd-card-for" title=${"Found for " + forName}>for ${forName}</span>`}
           </span>
@@ -1165,7 +1188,7 @@ function bdScopeOptions(data, family) {
   return out;
 }
 
-function BoardPinDetail({ item, data, order, vocab, tastes, canPick, onTastesChanged, onNavigate, onClose, onSaved, onNotMyTaste, onRemove, onAccept, onPromote, onCaretaker, onFontsChanged, onSamplesChanged, onToast }) {
+function BoardPinDetail({ item, data, order, vocab, tastes, canPick, onTastesChanged, onNavigate, onClose, onSaved, onNotMyTaste, onRemove, onAccept, onPromote, onCaretaker, onFontsChanged, onSamplesChanged, onToast, onPartsKept }) {
   // Whose marks this detail shows and saves: the board's, or (on the Catalog)
   // a brand picked here; it holds while stepping through cards.
   const [forTaste, setForTaste] = useState(bdActiveTaste);
@@ -1176,6 +1199,7 @@ function BoardPinDetail({ item, data, order, vocab, tastes, canPick, onTastesCha
   const [single, setSingle] = useState(false);
   const [picks, setPicks] = useState({});           // sample key -> pick, ahead of the board's next load
   const [asking, setAsking] = useState(false);
+  const [keeping, setKeeping] = useState(false);
   const [drawing, setDrawing] = useState(false);
   const [selRegion, setSelRegion] = useState(-1);
   const [tagInput, setTagInput] = useState("");
@@ -1278,13 +1302,32 @@ function BoardPinDetail({ item, data, order, vocab, tastes, canPick, onTastesCha
     finally { setAsking(false); }
   };
 
+  // Parts: the boxes marked yes or no. A find or a pin can be let go with
+  // only those kept, each as a card of its own in this taste.
+  const marked = regions.filter(r => r.pol && r.img);
+  const canKeepParts = !!onPartsKept && (isProposal || isOwn) && !item.part;
+  const keepParts = async () => {
+    flushNotes();
+    setKeeping(true);
+    try {
+      const parts = [];
+      for (const r of marked.slice(0, 12)) {
+        const im = item.images.find(x => x.src === r.img) || {};
+        parts.push({ ...r, image: await bdCropPart(r.img, r.box), source: im.source || item.sourceUrl || "" });
+      }
+      const j = await boardPost("/__taste/parts", { id: item.id, title: item.title, family: item.family, taste: forTaste, parts, remove: true });
+      onPartsKept(j);
+    } catch (e) { await uiAlert(e.message || String(e), { title: "Could not keep the parts" }); }
+    finally { setKeeping(false); }
+  };
+
   return createPortal(html`
     <div className="fontprev-overlay" onClick=${(e) => { if (e.target === e.currentTarget) { flushNotes(); onClose(); } }}>
       <div className="fontprev-card bd-detail">
         <header className="fontprev-head">
           <div className="fontprev-titles">
             <h2>${item.title}</h2>
-            <p>${famLabel}${isPending ? " · new from Caretaker" : isProposal ? " · from Caretaker, you turned it down" : isOwn ? " · your pin" : item.file ? " · catalog/" + item.file : ""}</p>
+            <p>${famLabel}${isPending ? " · new from Caretaker" : isProposal ? " · from Caretaker, you turned it down" : item.part ? " · a part you kept from " + (item.part.title || "a reference") : isOwn ? " · your pin" : item.file ? " · catalog/" + item.file : ""}</p>
           </div>
           <div className="fontprev-tools">
             ${canPick && html`<${BoardTastePicker} tastes=${tastes} taste=${forTaste} forLabel
@@ -1305,7 +1348,7 @@ function BoardPinDetail({ item, data, order, vocab, tastes, canPick, onTastesCha
           <div className="bd-detail-stage">
             ${compare && !single ? html`
               <div className="bd-samples-bar">
-                <span className="bd-muted">${kept ? `${kept} kept` : "Keep the ones you like"}${dropped ? `, ${dropped} dropped` : ""}. Adding it keeps only your keepers.</span>
+                <span className="bd-muted">${kept ? `${kept} kept` : "Keep the ones you like"}${dropped ? `, ${dropped} dropped` : ""}. Adding it keeps only your keepers. Open one to mark the parts you want or do not.</span>
                 ${item.deliverable === "entry" && html`<button className="bd-btn" disabled=${!kept || asking || !!item.moreRun}
                   title=${kept ? "More like my keepers - Muse brings a few new samples that mix what you kept" : "More like my keepers - keep at least one first"}
                   onClick=${askMore}><${Icon.Spark}/> ${item.moreRun ? "Finding more…" : "More like my keepers"}</button>`}
@@ -1346,7 +1389,7 @@ function BoardPinDetail({ item, data, order, vocab, tastes, canPick, onTastesCha
                 onSelect=${setSelRegion}
                 onChange=${(rs) => setRegions(rs)}
                 onDrawn=${(box) => {
-                  const r = { img: img.src, box, tag: "", pol: 0, scope: defScope, note: "" };
+                  const r = { img: img.src, box, tag: "", pol: 1, scope: defScope, note: "" };   // a yes until flipped
                   const next = [...regions, r];
                   setRegions(next); setSelRegion(next.length - 1); setDrawing(false);
                 }}/>`
@@ -1378,8 +1421,12 @@ function BoardPinDetail({ item, data, order, vocab, tastes, canPick, onTastesCha
             ${item.summary && (img || item.font) && html`<p className="bd-detail-summary">${bdPlain(item.summary)}</p>`}
             ${item.reason && html`<p className="bd-detail-reason">You turned it down: ${item.reason}</p>`}
             ${(item.source === "font" || item.source === "gfont") && html`<${BoardFontPanel} item=${item} onChanged=${onFontsChanged}/>`}
-            ${(isPending || isOwn) && html`<div className="bd-detail-actions">
+            ${(isPending || isOwn || (canKeepParts && marked.length > 0)) && html`<div className="bd-detail-actions">
               ${isPending && html`<button className="bd-btn bd-primary" onClick=${onAccept}>${item.button || "Add to catalog"}${compare && kept ? ` with ${kept} sample${kept === 1 ? "" : "s"}` : ""}</button>`}
+              ${canKeepParts && (isPending || marked.length > 0) && html`<button className="bd-btn" disabled=${!marked.length || keeping || saving}
+                title=${marked.length ? "Keep the parts only - each marked part joins your taste as its own card, the rest is removed"
+                  : "Keep the parts only - mark a part of a picture first"}
+                onClick=${keepParts}><${Icon.Crop}/> ${keeping ? "Keeping…" : marked.length ? `Keep ${marked.length} part${marked.length === 1 ? "" : "s"} only` : "Keep parts only"}</button>`}
               ${isOwn && !item.proposal && html`<button className="bd-btn bd-primary" onClick=${onPromote}
                 title="Caretaker drafts a catalog entry from this pin, its tags and notes">Add to catalog</button>`}
               ${isOwn && item.proposal && html`<span className="bd-muted">Caretaker is drafting an entry from this pin</span>`}

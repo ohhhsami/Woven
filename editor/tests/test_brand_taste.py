@@ -29,6 +29,18 @@ class BrandWorkspace(Workspace):
 
 
 class StoreTests(BrandWorkspace):
+    def test_a_part_kept_for_a_brand_is_that_brands_only(self):
+        img = "data:image/png;base64," + base64.b64encode(PNG_1x1).decode()
+        res = taste.keep_parts({"id": "e:aesthetic-sample-loud", "title": "Sample loud", "family": "aesthetic",
+                                "taste": self.brand, "parts": [{"image": img, "img": "/catalog/aesthetic-sample-loud-ui.png",
+                                                                "box": [0, 0, 0.5, 0.5], "pol": 1, "tag": "bold-rule"}]})
+        pid = res["items"][0]["id"]
+        self.assertEqual(res["removed"], [], "without remove the card stays")
+        self.assertEqual(res["items"][0]["home"], self.brand)
+        self.assertFalse(taste.load_note(pid).get("pol"), "the record holds no mark of the user's own")
+        self.assertIn("#bold-rule", taste.digest("", taste=self.brand, with_mine=False))
+        self.assertNotIn("bold-rule", taste.digest())
+
     def test_brand_marks_stay_apart_from_mine(self):
         taste.save_marks({"id": "e:aesthetic-sample-loud", "family": "aesthetic", "pol": 1, "taste": self.brand})
         self.assertFalse(taste.load_note("e:aesthetic-sample-loud"))

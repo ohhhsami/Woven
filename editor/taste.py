@@ -10,7 +10,8 @@ Taste lives in the workspace as plain notes the user can open in any Markdown ed
 
   taste/pins/<card>.md        one note per card the user marked, saved or wrote
                               about; frontmatter values are JSON (valid YAML)
-  taste/pins/<card>/          images of an own pin
+  taste/pins/<card>/          images of an own pin (a part kept from another
+                              card is an own pin too: `part` names the card)
   taste/.trash/               own pins the user removed (restorable)
   taste/specimens/            font specimen pictures drawn by the page
   taste/regions/<name>.md     named areas of the taste map (members + why)
@@ -73,7 +74,7 @@ def bind(serve_module) -> None:
 _LOCK = threading.RLock()
 
 FIELDS = ("id", "ref", "family", "title", "pol", "tags", "regions", "suggested", "source",
-          "images", "embed", "proposal", "home", "createdAt", "updatedAt")
+          "images", "embed", "proposal", "home", "part", "createdAt", "updatedAt")
 CLIP_MODEL = "Xenova/clip-vit-base-patch32"   # the page's embedding model (board.js BD_CLIP_MODEL)
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
                ".webp": "image/webp", ".gif": "image/gif"}
@@ -84,6 +85,7 @@ TURNED_DOWN_SHOWN = 300                        # finds the user turned down, kep
 ID_RE = re.compile(r"^(e|p|f|g|o):[A-Za-z0-9._ +-]{1,120}$")
 TAG_RE = re.compile(r"(?<![\w&/#])#([A-Za-z][\w/-]{0,39})")
 LINK_RE = re.compile(r"\[\[([^\]|#\n]{1,120})(?:\|[^\]\n]*)?\]\]")
+PARTS_MAX = 12                                 # parts kept from one card in one go
 MINE = "mine"                                  # the user's own taste: the vault root
 BRAND_SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
 BRAND_FILE = ".brand.json"                     # per project, at its root: {"brand": "<slug>"}
@@ -519,12 +521,114 @@ def _own_item(note: dict) -> dict:
             "kind": _catalog.kind_of(fam) if fam in _catalog.BY_PREFIX else "",
             "title": note.get("title") or "Untitled pin", "summary": "", "sourceUrl": note.get("source") or "",
             "images": imgs, "createdAt": note.get("createdAt") or 0, "proposal": note.get("proposal") or "",
+            "part": {"of": note["part"].get("of") or "", "title": note["part"].get("title") or ""}
+            if isinstance(note.get("part"), dict) else None,
             # a pin pinned for a brand that was since deleted counts as the user's own
             "home": note["home"] if brand_exists(note.get("home")) else MINE}
 
 
 def _own_url(f: str, name: str) -> str:
     return "/__taste/file/%s/%s" % (urllib.parse.quote(f), urllib.parse.quote(name))
+
+
+def keep_parts(body: dict) -> dict:
+    """The parts of a card the user said yes or no to, kept as pins of their
+    own: the page cuts each marked box out of the picture and sends it with
+    the box's mark, tag, scope and reason. With `remove`, the card itself
+    then leaves the board (never a dislike) and only its parts stay."""
+    src_id = _check_id(body.get("id"))
+    taste = taste_name(body.get("taste"))
+    src_title = str(body.get("title") or "").strip()[:160] or "a reference"
+    family = str(body.get("family") or "")
+    family = family if family in _catalog.BY_PREFIX else ""
+    rows = [p for p in body.get("parts") or [] if isinstance(p, dict) and _pol(p.get("pol"))]
+    if not rows:
+        raise ValueError("mark a part as liked or not my taste first")
+    if len(rows) > PARTS_MAX:
+        raise ValueError("at most %d parts at a time" % PARTS_MAX)
+    cut = []
+    for p in rows:
+        m = re.match(r"^data:image/[a-z+.-]+;base64,(.+)$", str(p.get("image") or ""), re.S)
+        data = base64.b64decode(m.group(1)) if m else b""
+        ext = _media.sniff(data) if data else ""
+        if not ext or ext in _media.VIDEO_TYPES or len(data) > MAX_IMAGE:
+            raise ValueError("each part needs its picture (PNG, JPEG or WebP, under 20 MB)")
+        region = (_clean_regions([p], family) or [None])[0]
+        if not region:
+            raise ValueError("each part needs its box")
+        cut.append((data, ext, region, str(p.get("source") or "")[:500]))
+    items = []
+    with _LOCK:
+        for data, ext, r, source in cut:
+            card_id = "o:" + uuid.uuid4().hex[:10]
+            d = _p("pins", fname(card_id))
+            os.makedirs(d, exist_ok=True)
+            with open(os.path.join(d, "image-1" + ext), "wb") as f:
+                f.write(data)
+            now = time.time()
+            title = ("%s, from %s" % (r["tag"].replace("-", " ").capitalize(), src_title) if r["tag"]
+                     else "Part of %s" % src_title)
+            _save_note({"id": card_id, "ref": "own", "title": title[:200], "source": source, "family": family,
+                        "images": ["image-1" + ext], "createdAt": now, "updatedAt": now,
+                        "home": "" if taste == MINE else taste,
+                        "part": {"of": src_id, "title": src_title, "img": r["img"], "box": r["box"]}})
+            # the part's mark is saved like any mark: in the taste it was made for
+            save_marks({"id": card_id, "taste": taste, "family": family, "title": title, "pol": r["pol"],
+                        "tags": [{"tag": r["tag"], "pol": r["pol"], "scope": r["scope"]}] if r["tag"] else [],
+                        "notes": r["note"]})
+            items.append(_own_item(load_note(card_id)))
+        removed = []
+        if body.get("remove"):
+            # the boxes now live on as parts: off the card's note, or its tags count twice
+            note = load_note(src_id, taste)
+            done = {(r["img"], tuple(r["box"])) for _, _, r, _ in cut}
+            if note.get("regions"):
+                save_marks({"id": src_id, "taste": taste,
+                            "regions": [x for x in note["regions"]
+                                        if (x.get("img") or "", tuple(x.get("box") or [])) not in done]})
+            res = remove_cards([src_id])
+            if res["errors"]:
+                raise ValueError("the parts are kept, but the card could not be removed: %s"
+                                 % res["errors"][0]["error"])
+            removed = res["removed"]
+    return {"ok": True, "items": items, "removed": removed}
+
+
+def parts(taste: str = MINE) -> list:
+    """Every part kept in one taste, newest first: its mark, tag, reason, the
+    card it came from and the picture on disk."""
+    own = all_notes(MINE)
+    marks = own if taste == MINE else all_notes(taste)
+    out = []
+    for nid, rec in own.items():
+        part = rec.get("part")
+        n = marks.get(nid) or {}
+        if not isinstance(part, dict) or not n.get("pol"):
+            continue
+        tag = next((t["tag"] for t in n.get("tags") or [] if t.get("tag")), "")
+        scope = next((t.get("scope") for t in n.get("tags") or [] if t.get("tag")), "") or n.get("family") or "global"
+        names = rec.get("images") or []
+        out.append({"id": nid, "pol": n["pol"], "tag": tag, "scope": scope,
+                    "why": re.sub(r"\s+", " ", (n.get("notes") or "").strip())[:160],
+                    "from": part.get("title") or "", "family": rec.get("family") or "",
+                    "at": rec.get("createdAt") or 0,
+                    "path": _p("pins", fname(nid), names[0]) if names else ""})
+    return sorted(out, key=lambda r: -r["at"])
+
+
+def parts_brief(limit: int = 8) -> str:
+    """For a worker that can look at pictures: the newest parts across the
+    user's taste and every brand, with the file to open."""
+    rows = []
+    for taste in [MINE] + brand_slugs():
+        for r in parts(taste):
+            rows.append(dict(r, taste=taste))
+    rows.sort(key=lambda r: -r["at"])
+    return "\n".join("- %s%s%s, cut from %s%s: `%s`" % (
+        "LIKED" if r["pol"] > 0 else "NOT their taste", (" #" + r["tag"]) if r["tag"] else "",
+        (' ("%s")' % r["why"]) if r["why"] else "", json.dumps(r["from"]),
+        "" if r["taste"] == MINE else " for brand `%s`" % r["taste"], r["path"])
+        for r in rows[:limit] if r["path"] and os.path.isfile(r["path"]))
 
 
 def set_suggested(card_id: str, data: dict) -> dict:
@@ -1358,9 +1462,14 @@ def _digest_block(family: str, taste: str, title: list, cap: int, near: bool = T
     notes = all_notes(taste)
     tag_score = {}
     liked, disliked, recent = [], [], []
+    # a part kept from a reference speaks for itself below, not as a card
+    kept = [r for r in parts(taste) if _covers(r["scope"], family) or r["family"] == family]
+    part_ids = {r["id"] for r in kept}
     for nid, n in notes.items():
         fam = n.get("family") or (nid.split(":", 1)[1].split("-", 1)[0] if nid.startswith("e:") else "")
-        if n.get("pol") and (not family or fam == family):
+        if nid in part_ids:
+            pass
+        elif n.get("pol") and (not family or fam == family):
             (liked if n["pol"] > 0 else disliked).append(nid.split(":", 1)[1] if nid[0] == "e" else
                                                           "%s (%s)" % (n.get("title") or nid, nid))
         for t in n.get("tags") or []:
@@ -1371,7 +1480,7 @@ def _digest_block(family: str, taste: str, title: list, cap: int, near: bool = T
             if r.get("pol") and r.get("tag") and _covers(r.get("scope") or "global", family):
                 key = (r["tag"], r.get("scope") or "global")
                 tag_score[key] = tag_score.get(key, 0) + r["pol"]
-        if (n.get("notes") or "").strip() and (not family or fam == family):
+        if (n.get("notes") or "").strip() and (not family or fam == family) and nid not in part_ids:
             recent.append((n.get("updatedAt") or 0, n.get("title") or nid, n["notes"].strip()))
     def fmt(pairs):
         return ", ".join("%s%s" % (t, "" if s == "global" else " (%s)" % s) for (t, s), _ in pairs)
@@ -1383,6 +1492,16 @@ def _digest_block(family: str, taste: str, title: list, cap: int, near: bool = T
         lines.append("Liked tags: " + fmt(likes))
     if dislikes:
         lines.append("Disliked tags: " + fmt(dislikes))
+    def part_line(rows):
+        return "; ".join("%s%s from %s" % (("#" + r["tag"]) if r["tag"] else "a part",
+                                           (' ("%s")' % r["why"]) if r["why"] else "", json.dumps(r["from"]))
+                         for r in rows[:8])
+    yes, no = [r for r in kept if r["pol"] > 0], [r for r in kept if r["pol"] < 0]
+    if yes:
+        lines.append("Parts kept from references (only this part was wanted, the rest was thrown away): "
+                     + part_line(yes))
+    if no:
+        lines.append("Parts turned down on references: " + part_line(no))
     if liked:
         lines.append("Liked cards: " + ", ".join(sorted(liked)[:30]))
     if disliked:
@@ -1743,6 +1862,8 @@ def handle_post(h, path: str, qs):
             return h._reply(200, create_own(body))
         if path == "/__taste/own-file":
             return h._reply(200, create_own_file(h, qs))
+        if path == "/__taste/parts":
+            return h._reply(200, keep_parts(body))
         if path == "/__taste/remove":
             return h._reply(200, remove_cards(body.get("ids") or []))
         if path == "/__taste/restore":

@@ -112,6 +112,17 @@ const server = http.createServer((req, res) => {
         board.tastes.push({ slug, name: b.name, brand: true, marks: 0, description: '', projects: [], designSystems: [] });
         return json({ ok: true, brand: { slug, name: b.name } });
       }
+      if (u.pathname === '/__taste/parts') {
+        const from = board.items.find(i => i.id === b.id);
+        const items = b.parts.map((p, k) => ({ id: 'o:part' + posts.length + k, source: 'own', family: b.family, kind: 'vibe',
+          title: (p.tag ? p.tag + ', from ' : 'Part of ') + b.title, summary: '', images: from.images.slice(0, 1),
+          createdAt: Date.now() / 1000, home: tasteOf(b.taste), part: { of: b.id, title: b.title },
+          taste: { pol: p.pol, tags: p.tag ? [{ tag: p.tag, pol: p.pol, scope: p.scope }] : [] } }));
+        board.items = [...items, ...board.items.filter(i => i !== from)];
+        board.removed = [...(board.removed || []), { id: from.id, title: from.title }];
+        board.__trash = [...(board.__trash || []), from];
+        return json({ ok: true, items, removed: [b.id] });
+      }
       if (u.pathname === '/__taste/remove') {
         const gone = board.items.filter(i => b.ids.includes(i.id));
         board.items = board.items.filter(i => !b.ids.includes(i.id));
@@ -122,6 +133,7 @@ const server = http.createServer((req, res) => {
       if (u.pathname === '/__taste/restore') {
         const back = (board.__trash || []).filter(i => b.ids.includes(i.id));
         board.items = [...back, ...board.items];
+        board.__trash = (board.__trash || []).filter(i => !b.ids.includes(i.id));
         board.removed = (board.removed || []).filter(r => !b.ids.includes(r.id));
         return json({ ok: true, restored: b.ids, errors: [] });
       }
@@ -343,7 +355,8 @@ function BoardHarness() {
     const reg = lastPin().body.regions[0];
     assert.ok(Math.abs(reg.box[0] - 0.2) < 0.03 && Math.abs(reg.box[2] - 0.4) < 0.03, 'box saved as fractions: ' + reg.box);
     await page.locator('.bd-region-editor .bd-taginput').first().fill('ink-overlap');
-    await page.locator('.bd-region-editor .bd-act[aria-label="Like this part"]').click();
+    assert.equal(reg.pol, 1, 'a drawn box is a yes until flipped');
+    await page.locator('.bd-region-editor .bd-taginput').first().blur();
     await page.waitForTimeout(150);
     assert.deepEqual([lastPin().body.regions[0].tag, lastPin().body.regions[0].pol], ['ink-overlap', 1], 'region tagged and liked');
     await shot('board-detail');
@@ -379,6 +392,59 @@ function BoardHarness() {
     const mine = await cardIds();
     assert.ok(mine.includes(firstId) && mine.includes('o:sample000001') && mine.some(id => id.startsWith('o:new')), 'My taste: liked card and pins ' + mine);
     assert.equal(await page.locator('.bd-starter').count(), 0, 'strip hides once something is marked');
+
+    // 7b. A waiting find is not only yes or no: mark a part yes and a part no,
+    //     keep the parts only. The find leaves (Undo brings it back), the parts
+    //     stay on My taste as cards of their own.
+    {
+      await toList('Suggestions');
+      await page.locator('.bd-card[data-card-id="p:aesthetic-sample-signal"]').click();
+      const keep = page.locator('.bd-detail-actions .bd-btn', { hasText: /Keep .*parts? only/ });
+      assert.ok(await keep.isDisabled(), 'nothing to keep until a part is marked');
+      const draw = async (x0, y0, x1, y1) => {
+        await page.locator('.bd-stage-tools .bd-btn', { hasText: 'Mark a part' }).click();
+        const f = await page.locator('.bd-stage-frame').boundingBox();
+        await page.mouse.move(f.x + f.width * x0, f.y + f.height * y0);
+        await page.mouse.down();
+        await page.mouse.move(f.x + f.width * x1, f.y + f.height * y1, { steps: 5 });
+        await page.mouse.up();
+        await page.locator('.bd-region-editor').waitFor();
+      };
+      await draw(0.1, 0.1, 0.4, 0.4);
+      await page.locator('.bd-region-editor .bd-taginput').first().fill('hairline-grid');
+      await page.locator('.bd-region-editor .bd-taginput').first().press('Enter');
+      await draw(0.55, 0.55, 0.9, 0.9);
+      await page.locator('.bd-region-editor .bd-act[aria-label="Not my taste - this part"]').click();
+      await page.locator('.bd-region.pol--1').waitFor();
+      assert.equal(await page.locator('.bd-region.pol-1').count(), 1);
+      await page.locator('.bd-detail-actions .bd-btn:not([disabled])', { hasText: 'Keep 2 parts only' }).waitFor();
+      await shot('board-parts-marked');
+      const before = posts.filter(p => p.path === '/__taste/parts').length;
+      await page.locator('.bd-detail-actions .bd-btn', { hasText: 'Keep 2 parts only' }).click();
+      const sent = (await waitPost('/__taste/parts', before)).body;
+      assert.equal(sent.id, 'p:aesthetic-sample-signal');
+      assert.equal(sent.remove, true);
+      assert.deepEqual(sent.parts.map(p => [p.tag, p.pol]), [['hairline-grid', 1], ['', -1]]);
+      assert.ok(sent.parts.every(p => /^data:image\/(png|jpeg);base64,.{40,}/.test(p.image)), 'each part carries its cut-out picture');
+      await page.locator('.bd-toast', { hasText: 'Kept 2 parts' }).waitFor();
+      await page.waitForFunction(() => !document.querySelector('.bd-card[data-card-id="p:aesthetic-sample-signal"]'));
+      await shot('board-parts-kept');
+      await page.locator('.bd-detail .fontprev-titles h2', { hasText: 'Sample dawn' }).waitFor();   // the next find opens
+      await page.keyboard.press('Escape');
+      await page.locator('.bd-detail').waitFor({ state: 'detached' });
+      await page.locator('.bd-toast button', { hasText: 'Undo' }).click();
+      await page.locator('.bd-card[data-card-id="p:aesthetic-sample-signal"]').waitFor();
+      await toList('My taste');
+      const partIds = (await cardIds()).filter(id => id.startsWith('o:part'));
+      assert.equal(partIds.length, 2, 'both parts are cards on My taste');
+      await page.locator(`.bd-card[data-card-id="${partIds[0]}"]`).click();
+      assert.match(await page.locator('.bd-detail .fontprev-titles p').textContent(), /a part you kept from Sample signal noise/);
+      assert.equal(await page.locator('.bd-detail-actions .bd-btn', { hasText: /parts? only/ }).count(), 0, 'a part is not cut again');
+      await page.keyboard.press('Escape');
+      await page.locator('.bd-detail').waitFor({ state: 'detached' });
+      // the stub keeps the find's boxes after Undo; clear them for the checks below
+      delete notes['p:aesthetic-sample-signal'];
+    }
 
     // 8. A waiting find: "Not my taste" turns it down at the Caretaker, the find
     //    moves to My taste as a "no", and the empty Suggestions list can start

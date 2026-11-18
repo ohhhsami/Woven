@@ -2644,6 +2644,16 @@ def _memory_blocks(for_worker: bool = False) -> list:
     if picks:
         out.append(picks)
     out.append(_taste_block())
+    if for_worker:
+        # parts the user cut out of references: the sharpest taste signal, and a picture each
+        try:
+            cut = S._taste.parts_brief()
+        except Exception:
+            cut = ""
+        if cut:
+            out.append("## Parts the user cut out of references (the rest of each reference was thrown away)\n"
+                       "Read up to four of the LIKED pictures before you search, and look for references whose "
+                       "whole carries what those parts have. Never bring back what a NOT part shows.\n%s\n" % cut)
     return out
 
 
