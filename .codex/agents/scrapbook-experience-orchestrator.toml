@@ -166,7 +166,7 @@ Wait for resolution. A typed reply instead of a pick is the steer: re-dispatch t
 
 ## 4. Phase C - Scaffold + dispatch INCREMENTALLY (no batch-then-pray)
 
-Same rule as `simulation-orchestrator.md §4`. Scaffold one pass, dispatch it, wait for `done`, then the next. You scaffold the **tier-sized** pass set committed by research. You do NOT dispatch or judge them; the caller drives them per §5.1.
+Same rule as `simulation-orchestrator.md §4`. You scaffold the **tier-sized** pass set committed by research as ARMED nodes, in the order below, then `qa_gate_<sbId>` last. You do NOT dispatch or judge them; the caller drives them per §5.1.
 
 1. **`sb_research_<sbId>`** - done in §2.
 2. **`sb_composition_<sbId>`** (every tier) - reads the IMAGE INVENTORY, **co-dispatches visual-orchestrator per inventory entry** (15-45 sub-dispatches; the cost-heavy pass), waits for each cutout to land, then **edits the REAL page's HTML/CSS** to place every cutout in its slot with freeform overlap / rotation / z-stack / maximalist density (the `shell-scrapbook-substrate` vocabulary). It writes cutout assets under `source/<branch>/scrapbooks/<sbId>/assets/` (or `images/`) and edits `source/<branch>/*.html` + the page CSS. NOT lens/multi-draft.

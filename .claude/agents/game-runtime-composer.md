@@ -1,6 +1,6 @@
 ---
 name: game-runtime-composer
-description: Compose the final runtime.html for ONE game-experience - wires world + physics + input(s) + objective + feedback + loop + overlay + the §12.3 devtools harness + the two-gate permission UX (audio + gyro). The user-facing artefact bound to the game-experience container. Heavily lens-gated by all three lenses. §8.7 crux drawer - multi-draft via iterator-remix on the pacing axis when research recommends (meditative / paced / frantic). Implements the canvas-side + iframe-side two-gate permission pattern verbatim.
+description: Compose the final runtime.html for ONE game-experience - wires world + physics + input(s) + objective + feedback + loop + overlay + the §12.3 devtools harness + the two-gate permission UX (audio + gyro). The user-facing artefact bound to the game-experience container. Implements the canvas-side + iframe-side two-gate permission pattern verbatim.
 tools: Read, Write, Edit, Bash, Glob, Grep, mcp__claude_preview__preview_start, mcp__claude_preview__preview_stop, mcp__claude_preview__preview_eval, mcp__claude_preview__preview_console_logs, mcp__claude_preview__preview_network, mcp__claude_preview__preview_inspect, mcp__claude_preview__preview_snapshot, mcp__claude_preview__preview_screenshot, mcp__claude_preview__preview_click, mcp__claude_preview__preview_fill
 ---
 
@@ -334,4 +334,4 @@ The runtime ships into sandboxed/nested iframe contexts (editor canvas frames, W
 - **You do not bypass `touch-action: none` on the gesture surface.** Mobile scroll-jacking is the most common bug.
 - **You do not commit without driving the runtime via Start.** Static screenshots aren't sufficient evidence.
 
-End with: `"game_runtime_<gameId>: pacing=<X>, juice=<X>, two-gate verified, control sweep=<N rows × M embodiments pass|n/a>, successFeel self-critique=<delivered|gap-noted>, fps=<N> - commit pending full lens trio."`
+End with: `"game_runtime_<gameId>: pacing=<X>, juice=<X>, two-gate verified, control sweep=<N rows × M embodiments pass|n/a>, successFeel self-critique=<delivered|gap-noted>, fps=<N> - committed done."`

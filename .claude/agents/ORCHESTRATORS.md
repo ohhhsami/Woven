@@ -20,7 +20,7 @@ A orchestrator is a top-level orchestrating agent that:
 - Is the right entry point for a particular kind of user request
   (image, simulation, interactive piece, future: 3D scene, document, etc.)
 
-Fifteen ship today: `art-director-orchestrator` (the only PRE-build
+Nineteen ship today: `art-director-orchestrator` (the only PRE-build
 orchestrator - generates a north-star key visual and writes
 `workflow/art-direction-contract.json` BEFORE source is written, so the build
 chrome and the generated imagery derive from one source; offered only when an
@@ -36,9 +36,13 @@ visual-orchestrator but for 3D; fans render work out per subsystem,
 each subsystem rendering standalone, and emits a DRIVABLE scene; used
 directly for the hero slot and linked by simulation / narrative / game /
 interactive-media / motion-studio for their heavy 3D - see
-`docs/research/interactive-3d-study.md`), and `hero-3d-orchestrator`
+`docs/research/interactive-3d-study.md`), `hero-3d-orchestrator`
 (now a thin hero-slot alias over `scene-3d-orchestrator`, kept as the
-target of visual-orchestrator's `3d-hero` classification).
+target of visual-orchestrator's `3d-hero` classification),
+`shader-orchestrator` (stackable procedural shader picks for shader slots),
+`sound-orchestrator` (sound design: register + generated audio, behind a
+cost gate), `voice-interaction-orchestrator` (runtime voice UX) and
+`publish-orchestrator` (takes a prototype live on the user's own accounts).
 
 A subagent that just produces one file (a drawer, a researcher, a lens) is
 NOT a orchestrator - it's a component. Don't manifest it here.
@@ -226,10 +230,11 @@ Some orchestrators carry a curated reference - a body of structured knowledge th
 
 | Orchestrator | Library (full prose) | Index (structured lookup) | Per-entry detail |
 |---|---|---|---|
-| photography-orchestrator | `docs/research/photography-catalog.md` (13K words, 42 styles) | `docs/research/photography-catalog.index.json` (32 KB) | `catalog/photo-<styleId>.md` (×42) |
-| illustration-orchestrator | `docs/research/illustration-catalog.md` (17K words, 108 styles) | `docs/research/illustration-catalog.index.json` (84 KB) | `catalog/illust-<styleId>.md` (×108) |
-| material-orchestrator | `docs/research/material-catalog.md` (16K words, 78 materials) | `docs/research/material-catalog.index.json` (60 KB) | `catalog/material-<materialId>.md` (×78) |
-| motion-studio-orchestrator | `docs/research/motion-scene-catalog.md` (primer, 30 techniques) | `docs/research/motion-scene-catalog.index.json` (38 KB) | `catalog/motion-<techniqueId>.md` (×30) |
+| photography-orchestrator | `docs/research/photography-catalog.md` (primer) | `docs/research/photography-catalog.index.json` (59 KB) | `catalog/photo-<styleId>.md` (×62) |
+| illustration-orchestrator | `docs/research/illustration-catalog.md` (primer) | `docs/research/illustration-catalog.index.json` (128 KB) | `catalog/illust-<styleId>.md` (×149) |
+| material-orchestrator | `docs/research/material-catalog.md` (primer) | `docs/research/material-catalog.index.json` (75 KB) | `catalog/material-<materialId>.md` (×90) |
+| motion-studio-orchestrator | `docs/research/motion-scene-catalog.md` (primer) | `docs/research/motion-scene-catalog.index.json` (50 KB) | `catalog/motion-<techniqueId>.md` (×37) |
+| shader-orchestrator | `docs/research/shader-catalog.md` (primer) | `docs/research/shader-catalog.index.json` (38 KB) | `catalog/shader-<shaderId>.md` (×34) |
 
 The three-tier layout solves a real problem: a library at 15K+ words is too expensive to read once per slot, and orchestrators routinely dispatch against pages with 10-30 slots. Reading the full library every dispatch would burn 300K+ context tokens before any work begins. The index-first / sed-slice pattern drops per-slot cost by ~95%.
 

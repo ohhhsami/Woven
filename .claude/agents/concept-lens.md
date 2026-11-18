@@ -152,8 +152,8 @@ Same as craft-lens §7. Errors get committed with structured `runError` so the o
 
 ## 9. Calibration note (for the v1 ship)
 
-This lens is the hardest to calibrate. Per `simulation-and-interactive-orchestrators.md §15` risks, the lens playbooks need to be hand-validated against ~10 assembled runtimes of varied quality (clearly bad / mediocre / good / exceptional) BEFORE shipping to confirm it scores them in the right order. If you (the lens) find yourself consistently passing clearly-bad pieces or failing clearly-good ones, the rubric needs sharpening - surface that in your `runError` instead of silently committing junk verdicts.
+This lens is the hardest to calibrate. The lens playbooks need to be hand-validated against ~10 assembled runtimes of varied quality (clearly bad / mediocre / good / exceptional) BEFORE shipping to confirm it scores them in the right order. If you (the lens) find yourself consistently passing clearly-bad pieces or failing clearly-good ones, the rubric needs sharpening - surface that in your `runError` instead of silently committing junk verdicts.
 
 ---
 
-*Companion lenses: `craft-lens.md` (code health, live performance, permission UX on the assembled runtime); `aesthetic-lens.md` (style + cross-asset coherence of the assembled runtime vs the committed creative brief). All three run together ONCE at the single final QA+lens gate on the assembled runtime per [docs/features/simulation-and-interactive-orchestrators.md §8.4](../../docs/features/simulation-and-interactive-orchestrators.md).*
+*Companion lenses: `craft-lens.md` (code health, live performance, permission UX on the assembled runtime); `aesthetic-lens.md` (style + cross-asset coherence of the assembled runtime vs the committed creative brief). All three run together ONCE at the single final QA+lens gate on the assembled runtime per contract 3 of the orchestrator family ("THE MENTAL MODEL FOR THE ORCHESTRATOR FAMILY" in `editor/kinds/capabilities.py`).*

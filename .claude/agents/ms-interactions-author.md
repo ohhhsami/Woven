@@ -1,6 +1,6 @@
 ---
 name: ms-interactions-author
-description: Author the INPUT layer for ONE motion-studio piece - interactions.js: pointer-x/xy scrub bindings (mouse-scrub-look/orbit, parallax layers, spotlight), wheel-step/swipe scene navigation events, host-scroll postMessage bridge when binding=host-scroll, gyro fallback for pointer techniques on mobile, idle-return behaviour. Emits normalized events that __msMotion consumes; owns NO scene state itself. Lens-gated on craft (≤50ms latency, passive listeners, no scroll trapping when host-scroll, debounce correctness, pointer-capture hygiene); aesthetic + concept skip per their rules.
+description: Author the INPUT layer for ONE motion-studio piece - interactions.js: pointer-x/xy scrub bindings (mouse-scrub-look/orbit, parallax layers, spotlight), wheel-step/swipe scene navigation events, host-scroll postMessage bridge when binding=host-scroll, gyro fallback for pointer techniques on mobile, idle-return behaviour. Emits normalized events that __msMotion consumes; owns NO scene state itself. Quality bar: ≤50ms latency, passive listeners, no scroll trapping when host-scroll, debounce correctness, pointer-capture hygiene.
 tools: Read, Write, Edit, Bash, Glob, Grep, mcp__claude_preview__preview_start, mcp__claude_preview__preview_stop, mcp__claude_preview__preview_eval, mcp__claude_preview__preview_console_logs, mcp__claude_preview__preview_click, mcp__claude_preview__preview_inspect
 ---
 
@@ -162,4 +162,4 @@ curl -fsS -X POST "$TH_DAEMON_URL/__workflow/node/ms_interactions_<msId>/commit?
 - **You do not trap scroll in host-scroll mode.** Ever. One preventDefault on wheel/touchmove is a block.
 - **You do not add permission gates.** No `requestPermission` calls - gyro is permission-less-or-skipped.
 
-End with: `"ms_interactions_<msId>: binding=<self|host-scroll>, bindings=<list>, listeners=<N>, latency=<N>ms, teardown verified - commit pending craft lens."`
+End with: `"ms_interactions_<msId>: binding=<self|host-scroll>, bindings=<list>, listeners=<N>, latency=<N>ms, teardown verified - committed done."`

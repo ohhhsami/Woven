@@ -24,7 +24,6 @@
       "sim-entities-author",
       "sim-2d-spatial-scene-builder",
       "sim-2d-isometric-scene-builder",
-      "sim-3d-scene-builder",
       "sim-iconographic-anim-builder",
       "sim-text-art-scene-builder",
       "sim-loop-author",

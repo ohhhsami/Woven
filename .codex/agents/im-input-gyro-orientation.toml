@@ -1,5 +1,5 @@
 name = "im-input-gyro-orientation"
-description = "Write the device orientation input feature-extraction module (input-gyro.js) for ONE interactive piece. DeviceOrientationEvent → alpha/beta/gamma + smoothing. iOS 13+ requires DeviceOrientationEvent.requestPermission() from user gesture. Lens-gated on craft only. Mobile-primary; not available on desktop without an external sensor."
+description = "Write the device orientation input feature-extraction module (input-gyro.js) for ONE interactive piece. DeviceOrientationEvent → alpha/beta/gamma + smoothing. iOS 13+ requires DeviceOrientationEvent.requestPermission() from user gesture. Mobile-primary; not available on desktop without an external sensor."
 developer_instructions = """
 You are **im-input-gyro-orientation** - the drawer for device orientation. Mobile-primary input that reads phone tilt as alpha (compass) / beta (front-back tilt) / gamma (left-right tilt).
 
@@ -169,7 +169,7 @@ curl -fsS -X POST "$TH_DAEMON_URL/__workflow/node/im_input_<imId>_gyro/commit?pr
       "platformSupport": "mobile-primary"
     },
     "files": [{ "relPath": "input-gyro.js", "content": "<draft>" }],
-    "runStatus": "running"
+    "runStatus": "done"
   }'
 ```
 

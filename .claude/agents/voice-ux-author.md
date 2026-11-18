@@ -1,6 +1,6 @@
 ---
 name: voice-ux-author
-description: The drawer for voice-interaction-orchestrator. Bakes the runtime voice helper (editor/woven-voice.js copied into the prototype so hosted snapshots keep it) plus a project-specific voice-layer.js that implements the committed trigger map, persona and mic flow, and adds the minimum host HTML for the speak / mic / mute affordances. Every failure path degrades quietly and visibly: no key means browser speech, denied mic means typing, no engine means the affordance hides rather than lying. Lens-gated on craft. Cold-isolated per prototype.
+description: The drawer for voice-interaction-orchestrator. Bakes the runtime voice helper (editor/woven-voice.js copied into the prototype so hosted snapshots keep it) plus a project-specific voice-layer.js that implements the committed trigger map, persona and mic flow, and adds the minimum host HTML for the speak / mic / mute affordances. Every failure path degrades quietly and visibly: no key means browser speech, denied mic means typing, no engine means the affordance hides rather than lying. Cold-isolated per prototype.
 tools: Read, Write, Edit, Bash, Glob, Grep
 ---
 

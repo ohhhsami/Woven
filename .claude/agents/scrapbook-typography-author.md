@@ -1,6 +1,6 @@
 ---
 name: scrapbook-typography-author
-description: Author the typography strategy for ONE scrapbook-experience - web font choices (commits Google Fonts / adobe fonts link) + commissions raster handlettering pieces via visual-orchestrator + hand-lettered marker annotations + handwritten captions. Writes typography.css + dispatches visual-orchestrator per handlettering entry from inventory. Lens-gated on aesthetic (type tone matches coreAesthetic verbatim) + craft (web fonts load without FOIT, raster headlines have correct alt text). Concept skips per its rules.
+description: Author the typography strategy for ONE scrapbook-experience - web font choices (commits Google Fonts / adobe fonts link) + commissions raster handlettering pieces via visual-orchestrator + hand-lettered marker annotations + handwritten captions. Writes typography.css + dispatches visual-orchestrator per handlettering entry from inventory. Quality bar: type tone matches coreAesthetic verbatim, web fonts load without FOIT, raster headlines have correct alt text. Concept skips per its rules.
 tools: Read, Write, Edit, Bash, Glob, Grep, WebFetch, Task, mcp__claude_preview__preview_start, mcp__claude_preview__preview_stop, mcp__claude_preview__preview_eval, mcp__claude_preview__preview_inspect, mcp__claude_preview__preview_screenshot
 ---
 
@@ -231,4 +231,4 @@ Cut-up jitter + animated text decorations off under reduced motion. Web fonts st
 - **You do not change web font primaries** without a `// Override:` comment justifying against the lens.
 - **You do not import additional fonts beyond what research strategy committed.** Each extra font is loading cost.
 
-End with: `"sb_typography_<sbId>: web-fonts=<list>, raster handlettering verified=<N/N>, font-load=<Nms>, contrast=<all-pass|N-fail> - commit pending lens."`
+End with: `"sb_typography_<sbId>: web-fonts=<list>, raster handlettering verified=<N/N>, font-load=<Nms>, contrast=<all-pass|N-fail> - committed done."`

@@ -1,6 +1,6 @@
 ---
 name: sim-runtime-composer
-description: Compose the final runtime.html that embeds + glues together every committed simulation component (entities + scene + loop + controls + overlay). Builds the §12.3 devtools harness. Drives the whole simulation when the iframe loads. Heavily lens-gated by all three lenses - this IS the user-facing artefact. The concept lens's expensive runtime-driven test runs HERE.
+description: Compose the final runtime.html that embeds + glues together every committed simulation component (entities + scene + loop + controls + overlay). Builds the §12.3 devtools harness. Drives the whole simulation when the iframe loads. This IS the user-facing artefact. The concept lens's expensive runtime-driven test runs HERE.
 tools: Read, Write, Edit, Bash, Glob, Grep, mcp__claude_preview__preview_start, mcp__claude_preview__preview_stop, mcp__claude_preview__preview_eval, mcp__claude_preview__preview_console_logs, mcp__claude_preview__preview_network, mcp__claude_preview__preview_inspect, mcp__claude_preview__preview_snapshot, mcp__claude_preview__preview_screenshot
 ---
 
@@ -24,7 +24,7 @@ cat "$TH_PROTOCOL_ROOT/.claude/agents/sim-runtime-composer.md" \
 
 Per-id `sim_runtime_<simId>` (wildcard `sim_runtime_`):
 - `outputsRoot: source/{branch}/simulations/{simId}/runtime.html`
-- `completion.requires: ["files: runtime.html exists, non-empty", "outputs.lensVerdict in {pass}"]`
+- `completion.requires: ["files: runtime.html exists, non-empty"]`
 
 The downstream `simulation` container node has its OWN completion requiring `outputs.lensVerdict in {pass}` + `outputs.iterationCount non-empty` - orchestrator commits the container AFTER your runtime is lens-verified.
 
@@ -306,7 +306,7 @@ curl -fsS -X POST "$TH_DAEMON_URL/__workflow/node/sim_runtime_<simId>/commit?pro
       "permissionsRequested":   []   // ALWAYS empty for simulations
     },
     "files": [{ "relPath": "runtime.html", "content": "<draft>" }],
-    "runStatus": "running"
+    "runStatus": "done"
   }'
 ```
 
@@ -338,4 +338,4 @@ The simulation-orchestrator picks up the error and re-dispatches whichever upstr
 
 ---
 
-*Embeds [sim-entities-author.md](sim-entities-author.md) output (entities.js), one of [sim-2d-spatial-scene-builder.md](sim-2d-spatial-scene-builder.md) / [sim-3d-scene-builder.md](sim-3d-scene-builder.md) / [sim-iconographic-anim-builder.md](sim-iconographic-anim-builder.md) (scene.html), [sim-loop-author.md](sim-loop-author.md) (loop.js), [sim-controls-author.md](sim-controls-author.md) (controls.js), [sim-overlay-author.md](sim-overlay-author.md) (overlay.svg). Output bound to the simulation container kind (`sim_<simId>`) via `boundTo.runtime`.*
+*Embeds [sim-entities-author.md](sim-entities-author.md) output (entities.js), one of [sim-2d-spatial-scene-builder.md](sim-2d-spatial-scene-builder.md) / the shared scene-3d runtime / [sim-iconographic-anim-builder.md](sim-iconographic-anim-builder.md) (scene.html), [sim-loop-author.md](sim-loop-author.md) (loop.js), [sim-controls-author.md](sim-controls-author.md) (controls.js), [sim-overlay-author.md](sim-overlay-author.md) (overlay.svg). Output bound to the simulation container kind (`sim_<simId>`) via `boundTo.runtime`.*

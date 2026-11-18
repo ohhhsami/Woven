@@ -1,6 +1,6 @@
 ---
 name: game-input-keyboard
-description: Write the keyboard input module for ONE game-experience. Writes input-keyboard.js - KeyboardEvent listeners (e.code, layout-independent) exposing held-key state + a composed move axis the loop polls per tick, plus discrete key events for taps (jump, fire, interact). The default desktop modality for any avatar-steering game (WASD/arrows). Emits RAW input only - the input→world-effect semantics live in research.md's §2.10 control tables, implemented by the loop. Lens-gated on craft (layout independence, stuck-key hygiene, preventDefault correctness, zero allocation); aesthetic + concept skip per their rules.
+description: Write the keyboard input module for ONE game-experience. Writes input-keyboard.js - KeyboardEvent listeners (e.code, layout-independent) exposing held-key state + a composed move axis the loop polls per tick, plus discrete key events for taps (jump, fire, interact). The default desktop modality for any avatar-steering game (WASD/arrows). Emits RAW input only - the input→world-effect semantics live in research.md's §2.10 control tables, implemented by the loop. Quality bar: layout independence, stuck-key hygiene, preventDefault correctness, zero allocation.
 tools: Read, Write, Edit, Bash, Glob, Grep, mcp__claude_preview__preview_start, mcp__claude_preview__preview_stop, mcp__claude_preview__preview_eval, mcp__claude_preview__preview_console_logs
 ---
 
@@ -146,4 +146,4 @@ Arrows and Space scroll the host page mid-game - preventDefault them. But NEVER 
 - **You do not own pointer/touch/gyro/gamepad.** Sibling drawers.
 - **You do not bind by `e.key`.** Ever.
 
-End with: `"game_input_<gameId>_keyboard: codes=<N game codes>, axis raw, stuck-key hygiene OK - commit pending lens."`
+End with: `"game_input_<gameId>_keyboard: codes=<N game codes>, axis raw, stuck-key hygiene OK - committed done."`

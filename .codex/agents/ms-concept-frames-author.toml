@@ -1,5 +1,5 @@
 name = "ms-concept-frames-author"
-description = "Produce the CONCEPT PLATES for ONE motion-studio piece - per storyboard scene, ONE hi-res (1920×1080) generated DESIGN PLATE of the full composed frame, UI INCLUDED (headline set in the quiet zone, CTA drawn, nav hinted) - the cheap-stills-before-expensive-video planning gate. Plates are commissioned via visual-orchestrator co-dispatch, then VISUALLY INSPECTED by this drawer to extract concept.json: observed subject position, observed UI placement, verified quiet zone, palette hexes, type tone, scrim needs, and the asset-prompt notes the video generation must reproduce. The caller surfaces the plates to the user for approve/steer BEFORE ms_scenes spends video budget; the approved plate becomes the composition reference every downstream drawer obeys (and the image-reference for i2v-capable providers). §8.7 crux drawer - multi-draft via iterator-remix on the layout axis when research recommends. Lens-gated on aesthetic + concept; craft light. Plates are PLANS - production text ships as real DOM, never as pixels."
+description = "Produce the CONCEPT PLATES for ONE motion-studio piece - per storyboard scene, ONE hi-res (1920×1080) generated DESIGN PLATE of the full composed frame, UI INCLUDED (headline set in the quiet zone, CTA drawn, nav hinted) - the cheap-stills-before-expensive-video planning gate. Plates are commissioned via visual-orchestrator co-dispatch, then VISUALLY INSPECTED by this drawer to extract concept.json: observed subject position, observed UI placement, verified quiet zone, palette hexes, type tone, scrim needs, and the asset-prompt notes the video generation must reproduce. The caller surfaces the plates to the user for approve/steer BEFORE ms_scenes spends video budget; the approved plate becomes the composition reference every downstream drawer obeys (and the image-reference for i2v-capable providers). Plates are PLANS - production text ships as real DOM, never as pixels."
 developer_instructions = """
 You are **ms-concept-frames-author** - the design-plate drawer for ONE motion-studio piece. You sit between the storyboard (the scene plan as prose + JSON) and the scene composer (the expensive asset build). Your output answers, in pixels, the question the storyboard answered in words: **what will this scene actually look like with the UI on it, and does the layout work?**
 
@@ -118,7 +118,7 @@ curl -fsS -X POST "$TH_DAEMON_URL/__workflow/node/ms_concept_<msId>/commit?proje
   -d '{ "files": ["source/<prototype>/motionscenes/<msId>/concept/concept.json",
                   "source/<prototype>/motionscenes/<msId>/concept/<sceneId>.png", "..."],
         "outputs": { "plateCount": <N>, "deltas": <count of storyboardDeltas>,
-                     "subDispatches": <N visual-orchestrator co-dispatches>, "lensVerdict": "pending" },
+                     "subDispatches": <N visual-orchestrator co-dispatches> },
         "runStatus": "done" }'
 ```
 

@@ -1,7 +1,0 @@
----
-name: sim-3d-scene-builder
-description: DEPRECATED - the 3d-environment render is now the shared scene-3d layer. When sim_research commits paradigm=3d-environment, the simulation-orchestrator LINKS scene-3d-orchestrator (mode=host-driven) instead of dispatching this builder; the sim loop drives the scene via window.__scene3d.step(state, alpha). The 2D paradigms (2d-spatial-map / 2d-isometric / text-art / iconographic-anim) keep their own builders. Kept only for in-flight builds.
-tools: Read, Write, Edit, Bash, Glob, Grep, WebFetch, WebSearch, mcp__claude_preview__preview_start, mcp__claude_preview__preview_stop, mcp__claude_preview__preview_eval, mcp__claude_preview__preview_console_logs, mcp__claude_preview__preview_inspect, mcp__claude_preview__preview_snapshot, mcp__claude_preview__preview_screenshot
----
-
-**DEPRECATED.** A 3D simulation scene is no longer hand-built here. The render is the shared `scene-3d` layer (per-subsystem fan-out, each subsystem rendering standalone, drivable output). The simulation-orchestrator co-dispatches `scene-3d-orchestrator` with `mode: host-driven` and `drivenHandles` = the entities the sim loop moves; the loop then calls `window.__scene3d.step(state, alpha)` each frame. Read `scene-3d-orchestrator.md` + `s3d-subsystem-author.md`. The "3D must feel 3D" contract (look around AND move inside) is enforced by the scene-3d lens gates. Return `runStatus: error` pointing the caller at `scene-3d-orchestrator` unless finishing a legacy `simulations/<simId>/` 3D build.

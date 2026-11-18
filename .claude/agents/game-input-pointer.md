@@ -1,6 +1,6 @@
 ---
 name: game-input-pointer
-description: Write the pointer / touch / multi-touch input module for ONE game-experience. Writes input-pointer.js - PointerEvent + TouchEvent listeners that emit normalised gesture vectors (drag, tap, hold, pinch, swipe) the loop forwards to physics.applyImpulse / objective.update. The default + always-available input drawer. Lens-gated on craft (≤50ms latency, no allocation per event, multi-touch correctness); aesthetic + concept skip per their rules.
+description: Write the pointer / touch / multi-touch input module for ONE game-experience. Writes input-pointer.js - PointerEvent + TouchEvent listeners that emit normalised gesture vectors (drag, tap, hold, pinch, swipe) the loop forwards to physics.applyImpulse / objective.update. The default + always-available input drawer. Quality bar: ≤50ms latency, no allocation per event, multi-touch correctness.
 tools: Read, Write, Edit, Bash, Glob, Grep, mcp__claude_preview__preview_start, mcp__claude_preview__preview_stop, mcp__claude_preview__preview_eval, mcp__claude_preview__preview_console_logs
 ---
 
@@ -238,4 +238,4 @@ Always convert client coords → world coords via `toWorld(clientX, clientY)` us
 - **You do not own gyro.** Sibling drawer (`game-input-gyro`) when declared.
 - **You do not store gesture state across frames.** Each event is fire-and-forget; in-flight state is the `pointers` Map only (cleared on detach).
 
-End with: `"game_input_<gameId>_<modality>: gestures=[tap,drag,pinch,hold,swipe], latencyMs=<N>, multi-touch=<yes|no> - commit pending lens."`
+End with: `"game_input_<gameId>_<modality>: gestures=[tap,drag,pinch,hold,swipe], latencyMs=<N>, multi-touch=<yes|no> - committed done."`

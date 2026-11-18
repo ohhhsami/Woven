@@ -165,5 +165,5 @@ The orchestrator picks up the error and decides whether to retry or escalate.
 
 ---
 
-*Companion lenses: `aesthetic-lens.md` scores style/composition/motion coherence of the assembled runtime vs the creative brief; `concept-lens.md` scores whether the assembled runtime delivers the PRD's `successFeel`. All three run together ONCE at the single final QA+lens gate on the assembled runtime per [docs/features/simulation-and-interactive-orchestrators.md §8.4](../../docs/features/simulation-and-interactive-orchestrators.md).*
+*Companion lenses: `aesthetic-lens.md` scores style/composition/motion coherence of the assembled runtime vs the creative brief; `concept-lens.md` scores whether the assembled runtime delivers the PRD's `successFeel`. All three run together ONCE at the single final QA+lens gate on the assembled runtime per contract 3 of the orchestrator family ("THE MENTAL MODEL FOR THE ORCHESTRATOR FAMILY" in `editor/kinds/capabilities.py`).*
 """

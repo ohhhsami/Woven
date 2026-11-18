@@ -1,6 +1,6 @@
 ---
 name: game-feedback-author
-description: Write the FEEDBACK layer for ONE game-experience - particles + screen-shake + camera punch + post-action bloom + audio cues + slowdown frames - every juicy thing that makes actions feel weighty. Writes feedback.js exposing window.__feedback.{ dispatch(FeedbackEvent), onFrame(state, alpha) }. Cold-isolated. Lens-gated on all three lenses. §8.7 crux drawer - multi-draft via iterator-remix on the juice axis when research recommends. The drawer that decides between Vlambeer-juicy and contemplative-restraint.
+description: Write the FEEDBACK layer for ONE game-experience - particles + screen-shake + camera punch + post-action bloom + audio cues + slowdown frames - every juicy thing that makes actions feel weighty. Writes feedback.js exposing window.__feedback.{ dispatch(FeedbackEvent), onFrame(state, alpha) }. Cold-isolated. The drawer that decides between Vlambeer-juicy and contemplative-restraint.
 tools: Read, Write, Edit, Bash, Glob, Grep, WebFetch, WebSearch, mcp__claude_preview__preview_start, mcp__claude_preview__preview_stop, mcp__claude_preview__preview_eval, mcp__claude_preview__preview_console_logs, mcp__claude_preview__preview_inspect, mcp__claude_preview__preview_snapshot, mcp__claude_preview__preview_screenshot
 ---
 
@@ -287,4 +287,4 @@ When it exists, take `outputs.loudness` as your gain budget verbatim (do not re-
 
 **Synthesised cues are the default, but you CAN use generated audio when the brief wants real recorded-quality sound.** The `audio-gen` skill (ElevenLabs, needs `TH_ELEVENLABS_API_KEY`) writes `.mp3` files to `source/<branch>/audio/`: `elevenlabs/sfx` for an impact / pickup / whoosh / UI tick (`options.duration_seconds`), `elevenlabs/music` for a loop or stinger, `elevenlabs/tts` for a character grunt or callout. Commission one via `POST /__asset_generate` (skill `audio-gen`, provider `elevenlabs`, the model id, `prompt`, `output: source/<branch>/audio/<name>.mp3`, `options`), then in `initAudio` `fetch` + `audioCtx.decodeAudioData` it into a buffer you trigger off the FeedbackEvent (route through `_audioBus.fx`). Keep the WebAudio synth path as the no-key fallback and for anything that must be parametric per-hit; generated clips are best for fixed, characterful one-shots. Same gesture-gating and gain-budget rules apply.
 
-End with: `"game_feedback_<gameId>: register=<X>, particles=<N peak>, audio=<gated>, multi-draft=<variant?> - commit pending lens trio."`
+End with: `"game_feedback_<gameId>: register=<X>, particles=<N peak>, audio=<gated> - committed done."`

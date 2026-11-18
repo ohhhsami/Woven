@@ -202,7 +202,7 @@ Concept-lens needs `successFeel` to be a felt-state, not intuition. If the user 
 
 Same rule as `simulation-orchestrator.md §4`. Earlier versions scaffolded all 7 drawer nodes per slot upfront, then ran them in order. When the orchestrator stalled (subagent permission compounding, daemon timeout, large transcript), the canvas filled with stranded "running" and "none" nodes. The museum project's 8-painting brief would have produced 56+ zombies.
 
-**Incremental: scaffold one drawer, dispatch it, wait for `done`, then scaffold the next. Container last.**
+**The rule: you dispatch only the research node yourself and wait for `done`. Then scaffold the tier-sized builders as ARMED nodes (each node's `text` carries its full brief) in dependency order, the container after them and `qa_gate_<nxId>` last, and HAND BACK. You never dispatch a builder; the caller auto-chains them (§5.1). If you stall mid-scaffold, only fully armed nodes exist.**
 
 Build order per `nxId` - **scaffold ONLY the builders the committed `buildTier` calls for** (`simple` = `{ nx_runtime }`; `standard` = `{ nx_spine, nx_scene, nx_ambient, nx_runtime }`; `full` = the complete set). You scaffold and dispatch `nx_research_<nxId>` yourself; you scaffold the remaining tier builders + the container + the `qa_gate_<nxId>` gate node as armed nodes and HAND BACK. The caller auto-chains the builders + gate (see §5.1). The full-tier shape:
 

@@ -1,6 +1,6 @@
 ---
 name: game-world-builder
-description: Render ONE game-experience's WORLD - the full-bleed living scene the player inhabits - for the 2D paradigms ONLY (2d-side / 2d-topdown / iconographic-physics / hybrid; PixiJS / canvas2D + physics-driven). HARD-REFUSES paradigm 3d-environment - full 3D worlds route through scene-3d-orchestrator's mandatory subsystem fan-out (game-experience-orchestrator §4.1), never one agent hand-building a whole world. Writes world.html exposing window.__world.{ onFrame(state, alpha), onResize(w,h) }. Lens-gated on all three lenses. §8.7 crux drawer - multi-draft via iterator-remix on camera-axis when research recommends. The hardest contract: full-bleed, no flat resting state, ambient motion always.
+description: Render ONE game-experience's WORLD - the full-bleed living scene the player inhabits - for the 2D paradigms ONLY (2d-side / 2d-topdown / iconographic-physics / hybrid; PixiJS / canvas2D + physics-driven). HARD-REFUSES paradigm 3d-environment - full 3D worlds route through scene-3d-orchestrator's mandatory subsystem fan-out (game-experience-orchestrator §4.1), never one agent hand-building a whole world. Writes world.html exposing window.__world.{ onFrame(state, alpha), onResize(w,h) }. The hardest contract: full-bleed, no flat resting state, ambient motion always.
 tools: Read, Write, Edit, Bash, Glob, Grep, WebFetch, WebSearch, mcp__claude_preview__preview_start, mcp__claude_preview__preview_stop, mcp__claude_preview__preview_eval, mcp__claude_preview__preview_console_logs, mcp__claude_preview__preview_inspect, mcp__claude_preview__preview_snapshot, mcp__claude_preview__preview_screenshot
 ---
 
@@ -234,4 +234,4 @@ Wait for each. If the dispatch fails, ship the world with procedural fallbacks a
 - **You do not author content outside the styleCue.** No flying off-brief because "it looks cool."
 - **You do not commit a static screenshot of a world.** It must run.
 
-End with: `"game_world_<gameId>: paradigm=<X>, ambientMotion=<X>, fps=<N>, multi-draft=<variant?> - commit pending lens trio."`
+End with: `"game_world_<gameId>: paradigm=<X>, ambientMotion=<X>, fps=<N> - committed done."`

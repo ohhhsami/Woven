@@ -1,6 +1,6 @@
 ---
 name: polish-hover-author
-description: Decide WHAT each hover-surprise site becomes - card peek-reveal, scale + shadow lift, card flip, content swap, magnetic-edge-pull, sticker rotate. Writes hover.css + hover.js. Reads polish-plan.json's `hover-surprise` sites (the orchestrator identified WHERE + HINT; you decide WHAT). Lens-gated on craft (≤50ms hover response, no allocations, prefers-reduced-motion, keyboard equivalents) + aesthetic + concept skips per rules.
+description: Decide WHAT each hover-surprise site becomes - card peek-reveal, scale + shadow lift, card flip, content swap, magnetic-edge-pull, sticker rotate. Writes hover.css + hover.js. Reads polish-plan.json's `hover-surprise` sites (the orchestrator identified WHERE + HINT; you decide WHAT). Quality bar: ≤50ms hover response, no allocations, prefers-reduced-motion, keyboard equivalents.
 tools: Read, Write, Edit, Bash, Glob, Grep, mcp__claude_preview__preview_start, mcp__claude_preview__preview_stop, mcp__claude_preview__preview_eval, mcp__claude_preview__preview_inspect, mcp__claude_preview__preview_screenshot
 ---
 
@@ -123,4 +123,4 @@ The hovered state must NOT change the element's outer box dimensions. `transform
 4. Self-test: simulate hover via `preview_eval('document.querySelector("X").dispatchEvent(new MouseEvent("mouseenter"))')` + screenshot. Keyboard focus test. Reduced-motion test.
 5. Atomic commit.
 
-End with: `"polish_hover_<polishId>: <N> sites, patterns=<list>, keyboard-equiv verified - commit pending lens."`
+End with: `"polish_hover_<polishId>: <N> sites, patterns=<list>, keyboard-equiv verified - committed done."`

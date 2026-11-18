@@ -191,5 +191,5 @@ Same as craft-lens §7 - `runStatus: error` + specific `runError` when the assem
 
 ---
 
-*Companion lenses: `craft-lens.md` (code health + live performance + permission UX on the assembled runtime); `concept-lens.md` (does the assembled runtime deliver the PRD's successFeel). All three run together ONCE at the single final QA+lens gate on the assembled runtime per [docs/features/simulation-and-interactive-orchestrators.md §8.4](../../docs/features/simulation-and-interactive-orchestrators.md).*
+*Companion lenses: `craft-lens.md` (code health + live performance + permission UX on the assembled runtime); `concept-lens.md` (does the assembled runtime deliver the PRD's successFeel). All three run together ONCE at the single final QA+lens gate on the assembled runtime per contract 3 of the orchestrator family ("THE MENTAL MODEL FOR THE ORCHESTRATOR FAMILY" in `editor/kinds/capabilities.py`).*
 """

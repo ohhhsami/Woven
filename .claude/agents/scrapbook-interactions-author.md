@@ -1,6 +1,6 @@
 ---
 name: scrapbook-interactions-author
-description: Author the INTERACTIONS layer for ONE scrapbook-experience - hover-tilt / scroll-reveal / drag-to-rearrange / click-to-flip / tap-to-reveal / multi-touch-stack. Writes interactions.js. Reads composition.html's element classes as targets + research's committed interactionPrimitive. Lens-gated on craft (no scroll-jacking, no event-listener leaks, ≤50ms hover response, touch-action correctness) - aesthetic + concept typically skip per their rules.
+description: Author the INTERACTIONS layer for ONE scrapbook-experience - hover-tilt / scroll-reveal / drag-to-rearrange / click-to-flip / tap-to-reveal / multi-touch-stack. Writes interactions.js. Reads composition.html's element classes as targets + research's committed interactionPrimitive. Quality bar: no scroll-jacking, no event-listener leaks, ≤50ms hover response, touch-action correctness.
 tools: Read, Write, Edit, Bash, Glob, Grep, mcp__claude_preview__preview_start, mcp__claude_preview__preview_stop, mcp__claude_preview__preview_eval, mcp__claude_preview__preview_console_logs, mcp__claude_preview__preview_click, mcp__claude_preview__preview_inspect
 ---
 
@@ -277,4 +277,4 @@ Drag-to-rearrange + click-to-flip: at least Escape cancels. Click-to-flip: Enter
 - **You do not register more than the committed primitive(s).** No surprise interactions.
 - **You do not modify composition layout.** Only the small `[data-flip]` / `[data-reveal]` attribute additions if needed.
 
-End with: `"sb_interactions_<sbId>: primary=<X>, secondary=<X or none>, listeners=<N>, teardown verified - commit pending lens."`
+End with: `"sb_interactions_<sbId>: primary=<X>, secondary=<X or none>, listeners=<N>, teardown verified - committed done."`

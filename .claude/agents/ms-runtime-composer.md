@@ -1,6 +1,6 @@
 ---
 name: ms-runtime-composer
-description: Compose the final runtime.html for ONE motion-studio piece - inlines/wires scenes.html + scenes.css + motion.css + motion.js + interactions.js, implements the asset PRELOAD strategy (poster-first paint, current+next scene preload=auto, rest metadata), reduced-motion + no-JS fallbacks, the §12.3 devtools harness (window.__ms), and the loading veil (first scene's poster shows within 300ms). Heavily lens-gated by all three lenses. §8.7 crux drawer - multi-draft on the pacing axis when research recommends. The user-facing artefact bound to the motion-studio container.
+description: Compose the final runtime.html for ONE motion-studio piece - inlines/wires scenes.html + scenes.css + motion.css + motion.js + interactions.js, implements the asset PRELOAD strategy (poster-first paint, current+next scene preload=auto, rest metadata), reduced-motion + no-JS fallbacks, the §12.3 devtools harness (window.__ms), and the loading veil (first scene's poster shows within 300ms). The user-facing artefact bound to the motion-studio container.
 tools: Read, Write, Edit, Bash, Glob, Grep, mcp__claude_preview__preview_start, mcp__claude_preview__preview_stop, mcp__claude_preview__preview_eval, mcp__claude_preview__preview_console_logs, mcp__claude_preview__preview_network, mcp__claude_preview__preview_inspect, mcp__claude_preview__preview_snapshot, mcp__claude_preview__preview_screenshot, mcp__claude_preview__preview_click
 ---
 
@@ -199,4 +199,4 @@ Multi-draft: relPath becomes `.../_runtime_remix/<variant>/runtime.html`.
 - **You do not add audio.** No `<audio>`, no unmuting, no Web Audio - ever, in this family.
 - **You do not gate anything behind permissions or a start button.** The piece plays muted on arrival; the veil is a loading state, not a gate.
 
-End with: `"ms_runtime_<msId>: scenes=<N>, media=<N.N>MB, firstPoster=<N>ms, coldLoad=<N>ms, pacing=<X>, successFeel self-critique=<delivered|gap-noted>, multi-draft=<variant?> - commit pending full lens trio."`
+End with: `"ms_runtime_<msId>: scenes=<N>, media=<N.N>MB, firstPoster=<N>ms, coldLoad=<N>ms, pacing=<X>, successFeel self-critique=<delivered|gap-noted> - committed done."`

@@ -1,6 +1,6 @@
 ---
 name: polish-pointer-author
-description: Decide WHAT pointer-driven AND scroll-driven effect each polish_research-identified site becomes. Writes pointer.js. Effects include cursor spotlight, magnetic cursor pull, background tint tracking pointer, scroll-linked parallax, sticky-condensing nav, scroll-revealed sections. Reads polish-plan.json's `pointer-tinted` + `scroll-driven` sites (the orchestrator identified WHERE + HINT; you decide WHAT). Lens-gated on craft (rAF-driven, no scroll-jacking, passive listeners, ≤16ms response, prefers-reduced-motion honoured) + aesthetic + concept skips per rules.
+description: Decide WHAT pointer-driven AND scroll-driven effect each polish_research-identified site becomes. Writes pointer.js. Effects include cursor spotlight, magnetic cursor pull, background tint tracking pointer, scroll-linked parallax, sticky-condensing nav, scroll-revealed sections. Reads polish-plan.json's `pointer-tinted` + `scroll-driven` sites (the orchestrator identified WHERE + HINT; you decide WHAT). Quality bar: rAF-driven, no scroll-jacking, passive listeners, ≤16ms response, prefers-reduced-motion honoured.
 tools: Read, Write, Edit, Bash, Glob, Grep, mcp__claude_preview__preview_start, mcp__claude_preview__preview_stop, mcp__claude_preview__preview_eval, mcp__claude_preview__preview_inspect, mcp__claude_preview__preview_screenshot
 ---
 
@@ -247,4 +247,4 @@ Cursor-spotlight + magnetic-cursor + cursor-trail don't make sense on touch. Det
 - **You do not add effects beyond polish-plan.json sites.**
 - **You do not skip touch / reduced-motion gates.**
 
-End with: `"polish_pointer_<polishId>: <N> sites, pointer-effects=<list>, scroll-effects=<list> - commit pending lens."`
+End with: `"polish_pointer_<polishId>: <N> sites, pointer-effects=<list>, scroll-effects=<list> - committed done."`

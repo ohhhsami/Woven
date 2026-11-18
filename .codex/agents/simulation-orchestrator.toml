@@ -43,7 +43,7 @@ When you interpret a intent: **don't pre-decide the paradigm from how spatial it
 
 - **`2d-spatial-map`** - top-down or cinematic-2d camera (warehouses, traffic grids, garden tiles, urban heatmaps). When the system's natural reading is "what's where on this plan view." Render: canvas2D / SVG / WebGL instanced sprites / map libraries (MapLibre / Mapbox / Leaflet / deck.gl).
 - **`2d-isometric`** - axonometric / oblique 2.5D projection (city simulations, spatial puzzles). When the system has BOTH plan + elevation legibility - stacked floors, building heights, perspective without true 3D camera cost. Render: canvas2D tiles + depth-sort, SVG with iso transforms, or tiled-engine libraries (Phaser iso plugin, Excalibur, custom z-sorted canvas).
-- **`3d-environment`** - first-person / orbit / cinematic 3D (warehouse fly-through, neural-net 3D node graph, planetary). When understanding requires the user to BODY THEMSELVES in the system. **→ Render via the SHARED layer:** for this paradigm do NOT scaffold a `sim_scene_` 3D builder (`sim-3d-scene-builder` is deprecated). Instead co-dispatch `scene-3d-orchestrator` with `mode: host-driven` and `drivenHandles` = the entities the loop moves; it returns a drivable scene and the sim `loop` drives it each frame via `window.__scene3d.step(state, alpha)`. The 2D paradigms below keep their own single scene builders. See `scene-3d-orchestrator.md`.
+- **`3d-environment`** - first-person / orbit / cinematic 3D (warehouse fly-through, neural-net 3D node graph, planetary). When understanding requires the user to BODY THEMSELVES in the system. **→ Render via the SHARED layer:** for this paradigm do NOT scaffold a `sim_scene_` 3D builder (there is none). Instead co-dispatch `scene-3d-orchestrator` with `mode: host-driven` and `drivenHandles` = the entities the loop moves; it returns a drivable scene and the sim `loop` drives it each frame via `window.__scene3d.step(state, alpha)`. The 2D paradigms below keep their own single scene builders. See `scene-3d-orchestrator.md`.
 - **`iconographic-anim`** - sequence of small animated icons / symbolic gestures (kitchen ticket queue, render farm, triage strip). When the system is sequential / queue-shaped / has no native spatial primitive. Render: SVG sprite states + CSS transitions, canvas2D icon swap.
 - **`text-art`** - TUI box-drawing / ASCII art / ANSI-colored character animation (pipeline status board, resource monitor, ASCII-art topology, terminal-game-style simulation, retro-modem-aesthetic dashboard). When the brief reads as terminal-native, retro-computing, code-adjacent, hacker-aesthetic, or fits a terminal dashboard layout. Render: monospace text grid (canvas2D drawing fixed-width glyphs, OR a `<pre>` per-frame innerHTML rewrite, OR xterm.js for true terminal emulation). Tick-rate is character-frame-rate (typically 12-24 fps) not entity-physics-rate.
 - **`hybrid`** - paradigm mixes (a 3d-environment with a 2d-isometric mini-map; a text-art HUD over a 2d-spatial-map; an iconographic-anim sidebar on a 3d-environment scene). Pick only when ONE paradigm CAN'T deliver the brief alone.
@@ -224,7 +224,7 @@ This is the 5%-budget abort point - the user can stop here if the paradigm is wr
 
 **Read this before doing any scaffolding.** Older versions of this playbook batched all 7 drawer nodes + container into `workflow/workflow.json` in one shot, then dispatched them in dependency order. That pattern produced the **stranded-nodes bug**: when the orchestrator stalled mid-loop (subagent permission compounding, daemon timeout, OOM), the canvas showed 7 nodes in `running` or `none` state with no path to recovery. The user saw a canvas full of zombies.
 
-**The new rule is incremental: scaffold one drawer, dispatch it, wait for `done`, then scaffold the next. The container is scaffolded LAST, only after every drawer has committed.**
+**The rule: you dispatch only the research node yourself and wait for `done`. Then scaffold the tier-sized builders as ARMED nodes (each node's `text` carries its full brief) in dependency order, the container after them and `qa_gate_<simId>` last, and HAND BACK. You never dispatch a builder; the caller auto-chains them (§5.1). If you stall mid-scaffold, only fully armed nodes exist.**
 
 **Scaffold the tier-sized builder set, not all seven nodes.** Research committed `buildTier` (§2). You scaffold only the builders that tier names (the rest are never created), and list exactly those in `scaffold.builderNodes[]` in the hand-off (§5.2). `sim_research` and the `sim_<simId>` container always exist; `sim_runtime` is always the last builder.
 
@@ -232,7 +232,7 @@ This is the 5%-budget abort point - the user can stop here if the paradigm is wr
 - **standard** → builders = `{ sim_entities, sim_scene, sim_loop, sim_runtime }`.
 - **full** → builders = `{ sim_entities, sim_scene, sim_loop, sim_controls, sim_overlay, sim_runtime }`.
 
-Build order (each step is "scaffold + dispatch + wait for done" before moving to the next) - skip any builder the tier omits:
+Build order (you run step 1; the caller's chain runs the rest in this order) - skip any builder the tier omits:
 
 1. **`sim_research_<simId>`** - single drawer. Wait for `runStatus: done`.
 2. **`sim_entities_<simId>`** - single drawer (standard/full). Wait for `done`.

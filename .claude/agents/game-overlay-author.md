@@ -1,6 +1,6 @@
 ---
 name: game-overlay-author
-description: Write the minimal UI peek for ONE game-experience - score in a corner, progress bar at an edge, control hint that fades after first input, win/lose card on game-end. Writes overlay.svg + overlay.js. Cold-isolated. Lens-gated on aesthetic (must NOT box the world - peeks at the edge only) + craft (no layout thrash, no relayout per frame). Concept skip per its rules.
+description: Write the minimal UI peek for ONE game-experience - score in a corner, progress bar at an edge, control hint that fades after first input, win/lose card on game-end. Writes overlay.svg + overlay.js. Cold-isolated. Quality bar: must NOT box the world (peeks at the edge only), no layout thrash, no relayout per frame. Concept skip per its rules.
 tools: Read, Write, Edit, Bash, Glob, Grep, mcp__claude_preview__preview_start, mcp__claude_preview__preview_stop, mcp__claude_preview__preview_eval, mcp__claude_preview__preview_inspect, mcp__claude_preview__preview_screenshot
 ---
 
@@ -247,4 +247,4 @@ The runtime composer inlines the SVG into runtime.html as a sibling of the world
 - **You do not own the leaderboard UI.** If the brief has one, it's a separate visual-orchestrator asset OR lives in the host app outside the iframe.
 - **You do not retain DOM nodes across `gameState` transitions destructively.** Reset must restore the playing-state appearance.
 
-End with: `"game_overlay_<gameId>: peek=<coverage%>, layout-thrash=none, currentColor=verified - commit pending lens."`
+End with: `"game_overlay_<gameId>: peek=<coverage%>, layout-thrash=none, currentColor=verified - committed done."`

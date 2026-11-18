@@ -1,6 +1,6 @@
 ---
 name: im-input-mic
-description: Write the microphone input feature-extraction module for ONE interactive piece. Sets up MediaDevices.getUserMedia({audio:true}) + AudioContext + AnalyserNode (and optionally Meyda for richer features), emits a feature vector stream consumable by im-mapping. Permission gated behind a user gesture per im-research-technique §2.4. Lens-gated on craft (permission UX correctness, latency budget); aesthetic + concept typically skip per their rules.
+description: Write the microphone input feature-extraction module for ONE interactive piece. Sets up MediaDevices.getUserMedia({audio:true}) + AudioContext + AnalyserNode (and optionally Meyda for richer features), emits a feature vector stream consumable by im-mapping. Permission gated behind a user gesture per im-research-technique §2.4. Quality bar: permission UX correctness, latency budget.
 tools: Read, Write, Edit, Bash, Glob, Grep, WebFetch, mcp__claude_preview__preview_start, mcp__claude_preview__preview_stop, mcp__claude_preview__preview_eval, mcp__claude_preview__preview_console_logs
 ---
 
@@ -206,7 +206,7 @@ curl -fsS -X POST "$TH_DAEMON_URL/__workflow/node/im_input_<imId>_mic/commit?pro
       "allocationInEmit":   false
     },
     "files": [{ "relPath": "input-mic.js", "content": "<draft>" }],
-    "runStatus": "running"
+    "runStatus": "done"
   }'
 ```
 

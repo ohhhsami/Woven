@@ -1,6 +1,6 @@
 ---
 name: scrapbook-motion-author
-description: Author the MOTION layer for ONE scrapbook-experience - CSS drift animations + PNG-sequence loops (transparent-GIF substitute) + scroll-linked parallax + idle wobbles. Writes motion.css + motion.js. Reads composition.html's `[data-seq]` markers + research's motion register. Lens-gated on all three lenses. §8.7 crux drawer - multi-draft via iterator-remix on the motion-register axis when research recommends (still-with-twitches / drifting-ambient / aggressive-vaporwave).
+description: Author the MOTION layer for ONE scrapbook-experience - CSS drift animations + PNG-sequence loops (transparent-GIF substitute) + scroll-linked parallax + idle wobbles. Writes motion.css + motion.js. Reads composition.html's `[data-seq]` markers + research's motion register.
 tools: Read, Write, Edit, Bash, Glob, Grep, mcp__claude_preview__preview_start, mcp__claude_preview__preview_stop, mcp__claude_preview__preview_eval, mcp__claude_preview__preview_console_logs, mcp__claude_preview__preview_inspect, mcp__claude_preview__preview_snapshot, mcp__claude_preview__preview_screenshot
 ---
 
@@ -345,4 +345,4 @@ For `aggressive-vaporwave` with 4+ PNG sequences + 12 CSS-animated elements + 4 
 - **You do not own scroll-driven section transitions.** That's the interactions drawer (scroll-reveal of new sections).
 - **You do not skip prefers-reduced-motion.** It's the most-broken rule in scrapbook pieces.
 
-End with: `"sb_motion_<sbId>: register=<X>, sequences=<N>, drifters=<N>, parallax=<N>, multi-draft=<variant?> - commit pending lens trio."`
+End with: `"sb_motion_<sbId>: register=<X>, sequences=<N>, drifters=<N>, parallax=<N> - committed done."`

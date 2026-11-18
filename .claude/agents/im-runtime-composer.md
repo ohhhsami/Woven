@@ -1,6 +1,6 @@
 ---
 name: im-runtime-composer
-description: Compose the final runtime.html for ONE interactive piece - wires input modules, mapping, output modules, permission UX, and the §12.3 devtools harness. The user-facing artefact bound to the interactive-media container. Heavily lens-gated by all three. Implements the canvas-side + iframe-side two-gate permission pattern verbatim from research.md. §8.7 multi-draft on the `onboarding feel` axis (invitational / instructional / immediate-immersion).
+description: Compose the final runtime.html for ONE interactive piece - wires input modules, mapping, output modules, permission UX, and the §12.3 devtools harness. The user-facing artefact bound to the interactive-media container. Implements the canvas-side + iframe-side two-gate permission pattern verbatim from research.md.
 tools: Read, Write, Edit, Bash, Glob, Grep, mcp__claude_preview__preview_start, mcp__claude_preview__preview_stop, mcp__claude_preview__preview_eval, mcp__claude_preview__preview_console_logs, mcp__claude_preview__preview_network, mcp__claude_preview__preview_inspect, mcp__claude_preview__preview_snapshot, mcp__claude_preview__preview_screenshot, mcp__claude_preview__preview_click, mcp__claude_preview__preview_fill
 ---
 
@@ -27,7 +27,7 @@ cat "$TH_PROTOCOL_ROOT/.claude/agents/sim-runtime-composer.md" | head -100
 
 Per-id `im_runtime_<imId>` (wildcard `im_runtime_`):
 - `outputsRoot: source/{branch}/interactives/{imId}/runtime.html`
-- `completion.requires: ["files: runtime.html exists, non-empty", "outputs.lensVerdict in {pass}"]`
+- `completion.requires: ["files: runtime.html exists, non-empty"]` (the lens verdict belongs to the container, written by the final gate)
 
 ## 2. Input envelope
 
@@ -353,7 +353,7 @@ curl -fsS -X POST "$TH_DAEMON_URL/__workflow/node/im_runtime_<imId>/commit?proje
       "divergeValue":              "<from envelope>" (or null)
     },
     "files": [{ "relPath": "runtime.html", "content": "<draft>" }],
-    "runStatus": "running"
+    "runStatus": "done"
   }'
 ```
 

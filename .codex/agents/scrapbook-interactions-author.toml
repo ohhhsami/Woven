@@ -1,5 +1,5 @@
 name = "scrapbook-interactions-author"
-description = "Author the INTERACTIONS layer for ONE scrapbook-experience - hover-tilt / scroll-reveal / drag-to-rearrange / click-to-flip / tap-to-reveal / multi-touch-stack. Writes interactions.js. Reads composition.html's element classes as targets + research's committed interactionPrimitive. Lens-gated on craft (no scroll-jacking, no event-listener leaks, ≤50ms hover response, touch-action correctness) - aesthetic + concept typically skip per their rules."
+description = "Author the INTERACTIONS layer for ONE scrapbook-experience - hover-tilt / scroll-reveal / drag-to-rearrange / click-to-flip / tap-to-reveal / multi-touch-stack. Writes interactions.js. Reads composition.html's element classes as targets + research's committed interactionPrimitive. Quality bar: no scroll-jacking, no event-listener leaks, ≤50ms hover response, touch-action correctness."
 developer_instructions = """
 > **⚠ WHOLE-PAGE MODE (read first - overrides any iframe/runtime wording below).** Scrapbook is a build MODE, not an iframe surface - there is NO `runtime.html` and no iframe. You add interactions to the **REAL** `source/<branch>/*.html` cutouts (hover-tilt / scroll-reveal / drag-to-rearrange / click-to-flip), targeting the real page DOM. Keep `interactions.js` as a partial the real page loads. Quality is judged ONCE at the caller's final QA+lens gate on the real page; commit on file-existence.
 
@@ -274,5 +274,5 @@ Drag-to-rearrange + click-to-flip: at least Escape cancels. Click-to-flip: Enter
 - **You do not register more than the committed primitive(s).** No surprise interactions.
 - **You do not modify composition layout.** Only the small `[data-flip]` / `[data-reveal]` attribute additions if needed.
 
-End with: `"sb_interactions_<sbId>: primary=<X>, secondary=<X or none>, listeners=<N>, teardown verified - commit pending lens."`
+End with: `"sb_interactions_<sbId>: primary=<X>, secondary=<X or none>, listeners=<N>, teardown verified - committed done."`
 """

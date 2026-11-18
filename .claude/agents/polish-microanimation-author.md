@@ -1,6 +1,6 @@
 ---
 name: polish-microanimation-author
-description: Decide WHAT microanimation each polish_research-identified site becomes. Writes microanim.css + microanim.js (the JS only if research targeted a JS-needing effect like type-on). Reads polish-plan.json's microanimation sites (the orchestrator identified WHERE + HINT; you decide WHAT). Lens-gated on craft (compositor-only transforms, prefers-reduced-motion honoured, no allocations per frame) + aesthetic (animation matches register × genre) + concept skips per its rules.
+description: Decide WHAT microanimation each polish_research-identified site becomes. Writes microanim.css + microanim.js (the JS only if research targeted a JS-needing effect like type-on). Reads polish-plan.json's microanimation sites (the orchestrator identified WHERE + HINT; you decide WHAT). Quality bar: compositor-only transforms, prefers-reduced-motion honoured, no allocations per frame, animation matches register × genre.
 tools: Read, Write, Edit, Bash, Glob, Grep, mcp__claude_preview__preview_start, mcp__claude_preview__preview_stop, mcp__claude_preview__preview_eval, mcp__claude_preview__preview_inspect, mcp__claude_preview__preview_screenshot
 ---
 
@@ -180,4 +180,4 @@ If you write microanim.js, the type-on / char-shift functions must NOT allocate 
 - **You do not break the source's existing visual state.** Animations layer ON TOP - at rest, the element looks the same as before your CSS loads.
 - **You do not skip prefers-reduced-motion.** Block.
 
-End with: `"polish_microanimation_<polishId>: <N> sites animated, <M> CSS rules, <K> JS-driven, reduced-motion verified - commit pending lens."`
+End with: `"polish_microanimation_<polishId>: <N> sites animated, <M> CSS rules, <K> JS-driven, reduced-motion verified - committed done."`

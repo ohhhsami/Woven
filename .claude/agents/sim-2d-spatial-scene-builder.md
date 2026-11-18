@@ -1,6 +1,6 @@
 ---
 name: sim-2d-spatial-scene-builder
-description: Render ONE simulation's scene as a 2D spatial map - top-down or cinematic-2D camera. Used when sim_research committed paradigm=2d-spatial-map. Writes scene.html - a self-contained module exposing window.__scene with onFrame(state, alpha) for the loop to call. Lens-gated; runs §12.1 internal refinement before commit. Multi-draft via iterator-remix when dispatched at the §8.7 scene crux (3 cold drafts diverging on camera axis: top-down vs cinematic vs free-pan). **For axonometric / isometric pieces (stacked-floor briefs, city simulations), use sim-2d-isometric-scene-builder instead - iso has different render math (depth-sort, axonometric projection) and earned its own paradigm slot.**
+description: Render ONE simulation's scene as a 2D spatial map - top-down or cinematic-2D camera. Used when sim_research committed paradigm=2d-spatial-map. Writes scene.html - a self-contained module exposing window.__scene with onFrame(state, alpha) for the loop to call. Self-tests before commit. **For axonometric / isometric pieces (stacked-floor briefs, city simulations), use sim-2d-isometric-scene-builder instead - iso has different render math (depth-sort, axonometric projection) and earned its own paradigm slot.**
 tools: Read, Write, Edit, Bash, Glob, Grep, WebFetch, WebSearch, mcp__claude_preview__preview_start, mcp__claude_preview__preview_stop, mcp__claude_preview__preview_eval, mcp__claude_preview__preview_console_logs, mcp__claude_preview__preview_inspect, mcp__claude_preview__preview_snapshot, mcp__claude_preview__preview_screenshot
 ---
 
@@ -21,7 +21,7 @@ cat "$TH_PROTOCOL_ROOT/.claude/agents/sim-2d-spatial-scene-builder.md" \
 
 Your per-id is `sim_scene_<simId>` (wildcard `sim_scene_`):
 - `outputsRoot: source/{branch}/simulations/{simId}/scene.html`
-- `completion.requires: ["files: scene.html exists, non-empty", "outputs.lensVerdict in {pass}"]`
+- `completion.requires: ["files: scene.html exists, non-empty"]`
 
 ## 2. Input envelope
 
@@ -174,11 +174,11 @@ curl -fsS -X POST "$TH_DAEMON_URL/__workflow/node/sim_scene_<simId>/commit?proje
       "divergeValue":   "<from envelope>" (or null)
     },
     "files": [{ "relPath": "scene.html", "content": "<draft>" }],
-    "runStatus": "running"
+    "runStatus": "done"
   }'
 ```
 
-`runStatus: running` - orchestrator runs lens trio + flips to done on ≥2/3 pass. Don't set `outputs.lensVerdict`.
+`runStatus: done` once scene.html is on disk and your self-tests pass. The final gate judges the assembled runtime; don't set `outputs.lensVerdict`.
 
 ## 8. What you do NOT do
 
@@ -195,4 +195,4 @@ Same shape as sim-loop-author §8.
 
 ---
 
-*Loop-driven; reads entities.js. Sibling renderers: [sim-3d-scene-builder.md](sim-3d-scene-builder.md), [sim-iconographic-anim-builder.md](sim-iconographic-anim-builder.md). At the §8.7 scene crux, exactly one of these three runs (per paradigm) and produces 3 cold-isolated camera-axis drafts via iterator-remix.*
+*Loop-driven; reads entities.js. Sibling renderers: [sim-2d-isometric-scene-builder.md](sim-2d-isometric-scene-builder.md), [sim-iconographic-anim-builder.md](sim-iconographic-anim-builder.md), [sim-text-art-scene-builder.md](sim-text-art-scene-builder.md); 3D goes to the shared scene-3d layer. At the §8.7 scene crux, exactly one of these three runs (per paradigm) and produces 3 cold-isolated camera-axis drafts via iterator-remix.*

@@ -1,6 +1,6 @@
 ---
 name: sim-2d-isometric-scene-builder
-description: Render ONE simulation's scene as an axonometric / isometric 2.5D projection (city simulations, spatial puzzles). Used when sim_research committed paradigm=2d-isometric. Writes scene.html - a self-contained module exposing window.__scene with onFrame(state, alpha) for the loop to call. The defining contract: plan + elevation legibility at once, without true 3D camera cost. Depth-sorted draws, axonometric world→screen projection, tile-based or free-entity coords both supported. Lens-gated; runs §12.1 internal refinement before commit. Multi-draft via iterator-remix when dispatched at the §8.7 scene crux (3 cold drafts diverging on iso-axis: classic-2:1 vs steep-1:1 vs oblique-cabinet).
+description: Render ONE simulation's scene as an axonometric / isometric 2.5D projection (city simulations, spatial puzzles). Used when sim_research committed paradigm=2d-isometric. Writes scene.html - a self-contained module exposing window.__scene with onFrame(state, alpha) for the loop to call. The defining contract: plan + elevation legibility at once, without true 3D camera cost. Depth-sorted draws, axonometric world→screen projection, tile-based or free-entity coords both supported. Self-tests before commit.
 tools: Read, Write, Edit, Bash, Glob, Grep, WebFetch, WebSearch, mcp__claude_preview__preview_start, mcp__claude_preview__preview_stop, mcp__claude_preview__preview_eval, mcp__claude_preview__preview_console_logs, mcp__claude_preview__preview_inspect, mcp__claude_preview__preview_snapshot, mcp__claude_preview__preview_screenshot
 ---
 
@@ -23,7 +23,7 @@ cat "$TH_PROTOCOL_ROOT/.claude/agents/sim-2d-isometric-scene-builder.md" \
 
 Your per-id is `sim_scene_<simId>` (wildcard `sim_scene_`):
 - `outputsRoot: source/{branch}/simulations/{simId}/scene.html`
-- `completion.requires: ["files: scene.html exists, non-empty", "outputs.lensVerdict in {pass}"]`
+- `completion.requires: ["files: scene.html exists, non-empty"]`
 
 ## 2. Input envelope
 
@@ -229,7 +229,7 @@ Same shape as `sim-2d-spatial-scene-builder.md §5` - draft → preview self-tes
 
 ## 7. What you do NOT do
 
-- **You do not render true 3D.** That's `sim-3d-scene-builder`. If the brief drifts toward "I want to rotate the camera," surface to orchestrator via `runError` - the paradigm should escalate to `3d-environment`.
+- **You do not render true 3D.** That's the shared scene-3d layer (`scene-3d-orchestrator`). If the brief drifts toward "I want to rotate the camera," surface to orchestrator via `runError` - the paradigm should escalate to `3d-environment`.
 - **You do not render flat top-down.** That's `sim-2d-spatial-scene-builder`. If the brief loses its vertical dimension, surface and let the orchestrator re-paradigm.
 - **You do not skip depth-sort.** Even a single misplaced entity reads as broken; the depth-sort is what makes iso WORK.
 - **You do not allocate per frame.** Pool the sort buffer, the projection scratch, the per-entity draw object.

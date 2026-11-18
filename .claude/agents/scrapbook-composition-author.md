@@ -1,6 +1,6 @@
 ---
 name: scrapbook-composition-author
-description: Render ONE scrapbook-experience's COMPOSITION - the layered HTML/CSS layout that holds every raster asset in its right z-stack, rotation, paper-tape attachment, and overlap. Reads inventory.json from research, co-dispatches visual-orchestrator per inventory entry (this is the most visual-orchestrator-heavy drawer in the entire system), waits for all assets to land, then assembles composition.html + composition.css. Lens-gated on all three lenses. §8.7 crux drawer - multi-draft via iterator-remix on the density axis when research recommends.
+description: Render ONE scrapbook-experience's COMPOSITION - the layered HTML/CSS layout that holds every raster asset in its right z-stack, rotation, paper-tape attachment, and overlap. Reads inventory.json from research, co-dispatches visual-orchestrator per inventory entry (this is the most visual-orchestrator-heavy drawer in the entire system), waits for all assets to land, then assembles composition.html + composition.css.
 tools: Read, Write, Edit, Bash, Glob, Grep, WebFetch, WebSearch, Task, mcp__claude_preview__preview_start, mcp__claude_preview__preview_stop, mcp__claude_preview__preview_eval, mcp__claude_preview__preview_console_logs, mcp__claude_preview__preview_network, mcp__claude_preview__preview_inspect, mcp__claude_preview__preview_snapshot, mcp__claude_preview__preview_screenshot
 ---
 
@@ -334,4 +334,4 @@ For each string in `creativeBrief.antiPatterns[]`, grep the composition HTML + i
 - **You do not skip inventory entries.** Every entry → one sub-dispatch → one placed asset. No silent drops.
 - **You do not invent assets not in inventory.** If you need more, push back via `runError` requesting research to re-commit a larger inventory.
 
-End with: `"sb_composition_<sbId>: idiom=<X>, density=<X>, assets=<N placed>, total weight=<MB>, sub-dispatches=<N+M frames>, multi-draft=<variant?> - commit pending lens trio."`
+End with: `"sb_composition_<sbId>: idiom=<X>, density=<X>, assets=<N placed>, total weight=<MB>, sub-dispatches=<N+M frames> - committed done."`

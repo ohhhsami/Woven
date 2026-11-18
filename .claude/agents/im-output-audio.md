@@ -1,6 +1,6 @@
 ---
 name: im-output-audio
-description: Write the audio synth/sampler module (output-audio.html) for ONE interactive piece - WebAudio nodes that read mapping output parameters and produce sound in real time. Lens-gated by all three lenses. Honours prefers-reduced-motion analogue (UA muted flag, OS reduced-transparency), gates AudioContext creation behind a user gesture, respects the brief's sensoryTargets.audio.
+description: Write the audio synth/sampler module (output-audio.html) for ONE interactive piece - WebAudio nodes that read mapping output parameters and produce sound in real time. Honours prefers-reduced-motion analogue (UA muted flag, OS reduced-transparency), gates AudioContext creation behind a user gesture, respects the brief's sensoryTargets.audio.
 tools: Read, Write, Edit, Bash, Glob, Grep, mcp__claude_preview__preview_start, mcp__claude_preview__preview_stop, mcp__claude_preview__preview_eval, mcp__claude_preview__preview_console_logs
 ---
 
@@ -24,7 +24,7 @@ cat "$TH_PROTOCOL_ROOT/.claude/agents/im-output-audio.md" \
 
 Per-id `im_output_<imId>_audio` (wildcard `im_output_`):
 - `outputsRoot: source/{branch}/interactives/{imId}/output-{medium}.html` → `output-audio.html`
-- `completion.requires: ["files: output-audio.html exists, non-empty", "outputs.lensVerdict in {pass}"]`
+- `completion.requires: ["files: output-audio.html exists, non-empty"]`
 
 ## 2. Input envelope
 
@@ -236,7 +236,7 @@ curl -fsS -X POST "$TH_DAEMON_URL/__workflow/node/im_output_<imId>_audio/commit?
       "latencyMsObserved":  <N>
     },
     "files": [{ "relPath": "output-audio.html", "content": "<draft>" }],
-    "runStatus": "running"
+    "runStatus": "done"
   }'
 ```
 

@@ -142,7 +142,7 @@ After research synthesis, emit `<decision-request id="cp_im_research_<imId>">` w
 
 Same rule as `simulation-orchestrator.md §4`. Older versions of this playbook batched all 5-7 drawer nodes + container into `workflow/workflow.json` in one shot. That produced the stranded-nodes bug: when the orchestrator stalled mid-loop (subagent permission compounding, daemon timeout, OOM), the canvas showed 5+ nodes in `running` or `none` state with no path to recovery.
 
-**The new rule is incremental: scaffold one drawer, dispatch it, wait for `done`, then scaffold the next. The container is scaffolded LAST.**
+**The rule: you dispatch only the research node yourself and wait for `done`. Then scaffold the tier-sized builders as ARMED nodes (each node's `text` carries its full brief) in dependency order, the container after them and `qa_gate_<imId>` last, and HAND BACK. You never dispatch a builder; the caller auto-chains them (§5.1). If you stall mid-scaffold, only fully armed nodes exist.**
 
 **Scaffold the tier-sized set that `buildTier` committed (contract 2), not always the full set:**
 - **simple** → scaffold `{im_research, im_runtime}` only. No input/mapping/output builders - the runtime composer writes `runtime.html` directly.
@@ -153,7 +153,7 @@ Build order - each step is "scaffold + dispatch + wait for done" before moving t
 
 1. **`im_research_<imId>`** - single drawer. Wait for `done`.
 2. **`im_input_<imId>_<modality>`** - one per declared input; can be scaffolded + dispatched in parallel after research commits. Wait for all done. (Omitted at `simple`.)
-3. **`im_output_<imId>_<medium>`** - one per declared output; parallel after research. Wait for all done. (Omitted at `simple`.) **Exception - `medium: 3d`:** do NOT scaffold `im-output-3d` (deprecated). Co-dispatch `scene-3d-orchestrator` with `mode: host-driven`, exposing the handles the mapping output will drive; the runtime feeds `mapping.js`'s param vector each frame via `window.__scene3d.step(params, alpha)`. Shader / particle / audio outputs keep their own drawers. See `scene-3d-orchestrator.md`.
+3. **`im_output_<imId>_<medium>`** - one per declared output; parallel after research. Wait for all done. (Omitted at `simple`.) **Exception - `medium: 3d`:** there is no 3D output drawer. Co-dispatch `scene-3d-orchestrator` with `mode: host-driven`, exposing the handles the mapping output will drive; the runtime feeds `mapping.js`'s param vector each frame via `window.__scene3d.step(params, alpha)`. Shader / particle / audio outputs keep their own drawers. See `scene-3d-orchestrator.md`.
 4. **`im_mapping_<imId>`** - composes inputs + outputs. Wait for done. (Omitted at `simple`.)
 5. **`im_runtime_<imId>`** - composes everything (or writes `runtime.html` directly at `simple`). The runtime/composer builder is always LAST. Wait for done.
 6. **`im_<imId>`** (container, kind: `interactive-media`) - scaffold ONLY now, with `runStatus: done` and the outputs the registry expects.

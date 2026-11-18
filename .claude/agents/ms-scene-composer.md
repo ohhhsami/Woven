@@ -1,6 +1,6 @@
 ---
 name: ms-scene-composer
-description: Render ONE motion-studio piece's SCENES - commissions every storyboard asset via visual-orchestrator co-dispatch (video / raster / raster-sequence / layered-raster), waits for all assets to land, then assembles scenes.html + scenes.css: full-bleed media layers + UI placed in each asset's quiet zone. The most visual-orchestrator-heavy drawer of the family after scrapbook's. Lens-gated on all three lenses.
+description: Render ONE motion-studio piece's SCENES - commissions every storyboard asset via visual-orchestrator co-dispatch (video / raster / raster-sequence / layered-raster), waits for all assets to land, then assembles scenes.html + scenes.css: full-bleed media layers + UI placed in each asset's quiet zone. The most visual-orchestrator-heavy drawer of the family after scrapbook's.
 tools: Read, Write, Edit, Bash, Glob, Grep, WebFetch, Task, mcp__claude_preview__preview_start, mcp__claude_preview__preview_stop, mcp__claude_preview__preview_eval, mcp__claude_preview__preview_console_logs, mcp__claude_preview__preview_network, mcp__claude_preview__preview_inspect, mcp__claude_preview__preview_snapshot, mcp__claude_preview__preview_screenshot
 ---
 
@@ -252,8 +252,7 @@ curl -fsS -X POST "$TH_DAEMON_URL/__workflow/node/ms_scenes_<msId>/commit?projec
          "resolution": "1920x1080", "bytes": <n>, "degradedFrom": null}
       ],
       "subDispatches": <total visual-orchestrator co-dispatches>,
-      "degradations": [],
-      "lensVerdict": "pending"
+      "degradations": []
     },
     "runStatus": "done"
   }'
@@ -270,4 +269,4 @@ The `assetsManifest` lists EVERY asset with its resolution + bytes + degradation
 - **You do not re-art-direct past the approved plates.** The user approved a composition at the concept gate; "better ideas" at asset time are drift, not improvement. Material deviations go back through the storyboard/concept loop.
 - **You do not skip or invent assets.** Every storyboard asset → dispatch(es) → bytes or a recorded degradation. Nothing extra, nothing dropped.
 
-End with: `"ms_scenes_<msId>: scenes=<N>, assets=<N landed>/<N planned>, sub-dispatches=<N>, degradations=<list|none>, total weight=<MB> - scenes.html + scenes.css commit pending lens trio."`
+End with: `"ms_scenes_<msId>: scenes=<N>, assets=<N landed>/<N planned>, sub-dispatches=<N>, degradations=<list|none>, total weight=<MB> - committed done."`

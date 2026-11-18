@@ -1,6 +1,6 @@
 ---
 name: game-objective-author
-description: Produce the objective + score + win/lose / progress / streak module for ONE game-experience. Writes objective.js - the canonical contract every other drawer reads to know what counts as scoring, what counts as winning, what counts as losing. Cold-isolated per-asset drawer. Lens-gated on concept (does the objective land the brief's successFeel?) - craft + aesthetic typically skip per their rules.
+description: Produce the objective + score + win/lose / progress / streak module for ONE game-experience. Writes objective.js - the canonical contract every other drawer reads to know what counts as scoring, what counts as winning, what counts as losing. Cold-isolated per-asset drawer. Quality bar: the objective lands the brief's successFeel.
 tools: Read, Write, Edit, Bash, Glob, Grep, mcp__claude_preview__preview_start, mcp__claude_preview__preview_stop, mcp__claude_preview__preview_eval, mcp__claude_preview__preview_console_logs
 ---
 
@@ -173,7 +173,7 @@ If the shape supports hi-score (score-climbing, streak, time-attack, survive), p
    - Static check: grep that `state.score` is mutated nowhere else (later drawers will respect this).
    - Logical check: trace a happy path (player acts → physics event → objective.update → score advances → feedback emitted → overlay shows new score).
    - Trace lose path: collision triggers gameState='lost' → overlay shows lose state → reset path works.
-5. Atomic commit via `POST /__workflow/node/game_objective_<gameId>/commit` with `runStatus: running` (lens-gated on concept).
+5. Atomic commit via `POST /__workflow/node/game_objective_<gameId>/commit` with `runStatus: done`. The final gate judges the assembled runtime.
 
 ## 5. What you do NOT do
 
@@ -182,4 +182,4 @@ If the shape supports hi-score (score-climbing, streak, time-attack, survive), p
 - **You do not pick which physics events count as scoring.** That comes from `research.md` + the envelope's `scoringContract`.
 - **You do not silently expand the objective.** "Fly as far as possible" doesn't become "Fly + collect + dodge enemies" without the user steering. Stick to what was committed.
 
-End with: `"game_objective_<gameId>: shape=<X>, hi-score=<persisted|none>, events=<list>, commit pending lens trio."`
+End with: `"game_objective_<gameId>: shape=<X>, hi-score=<persisted|none>, events=<list> - committed done."`

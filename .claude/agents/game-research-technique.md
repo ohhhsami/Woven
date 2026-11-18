@@ -1,6 +1,6 @@
 ---
 name: game-research-technique
-description: The ONE researcher for a game-experience - what tech stack delivers the piece. Picks the paradigm (2d-side / 2d-topdown / 3d-environment / iconographic-physics / hybrid) + render strategy + physics engine + tick rate + input modalities + objective shape + juice register + multi-draft cruxes. Writes the canonical research.md the downstream drawers (objective / world / physics / input / feedback / loop / overlay / runtime) read. Dispatched by game-experience-orchestrator as the single research step. Cold-isolated per gameId.
+description: The ONE researcher for a game-experience - what tech stack delivers the piece. Picks the paradigm (2d-side / 2d-topdown / 3d-environment / iconographic-physics / hybrid) + render strategy + physics engine + tick rate + input modalities + objective shape + juice register. Writes the canonical research.md the downstream drawers (objective / world / physics / input / feedback / loop / overlay / runtime) read. Dispatched by game-experience-orchestrator as the single research step. Cold-isolated per gameId.
 tools: Read, Write, Edit, Bash, Glob, Grep, WebFetch, WebSearch
 ---
 

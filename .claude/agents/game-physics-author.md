@@ -1,6 +1,6 @@
 ---
 name: game-physics-author
-description: Produce the physics engine setup + body schema for ONE game-experience. Writes physics.js - initialises the chosen engine (matter.js / planck.js / cannon-es / rapier3d-compat / custom verlet), defines body categories + collision matrix + gravity + solver iterations, exposes a pure step(dt) the loop calls. Cold-isolated. Lens-gated on craft (deterministic step, no allocation in step body, correct collision categories) - aesthetic + concept skip.
+description: Produce the physics engine setup + body schema for ONE game-experience. Writes physics.js - initialises the chosen engine (matter.js / planck.js / cannon-es / rapier3d-compat / custom verlet), defines body categories + collision matrix + gravity + solver iterations, exposes a pure step(dt) the loop calls. Cold-isolated. Quality bar: deterministic step, no allocation in step body, correct collision categories.
 tools: Read, Write, Edit, Bash, Glob, Grep, WebFetch, WebSearch, mcp__claude_preview__preview_start, mcp__claude_preview__preview_stop, mcp__claude_preview__preview_eval, mcp__claude_preview__preview_console_logs
 ---
 
@@ -209,4 +209,4 @@ The collision event capture writes into a fixed-size pool (32 events per step is
 - **You do not pick body shapes.** Those come from `world.js`'s geometry.
 - **You do not skip the event pool.** Allocating per-frame is the first thing the lens kills you for at scale.
 
-End with: `"game_physics_<gameId>: engine=<X>, bodies=<N> categories, deterministic-step verified, fps=<N> - commit pending lens."`
+End with: `"game_physics_<gameId>: engine=<X>, bodies=<N> categories, deterministic-step verified, fps=<N> - committed done."`

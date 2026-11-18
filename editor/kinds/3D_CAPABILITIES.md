@@ -1,14 +1,13 @@
 # 3D capabilities - render sources, texture policy, advanced effects
 
-Shared contract for every drawer that renders real 3D. Read by: the hero-3d
-cluster (`hero-3d-orchestrator`, `h3d-research-technique`, `h3d-scene-author`,
-`h3d-material-author`, `h3d-runtime-composer` - the WebGPU/TSL escalation in
-§1.4 is theirs first), `sim-3d-scene-builder`, `game-world-builder`
-(paradigm=`3d-environment`), `im-output-3d`, the narrative-experience 3D scene
-drawers, the generic `3d` drawer, and the research drawers that commit the
-fields in §4 (`sim-research-technique`, `game-research-technique`,
-`im-research-technique`, `nx-research-technique`). The "3D must feel 3D" contract
-(`sim-3d-scene-builder.md §1.0` / capabilities.py HARD CHECK D) applies to
+Shared contract for every drawer that renders real 3D. Read by: the shared
+scene-3d render layer (`scene-3d-orchestrator`, `s3d-research-technique`,
+`s3d-subsystem-author`, `s3d-runtime-composer` - the WebGPU/TSL escalation in
+§1.4 is theirs first; every family's 3D scene routes through it, including
+`hero-3d-orchestrator`), the generic `3d` drawer, and the research drawers that
+commit the fields in §4 (`sim-research-technique`, `game-research-technique`,
+`im-research-technique`, `s3d-research-technique`). The "3D must feel 3D"
+contract (capabilities.py HARD CHECK D) applies to
 EVERYTHING in this file - a textured, particle-dusted scene that is static and
 flat-lit still fails.
 
@@ -19,9 +18,9 @@ Research commits ONE `renderSource`; the scene drawer obeys it.
 ### 1.1 `three.js` (default)
 
 The standing default. Pinned CDN import (r163+), `InstancedMesh`/`BatchedMesh`
-above ~500 entities, pixelRatio capped at 2, fov ~50°. Full rules live in
-`sim-3d-scene-builder.md §1.1-§1.4` - this file only adds what's NEW (textures
-§2, effects §3).
+above ~500 entities, pixelRatio capped at 2, fov ~50°. The shared renderer
+rules live in `s3d-research-technique.md` §2 (renderer config) - this file only
+adds what's NEW (textures §2, effects §3).
 
 ### 1.2 `spline` - designed scenes via the Spline runtime
 

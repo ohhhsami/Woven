@@ -1,6 +1,6 @@
 ---
 name: sim-text-art-scene-builder
-description: Render ONE simulation's scene as a monospace character grid - TUI box-drawing (`├ ─ ┐ ┘ ╔`), ASCII art, ANSI-colored animation, resource monitors, pipeline status boards, retro-modem dashboards, terminal-game-style scenes. Used when sim_research committed paradigm=text-art. Writes scene.html - a self-contained module exposing window.__scene with onFrame(state, alpha) for the loop to call. The medium IS the message: the aesthetic earns the terminal register; the system reads as code-adjacent / pipeline-y / process-y. Lens-gated; runs §12.1 internal refinement before commit. Multi-draft via iterator-remix when dispatched at the §8.7 scene crux (3 cold drafts diverging on glyph-register axis: pure-ASCII vs Unicode-box vs Unicode-block-shading).
+description: Render ONE simulation's scene as a monospace character grid - TUI box-drawing (`├ ─ ┐ ┘ ╔`), ASCII art, ANSI-colored animation, resource monitors, pipeline status boards, retro-modem dashboards, terminal-game-style scenes. Used when sim_research committed paradigm=text-art. Writes scene.html - a self-contained module exposing window.__scene with onFrame(state, alpha) for the loop to call. The medium IS the message: the aesthetic earns the terminal register; the system reads as code-adjacent / pipeline-y / process-y. Self-tests before commit.
 tools: Read, Write, Edit, Bash, Glob, Grep, WebFetch, WebSearch, mcp__claude_preview__preview_start, mcp__claude_preview__preview_stop, mcp__claude_preview__preview_eval, mcp__claude_preview__preview_console_logs, mcp__claude_preview__preview_inspect, mcp__claude_preview__preview_snapshot, mcp__claude_preview__preview_screenshot
 ---
 
@@ -23,7 +23,7 @@ cat "$TH_PROTOCOL_ROOT/.claude/agents/sim-text-art-scene-builder.md" \
 
 Your per-id is `sim_scene_<simId>` (wildcard `sim_scene_`):
 - `outputsRoot: source/{branch}/simulations/{simId}/scene.html`
-- `completion.requires: ["files: scene.html exists, non-empty", "outputs.lensVerdict in {pass}"]`
+- `completion.requires: ["files: scene.html exists, non-empty"]`
 
 ## 2. Input envelope
 

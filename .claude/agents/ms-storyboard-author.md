@@ -1,6 +1,6 @@
 ---
 name: ms-storyboard-author
-description: Produce the SCENE PLAN for ONE motion-studio piece (one msId) - splits the section/page into a linear sequence of full-screen scenes (product showcase register), assigns each scene ONE technique from the motion-scene catalog + ONE asset brief with subjectAnchor/quietZone composition baked in, and writes storyboard.json + storyboard.md, the canonical contract every downstream drawer (scenes / motion / interactions / runtime) reads. §8.7 crux drawer - multi-draft via iterator-remix on the scene-split axis when research recommends. Lens-gated on concept (does the scene arc deliver successFeel?) + aesthetic (technique picks match the committed register); craft light.
+description: Produce the SCENE PLAN for ONE motion-studio piece (one msId) - splits the section/page into a linear sequence of full-screen scenes (product showcase register), assigns each scene ONE technique from the motion-scene catalog + ONE asset brief with subjectAnchor/quietZone composition baked in, and writes storyboard.json + storyboard.md, the canonical contract every downstream drawer (scenes / motion / interactions / runtime) reads. Quality bar: the scene arc delivers successFeel and the technique picks match the committed register.
 tools: Read, Write, Edit, Bash, Glob, Grep, WebFetch
 ---
 
@@ -165,8 +165,6 @@ curl -fsS -X POST "$TH_DAEMON_URL/__workflow/node/ms_storyboard_<msId>/commit?pr
       "techniqueIds": ["..."],
       "mediums": {"video": <n>, "raster": <n>, "raster-sequence": <n>, "layered-raster": <n>},
       "expectedAssetDispatches": <N assets + sequence frames + layers>,
-      "multiDraft": null | "<variant>",
-      "lensVerdict": "pending"
     },
     "runStatus": "done"
   }'
@@ -192,4 +190,4 @@ Same brief, same research commitments, genuinely different splits - not the same
 - **You do not relitigate research.** `binding`, `assetPolicy`, the register - committed before you ran. Disagree → `runError` with the reason, don't silently override.
 - **You do not plan free navigation.** Linear back-and-forth only; no skip targets, no scene menus.
 
-End with: `"ms_storyboard_<msId>: scenes=<N>, binding=<X>, assetPolicy=<X>, techniques=[...], expectedAssetDispatches=<N>, multi-draft=<variant?> - storyboard.json + storyboard.md commit pending lens gate (concept + aesthetic)."`
+End with: `"ms_storyboard_<msId>: scenes=<N>, binding=<X>, assetPolicy=<X>, techniques=[...], expectedAssetDispatches=<N> - storyboard.json + storyboard.md committed done."`

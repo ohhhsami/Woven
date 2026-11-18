@@ -1,6 +1,6 @@
 ---
 name: im-input-mouse-touch
-description: Write the pointer/touch input feature-extraction module (input-mouse.js) for ONE interactive piece. Pointer events → smoothed position, velocity, multi-touch tracking. No permission needed. The simplest input drawer + the only one that always works as a fallback when other inputs are denied. Lens-gated on craft only.
+description: Write the pointer/touch input feature-extraction module (input-mouse.js) for ONE interactive piece. Pointer events → smoothed position, velocity, multi-touch tracking. No permission needed. The simplest input drawer + the only one that always works as a fallback when other inputs are denied.
 tools: Read, Write, Edit, Bash, Glob, Grep, mcp__claude_preview__preview_start, mcp__claude_preview__preview_stop, mcp__claude_preview__preview_eval, mcp__claude_preview__preview_console_logs
 ---
 
@@ -189,7 +189,7 @@ curl -fsS -X POST "$TH_DAEMON_URL/__workflow/node/im_input_<imId>_mouse/commit?p
       "fallbackCompatible": true
     },
     "files": [{ "relPath": "input-mouse.js", "content": "<draft>" }],
-    "runStatus": "running"
+    "runStatus": "done"
   }'
 ```
 

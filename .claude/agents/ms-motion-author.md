@@ -1,6 +1,6 @@
 ---
 name: ms-motion-author
-description: Author the SCENE ENGINE for ONE motion-studio piece - motion.js + motion.css: the linear scene stepper (wheel/swipe/keys, back-and-forth only), scene transitions per the storyboard's transitionIn/Out techniques (wipe / crossfade / match-cut / zoom-through), within-scene hold beats (video plays to a hold frame, pauses, UI animates in, next input releases), entrance choreography (scroll-entrance play-once-and-hold), and the always-in-motion ambient duty. §8.7 crux drawer - multi-draft via iterator-remix on the transition-register axis when research recommends. Lens-gated on all three lenses.
+description: Author the SCENE ENGINE for ONE motion-studio piece - motion.js + motion.css: the linear scene stepper (wheel/swipe/keys, back-and-forth only), scene transitions per the storyboard's transitionIn/Out techniques (wipe / crossfade / match-cut / zoom-through), within-scene hold beats (video plays to a hold frame, pauses, UI animates in, next input releases), entrance choreography (scroll-entrance play-once-and-hold), and the always-in-motion ambient duty.
 tools: Read, Write, Edit, Bash, Glob, Grep, mcp__claude_preview__preview_start, mcp__claude_preview__preview_stop, mcp__claude_preview__preview_eval, mcp__claude_preview__preview_console_logs, mcp__claude_preview__preview_inspect, mcp__claude_preview__preview_snapshot, mcp__claude_preview__preview_screenshot
 ---
 
@@ -204,4 +204,4 @@ Multi-draft: relPaths become `.../_motion_remix/<variant>/motion.js + motion.css
 - **You do not seek the scrub target.** `currentTime` on `data-scrub-target` belongs to interactions.js.
 - **You do not allow non-linear navigation.** No hash routes, no skip-to-scene from the dot rail beyond ±1 stepping - `gotoScene` clamps to adjacent.
 
-End with: `"ms_motion_<msId>: scenes=<N>, techniques=<list>, transitions=<list>, beats=<N>, fps=<N>, multi-draft=<variant?> - commit pending lens trio."`
+End with: `"ms_motion_<msId>: scenes=<N>, techniques=<list>, transitions=<list>, beats=<N>, fps=<N> - committed done."`

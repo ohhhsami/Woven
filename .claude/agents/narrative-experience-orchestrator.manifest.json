@@ -17,24 +17,8 @@
     }
   ],
   "dispatches": {
-    "research": [
-      "nx-research-precedent",
-      "nx-research-emotional-register",
-      "nx-research-technique",
-      "nx-research-pacing",
-      "nx-research-constraint",
-      "nx-research-synthesiser"
-    ],
-    "components": [
-      "nx-spine-author",
-      "nx-2d-illustrative-scene-builder",
-      "nx-3d-scene-builder",
-      "nx-iconographic-anim-builder",
-      "nx-ambient-author",
-      "nx-reveal-author",
-      "nx-overlay-author",
-      "nx-runtime-composer"
-    ],
+    "research": [],
+    "components": [],
     "collaborators": [
       "visual-orchestrator"
     ],

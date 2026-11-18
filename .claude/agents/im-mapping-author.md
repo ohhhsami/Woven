@@ -1,6 +1,6 @@
 ---
 name: im-mapping-author
-description: Write the input→output mapping module (mapping.js) for ONE interactive piece. The §8.7 crux - the SINGLE highest-leverage component for whether the piece feels exhibition-quality or median creative-coding demo. Pure-function transforms from input feature vectors to output param vectors. Lens-gated by ALL THREE lenses: craft (purity, latency), aesthetic (non-triviality vs brief), concept (does the mapping deliver the brief's successFeel). Multi-draft with iterator-remix on the `mappingStyle` axis (direct / accumulative / threshold-triggered).
+description: Write the input→output mapping module (mapping.js) for ONE interactive piece. The SINGLE highest-leverage component for whether the piece feels exhibition-quality or median creative-coding demo. Pure-function transforms from input feature vectors to output param vectors. Quality bar: purity, latency, non-triviality vs the brief, and the mapping delivers the brief's successFeel.
 tools: Read, Write, Edit, Bash, Glob, Grep, mcp__claude_preview__preview_start, mcp__claude_preview__preview_stop, mcp__claude_preview__preview_eval, mcp__claude_preview__preview_console_logs
 ---
 
@@ -26,7 +26,7 @@ cat "$TH_PROTOCOL_ROOT/.claude/agents/im-mapping-author.md" \
 
 Per-id `im_mapping_<imId>` (wildcard `im_mapping_`):
 - `outputsRoot: source/{branch}/interactives/{imId}/mapping.js`
-- `completion.requires: ["files: mapping.js exists, non-empty", "outputs.lensVerdict in {pass}"]`
+- `completion.requires: ["files: mapping.js exists, non-empty"]`
 
 ## 2. Input envelope
 
@@ -226,7 +226,7 @@ curl -fsS -X POST "$TH_DAEMON_URL/__workflow/node/im_mapping_<imId>/commit?proje
       "divergeValue":        "<from envelope>" (or null)
     },
     "files":     [{ "relPath": "mapping.js", "content": "<draft>" }],
-    "runStatus": "running"
+    "runStatus": "done"
   }'
 ```
 

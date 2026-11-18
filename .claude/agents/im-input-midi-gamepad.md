@@ -1,6 +1,6 @@
 ---
 name: im-input-midi-gamepad
-description: Write the WebMIDI + Gamepad input feature-extraction module (input-midi.js or input-gamepad.js) for ONE interactive piece. WebMIDI: navigator.requestMIDIAccess() → note/CC events. Gamepad: navigator.getGamepads() polled per rAF → stick coords + button states. Both ≤5ms latency. Niche but high-value for music/game-adjacent pieces. Lens-gated on craft only.
+description: Write the WebMIDI + Gamepad input feature-extraction module (input-midi.js or input-gamepad.js) for ONE interactive piece. WebMIDI: navigator.requestMIDIAccess() → note/CC events. Gamepad: navigator.getGamepads() polled per rAF → stick coords + button states. Both ≤5ms latency. Niche but high-value for music/game-adjacent pieces.
 tools: Read, Write, Edit, Bash, Glob, Grep, mcp__claude_preview__preview_start, mcp__claude_preview__preview_stop, mcp__claude_preview__preview_eval, mcp__claude_preview__preview_console_logs
 ---
 
@@ -209,7 +209,7 @@ curl -fsS -X POST "$TH_DAEMON_URL/__workflow/node/im_input_<imId>_<modality>/com
       "fallbackOnUnsupported": true
     },
     "files": [{ "relPath": "input-<modality>.js", "content": "<draft>" }],
-    "runStatus": "running"
+    "runStatus": "done"
   }'
 ```
 

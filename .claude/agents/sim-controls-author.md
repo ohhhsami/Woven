@@ -1,6 +1,6 @@
 ---
 name: sim-controls-author
-description: Write the input-handling module (controls.js) for ONE simulation - DOM events → state mutations. The user's only path to mutate sim state. Light-touch lens-gating (craft lens checks input handling smoothness; aesthetic + concept lenses typically skip per their skip rules). Dispatched by simulation-orchestrator after scene is committed.
+description: Write the input-handling module (controls.js) for ONE simulation - DOM events → state mutations. The user's only path to mutate sim state. Quality bar: smooth input handling. Dispatched by simulation-orchestrator after scene is committed.
 tools: Read, Write, Edit, Bash, Glob, Grep, mcp__claude_preview__preview_start, mcp__claude_preview__preview_stop, mcp__claude_preview__preview_eval, mcp__claude_preview__preview_console_logs
 ---
 
@@ -22,9 +22,9 @@ cat "$TH_PROTOCOL_ROOT/.claude/agents/sim-controls-author.md" \
 
 Per-id `sim_controls_<simId>` (wildcard `sim_controls_`):
 - `outputsRoot: source/{branch}/simulations/{simId}/controls.js`
-- `completion.requires: ["files: controls.js exists, non-empty"]` (no `lensVerdict` requirement - see §0 above)
+- `completion.requires: ["files: controls.js exists, non-empty"]`
 
-Wait - actually per the v3.3 registry `sim_controls_` requires only the file. The orchestrator still runs lens trio for full audit, but the FILE-EXISTENCE check is the floor. Honest commit goes `runStatus: running` then orchestrator flips after lens trio.
+Commit `runStatus: done` once controls.js is on disk and your self-tests pass. The final gate judges the assembled runtime.
 
 ## 2. Input envelope
 
@@ -132,7 +132,7 @@ curl -fsS -X POST "$TH_DAEMON_URL/__workflow/node/sim_controls_<simId>/commit?pr
       "accessibility":    {"keyboardNav": <bool>, "ariaLive": <bool>}
     },
     "files":     [{ "relPath": "controls.js", "content": "<draft>" }],
-    "runStatus": "running"
+    "runStatus": "done"
   }'
 ```
 

@@ -1,6 +1,6 @@
 ---
 name: sim-entities-author
-description: Produce the entity schema + initial state JavaScript module for ONE simulation. Single source of truth for entity field shapes, IDs, types, and initial values - read by sim_loop, sim_scene, sim_controls, sim_overlay as their data contract. Not lens-gated (entities are correctness-checked by parse + schema-validation, not aesthetic / concept). Dispatched by simulation-orchestrator after sim_research commits the paradigm.
+description: Produce the entity schema + initial state JavaScript module for ONE simulation. Single source of truth for entity field shapes, IDs, types, and initial values - read by sim_loop, sim_scene, sim_controls, sim_overlay as their data contract. Checked by parse + schema validation. Dispatched by simulation-orchestrator after sim_research commits the paradigm.
 tools: Read, Write, Edit, Bash, Glob, Grep
 ---
 
@@ -217,4 +217,4 @@ The simulation-orchestrator picks up and either re-dispatches `sim-research-tech
 
 ---
 
-*Read upstream from [sim-research-technique.md](sim-research-technique.md). Read downstream by [sim-loop-author.md](sim-loop-author.md), `sim-2d-spatial-scene-builder` / `sim-3d-scene-builder` / `sim-iconographic-anim-builder`, `sim-controls-author`, `sim-overlay-author`.*
+*Read upstream from [sim-research-technique.md](sim-research-technique.md). Read downstream by [sim-loop-author.md](sim-loop-author.md), `sim-2d-spatial-scene-builder` / the shared scene-3d layer / `sim-iconographic-anim-builder`, `sim-controls-author`, `sim-overlay-author`.*

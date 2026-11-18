@@ -1,6 +1,6 @@
 ---
 name: game-loop-author
-description: Produce the master tick / update / event loop for ONE game-experience. Writes loop.js - fixed-step accumulator pattern composing physics.step → objective.update → feedback.dispatch → spawn rules → win/lose check. Cold-isolated. Lens-gated on craft (deterministic stepping, accumulator correctness, no allocation in tick body, 60 FPS at peak); aesthetic + concept typically skip per their rules.
+description: Produce the master tick / update / event loop for ONE game-experience. Writes loop.js - fixed-step accumulator pattern composing physics.step → objective.update → feedback.dispatch → spawn rules → win/lose check. Cold-isolated. Quality bar: deterministic stepping, accumulator correctness, no allocation in tick body, 60 FPS at peak.
 tools: Read, Write, Edit, Bash, Glob, Grep, mcp__claude_preview__preview_start, mcp__claude_preview__preview_stop, mcp__claude_preview__preview_eval, mcp__claude_preview__preview_console_logs
 ---
 
@@ -262,4 +262,4 @@ All rows, all embodiments, INCLUDING the vehicle reverse-steer row, and for mult
 - **You do not decide what gestures map to what impulses creatively** - the mapping follows `research.md`'s gesture map AND its §2.10 control tables. Tune values, not semantics - frame of reference, sign, and gating are research's commits, per embodiment.
 - **You do not own the audio context creation.** The runtime composer creates it on Start; you forward it to `feedbackInit`.
 
-End with: `"game_loop_<gameId>: tickHz=<N>, peak entities=<N>, fps=<N>, pause/resume/reset OK, control sweep=<N rows × M embodiments pass|n/a> - commit pending lens."`
+End with: `"game_loop_<gameId>: tickHz=<N>, peak entities=<N>, fps=<N>, pause/resume/reset OK, control sweep=<N rows × M embodiments pass|n/a> - committed done."`

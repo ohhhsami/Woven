@@ -28,7 +28,6 @@
       "im-input-midi-gamepad",
       "im-mapping-author",
       "im-output-shader-particle",
-      "im-output-3d",
       "im-output-audio",
       "im-runtime-composer"
     ],

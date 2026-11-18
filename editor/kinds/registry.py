@@ -173,7 +173,10 @@ KINDS = {
             "sim_research_": {
                 "outputsRoot": "source/{prototype}/simulations/{simId}/research.md",
                 "completion": {"requires": ["files: research.md exists, non-empty"]},
-                "notes": "Synthesised paradigm pick + citations from the 4-researcher fleet.",
+                "notes": (
+                    "Synthesised paradigm pick + citations from the single "
+                    "researcher."
+                ),
             },
             "sim_entities_": {
                 "outputsRoot": "source/{prototype}/simulations/{simId}/entities.js",
@@ -185,7 +188,7 @@ KINDS = {
                 "completion": {"requires": [
                     "files: scene.html exists, non-empty",
                 ]},
-                "notes": "Renderer. Medium picked by paradigm. Lens-gated.",
+                "notes": "Renderer. Medium picked by paradigm.",
             },
             "sim_loop_": {
                 "outputsRoot": "source/{prototype}/simulations/{simId}/loop.js",
@@ -193,8 +196,7 @@ KINDS = {
                     "files: loop.js exists, non-empty",
                 ]},
                 "notes": (
-                    "Deterministic accumulator tick. Lens-gated on craft "
-                    "(no performance.now() in tick callback)."
+                    "Deterministic accumulator tick."
                 ),
             },
             "sim_controls_": {
@@ -212,7 +214,7 @@ KINDS = {
                 "completion": {"requires": [
                     "files: runtime.html exists, non-empty",
                 ]},
-                "notes": "Glue. Lens-gated on craft + aesthetic + concept.",
+                "notes": "Glue.",
             },
 
             # ── Interactive component drawers (wildcard prefixes) ─────────────
@@ -234,8 +236,7 @@ KINDS = {
                     "files: mapping.js exists, non-empty",
                 ]},
                 "notes": (
-                    "Pure-function input→output transforms. Lens-gated on craft "
-                    "(no side effects) + aesthetic (non-triviality vs brief)."
+                    "Pure-function input→output transforms."
                 ),
             },
             "im_output_": {
@@ -253,61 +254,16 @@ KINDS = {
                 "completion": {"requires": [
                     "files: runtime.html exists, non-empty",
                 ]},
-                "notes": "Glue + permission UX. Lens-gated on all three lenses.",
+                "notes": "Glue + permission UX.",
             },
 
-            # ── Hero-3d component drawers (wildcard prefixes) ──────────────────
-            "h3d_research_": {
-                "outputsRoot": "source/{prototype}/hero3d/{heroId}/research.md",
-                "completion": {"requires": ["files: research.md exists, non-empty"]},
-                "notes": (
-                    "Committed stack: integration mode, renderer config, post "
-                    "chain, material cast, interaction grammar, quiet zone."
-                ),
-            },
-            "h3d_material_": {
-                "outputsRoot": "source/{prototype}/hero3d/{heroId}/materials.js",
-                "completion": {"requires": [
-                    "files: materials.js exists, non-empty",
-                ]},
-                "notes": (
-                    "Material cast factories (transmission/chrome/iridescence). "
-                    "Lens-gated on craft + aesthetic."
-                ),
-            },
-            "h3d_scene_": {
-                "outputsRoot": "source/{prototype}/hero3d/{heroId}/scene.js",
-                "completion": {"requires": [
-                    "files: scene.js exists, non-empty",
-                ]},
-                "notes": "World + lighting + camera + composition. Lens-gated.",
-            },
-            "h3d_interaction_": {
-                "outputsRoot": "source/{prototype}/hero3d/{heroId}/interaction.js",
-                "completion": {"requires": [
-                    "files: interaction.js exists, non-empty",
-                ]},
-                "notes": (
-                    "Damped pointer parallax / orbit / scroll-scrub. "
-                    "Lens-gated on craft (passive listeners, no scroll trap)."
-                ),
-            },
-            "h3d_runtime_": {
-                "outputsRoot": "source/{prototype}/hero3d/{heroId}/runtime.html",
-                "completion": {"requires": [
-                    "files: runtime.html exists, non-empty",
-                ]},
-                "notes": "Composer + post chain + veil + harness. All three lenses.",
-            },
 
             # ── Scene-3d component drawers (the SHARED WebGL render layer) ─────
             # scene-3d-orchestrator is to 3D what visual-orchestrator is to flat
             # assets. It fans the render work out by SUBSYSTEM: research emits a
             # subsystems[] decomposition, the orchestrator scaffolds one
             # s3d_subsystem_ node per entry (dispatched in PARALLEL), and each
-            # one renders + is verified STANDALONE before composition. Generalises
-            # + replaces the four bespoke 3D builders (h3d-scene-author /
-            # sim-3d-scene-builder / game-world-builder / im-output-3d). Linked by
+            # one renders + is verified STANDALONE before composition. Linked by
             # simulation / narrative / game / interactive-media / motion-studio for
             # their heavy-3D render; used directly for the hero slot. Output is a
             # DRIVABLE scene (window.__scene3d) the caller's loop can step().
@@ -440,11 +396,11 @@ KINDS = {
                     "files: DECISION_cp_sim_gate_{simId}.json exists with non-empty values",
                 ]},
                 "notes": (
-                    "Reads QUALITY_REPORT.json. If all lens verdicts for this simId "
-                    "are pass, commits value='clear' and releases the simulation "
-                    "container. On any block-fail at iteration 5, emits "
-                    "<decision-request> with Retry / Patch / Accept-override. "
-                    "Direct clone of cp_coherence_gate semantics."
+                    "The user's pick when the final gate (qa_gate_<id>) hits its "
+                    "3-iteration cap without passing: the gate node emits "
+                    "<decision-request> with Accept / Push deeper / Replace, the "
+                    "chat relays it, and the answer lands here. On a pass the gate "
+                    "commits the simulation container itself."
                 ),
             },
             "cp_im_gate_": {
@@ -453,13 +409,6 @@ KINDS = {
                     "files: DECISION_cp_im_gate_{imId}.json exists with non-empty values",
                 ]},
                 "notes": "Same as cp_sim_gate_ for interactive-media family.",
-            },
-            "cp_h3d_gate_": {
-                "outputsRoot": "DECISION_cp_h3d_gate_{heroId}.json",
-                "completion": {"requires": [
-                    "files: DECISION_cp_h3d_gate_{heroId}.json exists with non-empty values",
-                ]},
-                "notes": "Same as cp_sim_gate_ for hero-3d family.",
             },
             "cp_s3d_gate_": {
                 "outputsRoot": "DECISION_cp_s3d_gate_{sceneId}.json",
@@ -471,8 +420,7 @@ KINDS = {
 
             # ──────────────────────────────────────────────────────────────────
             # NARRATIVE-EXPERIENCE orchestrator (the poetic cousin of sim).
-            # See docs/features/simulation-and-interactive-orchestrators.md
-            # (narrative addendum). Mirrors sim's contract shape with three
+            # See narrative-experience-orchestrator.md. Mirrors sim's contract shape with three
             # substitutions: spine (scripted timeline) instead of loop,
             # camera (path-driven progression) instead of controls, ambient
             # (soundscape) as a new first-class channel.
@@ -485,9 +433,9 @@ KINDS = {
                 "outputsRoot": "source/{prototype}/narratives/{nxId}/research.md",
                 "completion": {"requires": ["files: research.md exists, non-empty"]},
                 "notes": (
-                    "Synthesised aesthetic + emotional register + pacing + "
-                    "camera idiom + sonic register + spine outline + citations "
-                    "from the 5-researcher fleet."
+                    "Synthesised aesthetic + emotional register + pacing + camera "
+                    "idiom + sonic register + spine outline + citations from the "
+                    "single researcher."
                 ),
             },
             "nx_spine_": {
@@ -496,9 +444,8 @@ KINDS = {
                     "files: spine.js exists, non-empty",
                 ]},
                 "notes": (
-                    "Scripted timeline - what's revealed when, by which voice, "
-                    "at what depth. Lens-gated on craft (clean module shape) + "
-                    "concept (do the beats earn the successFeel)."
+                    "Scripted timeline - what's revealed when, by which voice, at "
+                    "what depth."
                 ),
             },
             "nx_scene_": {
@@ -507,9 +454,7 @@ KINDS = {
                     "files: scene.html exists, non-empty",
                 ]},
                 "notes": (
-                    "three.js / WebGL scene of the 'place'. §8.7 crux - "
-                    "3-draft remix on aestheticRegister axis (painterly / "
-                    "volumetric / sketch-like). All 3 lenses gate."
+                    "three.js / WebGL scene of the 'place'."
                 ),
             },
             "nx_ambient_": {
@@ -519,10 +464,8 @@ KINDS = {
                 ]},
                 "notes": (
                     "Soundscape (ambient room-tone + optional voice tracks). "
-                    "§8.7 crux - 3-draft remix on sonicRegister axis "
-                    "(silence-dominant / room-tone-dominant / voice-led). "
-                    "Permission-gated via the two-gate pattern "
-                    "(canvas-side gate + iframe-side Start)."
+                    "Permission-gated via the two-gate pattern (canvas-side gate + "
+                    "iframe-side Start)."
                 ),
             },
             "nx_reveal_": {
@@ -532,8 +475,7 @@ KINDS = {
                 ]},
                 "notes": (
                     "Gentle interactive accents (hover to brighten, click to "
-                    "expand, dwell to deepen). Lightly lens-gated - craft + "
-                    "restrained aesthetic (must NOT feel gamey)."
+                    "expand, dwell to deepen)."
                 ),
             },
             "nx_overlay_": {
@@ -543,8 +485,7 @@ KINDS = {
                 ]},
                 "notes": (
                     "Poetic captions / mood text overlaid on the scene at "
-                    "spine-driven moments. Lens-gated on aesthetic + concept "
-                    "(does the language land the felt-state at each beat?)."
+                    "spine-driven moments."
                 ),
             },
             "nx_runtime_": {
@@ -554,10 +495,8 @@ KINDS = {
                 ]},
                 "notes": (
                     "Glue file - composes scene + camera + ambient + reveals + "
-                    "overlay + spine + scroll handling + §12.3 dev harness. "
-                    "§8.7 crux - 3-draft remix on pacingFeel axis (slow-bath / "
-                    "progressive-reveal / immediate-immersion). Full lens trio "
-                    "- this IS the composed user-facing artefact."
+                    "overlay + spine + scroll handling + §12.3 dev harness. This IS "
+                    "the composed user-facing artefact."
                 ),
             },
 
@@ -570,11 +509,11 @@ KINDS = {
                     "files: DECISION_cp_nx_gate_{nxId}.json exists with non-empty values",
                 ]},
                 "notes": (
-                    "Reads QUALITY_REPORT.json. If all lens verdicts for this "
-                    "nxId are pass, commits value='clear' and releases the "
-                    "narrative-experience container. On any block-fail at "
-                    "iteration 5, emits <decision-request> with Retry / Patch "
-                    "/ Accept-override. Direct clone of cp_sim_gate_ semantics."
+                    "The user's pick when the final gate (qa_gate_<id>) hits its "
+                    "3-iteration cap without passing: the gate node emits "
+                    "<decision-request> with Accept / Push deeper / Replace, the "
+                    "chat relays it, and the answer lands here. On a pass the gate "
+                    "commits the narrative-experience container itself."
                 ),
             },
 
@@ -584,8 +523,7 @@ KINDS = {
             # Inherits simulation-orchestrator's contract shape with three
             # substitutions: objective (goal/score/win-condition) is first-
             # class; physics is its own engine module; feedback (juice -
-            # particles/screen-shake/audio) is the §8.7 crux drawer alongside
-            # world and runtime. Node-id convention: game_<component>_<gameId>
+            # particles/screen-shake/audio) is its own drawer. Node-id convention: game_<component>_<gameId>
             #   game_world_paper_plane_throw   (NOT game_paper_plane_throw_world)
             # ──────────────────────────────────────────────────────────────────
 
@@ -606,9 +544,8 @@ KINDS = {
                 ]},
                 "notes": (
                     "Single source of truth for score / streak / progress / "
-                    "win-condition / lose-condition / round reset. Read by "
-                    "every other game drawer. Lens-gated on concept (delivers "
-                    "successFeel?) - the gamification core."
+                    "win-condition / lose-condition / round reset. Read by every "
+                    "other game drawer."
                 ),
             },
             "game_world_": {
@@ -617,11 +554,8 @@ KINDS = {
                     "files: world.html exists, non-empty",
                 ]},
                 "notes": (
-                    "Full-bleed living scene. §8.7 crux - 3-draft remix on "
-                    "camera/perspective axis (2d-side / 2d-topdown / "
-                    "3d-environment / iconographic-physics). Must have "
-                    "ambient motion at rest (no flat resting state). All "
-                    "3 lenses gate."
+                    "Full-bleed living scene. Must have ambient motion at rest (no "
+                    "flat resting state)."
                 ),
             },
             "game_physics_": {
@@ -630,10 +564,8 @@ KINDS = {
                     "files: physics.js exists, non-empty",
                 ]},
                 "notes": (
-                    "Physics engine setup (matter.js / planck.js / cannon-es "
-                    "/ rapier3d-compat / custom verlet). Lens-gated on craft "
-                    "(deterministic step, no allocation in step, correct "
-                    "collision categories)."
+                    "Physics engine setup (matter.js / planck.js / cannon-es / "
+                    "rapier3d-compat / custom verlet)."
                 ),
             },
             "game_input_": {
@@ -642,10 +574,8 @@ KINDS = {
                     "files: input-{modality}.js exists, non-empty",
                 ]},
                 "notes": (
-                    "Per-modality input drawer. "
-                    "{modality} ∈ {pointer, touch, multi-touch, gyro, gamepad}. "
-                    "Lens-gated on craft (≤50ms latency, no allocation per "
-                    "event, multi-touch correctness)."
+                    "Per-modality input drawer. {modality} ∈ {pointer, touch, "
+                    "multi-touch, gyro, gamepad}."
                 ),
             },
             "game_feedback_": {
@@ -654,9 +584,7 @@ KINDS = {
                     "files: feedback.js exists, non-empty",
                 ]},
                 "notes": (
-                    "Juice / particles / screen-shake / audio cues. §8.7 crux "
-                    "- 3-draft remix on juice axis (restrained / juicy / "
-                    "juice-overload). All 3 lenses gate. The drawer that "
+                    "Juice / particles / screen-shake / audio cues. The drawer that "
                     "decides between Vlambeer-juicy and contemplative-restraint."
                 ),
             },
@@ -667,9 +595,8 @@ KINDS = {
                 ]},
                 "notes": (
                     "Master tick loop - fixed-step accumulator composing "
-                    "physics.step → objective.update → feedback.dispatch + "
-                    "spawn rules + win/lose check. Lens-gated on craft "
-                    "(deterministic, no allocation in tick, 60 FPS at peak)."
+                    "physics.step → objective.update → feedback.dispatch + spawn "
+                    "rules + win/lose check."
                 ),
             },
             "game_overlay_": {
@@ -679,10 +606,8 @@ KINDS = {
                     "files: overlay.js exists, non-empty",
                 ]},
                 "notes": (
-                    "Minimal UI peek (score corner, progress edge, control "
-                    "hint, win/lose card). Lens-gated on aesthetic (must NOT "
-                    "box the world; ≤12% screen coverage during play) + "
-                    "craft (no layout thrash)."
+                    "Minimal UI peek (score corner, progress edge, control hint, "
+                    "win/lose card)."
                 ),
             },
             "game_runtime_": {
@@ -691,12 +616,10 @@ KINDS = {
                     "files: runtime.html exists, non-empty",
                 ]},
                 "notes": (
-                    "Glue file - composes world + physics + input(s) + "
-                    "objective + feedback + loop + overlay + §12.3 dev "
-                    "harness + two-gate permission UX (audio + gyro). §8.7 "
-                    "crux - 3-draft remix on pacing axis (meditative / "
-                    "paced / frantic). Full lens trio - this IS the composed "
-                    "user-facing artefact."
+                    "Glue file - composes world + physics + input(s) + objective + "
+                    "feedback + loop + overlay + §12.3 dev harness + two-gate "
+                    "permission UX (audio + gyro). This IS the composed user-facing "
+                    "artefact."
                 ),
             },
 
@@ -709,11 +632,11 @@ KINDS = {
                     "files: DECISION_cp_game_gate_{gameId}.json exists with non-empty values",
                 ]},
                 "notes": (
-                    "Reads QUALITY_REPORT.json. If all lens verdicts for this "
-                    "gameId are pass, commits value='clear' and releases the "
-                    "game-experience container. On any block-fail at iteration "
-                    "5, emits <decision-request> with Retry / Patch / "
-                    "Accept-override. Direct clone of cp_sim_gate_ semantics."
+                    "The user's pick when the final gate (qa_gate_<id>) hits its "
+                    "3-iteration cap without passing: the gate node emits "
+                    "<decision-request> with Accept / Push deeper / Replace, the "
+                    "chat relays it, and the answer lands here. On a pass the gate "
+                    "commits the game-experience container itself."
                 ),
             },
 
@@ -753,10 +676,8 @@ KINDS = {
                 ]},
                 "notes": (
                     "Layered HTML/CSS scrapbook composition. Co-dispatches "
-                    "visual-orchestrator per inventory entry "
-                    "(this drawer is the cost-heavy one). §8.7 crux - "
-                    "3-draft remix on density axis (sparse / medium / dense). "
-                    "All 3 lenses gate."
+                    "visual-orchestrator per inventory entry (this drawer is the "
+                    "cost-heavy one)."
                 ),
             },
             "sb_typography_": {
@@ -765,11 +686,8 @@ KINDS = {
                     "files: typography.css exists, non-empty",
                 ]},
                 "notes": (
-                    "Web font picks (Google Fonts) + handcrafted raster "
-                    "typography (commissioned via visual-orchestrator). "
-                    "Lens-gated on aesthetic (type tone matches coreAesthetic) "
-                    "+ craft (web fonts load without FOIT, raster headlines "
-                    "have correct alt text)."
+                    "Web font picks (Google Fonts) + handcrafted raster typography "
+                    "(commissioned via visual-orchestrator)."
                 ),
             },
             "sb_motion_": {
@@ -779,11 +697,8 @@ KINDS = {
                     "files: motion.js exists, non-empty",
                 ]},
                 "notes": (
-                    "CSS drift animations + PNG-sequence loops (transparent "
-                    "GIF substitute) + scroll-linked parallax + idle wobbles. "
-                    "§8.7 crux - 3-draft remix on motion register axis "
-                    "(still-with-twitches / drifting-ambient / "
-                    "aggressive-vaporwave). All 3 lenses gate."
+                    "CSS drift animations + PNG-sequence loops (transparent GIF "
+                    "substitute) + scroll-linked parallax + idle wobbles."
                 ),
             },
             "sb_interactions_": {
@@ -792,26 +707,8 @@ KINDS = {
                     "files: interactions.js exists, non-empty",
                 ]},
                 "notes": (
-                    "Hover-tilt / scroll-reveal / drag-to-rearrange / "
-                    "click-to-flip / tap-to-reveal / multi-touch-stack. "
-                    "Lens-gated on craft (no scroll-jacking, no event "
-                    "leaks, ≤50ms hover response, touch-action correctness)."
-                ),
-            },
-            # DEPRECATED as of v4.0: scrapbook is a whole-page build mode, so there
-            # is no iframe runtime.html. The real source/<branch>/index.html is the
-            # artefact; the composition/typography/motion/interactions passes edit it
-            # directly. Kept registered for back-compat with any pre-v4 scaffold.
-            "sb_runtime_": {
-                "outputsRoot": "source/{prototype}/scrapbooks/{sbId}/runtime.html",
-                "completion": {"requires": [
-                    "files: runtime.html exists, non-empty",
-                ]},
-                "notes": (
-                    "DEPRECATED (v4.0) - no iframe runtime under whole-page mode. "
-                    "Formerly: composed runtime inlining composition + typography "
-                    "+ motion + interactions. The real index.html is now the "
-                    "artefact; the passes edit it directly. Kept for back-compat."
+                    "Hover-tilt / scroll-reveal / drag-to-rearrange / click-to-flip "
+                    "/ tap-to-reveal / multi-touch-stack."
                 ),
             },
 
@@ -824,11 +721,11 @@ KINDS = {
                     "files: DECISION_cp_sb_gate_{sbId}.json exists with non-empty values",
                 ]},
                 "notes": (
-                    "Reads QUALITY_REPORT.json. If all lens verdicts for this "
-                    "sbId are pass, commits value='clear' and releases the "
-                    "scrapbook-experience container. On any block-fail at "
-                    "iteration 5, emits <decision-request> with Retry / Patch "
-                    "/ Accept-override. Direct clone of cp_sim_gate_ semantics."
+                    "The user's pick when the final gate (qa_gate_<id>) hits its "
+                    "3-iteration cap without passing: the gate node emits "
+                    "<decision-request> with Accept / Push deeper / Replace, the "
+                    "chat relays it, and the answer lands here. On a pass the gate "
+                    "commits the scrapbook-experience container itself."
                 ),
             },
 
@@ -869,12 +766,9 @@ KINDS = {
                     "files: microanim.css exists, non-empty",
                 ]},
                 "notes": (
-                    "Decides WHAT microanimation each microanimation-typed "
-                    "site becomes (idle-breath, soft-glow, type-on, drop-cap-"
-                    "drop, etc.). Writes microanim.css + optional microanim.js. "
-                    "Lens-gated on craft (compositor-only properties, "
-                    "prefers-reduced-motion) + aesthetic (pattern fits "
-                    "register × genre)."
+                    "Decides WHAT microanimation each microanimation-typed site "
+                    "becomes (idle-breath, soft-glow, type-on, drop-cap-drop, "
+                    "etc.). Writes microanim.css + optional microanim.js."
                 ),
             },
             "polish_pointer_": {
@@ -883,11 +777,10 @@ KINDS = {
                     "files: pointer.js exists, non-empty",
                 ]},
                 "notes": (
-                    "Decides WHAT each pointer-tinted + scroll-driven site "
-                    "becomes (cursor-spotlight, magnetic-pull, card-tilt-3d, "
+                    "Decides WHAT each pointer-tinted + scroll-driven site becomes "
+                    "(cursor-spotlight, magnetic-pull, card-tilt-3d, "
                     "scroll-fade-in, sticky-condensing-nav, parallax-hero, "
-                    "scroll-progress-bar, etc.). Lens-gated on craft (passive "
-                    "listeners, no scroll-jacking, rAF-driven, touch gates)."
+                    "scroll-progress-bar, etc.)."
                 ),
             },
             "polish_hover_": {
@@ -896,11 +789,10 @@ KINDS = {
                     "files: hover.css exists, non-empty",
                 ]},
                 "notes": (
-                    "Decides WHAT each hover-surprise site becomes (scale-"
-                    "shadow-lift, peek-secondary-content, card-flip-3d, "
-                    "slide-reveal-action, dim-siblings, etc.). Writes hover.css "
-                    "+ optional hover.js. Lens-gated on craft (keyboard "
-                    "equivalent for :hover via :focus-visible, no layout shift)."
+                    "Decides WHAT each hover-surprise site becomes "
+                    "(scale-shadow-lift, peek-secondary-content, card-flip-3d, "
+                    "slide-reveal-action, dim-siblings, etc.). Writes hover.css + "
+                    "optional hover.js."
                 ),
             },
             "polish_shader_": {
@@ -914,8 +806,8 @@ KINDS = {
                     "paper-grain, dither, CRT-scanline, chromatic-aberration, "
                     "glitch, noise-wash, vignette-fade, moire). CO-DISPATCHES "
                     "visual-orchestrator with the shader skill to commission the "
-                    "actual GLSL. §8.7 crux drawer - multi-draft on shader-"
-                    "effect axis when research recommends. All 3 lenses gate."
+                    "actual GLSL. §8.7 crux drawer - multi-draft on shader-effect "
+                    "axis when research recommends."
                 ),
             },
             "polish_runtime_": {
@@ -926,12 +818,11 @@ KINDS = {
                     "files: integration-instructions.md exists, non-empty",
                 ]},
                 "notes": (
-                    "Concatenates microanim.css + hover.css + shader-mount.css "
-                    "into composite.css; concatenates microanim.js + pointer.js "
-                    "+ hover.js into composite.js; writes integration-"
-                    "instructions.md describing the minimal HTML edits the "
-                    "caller applies per host page (single <link> + <script> + "
-                    "optional shader-mount <div>). Lens-gated on craft."
+                    "Concatenates microanim.css + hover.css + shader-mount.css into "
+                    "composite.css; concatenates microanim.js + pointer.js + "
+                    "hover.js into composite.js; writes integration-instructions.md "
+                    "describing the minimal HTML edits the caller applies per host "
+                    "page (single <link> + <script> + optional shader-mount <div>)."
                 ),
             },
 
@@ -944,11 +835,11 @@ KINDS = {
                     "files: DECISION_cp_polish_gate_{polishId}.json exists with non-empty values",
                 ]},
                 "notes": (
-                    "Reads QUALITY_REPORT.json. If all lens verdicts for this "
-                    "polishId are pass, commits value='clear' and releases the "
-                    "interactive-polish container. On any block-fail at "
-                    "iteration 5, emits <decision-request> with Retry / Patch / "
-                    "Drop-site / Accept-override. Direct clone of cp_sim_gate_."
+                    "The user's pick when the final gate (qa_gate_<id>) hits its "
+                    "3-iteration cap without passing: the gate node emits "
+                    "<decision-request> with Accept / Push deeper / Replace, the "
+                    "chat relays it, and the answer lands here. On a pass the gate "
+                    "commits the interactive-polish container itself."
                 ),
             },
 
@@ -987,11 +878,9 @@ KINDS = {
                 ]},
                 "notes": (
                     "THE canonical scene-plan contract every downstream drawer "
-                    "reads: linear scenes[] with techniqueId + asset spec "
-                    "(medium, subjectAnchor, quietZone, interactionClause, "
-                    "holdFrames) + ui placement + holdBeats + transitions. "
-                    "§8.7 crux - 3-draft remix on the scene-split axis when "
-                    "research recommends. Lens-gated on concept + aesthetic."
+                    "reads: linear scenes[] with techniqueId + asset spec (medium, "
+                    "subjectAnchor, quietZone, interactionClause, holdFrames) + ui "
+                    "placement + holdBeats + transitions."
                 ),
             },
             "ms_concept_": {
@@ -1004,19 +893,16 @@ KINDS = {
                     "CONCEPT PLATES - the cheap-stills-before-expensive-video "
                     "planning gate. Per scene, ONE hi-res (1920x1080) generated "
                     "design plate of the full composed frame (asset + UI drawn "
-                    "together, real copy) via visual-orchestrator co-dispatch, "
-                    "then visually inspected to extract concept.json (observed "
-                    "subject/UI positions, verified quiet zone, palette, type "
-                    "tone, scrim needs, assetPromptNotes + uiBuildNotes). The "
-                    "caller MUST surface the plates to the user (approve / "
-                    "steer / re-draft) BEFORE dispatching ms_scenes_ - video "
-                    "budget is only spent on approved plates, which become the "
-                    "composition contract (and the i2v image reference where "
-                    "the provider supports one). §8.7 crux - 3-draft remix on "
-                    "the layout axis (counterweight / monumental-center / "
-                    "cinema-band). Lens-gated on aesthetic + concept; craft "
-                    "light. Plates are PLANS - production text ships as DOM, "
-                    "never as pixels."
+                    "together, real copy) via visual-orchestrator co-dispatch, then "
+                    "visually inspected to extract concept.json (observed "
+                    "subject/UI positions, verified quiet zone, palette, type tone, "
+                    "scrim needs, assetPromptNotes + uiBuildNotes). The caller MUST "
+                    "surface the plates to the user (approve / steer / re-draft) "
+                    "BEFORE dispatching ms_scenes_ - video budget is only spent on "
+                    "approved plates, which become the composition contract (and "
+                    "the i2v image reference where the provider supports one). "
+                    "Plates are PLANS - production text ships as DOM, never as "
+                    "pixels."
                 ),
             },
             "ms_scenes_": {
@@ -1028,17 +914,16 @@ KINDS = {
                 "notes": (
                     "Commissions every storyboard asset via visual-orchestrator "
                     "co-dispatch AGAINST the user-approved concept plates "
-                    "(assetPromptNotes reproduced in every prompt; plate passed "
-                    "as i2v reference where supported; UI styled from "
-                    "uiBuildNotes) (hi-res >=1920x1080 edge-to-edge; "
-                    "subjectAnchor + quietZone + interactionClause INTO the "
-                    "generation prompt; degradation ladder video -> raster-"
-                    "sequence -> raster+CSS motion -> Hyperframes motion "
-                    "LAST and only when research committed hyperframesEligible "
-                    "(vector-native register; photoreal/immersive registers "
-                    "stop at raster+CSS)), then "
-                    "assembles full-bleed scene sections with UI in each "
-                    "asset's quiet zone. All 3 lenses gate."
+                    "(assetPromptNotes reproduced in every prompt; plate passed as "
+                    "i2v reference where supported; UI styled from uiBuildNotes) "
+                    "(hi-res >=1920x1080 edge-to-edge; subjectAnchor + quietZone + "
+                    "interactionClause INTO the generation prompt; degradation "
+                    "ladder video -> raster-sequence -> raster+CSS motion -> "
+                    "Hyperframes motion LAST and only when research committed "
+                    "hyperframesEligible (vector-native register; "
+                    "photoreal/immersive registers stop at raster+CSS)), then "
+                    "assembles full-bleed scene sections with UI in each asset's "
+                    "quiet zone."
                 ),
             },
             "ms_motion_": {
@@ -1048,13 +933,10 @@ KINDS = {
                     "files: motion.css exists, non-empty",
                 ]},
                 "notes": (
-                    "The scene engine: linear back-and-forth stepper, "
-                    "per-technique transitions, within-scene hold beats "
-                    "(video pauses on authored frames while UI animates in), "
-                    "entrance choreography, always-in-motion ambient duty, "
-                    "reduced-motion branch. §8.7 crux - 3-draft remix on the "
-                    "transition-register axis (seamless-cinematic / "
-                    "staged-theatrical / kinetic-snap). All 3 lenses gate."
+                    "The scene engine: linear back-and-forth stepper, per-technique "
+                    "transitions, within-scene hold beats (video pauses on authored "
+                    "frames while UI animates in), entrance choreography, "
+                    "always-in-motion ambient duty, reduced-motion branch."
                 ),
             },
             "ms_interactions_": {
@@ -1064,12 +946,10 @@ KINDS = {
                 ]},
                 "notes": (
                     "The input layer: pointer-x/xy scrub (eased pursuit), "
-                    "wheel-step/swipe navigation events, host-scroll "
-                    "postMessage bridge when binding=host-scroll (never traps "
-                    "scroll), gyro/autonomous fallbacks. Emits events "
-                    "__msMotion consumes; owns no scene state. Lens-gated on "
-                    "craft only (<=50ms latency, passive listeners, debounce, "
-                    "pointer-capture hygiene)."
+                    "wheel-step/swipe navigation events, host-scroll postMessage "
+                    "bridge when binding=host-scroll (never traps scroll), "
+                    "gyro/autonomous fallbacks. Emits events __msMotion consumes; "
+                    "owns no scene state."
                 ),
             },
             "ms_runtime_": {
@@ -1082,8 +962,7 @@ KINDS = {
                     "implements the preload strategy (poster-first paint, "
                     "current+next preload, off-screen pause), reduced-motion + "
                     "failed-video fallbacks, and the §12.3 devtools harness "
-                    "(window.__ms). §8.7 crux - remix on the pacing axis. "
-                    "Full lens trio - this IS the user-facing artefact."
+                    "(window.__ms). This IS the user-facing artefact."
                 ),
             },
 
@@ -1096,11 +975,11 @@ KINDS = {
                     "files: DECISION_cp_ms_gate_{msId}.json exists with non-empty values",
                 ]},
                 "notes": (
-                    "Reads QUALITY_REPORT.json. If all lens verdicts for this "
-                    "msId are pass, commits value='clear' and releases the "
-                    "motion-studio container. On any block-fail at iteration "
-                    "5, emits <decision-request> with Retry / Patch / "
-                    "Accept-override. Direct clone of cp_sim_gate_ semantics."
+                    "The user's pick when the final gate (qa_gate_<id>) hits its "
+                    "3-iteration cap without passing: the gate node emits "
+                    "<decision-request> with Accept / Push deeper / Replace, the "
+                    "chat relays it, and the answer lands here. On a pass the gate "
+                    "commits the motion-studio container itself."
                 ),
             },
         },
@@ -2203,7 +2082,7 @@ KINDS = {
     },
 
     # ── simulation (live iframe for runnable simulation) ─────────────────
-    # See docs/features/simulation-and-interactive-orchestrators.md §6.4.
+    # See simulation-orchestrator.md.
     # Mirrors `prototype` shape; the component drawers that produce the
     # files this container points at are agent-kind per-id overrides
     # (sim_research_*, sim_scene_*, sim_loop_*, etc.).
@@ -2243,7 +2122,7 @@ KINDS = {
     },
 
     # ── interactive-media (live iframe for interactive media) ───
-    # See docs/features/simulation-and-interactive-orchestrators.md §7.4.
+    # See interactive-media-orchestrator.md.
     "interactive-media": {
         "title":        "Interactive media (live iframe)",
         "category":     "container",
@@ -2438,8 +2317,8 @@ KINDS = {
     # The user-facing artefact container for one game-like immersive piece.
     # Same shape as `simulation` with three substitutions: objective (goal /
     # score / win-condition) is first-class; physics is its own engine module;
-    # feedback (juice - particles / screen-shake / audio) is the §8.7 crux
-    # drawer alongside world and runtime. See `game-experience-orchestrator.md`.
+    # feedback (juice - particles / screen-shake / audio) is its own
+    # drawer. See `game-experience-orchestrator.md`.
     "game-experience": {
         "title":        "Game experience (live iframe)",
         "category":     "container",
@@ -2450,17 +2329,17 @@ KINDS = {
                                             "3d-environment",
                                             "iconographic-physics", "hybrid"],
                                  "userEditable": False,
-                                 "doc": "The world's camera/perspective axis. Picked at §8.7 multi-draft crux when research recommends; otherwise from research's single recommendation."},
+                                 "doc": "The world's camera/perspective axis. Picked by research."},
             "objective":       {"type": "text",   "userEditable": False,
                                  "doc": "One-line goal verbatim (e.g. 'fly as far as possible; collect mugs for +score; hit walls = end')."},
             "juiceRegister":   {"type": "enum",
                                  "values": ["restrained", "paced", "juicy", "juice-overload"],
                                  "userEditable": False,
-                                 "doc": "Picked at §8.7 feedback crux when research recommends; otherwise from research."},
+                                 "doc": "Picked by research."},
             "pacingFeel":      {"type": "enum",
                                  "values": ["meditative", "paced", "frantic"],
                                  "userEditable": False,
-                                 "doc": "Picked at §8.7 runtime crux when research recommends; otherwise from research."},
+                                 "doc": "Picked by research."},
             "declaredInputs":  {"type": "array",  "userEditable": False,
                                  "doc": "Modalities the piece accepts. Subset of {pointer, touch, multi-touch, gyro, gamepad}."},
             "permissionGates": {"type": "array",  "userEditable": False,
@@ -2487,8 +2366,7 @@ KINDS = {
             "`simulation` / `narrative-experience` with three substitutions in "
             "the drawer family: objective (goal/score/win-condition) is "
             "first-class; physics is its own engine module; feedback (juice "
-            "- particles/shake/audio) is the §8.7 crux drawer alongside world "
-            "and runtime. The world is full-bleed with NO flat resting state "
+            "- particles/shake/audio) is its own drawer. The world is full-bleed with NO flat resting state "
             "- ambient motion always plays. The overlay PEEKS at the edges "
             "(score corner, progress edge, control hint) - never frames the "
             "action. Permission UX gates audio (and gyro on mobile) via the "
@@ -2521,19 +2399,19 @@ KINDS = {
             "density":           {"type": "enum",
                                    "values": ["sparse", "medium", "dense"],
                                    "userEditable": False,
-                                   "doc": "Picked at §8.7 composition crux when research recommends; otherwise from research."},
+                                   "doc": "Picked by research."},
             "motionRegister":    {"type": "enum",
                                    "values": ["still-with-twitches",
                                               "drifting-ambient",
                                               "aggressive-vaporwave"],
                                    "userEditable": False,
-                                   "doc": "Picked at §8.7 motion crux when research recommends; otherwise from research."},
+                                   "doc": "Picked by research."},
             "pacingFeel":        {"type": "enum",
                                    "values": ["calm-browse",
                                               "scroll-revelation",
                                               "interactive-discovery"],
                                    "userEditable": False,
-                                   "doc": "Picked at §8.7 runtime crux when research recommends; otherwise from research."},
+                                   "doc": "Picked by research."},
             "interactionPrimitive": {"type": "enum",
                                       "values": ["scroll-reveal",
                                                  "hover-tilt",
@@ -2664,7 +2542,7 @@ KINDS = {
                                                "staged-theatrical",
                                                "kinetic-snap"],
                                     "userEditable": False,
-                                    "doc": "Picked at the §8.7 motion crux when research recommends; otherwise from research."},
+                                    "doc": "Picked by research."},
             "assetCount":        {"type": "number", "userEditable": False,
                                    "doc": "Total generated assets (videos + stills + sequence frames + parallax layers) commissioned via visual-orchestrator co-dispatch."},
             "exposedAssets":     {"type": "array",  "userEditable": False},

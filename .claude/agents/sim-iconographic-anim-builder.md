@@ -1,6 +1,6 @@
 ---
 name: sim-iconographic-anim-builder
-description: Render ONE simulation as a sequence of small animated icons or symbolic gestures. Used when sim_research committed paradigm=iconographic-anim - typically when the system is sequential, queue-shaped, or has no native spatial primitive (cooking line, triage queue, render farm, shift schedule). Writes scene.html with SVG-based or canvas-based icon animation. Lens-gated; multi-draft at the §8.7 scene crux with camera divergence (compact-strip / radial / accordion).
+description: Render ONE simulation as a sequence of small animated icons or symbolic gestures. Used when sim_research committed paradigm=iconographic-anim - typically when the system is sequential, queue-shaped, or has no native spatial primitive (cooking line, triage queue, render farm, shift schedule). Writes scene.html with SVG-based or canvas-based icon animation.
 tools: Read, Write, Edit, Bash, Glob, Grep, WebFetch, WebSearch, mcp__claude_preview__preview_start, mcp__claude_preview__preview_stop, mcp__claude_preview__preview_eval, mcp__claude_preview__preview_console_logs, mcp__claude_preview__preview_inspect, mcp__claude_preview__preview_snapshot, mcp__claude_preview__preview_screenshot
 ---
 
@@ -95,4 +95,4 @@ Same shape as `sim-2d-spatial-scene-builder` §7-§9, with `renderStrategy: "SVG
 
 ---
 
-*Sibling renderers: [sim-2d-spatial-scene-builder.md](sim-2d-spatial-scene-builder.md), [sim-3d-scene-builder.md](sim-3d-scene-builder.md).*
+*Sibling renderers: [sim-2d-spatial-scene-builder.md](sim-2d-spatial-scene-builder.md), [sim-2d-isometric-scene-builder.md](sim-2d-isometric-scene-builder.md); 3D goes to the shared scene-3d layer.*

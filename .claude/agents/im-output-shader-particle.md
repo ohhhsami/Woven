@@ -1,6 +1,6 @@
 ---
 name: im-output-shader-particle
-description: Write the WebGL2 shader or particle output module (output-shader.html or output-particle.html) for ONE interactive piece. Fullscreen fragment shader OR instanced particle field that reads mapping output parameters as uniforms each rAF. The most common visual output medium; covers procedural backgrounds, generative gradients, fluid-style effects, and particle systems. Lens-gated by all three lenses.
+description: Write the WebGL2 shader or particle output module (output-shader.html or output-particle.html) for ONE interactive piece. Fullscreen fragment shader OR instanced particle field that reads mapping output parameters as uniforms each rAF. The most common visual output medium; covers procedural backgrounds, generative gradients, fluid-style effects, and particle systems.
 tools: Read, Write, Edit, Bash, Glob, Grep, mcp__claude_preview__preview_start, mcp__claude_preview__preview_stop, mcp__claude_preview__preview_eval, mcp__claude_preview__preview_console_logs, mcp__claude_preview__preview_screenshot
 ---
 
@@ -301,7 +301,7 @@ curl -fsS -X POST "$TH_DAEMON_URL/__workflow/node/im_output_<imId>_<medium>/comm
       "shaderGlue": "<vanilla | twgl | regl>"
     },
     "files": [{ "relPath": "output-<medium>.html", "content": "<draft>" }],
-    "runStatus": "running"
+    "runStatus": "done"
   }'
 ```
 
@@ -322,4 +322,4 @@ Same as `im-output-audio` §8.
 
 ---
 
-*Composed into runtime.html by [im-runtime-composer.md](im-runtime-composer.md). Sibling output drawers: [im-output-3d.md](im-output-3d.md), [im-output-audio.md](im-output-audio.md).*
+*Composed into runtime.html by [im-runtime-composer.md](im-runtime-composer.md). Sibling output drawer: [im-output-audio.md](im-output-audio.md); 3D outputs go to the shared scene-3d layer.*

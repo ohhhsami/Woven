@@ -180,7 +180,7 @@ This is the abort point - if the polish plan is too aggressive or off-brief, the
 
 ## 6. Phase C - Scaffold + dispatch INCREMENTALLY (per opportunity type)
 
-Same incremental rule as the other heavy orchestrators. Per opportunity type that the research drawer flagged, scaffold ONE drawer node, dispatch it, wait for `done`, then proceed to the next.
+Same rule as the other heavy orchestrators: research is already done (§4). Per opportunity type that research flagged, scaffold ONE armed drawer node, in the build order below (composer last), then the container and the `qa_gate_<polishId>` node, and HAND BACK. You never dispatch a drawer; the caller drives them (§7.2).
 
 Build order:
 

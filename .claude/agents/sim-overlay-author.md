@@ -1,6 +1,6 @@
 ---
 name: sim-overlay-author
-description: Write the SVG/CSS chrome overlay for ONE simulation - legend, status labels, hover cards, mini-map. Sits above the scene visually. Reads state for live values. Lens-gated lightly (craft: no perf regressions from overlay; aesthetic: typography + color tokens match DS; concept: typically skipped).
+description: Write the SVG/CSS chrome overlay for ONE simulation - legend, status labels, hover cards, mini-map. Sits above the scene visually. Reads state for live values. Quality bar: no perf regressions from the overlay; typography + color tokens match the DS.
 tools: Read, Write, Edit, Bash, Glob, Grep, mcp__claude_preview__preview_start, mcp__claude_preview__preview_stop, mcp__claude_preview__preview_eval, mcp__claude_preview__preview_screenshot, mcp__claude_preview__preview_snapshot
 ---
 
@@ -139,7 +139,7 @@ curl -fsS -X POST "$TH_DAEMON_URL/__workflow/node/sim_overlay_<simId>/commit?pro
       "minimap":          <bool>
     },
     "files":     [{ "relPath": "overlay.svg", "content": "<draft>" }],
-    "runStatus": "running"
+    "runStatus": "done"
   }'
 ```
 

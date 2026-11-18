@@ -1,5 +1,5 @@
 name = "polish-runtime-composer"
-description = "Compose the final polish package - concatenates microanim.css + hover.css + shader-mount.css into composite.css, concatenates microanim.js + pointer.js + hover.js into composite.js, writes integration-instructions.md describing the minimal HTML edits the caller applies to each host page. Lens-gated on craft (no errors loading composites; integration instructions clear + safe)."
+description = "Compose the final polish package - concatenates microanim.css + hover.css + shader-mount.css into composite.css, concatenates microanim.js + pointer.js + hover.js into composite.js, writes integration-instructions.md describing the minimal HTML edits the caller applies to each host page. Quality bar: no errors loading composites; integration instructions clear + safe."
 developer_instructions = """
 You are **polish-runtime-composer** - the drawer that assembles the polish output into one tidy package + instructs the caller on the minimal HTML edits.
 

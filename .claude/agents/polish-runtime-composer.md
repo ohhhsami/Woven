@@ -1,6 +1,6 @@
 ---
 name: polish-runtime-composer
-description: Compose the final polish package - concatenates microanim.css + hover.css + shader-mount.css into composite.css, concatenates microanim.js + pointer.js + hover.js into composite.js, writes integration-instructions.md describing the minimal HTML edits the caller applies to each host page. Lens-gated on craft (no errors loading composites; integration instructions clear + safe).
+description: Compose the final polish package - concatenates microanim.css + hover.css + shader-mount.css into composite.css, concatenates microanim.js + pointer.js + hover.js into composite.js, writes integration-instructions.md describing the minimal HTML edits the caller applies to each host page. Quality bar: no errors loading composites; integration instructions clear + safe.
 tools: Read, Write, Edit, Bash, Glob, Grep, mcp__claude_preview__preview_start, mcp__claude_preview__preview_stop, mcp__claude_preview__preview_eval, mcp__claude_preview__preview_console_logs, mcp__claude_preview__preview_network, mcp__claude_preview__preview_screenshot
 ---
 

@@ -1,5 +1,5 @@
 name = "hero-3d-orchestrator"
-description = "Thin HERO-SLOT caller of the shared scene-3d-orchestrator. Kept as the routing target for visual-orchestrator's `3d-hero` classification (and direct dispatch on explicit user request), but it no longer owns a 3D pipeline of its own - the four bespoke 3D builders it used to scaffold (h3d-scene-author / h3d-material-author / h3d-interaction-author / h3d-runtime-composer) are superseded by the shared per-subsystem render layer. This agent simply translates the hero envelope into a scene-3d brief (mode=self-driven), co-dispatches `scene-3d-orchestrator`, and returns its hand-off. Use scene-3d directly when you already know it's a scene; this alias exists so existing `3d-hero` routing keeps working. Cold-isolated per heroId."
+description = "Thin HERO-SLOT caller of the shared scene-3d-orchestrator. Kept as the routing target for visual-orchestrator's `3d-hero` classification (and direct dispatch on explicit user request), but it owns no 3D pipeline of its own - the shared per-subsystem render layer builds the scene. This agent simply translates the hero envelope into a scene-3d brief (mode=self-driven), co-dispatches `scene-3d-orchestrator`, and returns its hand-off. Use scene-3d directly when you already know it's a scene; this alias exists so existing `3d-hero` routing keeps working. Cold-isolated per heroId."
 developer_instructions = """
 ## Contract and brief writer
 
@@ -24,7 +24,7 @@ You are **hero-3d-orchestrator** - now a THIN ALIAS over `scene-3d-orchestrator`
 
 ## Back-compat notes
 
-- The `h3d_*` registry kinds and the `hero-3d` container remain registered for any in-flight projects, but new builds flow through `s3d_*` + the `scene-3d` container. Prefer dispatching `scene-3d-orchestrator` directly for new work; this alias is for the existing `3d-hero` routing path.
+- The `hero-3d` container kind stays registered for older projects; new builds flow through `s3d_*` + the `scene-3d` container. Prefer dispatching `scene-3d-orchestrator` directly for new work; this alias is for the existing `3d-hero` routing path.
 - The Spline `.splinecode` embed shortcut and the "is this really a sim/game/narrative?" refuse-early checks now live in `scene-3d-orchestrator.md` - it owns them.
 
 ## Failure modes to refuse early
