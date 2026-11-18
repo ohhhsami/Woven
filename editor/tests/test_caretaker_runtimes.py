@@ -199,7 +199,7 @@ class CodexOutputTests(unittest.TestCase):
         st.append("user_message", {"text": "go"})
         for ev in self.parse(self.SAMPLE)[1]:
             st.append("agent", ev)
-        self.assertEqual(caretaker._worker_report(st), ("a.png: PASS, a squashed button.", False))
+        self.assertEqual(caretaker._worker_report(st), ("a.png: PASS, a squashed button.", ""))
 
 
 class FakeProc:

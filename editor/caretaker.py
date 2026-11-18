@@ -889,15 +889,19 @@ def look_wait(jid: str, wait: float) -> dict:
             return {"ok": True, "done": False, "job": jid,
                     "next": "GET /__caretaker/look?job=%s&wait=50 until done is true" % jid}
         time.sleep(1)
-    report, failed = _worker_report(st) if st is not None else ("", True)
+    report, failed = _worker_report(st) if st is not None else ("", "its agent run was lost")
     try:
         if st is not None and st.proc is not None and st.proc.stdin:
             st.proc.stdin.close()      # one turn: let a claude checker exit
     except Exception:
         pass
-    return {"ok": True, "done": True, "failed": bool(failed and not report),
-            "verdict": report or "The image checker returned nothing: check again once, or say the pictures "
-                                 "could not be checked."}
+    if failed and report and report != failed:
+        verdict = "%s\n(The image checker's turn then failed: %s)" % (report, failed)
+    elif failed:
+        verdict = "The image checker could not run: %s" % failed
+    else:
+        verdict = report or "The image checker returned nothing: check again once, or say the pictures could not be checked."
+    return {"ok": True, "done": True, "failed": bool(failed or not report), "verdict": verdict}
 
 
 def _watch_worker(key: str, run_id: str) -> None:
@@ -913,40 +917,94 @@ def _watch_worker(key: str, run_id: str) -> None:
 
 
 def _worker_report(st):
-    """The worker's final message, and whether its turn failed."""
+    """The worker's final message, and why its turn failed ("" when it did
+    not). A failed turn does not always say so in its label: the CLI closes
+    a turn it could not even start (an expired sign-in, a dead stream) as
+    "done" with is_error set and the error as its only text, so the result
+    frame is read the way serve.py's node hook reads it. A process that
+    died without a result frame failed too."""
     with st.lock:
         events = list(st.events)
     start = max((i for i, ev in enumerate(events) if ev.get("type") == "user_message"), default=0)
-    text, failed = [], False
+    text, failure, result = [], "", False
     for ev in events[start:]:
         d = ev.get("data") if isinstance(ev.get("data"), dict) else {}
+        if ev.get("type") == "error":
+            failure = failure or str(d.get("message") or "the agent hit an error")[:300]
+            continue
+        if ev.get("type") == "end":
+            code = d.get("effectiveExitCode", d.get("exitCode"))
+            if not result and not d.get("stopReason") and code not in (0, None):
+                failure = failure or "the agent exited with code %s before it finished" % code
+            continue
         if ev.get("type") != "agent" or d.get("sidechain") or d.get("parentToolUseId"):
             continue
         if d.get("type") == "text_delta":
             text.append(d.get("delta") or "")
         elif d.get("type") == "tool_use":
             text = []          # only what it said after its last step
-        elif d.get("type") == "status" and d.get("label") == "error":
-            failed = True
-    return _undash("".join(text).strip()), failed
+        elif d.get("type") == "status" and d.get("label") in ("done", "error"):
+            result = True      # the turn's own verdict: the last one counts
+            if d.get("label") == "error":
+                failure = str(d.get("result") or d.get("subtype") or "the turn ended in an error")
+            else:
+                failure = S._turn_result_failure(d) or ""
+            failure = failure.strip().splitlines()[0][:300] if failure.strip() else ""
+    return _undash("".join(text).strip()), _undash(failure)
+
+
+# What a CLI says when it cannot sign in. Strict on purpose: a match holds
+# the Caretaker's runs until the sign-in changes (see availability()).
+_AUTH_FAIL_RX = re.compile(
+    r"failed to authenticate|oauth (?:session|token)\b[^\n]{0,40}\b(?:expired|revoked|invalid)"
+    r"|\bnot (?:logged|signed) in\b|please run /login|invalid api key|authentication_error"
+    r"|\b401\b[^\n]{0,20}unauthori[sz]ed",
+    re.IGNORECASE)
+
+
+def _note_auth(failure: str) -> None:
+    """Remember (or forget) that a run on runtime() could not sign in."""
+    is_auth = bool(failure and _AUTH_FAIL_RX.search(failure))
+    stamp = _login_probe(runtime()).get("stamp") if is_auth else None
+    with _LOCK:
+        d = load()
+        had = d["state"].get("authFailure")
+        if is_auth:
+            d["state"]["authFailure"] = {"at": time.time(), "runtime": runtime(), "reason": failure[:300],
+                                         "login": stamp}
+        elif not failure and had:
+            d["state"].pop("authFailure", None)   # a turn ran: the sign-in works
+        else:
+            return
+        save(d)
+    _AVAIL["val"] = None
 
 
 def _finalize_worker(key: str, run_id: str) -> None:
     """A worker finished its turn: its drafts go to the Caretaker to check."""
     with S.RUNS_LOCK:
         st = S.RUNS.get(run_id)
-    report, failed = _worker_report(st) if st is not None else ("", True)
+    report, failed = _worker_report(st) if st is not None else ("", "its agent run was lost")
     drafts = len([p for p in list_proposals("draft") if p.get("runKey") == key])
+    auth = bool(failed and _AUTH_FAIL_RX.search(failed))
     with _LOCK:
         d = load()
         r = d["state"]["runs"].get(key)
         if not r or r.get("status") != "running" or r.get("workerRunId") != run_id:
             return
         r["workerReport"] = report[:4000]
+        if failed:
+            r["workerError"] = failed
+        else:
+            r.pop("workerError", None)
         # time the worker itself took (all rounds): what "usually about" is based on
         r["workSeconds"] = round(float(r.get("workSeconds") or 0) + time.time() - float(r.get("workerStartedAt") or time.time()))
         more = r.get("more")
-        review = (bool(drafts) or r.get("trigger") == "chat") and not more
+        # Drafts it saved before a failed turn are still checked. With none, a
+        # failed turn ends the run as failed with its reason; a run the user
+        # asked for in chat still goes to the Caretaker, who tells them why,
+        # unless the CLI could not sign in (the Caretaker cannot run either).
+        review = (bool(drafts) or (r.get("trigger") == "chat" and not auth)) and not more
         if review:
             r["status"], r["wokenAt"] = "reviewing", None
             d["state"]["reviewQueue"] = [k for k in (d["state"].get("reviewQueue") or []) if k != key] + [key]
@@ -962,11 +1020,15 @@ def _finalize_worker(key: str, run_id: str) -> None:
             if prop and prop.get("moreRun") == key:
                 prop.pop("moreRun", None)
                 _save_prop(prop)
+    _note_auth(failed)
     if review:
         _try_reviews()
+    elif failed:
+        why = failed[:1].upper() + failed[1:]
+        _finish_run(key, "failed", why + ("\n" + report[:1500] if report and report != failed else ""))
     else:
         first = report.split("\n")[0][:300] if report else ""
-        _finish_run(key, "failed" if failed and not report else "done", first or "Nothing new this time.")
+        _finish_run(key, "done", first or "Nothing new this time.")
 
 
 def _check_workers() -> None:
@@ -1541,6 +1603,67 @@ def _image_route():
 
 
 _AVAIL = {"at": 0.0, "val": None}
+# After a run could not sign in, runs wait until the sign-in changes, for at
+# most this long (a refresh that failed once may work the next time).
+AUTH_HOLD_S = 6 * 3600
+
+
+def _iso_ts(s):
+    try:
+        s = re.sub(r"\.\d+", "", str(s).strip()).replace("Z", "+00:00")
+        return datetime.datetime.fromisoformat(s).timestamp()
+    except Exception:
+        return None
+
+
+def _login_probe(rt: str) -> dict:
+    """Is the user signed in to the CLI `rt`, as far as a cheap check can
+    tell: {"ok": True | False | None, "reason", "stamp"}. serve's
+    _agent_logged_in only sees that a login is stored (a credentials file or
+    keychain entry), so an expired one still looks signed in. For Claude
+    Code, `claude auth status --json` (local, no model call, well under a
+    second) also says when the login expires; that expiry is the `stamp`,
+    which changes when the user signs in again. A token the server revoked
+    early still passes: only a real turn finds that, and _note_auth keeps
+    what the last one found."""
+    name = RUNTIME_NAMES.get(rt, rt)
+    if rt == "claude":
+        bin_path = S.detect_agent_bin("claude")
+        info = None
+        if bin_path:
+            try:
+                r = subprocess.run([bin_path, "auth", "status", "--json"], capture_output=True, text=True,
+                                   timeout=8, stdin=subprocess.DEVNULL)
+                info = json.loads(r.stdout or "{}")
+            except Exception:
+                info = None
+        if isinstance(info, dict) and "loggedIn" in info:
+            stamp = str(info.get("loginExpiresAt") or "") or None
+            if not info.get("loggedIn"):
+                return {"ok": False, "reason": "sign in to %s first." % name, "stamp": stamp}
+            exp = _iso_ts(stamp) if stamp else None
+            if exp and exp < time.time():
+                lt = time.localtime(exp)
+                return {"ok": False, "stamp": stamp,
+                        "reason": "your %s sign-in expired on %s %d: sign in to %s again." % (
+                            name, time.strftime("%b", lt), lt.tm_mday, name)}
+            return {"ok": True, "reason": "", "stamp": stamp}
+    ok = S._agent_logged_in(rt)
+    return {"ok": ok, "reason": "sign in to %s first." % name if ok is False else "", "stamp": None}
+
+
+def _auth_hold(rt: str, stamp):
+    """The last run's sign-in failure, while it still stands: same CLI, the
+    same login as then (only known where the probe has a stamp), and less
+    than AUTH_HOLD_S ago."""
+    af = load()["state"].get("authFailure")
+    if not isinstance(af, dict) or af.get("runtime") != rt:
+        return None
+    if time.time() - float(af.get("at") or 0) > AUTH_HOLD_S:
+        return None
+    if not af.get("login") or not stamp or af["login"] != stamp:
+        return None
+    return af
 
 
 def availability(fresh: bool = False) -> dict:
@@ -1551,12 +1674,18 @@ def availability(fresh: bool = False) -> dict:
     images = _image_route()
     rt = runtime()
     name = RUNTIME_NAMES.get(rt, rt)
+    probe = _login_probe(rt) if S.detect_agent_bin(rt) else {}
+    held = _auth_hold(rt, probe.get("stamp")) if probe.get("ok") is not False else None
     if not S.detect_agent_bin(rt):
         manager = {"ok": False, "reason": "Caretaker runs on your agent CLI (%s, set in Settings), and %s is not "
                                           "installed." % (name, name)}
-    elif S._agent_logged_in(rt) is False:
-        manager = {"ok": False, "reason": "Caretaker runs on your agent CLI (%s, set in Settings): sign in to %s "
-                                          "first." % (name, name)}
+    elif probe.get("ok") is False:
+        manager = {"ok": False, "reason": "Caretaker runs on your agent CLI (%s, set in Settings): %s"
+                                          % (name, probe.get("reason") or "sign in to %s first." % name)}
+    elif held:
+        manager = {"ok": False, "reason": "Caretaker runs on your agent CLI (%s, set in Settings), and its last run "
+                                          "could not sign in (%s): sign in to %s again."
+                                          % (name, str(held.get("reason") or "").rstrip("."), name)}
     else:
         manager = {"ok": True}
     manager["runtime"] = rt
@@ -1572,6 +1701,46 @@ def availability(fresh: bool = False) -> dict:
     return val
 
 
+# One image call's limit, in seconds the machine is awake. Provider calls
+# carry their own socket timeouts (OpenAI's is 600 s per read), which is how
+# a backfill spent hours on a few images.
+IMAGE_CALL_S = 420
+
+
+class ImageCallSlept(RuntimeError):
+    """An image call that failed because the machine slept during it (the
+    connection died with it), not because of the image."""
+
+
+def _limited(fn, limit: float, what: str):
+    """fn() in a thread, given at most `limit` awake seconds. Thread.join
+    times out on the monotonic clock, which stands still while a Mac sleeps,
+    so sleep does not use up the limit; a call that fails across a sleep
+    raises ImageCallSlept. A call past its limit is abandoned (its thread
+    ends with the provider's own timeout, its result unused)."""
+    box = {}
+    wall, mono = time.time(), time.monotonic()
+
+    def run():
+        try:
+            box["value"] = fn()
+        except Exception as e:   # handed to the caller
+            box["error"] = e
+    t = threading.Thread(target=run, daemon=True, name="caretaker-limited")
+    t.start()
+    t.join(limit)
+    err = None
+    if t.is_alive():
+        err = TimeoutError("%s took longer than %d minutes" % (what, round(limit / 60)))
+    elif "error" in box:
+        err = box["error"]
+    if err is None:
+        return box.get("value")
+    if (time.time() - wall) - (time.monotonic() - mono) > 60:
+        raise ImageCallSlept("the computer slept during it (%s)" % str(err)[:160]) from err
+    raise err
+
+
 def _generate_png(prompt: str, aspect: str, out_path: str) -> None:
     route = _image_route()
     if not route["ok"]:
@@ -1579,10 +1748,13 @@ def _generate_png(prompt: str, aspect: str, out_path: str) -> None:
     if route.get("codex"):
         tmp = _p("tmp")
         os.makedirs(tmp, exist_ok=True)
-        data = S._codex_cli_generate_image(prompt, route["model"], aspect, tmp, timeout=600)
+        data = _limited(lambda: S._codex_cli_generate_image(prompt, route["model"], aspect, tmp,
+                                                            timeout=IMAGE_CALL_S),
+                        IMAGE_CALL_S + 30, "the image")
     else:
         fn = getattr(S, _IMAGE_FNS[route["provider"]])
-        data = fn(S._resolve_provider_key(route["provider"]), prompt, route["model"], aspect, {})
+        key = S._resolve_provider_key(route["provider"])
+        data = _limited(lambda: fn(key, prompt, route["model"], aspect, {}), IMAGE_CALL_S, "the image")
     if not data:
         raise RuntimeError("the image model returned nothing")
     tmp_out = out_path + ".tmp.png"
@@ -2253,7 +2425,47 @@ def _start_backfill_thread(key: str, per: int) -> None:
                      name="caretaker-backfill").start()
 
 
+# A backfill image whose draw failed this many times in a row is skipped
+# until a week after its last failure, so one stubborn image cannot take a
+# run's whole quota every day. Only the image call counts: a prompt writer
+# that cannot run, or a sleep that cut the call off, is not the image's fault.
+IMAGE_FAIL_SKIP = 2
+IMAGE_FAIL_RETRY_S = 7 * 86400
+
+
+def _image_skipped(rec, now: float) -> bool:
+    return isinstance(rec, dict) and int(rec.get("n") or 0) >= IMAGE_FAIL_SKIP \
+        and now - float(rec.get("at") or 0) < IMAGE_FAIL_RETRY_S
+
+
+def _mark_image(ref: str, error: str = "") -> None:
+    """Count a failed draw of backfill image `ref` (entry/src), or clear its
+    count once it is drawn."""
+    with _LOCK:
+        d = load()
+        fails = d["state"].setdefault("imageFails", {})
+        if error:
+            n = int((fails.get(ref) or {}).get("n") or 0) + 1
+            fails[ref] = {"n": n, "at": time.time(), "error": _undash(error)[:200]}
+        elif fails.pop(ref, None) is None:
+            return
+        save(d)
+
+
+def _image_fails(missing_refs: set) -> dict:
+    """The failure counts, without images no longer missing."""
+    with _LOCK:
+        d = load()
+        fails = d["state"].get("imageFails") or {}
+        kept = {k: v for k, v in fails.items() if k in missing_refs}
+        if len(kept) != len(fails):
+            d["state"]["imageFails"] = kept
+            save(d)
+    return kept
+
+
 def _backfill_work(key: str, per: int) -> None:
+    t0 = time.monotonic()      # awake time: a Mac asleep mid-run is not work
     pending = set()
     for p in list_proposals("draft") + list_proposals("pending"):
         if p.get("kind") == "image":
@@ -2262,7 +2474,12 @@ def _backfill_work(key: str, per: int) -> None:
     for row in _read_jsonl(_p("rejections.jsonl")):
         if row.get("kind") == "image" and row.get("reason"):
             avoid_by_entry.setdefault(row.get("slug"), []).append(row["reason"])
-    todo = [m for m in missing_images() if "%s/%s" % (m[0], m[1]) not in pending][:per]
+    missing = missing_images()
+    fails = _image_fails({"%s/%s" % (m[0], m[1]) for m in missing})
+    now = time.time()
+    open_ = [m for m in missing if "%s/%s" % (m[0], m[1]) not in pending]
+    skipped = [m for m in open_ if _image_skipped(fails.get("%s/%s" % (m[0], m[1])), now)]
+    todo = [m for m in open_ if m not in skipped][:per]
     already = sum(len(p.get("images") or []) for p in list_proposals("draft", run=key))
     with _LOCK:
         d = load()
@@ -2272,8 +2489,10 @@ def _backfill_work(key: str, per: int) -> None:
     by_entry = {}
     for entry, src, reason in todo:
         by_entry.setdefault(entry, []).append((src, reason))
-    made, failed = 0, []
+    made, failed, stop, writer_fails = 0, [], "", 0
     for entry, imgs in by_entry.items():
+        if stop:
+            break
         try:
             with open(os.path.join(_lib_dir(), entry), encoding="utf-8") as f:
                 text = f.read()
@@ -2289,17 +2508,42 @@ def _backfill_work(key: str, per: int) -> None:
                 "images": []}
         os.makedirs(_prop_dir(pid), exist_ok=True)
         for src, reason in imgs:
+            if stop:
+                break
             aspect = "16:9" if entry.startswith(("shader-", "motion-")) else "1:1"
             try:
                 prompt = _write_prompt(text, src, reason, avoid_by_entry.get(slug) or [])
                 if len(prompt) < 40:
-                    raise RuntimeError("prompt writer returned too little")
-                _generate_png(prompt, aspect, os.path.join(_prop_dir(pid), src))
-                prop["images"].append({"src": src, "reason": reason, "aspect": aspect, "prompt": prompt[:2000]})
-                made += 1
-                _bump_run(key, "images")
+                    raise RuntimeError("it returned too little")
             except Exception as e:
-                failed.append("%s: %s" % (src, str(e)[:200]))
+                # The prompt writer is the agent CLI: when it fails, every
+                # image after this one fails the same way.
+                msg = _undash(str(e).strip().splitlines()[0] if str(e).strip() else type(e).__name__)[:200]
+                failed.append("%s: the prompt writer failed: %s" % (src, msg))
+                writer_fails += 1
+                if _AUTH_FAIL_RX.search(msg):
+                    _note_auth(msg)
+                    stop = "%s could not sign in (%s)" % (RUNTIME_NAMES.get(runtime(), runtime()), msg)
+                elif writer_fails >= 2:
+                    stop = "the prompt writer (%s) failed twice in a row" % RUNTIME_NAMES.get(runtime(), runtime())
+                continue
+            writer_fails = 0
+            for attempt in (1, 2):
+                try:
+                    _generate_png(prompt, aspect, os.path.join(_prop_dir(pid), src))
+                except ImageCallSlept as e:
+                    if attempt == 1:
+                        continue   # the sleep's fault, not the image's: once more
+                    failed.append("%s: %s" % (src, str(e)[:200]))
+                except Exception as e:
+                    failed.append("%s: %s" % (src, str(e)[:200]))
+                    _mark_image("%s/%s" % (entry, src), str(e) or type(e).__name__)
+                else:
+                    prop["images"].append({"src": src, "reason": reason, "aspect": aspect, "prompt": prompt[:2000]})
+                    made += 1
+                    _bump_run(key, "images")
+                    _mark_image("%s/%s" % (entry, src))
+                break
         if prop["images"]:
             _save_prop(prop)
             _bump_run(key, "proposals")
@@ -2310,10 +2554,23 @@ def _backfill_work(key: str, per: int) -> None:
         made, "" if made == 1 else "s", len(by_entry), "y" if len(by_entry) == 1 else "ies")
     if not todo:
         summary = "Nothing to backfill: every declared sample image exists or is waiting for review."
+        if skipped:
+            summary = "Nothing to draw: the only images left are ones that keep failing."
+    if stop:
+        summary = "Stopped early: %s. %s" % (stop, summary)
+    if skipped:
+        summary += " Skipped %d image%s that failed %d times in a row; each is tried again a week after its " \
+                   "last failure." % (len(skipped), "" if len(skipped) == 1 else "s", IMAGE_FAIL_SKIP)
     if failed:
         summary += " Failed: " + "; ".join(failed[:4])
+    with _LOCK:
+        d = load()
+        r = d["state"]["runs"].get(key)
+        if r:
+            r["workSeconds"] = round(float(r.get("workSeconds") or 0) + time.monotonic() - t0)
+            save(d)
     if not made:
-        _finish_run(key, "failed" if failed else "done", summary)
+        _finish_run(key, "failed" if failed or stop else "done", summary)
         return
     # Drafts are hidden until Caretaker has vetted them.
     with _LOCK:
@@ -2321,7 +2578,6 @@ def _backfill_work(key: str, per: int) -> None:
         r = d["state"]["runs"].get(key)
         if r:
             r["status"], r["summary"] = "reviewing", summary
-            r["workSeconds"] = round(time.time() - float(r.get("startedAt") or time.time()))
         d["state"]["reviewQueue"] = (d["state"].get("reviewQueue") or []) + [key]
         save(d)
     _try_reviews()
@@ -2578,7 +2834,10 @@ def _review_steps(key: str) -> str:
         out.append("The user asked for it: \"%s\". Check the drafts against that too.\n" % run["focus"])
     if run.get("workerReport"):
         out.append("%s's report:\n> %s\n" % (m["name"], run["workerReport"][:3000].replace("\n", "\n> ")))
-    asked = [p for p in list_proposals("draft") if p.get("runKey") == key and p.get("userNote")]
+    if run.get("workerError"):
+        out.append("%s's turn failed before it finished: %s. Check what it saved, and tell the user the run "
+                   "was cut short and why.\n" % (m["name"], run["workerError"]))
+    asked =[p for p in list_proposals("draft") if p.get("runKey") == key and p.get("userNote")]
     if asked:
         out.append("The user asked you to look again at %d draft%s (marked in the packet), with their note. Weigh it "
                    "seriously: you may have been wrong. Decide again, then say in your reply what you decided and why.\n"
@@ -4075,7 +4334,7 @@ def status(lite: bool = False) -> dict:
                      "nextRunAt": _next_slot(cfg, now).timestamp() if cfg.get("enabled") and _scheduled(cfg) else None,
                      "running": running}
     runs = sorted(d["state"]["runs"].values(), key=lambda r: r.get("startedAt") or 0, reverse=True)
-    runs = [r for r in runs if r.get("trigger") != "chat" or r.get("proposals")][:10]
+    runs = [r for r in runs if r.get("trigger") != "chat" or r.get("proposals") or r.get("status") == "failed"][:10]
     out.update(live(d))
     out.update({
         "availability": availability(),

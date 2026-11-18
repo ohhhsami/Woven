@@ -228,6 +228,26 @@ opens on Projects instead.
   visual-verifier as a background agent; on Claude it keeps its subagent. A
   session cannot move between CLIs, so after a switch the old thread is set
   aside once idle and the next message starts a new one.
+- **Failed runs**: a worker's turn is judged by its result frame, not its
+  label (a CLI that cannot sign in closes the turn as done with `is_error`
+  and the error as its only text), an error result, or a process that exits
+  non-zero before any result. With no drafts the run ends `failed` with that
+  reason (red under Recent runs, chat-started ones too); drafts it saved
+  still go to review, the reason in the review steps. A sign-in failure is
+  kept as `state.authFailure` and holds every job (Chat and Run now too)
+  until the login changes or `AUTH_HOLD_S` (6 h) passes; a turn that works
+  clears it. Availability reads `claude auth status --json` (no model call):
+  signed out or `loginExpiresAt` past means not available, and that expiry
+  is the login stamp. Other CLIs only show that a login is stored.
+- **Image backfill**: draws up to `perRun` missing sample images. A draw
+  that fails `IMAGE_FAIL_SKIP` (2) times in a row is skipped for a week after
+  its last failure (`state.imageFails`, keyed `entry/src`, cleared when
+  drawn). Only the image call counts: a prompt writer failure blames no
+  image, stops the run at a sign-in error or at the second in a row, and a
+  call the Mac slept through (`ImageCallSlept`, the wall clock ran ahead of
+  the monotonic one) is retried once. One image call gets `IMAGE_CALL_S`
+  (420) awake seconds. `workSeconds` is awake time, so a scheduled run that
+  starts in a 3am dark wake and crawls on until morning does not count the night.
 - **Sources** (Capabilities > Caretaker, below Jobs): the user's sites, each
   in one or more areas (Vibe and motion, Layout and patterns, Brand and
   image, mapped to families in `SOURCE_AREAS`), on or off, and marked
@@ -256,7 +276,7 @@ opens on Projects instead.
 
 ## Tests
 
-`editor/tests/test_catalog.py`, `test_taste.py`, `test_brand_taste.py`, `test_caretaker_research.py`, `test_caretaker_runtimes.py`, `test_gfonts.py` (Python,
+`editor/tests/test_catalog.py`, `test_taste.py`, `test_brand_taste.py`, `test_caretaker_research.py`, `test_caretaker_runtimes.py`, `test_caretaker_failures.py`, `test_gfonts.py` (Python,
 no network) and `test-catalog-board.cjs` (the board against a stub built
 from the repo's catalog: the three lists, masonry, chips, detail, regions,
 remove, a find turned down, the empty Suggestions, a brand made from the
