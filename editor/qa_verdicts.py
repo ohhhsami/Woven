@@ -98,12 +98,12 @@ def parse(check, text):
             out["outcome"] = {"FAIL": "found", "NOT RUN": "not-run"}.get(v, "clean")
     elif check == "DS compare":
         m = re.search(r"DS-COMPARE\s+(PASS|FAIL|NOT RUN)", text)
-        out["counts"] = {k: _count(text, k.upper().replace("-", " ")) for k in ("copy", "variant", "new", "not-checked")}
+        out["counts"] = {k: _count(text, k.upper().replace("-", " ")) for k in ("copy", "variant", "new", "unsure", "not-checked")}
         if m:
             v = m.group(1)
             out["verdict"] = v
             out["outcome"] = {"FAIL": "found", "NOT RUN": "not-run"}.get(v, "clean")
-            if v == "PASS" and out["counts"]["new"]:
+            if v == "PASS" and (out["counts"]["new"] or out["counts"]["unsure"]):
                 out["outcome"] = "notes"
     elif check == "DS guard":
         m = re.search(r"DS-GUARD\s+(CLEAN|FIXED|FAILED|SKIPPED)", text)

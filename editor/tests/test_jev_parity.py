@@ -1136,10 +1136,10 @@ class P8VisualChecks(unittest.TestCase):
         self.assertEqual(row["status"], "no-capture")
         self.assertIn("gallery shows no .chip", row["message"])
 
-    def test_the_ds_check_lists_first_and_compares_only_what_was_shortlisted(self):
-        """The image judge decides nothing: the ds-compare subagent shortlists
-        the components an unrecognised element may copy. Without a shortlist
-        the pass only lists (one per rule and look, counted) and asks nothing."""
+    def test_the_ds_check_lists_without_a_judge_call_when_asked_to(self):
+        """scope.list: the unrecognised elements only (one per rule and look,
+        counted), no judge call. Without it the same run compares them
+        (visual_qa.ds_compare), and a gallery that cannot be opened is said."""
         shot = Path(self.tmp) / "d.png"
         shot.write_bytes(typed_judge.solid_png((13, 70, 191), size=200))
         el = {"selector": "#role", "source": "<style> .fa-role__btn", "box": {"x": 10, "y": 10, "width": 80, "height": 30},
@@ -1147,12 +1147,17 @@ class P8VisualChecks(unittest.TestCase):
         screens = [{"n": 0, "label": "the page", "path": str(shot), "found": {"off": [el, dict(el, selector="#role2")]}}]
         asked = []
         out = visual_qa.element_pass(None, "ds", screens, {"gallery": "http://x/gallery.html"}, 0, self.tmp, 200,
-                                     lambda *a, **k: asked.append(a), {"states": []})
+                                     lambda *a, **k: asked.append(a), {"states": [], "list": True})
         self.assertEqual(asked, [])
         (u,) = out["unrecognised"]
         self.assertEqual((u["source"], u["count"], u["code"]), ("<style> .fa-role__btn", 2, "<button class=\"fa-role__btn\">"))
-        self.assertIn("shortlist", out["message"])
+        self.assertIn("1 unrecognised element(s) listed", out["message"])
         self.assertEqual(out["scopeStatus"], "checked")
+        out = visual_qa.element_pass(None, "ds", screens, {"gallery": "http://x/gallery.html"}, 0, self.tmp, 200,
+                                     lambda *a, **k: asked.append(a), {"states": []})
+        self.assertEqual(asked, [])
+        self.assertEqual(len(out["unrecognised"]), 1)
+        self.assertIn("gallery unavailable", out["message"])
 
     def test_a_scope_that_matches_nothing_says_not_checked(self):
         """A changed selector on no captured screen is NOT CHECKED, never "0

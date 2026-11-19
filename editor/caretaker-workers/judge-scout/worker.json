@@ -1,0 +1,12 @@
+{
+  "name": "Judge scout",
+  "area": "Research",
+  "purpose": "Keeps the typed judges trustworthy: re-checks the judge in use and looks for newer judge models from the providers you already use",
+  "delivers": [
+    "note"
+  ],
+  "cadence": "weekly",
+  "weekday": 1,
+  "hour": 9,
+  "maxFindings": 2
+}

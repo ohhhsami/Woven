@@ -147,5 +147,74 @@ class Grading(unittest.TestCase):
         self.assertEqual(block["findings"], [])
 
 
+sys.path.insert(0, str(EDITOR / "tools" / "qa"))
+import visual_qa  # noqa: E402
+
+
+class DsPairOutcome(unittest.TestCase):
+    """The design-system pair, read between the candidate's two known pairs."""
+
+    SAME = {"gate": 0.9, "border": 0.05, "shape": 0.05, "font": 0.15, "fill": 0.1}
+    OTHER = {"gate": 0.1, "border": 0.8, "shape": 0.7, "font": 0.6, "fill": 0.9}
+
+    def pair(self, **kw):
+        v = {"gate": 0.88, "border": 0.06, "shape": 0.04, "font": 0.2, "fill": 0.1}
+        v.update(kw)
+        return visual_qa.ds_pair_outcome(v, self.SAME, self.OTHER)
+
+    def test_copy(self):
+        v = self.pair()
+        self.assertEqual(v["outcome"], "copy")
+        self.assertTrue(v["passed"])
+
+    def test_variant_names_the_dimension(self):
+        v = self.pair(border=0.92)
+        self.assertEqual((v["outcome"], v["differs"]), ("variant", ["border"]))
+        self.assertIs(v["passed"], False)
+
+    def test_another_component_is_not_a_style_finding(self):
+        # Every style dimension scores high for an unrelated pair: that is
+        # "not this component", never "differs in border" (2026-11-19).
+        v = self.pair(gate=0.12, border=0.87, shape=0.69, font=0.6, fill=0.73)
+        self.assertEqual((v["outcome"], v["differs"]), ("other", []))
+        self.assertIsNone(v["passed"])
+
+    def test_between_the_known_pairs_is_unsure(self):
+        v = self.pair(gate=0.45)
+        self.assertEqual(v["outcome"], "maybe")
+        self.assertIsNone(v["passed"])
+
+    def test_known_pairs_too_close_cannot_judge(self):
+        v = visual_qa.ds_pair_outcome({"gate": 0.6}, dict(self.SAME, gate=0.5), dict(self.OTHER, gate=0.4))
+        self.assertEqual(v["outcome"], "cannot-judge")
+
+    def test_missing_known_pair_cannot_judge(self):
+        self.assertEqual(visual_qa.ds_pair_outcome({"gate": 0.9}, None, self.OTHER)["outcome"], "cannot-judge")
+
+    def test_a_high_same_pair_score_raises_the_bar(self):
+        # The judge reads other words as another font on this component:
+        # 0.65 is then not a difference.
+        v = visual_qa.ds_pair_outcome({"gate": 0.88, "border": 0.05, "shape": 0.05, "font": 0.65, "fill": 0.1},
+                                      dict(self.SAME, font=0.55), self.OTHER)
+        self.assertEqual(v["differs"], [])
+
+
+class SideBySideScale(unittest.TestCase):
+    def test_both_keep_one_scale(self):
+        if not visual_qa._PIL_OK:
+            self.skipTest("Pillow missing")
+        import io
+        from PIL import Image
+
+        def png(w, h):
+            buf = io.BytesIO()
+            Image.new("RGB", (w, h), (200, 30, 30)).save(buf, "PNG")
+            return buf.getvalue()
+        out = Image.open(io.BytesIO(visual_qa._side_by_side(png(100, 40), png(300, 200))))
+        # A 40px-high A used to be stretched to B's height: the canvas is as
+        # wide as both at their own size plus the gutters.
+        self.assertEqual(out.size, (100 + 300 + 60, 200 + 40))
+
+
 if __name__ == "__main__":
     unittest.main()

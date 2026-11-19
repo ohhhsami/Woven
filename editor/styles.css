@@ -5412,6 +5412,12 @@ body[data-panel-resizing="true"] .dock-divider::after { background: var(--accent
 .th-judge-mark { color: var(--hot-text); font-weight: 700; }
 .th-vqa-ans { font-family: var(--font-mono); font-size: 10.5px; color: var(--text-muted); max-width: 16em; overflow-wrap: anywhere; text-align: right; padding-top: 1px; }
 .th-vqa-picked { color: var(--text); text-decoration: underline; text-underline-offset: 2px; }
+/* Capabilities > Typed judges: rule rows (text left, value right), a sub-head
+   that is not a button, and the one warning text colour. */
+.sys-judge-rule { grid-template-columns: 1fr auto; align-items: start; }
+.sys-judge-rule .th-tasks-row-label { white-space: normal; overflow-wrap: anywhere; }
+.sys-judge-subhead { cursor: default; }
+.sys-judge-warn { color: var(--warning); }
 .th-subagent-run {
   font-size: 11px;
   color: var(--text-faint);

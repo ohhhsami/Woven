@@ -9,8 +9,9 @@ the same brief the visual-qa subagent gets.
 with the DS's own classes is correct by construction (ds-guardian lints the
 CSS around it). What is left is an element styled by page CSS or an inline
 style that carries no DS class: a hand-made copy of a DS component, or a new
-pattern. You decide which. The image judge (Clef) only scores how alike two
-things look; it decides nothing. You never look at an image: never Read a
+pattern. The image judge (Clef) compares each one with the gallery's own
+components and says what it found; you read that as text, drop what is only
+layout, and write the verdict. You never look at an image: never Read a
 `.png`, `.jpg` or `.webp`, never take a screenshot. Return only the verdict.
 
 **If a step fails, stop and say so.** When `/__qa/run` cannot be run (the
@@ -47,24 +48,37 @@ plus `cases`):
   "steps": [{"type": "click", "selector": "[data-chip=\"status\"]"}]}`): a
   state written as a string is not captured.
 
-## Step 2 - list the unrecognised elements (no judge calls)
+## Step 2 - one run per page
+
+One call lists the unrecognised elements and compares them. Do not shortlist
+components yourself and do not run the page twice.
 
 ```
 curl -sS -G "$TH_DAEMON_URL/__qa/run" --data-urlencode "project=$TH_PROJECT_ID" \
   --data-urlencode "run=$TH_RUN_ID" \
   --data-urlencode "page=<slug>/<page>.html?<the page's own query, if any>" \
   --data-urlencode "typed=ds" --data-urlencode "detail=full" \
-  --data-urlencode "scope=$(cat <scope file>)" > "${TMPDIR:-/tmp}/dsc-list.json"
+  --data-urlencode "scope=$(cat <scope file>)" > "${TMPDIR:-/tmp}/dsc.json"
 python3 -c "
 import json, sys
 r = json.load(open(sys.argv[1])); b = r.get('typedChecks') or {}
 print('verdict:', r.get('verdict'), r.get('error') or '', '| report', r.get('visualReport'), '|', b.get('message'))
 print('scope:', b.get('scopeStatus'), b.get('notChecked') or '')
 for n in (b.get('elements') or {}).get('notes') or []: print('NOTE', n)
+done = {f['id'] for f in b.get('findings') or []}
 for u in b.get('unrecognised') or []:
-    print(); print(u['id'], 'x%d' % u['count'], '|', u['screen'], '|', u['size'], '|', u['source'])
-    print('  selector:', u['selector']); print('  code:', u['code']); print('  look:', u['look'])
-" "${TMPDIR:-/tmp}/dsc-list.json"
+    if u['id'] not in done: print('NOT COMPARED', u['id'], '|', u['source'], '|', u['selector'])
+for f in b.get('findings') or []:
+    print(); print(f['id'], 'x%d' % f['count'], '|', f['screen'], '|', f.get('size'), '|', f['source'])
+    print('  selector:', f['selector']); print('  code:', f['evidence']['code']); print('  look:', f['evidence']['style'])
+    print('  judge:', f['outcome'], f.get('component') or '', '|', f['answer'])
+    print('  first look:', ', '.join('.%s %.2f' % (x['key'], x['score']) for x in f.get('firstLook') or []) or 'no component of a comparable size')
+    for c in f['candidates']:
+        k = c.get('known') or {}
+        print('  vs .%s (%s): %s | pair %s | same component scores %s | another component scores %s'
+              % (c['key'], c.get('title'), c['answer'], c.get('scores'), k.get('same'), k.get('other')))
+        print('     measured differences:', c.get('differences'))
+" "${TMPDIR:-/tmp}/dsc.json"
 ```
 
 `verdict` is only whether the page rendered. What this check looked at is the
@@ -75,83 +89,56 @@ for u in b.get('unrecognised') or []:
   scope and run that page again, once. Still not checked: a `NOT CHECKED
   <page>` line, never a PASS for that page.
 - `partly checked`: a `NOT CHECKED` line for each screen listed after it.
-- `checked` and none listed: PASS for that page (say how many states it saw).
+- `checked` and no element listed: PASS for that page (say how many states
+  it saw).
 
-## Step 3 - shortlist, from the code and the catalog
+## How the judge compared (so you can read its lines)
 
-For each element, read its code, the rule that styles it (`source`: grep it in
-the page's `<style>` or CSS file) and its look, then the design system's
-catalog: every component with its title and what it is for.
+For each element (B) the judge was shown B beside each gallery component (A)
+of a comparable size, at one scale, and asked one thing: was B built with the
+same component as A. `first look` is the best five. The best three at 0.3 or
+more became candidates.
 
-```
-python3 -c "
-import sys; sys.path.insert(0, '$TH_PROTOCOL_ROOT/editor/tools/qa'); import ds_contract
-c = ds_contract.load_or_build('design-systems/<ds id>', '<ds id>')
-for r in c['components']:
-    print('.%s | %s | %s | variants: %s' % (r['id'], r.get('title'), (r.get('description') or '')[:200], ', '.join(r.get('variants') or [])))
-"
-```
+A score alone means nothing, so each candidate has two known pairs from the
+gallery itself: the component beside itself with other words (`same component
+scores`) and beside an unrelated component (`another component scores`). The
+pair with B is read between those two:
 
-(`<ds id>`: the folder under `design-systems/` the page's stylesheet links.)
-Decide per element:
+- `not this component`: B scores like the unrelated pair.
+- `this component, same style`: B scores like the same pair, on the component
+  question and on border, shape, font and fill.
+- `this component, differs in <dimension>`: like the same pair on the
+  component question, and that style dimension scores far over what the same
+  pair scores.
+- `maybe this component`: between the two. The judge does not know.
+- `cannot judge`: the two known pairs score too close together for this
+  component. The judge cannot tell it apart; nothing is claimed.
+
+`measured differences` are the computed values that differ. They are evidence
+for your line, never the reason for one.
+
+## Step 3 - decide each element
+
+Read the element's code and the rule that styles it (`source`: grep it in the
+page's `<style>` or CSS file) before you decide.
+
 - **layout**: it only frames or arranges other content (a band, a panel
-  background, a column, a divider). Not a component; drop it.
-- **candidates**: up to 3 components it may be a hand-made copy of, by ROLE
-  first (what a user does with it: a button, a status, a filter trigger, a
-  card, a field) and look second. Name each as `<class>` or
-  `<class>.<modifier>` for a variant (`btn.btn--outline`, `status.status--attention`).
-- **new**: no component plays its role. Keep it for the verdict.
-
-## Step 4 - compare the candidates
-
-Run the page again with the shortlist in the scope (`compare`), same `changed`
-and `states`:
-
-```json
-{"changed": [...], "states": [...],
- "compare": [{"selector": "<the element's selector>", "screen": "<its screen label>",
-              "candidates": ["btn", "btn.btn--outline"]}]}
-```
-
-```
-curl -sS -G "$TH_DAEMON_URL/__qa/run" ... --data-urlencode "typed=ds" \
-  --data-urlencode "scope=$(cat <scope file with compare>)" > "${TMPDIR:-/tmp}/dsc-cmp.json"
-python3 -c "
-import json, sys
-r = json.load(open(sys.argv[1])); b = r.get('typedChecks') or {}
-print('judge:', b.get('message'), '| report', r.get('visualReport'))
-for k, why in ((b.get('elements') or {}).get('unmatched') or {}).items(): print('UNMATCHED', k, '-', why)
-for f in b.get('findings') or []:
-    print(); print(f['id'], 'x%d' % f['count'], '|', f['source'], '|', f['selector'])
-    for c in f['candidates']:
-        print('  vs .%s (%s%s): %s | scores %s | after the chain %s | %s' % (c['key'], c.get('title'),
-              '' if c.get('exactVariant') else ', base only', c.get('answer'), c.get('scores'),
-              c.get('chainScores'), c.get('chain') or 'no chain'))
-        print('     measured differences:', c.get('differences'))
-" "${TMPDIR:-/tmp}/dsc-cmp.json"
-```
-
-For each pair, the judge scored A (the gallery's own component) against B
-(the page's element) side by side, per dimension: colour, border, shape, font
-(style) and icon, layout, words (content, which never counts). When a style
-dimension scored, the chain re-shot A with B's words and icon and on the colour
-B sits on, and asked again: `after the chain` is the answer that counts.
-`measured differences` are the exact computed values that differ.
-
-## Step 5 - decide each element
-
-- **copy**: it plays the role of a candidate and looks like it (`same style`,
-  or only content differs). PROBLEM: replace it with the component (name the
+  background, a column, a divider). Not a component; drop it, whatever the
+  judge said.
+- **copy** (judge: `copy`): PROBLEM. Replace it with the component (name the
   markup to write) and drop its rule.
-- **variant**: it plays the role of a candidate but a style dimension differs
-  (`differs in colour`), confirmed by `measured differences`. PROBLEM: use the
-  component; if the difference is wanted, it belongs in the design system as a
-  variant (styles.css + gallery.html + DESIGN.md), never in the page.
-- **new pattern**: no candidate plays its role (step 3), or every candidate
-  differs in role and look. STANDARDISE: say what it is and that it is a
-  candidate for the design system.
+- **variant** (judge: `variant`): PROBLEM. Use the component; if the
+  difference is wanted, it belongs in the design system as a variant
+  (styles.css + gallery.html + DESIGN.md), never in the page. Quote the
+  measured values for the dimension the judge named.
+- **new pattern** (judge: `new`, or every candidate is `not this component`):
+  STANDARDISE. Say what it is and that it is a candidate for the design
+  system.
+- **unsure** (judge: `maybe` or `cannot-judge`): never a PROBLEM. Write an
+  `UNSURE` line that names the component it may be and what the judge was
+  unsure of. Do not turn it into a COPY or a VARIANT from the code alone.
 
-## Step 6 - verdict
+## Step 4 - verdict
 
 Return ONLY this:
 
@@ -161,9 +148,10 @@ DS-COMPARE <PASS|FAIL|NOT RUN> - <pages>
 - COPY <id> (<selector>, x<count>, rule <source>): rebuilds .<class> -> use <markup>, drop <rule>
 - VARIANT <id> (...): .<class> but <dimension: measured page vs DS> -> use .<class>; add a variant to the DS if wanted
 - NEW <id> (...): <what it is> -> standardise: propose it for the design system
-- NOT CHECKED <page or screen>: <why, from the NOTE lines>
+- UNSURE <id> (...): may be .<class>; the judge could not tell (<its answer>)
+- NOT CHECKED <page or screen>: <why, from the NOTE or NOT COMPARED lines>
 ```
 
-FAIL when there is a COPY or a VARIANT. A NEW alone is a PASS with its lines:
-the caller reports them to the user. NOT RUN when no page was checked: every
-page is NOT CHECKED, or no run gave a report.
+FAIL when there is a COPY or a VARIANT. NEW and UNSURE lines alone are a PASS
+with their lines: the caller reports them to the user. NOT RUN when no page
+was checked: every page is NOT CHECKED, or no run gave a report.

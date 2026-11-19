@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Judge health fixture</title>
+<style>
+  body { margin: 24px; font: 400 15px/1.4 Helvetica, Arial, sans-serif; color: #1f2328; background: #fff; }
+  .row { display: flex; gap: 48px; align-items: flex-start; margin: 0 0 40px; }
+  .hbtn { display: inline-block; padding: 10px 18px; border-radius: 8px; border: 1px solid #1f5fd1; background: #1f5fd1; color: #fff; font-weight: 600; }
+  .hbtn--outline { background: #fff; color: #1f5fd1; }
+  .hbadge { display: inline-block; padding: 3px 10px; border-radius: 999px; background: #17663a; color: #fff; font-size: 12px; font-weight: 600; }
+  .hbadge--light { background: #dff5e7; color: #17663a; }
+  .hcard { width: 260px; padding: 20px; border-radius: 14px; border: 1px solid #d5d9e0; background: #fff; }
+  .hcard--square { border-radius: 0; }
+  .hcard h4 { margin: 0 0 6px; font-size: 16px; } .hcard p { margin: 0; color: #59636e; }
+  .hinput { width: 240px; padding: 9px 12px; border-radius: 6px; border: 1px solid #b6bcc6; background: #fff; color: #59636e; }
+  .hinput--error { border: 2px solid #c62828; }
+  .halert { width: 300px; padding: 12px 14px; border-radius: 6px; border: 1px solid #e3c36a; background: #fff6d8; }
+  .halert--mono { font: 400 14px/1.4 "Courier New", Courier, monospace; }
+  .hchip { display: inline-block; padding: 6px 12px; border-radius: 16px; border: 1px solid #b6bcc6; background: #f2f4f7; }
+  .hchip--filled { background: #2b3240; color: #fff; border-color: #2b3240; }
+  .hrow { display: flex; justify-content: space-between; width: 320px; padding: 12px 4px; border-bottom: 1px solid #d5d9e0; }
+  .htab { display: inline-block; padding: 10px 14px; border-bottom: 3px solid #1f5fd1; font-weight: 600; }
+</style></head><body>
+<div class="row"><span class="hbtn" data-c="hbtn">Save changes</span><span class="hbtn hbtn--outline" data-v="hbtn" data-d="fill">Save changes</span></div>
+<div class="row"><span class="hbadge" data-c="hbadge">Active</span><span class="hbadge hbadge--light" data-v="hbadge" data-d="fill">Active</span></div>
+<div class="row"><div class="hcard" data-c="hcard"><h4>Monthly report</h4><p>Ready to download</p></div><div class="hcard hcard--square" data-v="hcard" data-d="shape"><h4>Monthly report</h4><p>Ready to download</p></div></div>
+<div class="row"><div class="hinput" data-c="hinput">Project name</div><div class="hinput hinput--error" data-v="hinput" data-d="border">Project name</div></div>
+<div class="row"><div class="halert" data-c="halert">Billing details need a review</div><div class="halert halert--mono" data-v="halert" data-d="font">Billing details need a review</div></div>
+<div class="row"><span class="hchip" data-c="hchip">Design</span><span class="hchip hchip--filled" data-v="hchip" data-d="fill">Design</span></div>
+<div class="row"><div class="hrow" data-c="hrow"><span>Storage used</span><b>42 GB</b></div></div>
+<div class="row"><span class="htab" data-c="htab">Overview</span></div>
+</body></html>

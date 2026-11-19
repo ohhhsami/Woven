@@ -17379,6 +17379,108 @@ def _auto_context(state):
     return earlier, reply or None, mode
 
 
+# Judge health: does the typed judge in use still tell things apart?
+# (docs/features/judge-health.md). Run as its own process, like the QA tool:
+# the image tier drives a browser. Started when a judge setting changes, when
+# a judge key passes its Test, when the stored result is stale (hourly look),
+# and when the Capabilities page asks.
+_JUDGE_HEALTH_LOCK = threading.Lock()
+_JUDGE_HEALTH_RUN = {"running": False, "startedAt": None, "why": None, "error": None, "finishedAt": None}
+_JUDGE_RULES_CACHE = {}
+
+
+def _judge_health_module():
+    qa_dir = os.path.join(INSTALL_ROOT, "editor", "tools", "qa")
+    if qa_dir not in sys.path:
+        sys.path.insert(0, qa_dir)
+    import judge_health
+    return judge_health
+
+
+def _judge_health_tiers():
+    """The tiers a check is worth running for: the text classifiers run while
+    either switch is on, the image judge only with the visual switch."""
+    cfg = _compact_config()
+    tiers = []
+    if cfg.get("jevJudge") or cfg.get("typedJudgeVisual"):
+        tiers.append("text")
+    if cfg.get("typedJudgeVisual"):
+        tiers.append("image")
+    return tiers
+
+
+def _judge_health_start(why, tier=None):
+    """Start a check in the background. False when one is running or typed
+    judgment is off."""
+    tiers = [t for t in _judge_health_tiers() if tier in (None, "all", t)]
+    if not tiers:
+        return False
+    with _JUDGE_HEALTH_LOCK:
+        if _JUDGE_HEALTH_RUN["running"]:
+            return False
+        _JUDGE_HEALTH_RUN.update(running=True, startedAt=time.time(), why=why, error=None)
+
+    def work():
+        err = None
+        try:
+            tool = os.path.join(INSTALL_ROOT, "editor", "tools", "qa", "judge_health.py")
+            for t in tiers:
+                proc = subprocess.run([sys.executable, tool, "--tier", t, "--json"],
+                                      capture_output=True, text=True, timeout=420)
+                if proc.returncode != 0:
+                    err = (proc.stderr or proc.stdout or "exit %d" % proc.returncode).strip()[-300:]
+        except Exception as e:
+            err = "%s: %s" % (type(e).__name__, e)
+        finally:
+            with _JUDGE_HEALTH_LOCK:
+                _JUDGE_HEALTH_RUN.update(running=False, error=err, finishedAt=time.time())
+            print("[judge-health] %s: %s" % (why, err or "done"), flush=True)
+    threading.Thread(target=work, name="judge-health", daemon=True).start()
+    return True
+
+
+def _judge_health_view():
+    """What the Capabilities page shows: the stored results, the judge in use
+    per tier with why its result is stale (if it is), the rules, the run."""
+    jh = _judge_health_module()
+    stored = jh.load()
+    status = typed_judge.status(resolve_key=_resolve_provider_key)
+    models = {r.get("id"): r.get("model") for r in typed_judge.providers()}
+    in_use = {}
+    for t in ("text", "image"):
+        j = status.get(t) if isinstance(status.get(t), dict) else None
+        entry = ((stored.get("providers") or {}).get(j["id"]) or {}).get(t) if j else None
+        in_use[t] = {"judge": j, "on": t in _judge_health_tiers(), "result": entry,
+                     "stale": jh.stale(entry, models.get(j["id"])) if j else None}
+    if "rules" not in _JUDGE_RULES_CACHE:
+        try:
+            _JUDGE_RULES_CACHE["rules"] = jh.rules()
+        except Exception as e:
+            _JUDGE_RULES_CACHE["rules"] = {"error": "%s: %s" % (type(e).__name__, e)}
+    with _JUDGE_HEALTH_LOCK:
+        run = dict(_JUDGE_HEALTH_RUN)
+    rows = [{k: r.get(k) for k in ("id", "name", "model", "url", "maxImages", "contextTokens", "usdPerMInput")}
+            for r in typed_judge.providers()]
+    return {"inUse": in_use, "providers": stored.get("providers") or {}, "rules": _JUDGE_RULES_CACHE["rules"],
+            "run": run, "staleDays": jh.STALE_DAYS, "judges": rows}
+
+
+def _judge_health_loop():
+    """Hourly: re-check a judge whose result is missing, a week old, or from
+    another model."""
+    time.sleep(180)
+    while True:
+        try:
+            view = _judge_health_view()
+            due = [t for t, v in view["inUse"].items() if v["on"] and v["judge"] and v["stale"]]
+            if due:
+                _judge_health_start("stale: " + view["inUse"][due[0]]["stale"],
+                                    due[0] if len(due) == 1 else None)
+        except Exception as e:
+            print("[judge-health] look failed: %s" % e, flush=True)
+        time.sleep(3600)
+
+
 def _typed_text_judge(guards, kind):
     """typed_judge.judge bound for a daemon-side text classifier (text tier,
     any set-up judge), or None when typed judgment is off for this chat: on
@@ -18632,6 +18734,12 @@ class H(http.server.SimpleHTTPRequestHandler):
                 return self._exa_search_run(qs)
             if parsed.path == "/__judge":
                 return self._judge_run(qs)
+            if parsed.path == "/__judge/health/run":
+                tier = (_qs_get(qs, "tier") or "all").strip()
+                if tier not in ("all", "text", "image"):
+                    return self._reply(400, {"error": "tier is all, text or image"})
+                started = _judge_health_start("asked from the Capabilities page", tier)
+                return self._reply(200, dict(_judge_health_view(), started=started))
             if parsed.path == "/__qa/visual-report/label":
                 return self._qa_visual_report_label(qs)
             if parsed.path == "/__jev":
@@ -19181,6 +19289,8 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self._compact_config_get()
         if url_path == "/__judge/status":
             return self._reply(200, typed_judge.status(resolve_key=_resolve_provider_key))
+        if url_path == "/__judge/health":
+            return self._reply(200, _judge_health_view())
         if url_path == "/__export_config":
             return self._export_config_get(urllib.parse.parse_qs(parsed.query))
         if url_path == "/__export_check_name":
@@ -26124,6 +26234,8 @@ class H(http.server.SimpleHTTPRequestHandler):
             if not model_routing.valid_model(body["summaryModel"]):
                 return self._reply(400, {"error": "invalid summary model"})
             cfg["summaryModel"] = body["summaryModel"]
+        _judge_before = {k: cfg.get(k) for k in ("jevJudge", "typedJudgeVisual", "typedJudgeTextProvider",
+                                                 "typedJudgeImageProvider")}
         for key in ("referenceReuse", "compactQa", "jevJudge"):
             if key in body:
                 if not isinstance(body[key], bool):
@@ -26135,6 +26247,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                 if not typed_judge.valid_setting(key, body[key]):
                     return self._reply(400, {"error": "invalid " + key})
                 cfg[key] = body[key]
+        _judge_changed = any(cfg.get(k) != v for k, v in _judge_before.items())
         thr = body.get("thresholdTokens")
         if isinstance(thr, (int, float)):
             thr = int(thr)
@@ -26143,6 +26256,10 @@ class H(http.server.SimpleHTTPRequestHandler):
                                                   "(50k-2M)"})
             cfg["thresholdTokens"] = thr
         _persist_json_save(COMPACT_CONFIG_PATH, cfg)
+        if _judge_changed:
+            # Another judge, or the judge switched on: check it before its
+            # numbers are trusted. The hourly look picks it up if this one is busy.
+            _judge_health_start("a typed judgment setting changed")
         # The Settings panel replaces its copy with this reply, so it carries
         # the part list the GET sends too (never stored).
         return self._reply(200, dict(cfg, modelPolicyParts=model_policy.parts_for_ui()))
@@ -26528,6 +26645,8 @@ class H(http.server.SimpleHTTPRequestHandler):
             # A Local Clef that answered at the default endpoint is set up.
             cfg[provider]["endpoint"] = save_endpoint
         _media_config_save(cfg)
+        if judge_probe and judge_probe.get("text"):
+            _judge_health_start("the judge key passed its test")
         judge_out = None
         if judge_probe is not None:
             judge_out = {"text": bool(judge_probe.get("text")), "images": judge_probe.get("images"),
@@ -42260,6 +42379,7 @@ if __name__ == "__main__":
         print(f"[taste] reapply removed failed: {e}", flush=True)
     # Caretaker: scheduled catalog jobs (off until the user turns them on).
     _caretaker.start()
+    threading.Thread(target=_judge_health_loop, name="judge-health-loop", daemon=True).start()
     # auto-replace any stale serve.py holding our port. Without this,
     # the user gets EADDRINUSE every time the previous daemon wasn't cleaned
     # up (common during development: editor reloads, separate launchers, my

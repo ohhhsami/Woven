@@ -16377,6 +16377,12 @@ function JudgeMark({ ids }) {
     " · judge" + (counts ? ` ${counts.no} no, ${counts.unsure} unsure` : "")}</span>`;
 }
 function visualQaOutcome(r) {
+  // A design-system comparison row carries a role and its own outcome word.
+  // Known pairs are reference readings, never a finding.
+  if (r.role) {
+    if (r.role !== "compare") return "answered";
+    return { copy: "sure-yes", variant: "sure-no", maybe: "unsure", "cannot-judge": "unsure" }[r.outcome] || "answered";
+  }
   if (r.band !== "act") return "unsure";
   return r.passed === false ? "sure-no" : r.passed === true ? "sure-yes" : "answered";
 }
@@ -16403,7 +16409,9 @@ function VisualQaReport({ id }) {
   const count = o => rows.filter(r => visualQaOutcome(r) === o).length;
   // Only what needs a look: the "no"s and the unsure ones. A sure yes is
   // counted, never listed.
-  const shown = rows.filter(r => ["sure-no", "unsure"].includes(visualQaOutcome(r)));
+  // A design-system comparison (a row with a role) is listed whole: the pair
+  // and the two known pairs it is read between.
+  const shown = rows.filter(r => r.role || ["sure-no", "unsure"].includes(visualQaOutcome(r)));
   const file = f => apiUrl("/__qa/visual-report/file?id=" + encodeURIComponent(id) + "&f=" + encodeURIComponent(f));
   const page = String(data.page || "").split("/").pop();
   return html`
@@ -16466,17 +16474,31 @@ function VisualQaReport({ id }) {
                 : typeof r.answer === "string" ? r.answer
                 : q.type === "choice" ? String(r.answer ?? "-")
                 : r.noul == null ? "-" : (r.passed ? "yes" : "no");
-              const scored = pair ? Object.entries(r.dims || {}).filter(([, v]) => v != null && v >= 0.5) : [];
+              const scored = pair && !r.role ? Object.entries(r.dims || {}).filter(([, v]) => v != null && v >= 0.5) : [];
+              // Design-system comparison rows: every score, and for the pair in
+              // question what the two known pairs scored.
+              const n2 = v => (v == null || isNaN(Number(v)) ? "-" : Number(v).toFixed(2));
+              const known = r.role === "compare" ? r.known : null;
+              const roleLine = !r.role ? "" : ["built with it " + n2(r.gate),
+                ...["border", "shape", "font", "fill"].map(d => d + " " + n2((r.dims || {})[d])),
+                known && known.same ? "same scores " + n2(known.same.gate) : "",
+                known && known.other ? "another scores " + n2(known.other.gate) : ""].filter(Boolean).join(" \u00b7 ");
+              const word = !r.role ? o.replace("-", " ")
+                : r.role === "compare" ? String(r.outcome || "answered").replace("-", " ") : "known pair";
+              const roleLabel = r.role === "compare" ? `${r.x || "Component"}: was B (on the page) built with A (the design system's)?`
+                : r.role === "known-same" ? `${r.x || "Component"}: known pair, the same component with other words`
+                : `${r.x || "Component"}: known pair, another component`;
               const probs = r.probabilities || {};
               const exp = new Set(r.expect || []);
               return html`
                 <div className="th-tasks-row th-vqa-row" key=${r.id}>
                   <span className="runs-row-dot" data-status=${dot}/>
-                  <span className=${"th-vqa-o th-vqa-o-" + o}>${o.replace("-", " ")}</span>
+                  <span className=${"th-vqa-o th-vqa-o-" + o}>${word}</span>
                   <span className="th-tasks-row-main">
-                    <span className="th-tasks-row-label">${pair
+                    <span className="th-tasks-row-label">${r.role ? roleLabel : pair
                       ? `${r.x || "Component"}: is B (on the page) visually the same as A (the design system's)?${r.chain ? " A given B's words and backdrop." : ""}`
                       : (q.instructions || r.claim || r.id)}</span>
+                    ${roleLine && html`<span className="th-plan-verdict">${roleLine}</span>`}
                     ${scored.length > 0 && html`<span className="th-plan-verdict">${scored.map(([d, v], i) =>
                       html`<span key=${d}>${i ? " · " : ""}${d} ${Number(v).toFixed(2)}</span>`)}</span>`}
                     ${q.type === "choice" && html`<span className="th-plan-verdict">
@@ -33939,6 +33961,8 @@ function SystemLanding({ onSpawnSystemThread, onOpenSystemThread }) {
       hint: "Orchestrators that dispatch families of subagents" },
     { id: "caretaker",  label: "Caretaker",  count: ckPending || null,
       hint: "Your background agents - what runs now, jobs and schedules, recent runs, settings" },
+    { id: "judges",     label: "Typed judges", count: null,
+      hint: "The judges that score yes or no questions - how reliable they are and the rules Auto applies to their scores" },
     { id: "skills",     label: "Skills",     count: skills.length,
       hint: "Generators - Pathway A (vendor API) or B (Claude writes file)" },
     { id: "subagents",  label: "Subagents",  count: caps ? caps.subagents.length : 63,
@@ -33981,10 +34005,185 @@ function SystemLanding({ onSpawnSystemThread, onOpenSystemThread }) {
         ${activeSection === "connections"     && html`<${ConnectionsLanding}/>`}
         ${activeSection === "browser"         && html`<${BrowserLanding}/>`}
         ${activeSection === "caretaker"       && typeof CaretakerLanding === "function" && html`<${CaretakerLanding} onOpenThread=${onOpenSystemThread}/>`}
+        ${activeSection === "judges"     && html`<${JudgesLanding}/>`}
         ${activeSection === "skills"     && html`<${SkillsLanding}/>`}
         ${activeSection === "subagents"  && html`<${SubagentsLanding} caps=${caps}/>`}
         ${activeSection === "node-kinds" && html`<${NodeKindsLanding} caps=${caps}/>`}
         ${activeSection === "mcp"        && html`<${McpLanding}/>`}
+      </div>
+    </div>
+  `;
+}
+
+
+// ─── JudgesLanding ────────────────────────────────────────────────────────
+// Typed judges: which judge answers for text and for images, how reliable the
+// last check found each one, what its scores look like on known requests, and
+// the read-only rules Auto applies to those scores. All of it comes from
+// GET /__judge/health; "Run check" POSTs /__judge/health/run and the section
+// polls while the check runs.
+function JudgesLanding() {
+  const [data, setData] = useState(null);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [tick, setTick] = useState(0);
+  const load = useCallback(async (run) => {
+    try {
+      const r = await fetch(apiUrl(run ? "/__judge/health/run?tier=all" : "/__judge/health"),
+        run ? { method: "POST" } : { cache: "no-store" });
+      const j = await r.json().catch(() => null);
+      if (!r.ok || !j) throw new Error((j && j.error) || "HTTP " + r.status);
+      setData(j); setErr("");
+    } catch (e) {
+      setErr(e.message || String(e));
+    }
+    setTick(t => t + 1);
+  }, []);
+  useEffect(() => { load(false); }, [load]);
+  const running = !!(data && data.run && data.run.running);
+  useEffect(() => {
+    if (!running) return;
+    const t = setTimeout(() => load(false), 3000);
+    return () => clearTimeout(t);
+  }, [running, tick, load]);
+  const runCheck = async () => {
+    if (busy || running) return;
+    setBusy(true);
+    await load(true);
+    setBusy(false);
+  };
+
+  const inUse = (data && data.inUse) || {};
+  const rules = (data && data.rules) || null;
+  const run = (data && data.run) || {};
+  const textEntry = (inUse.text && inUse.text.result) || null;
+  const imageEntry = (inUse.image && inUse.image.result) || null;
+  const allOff = !!data && ["text", "image"].every(t => inUse[t] && inUse[t].on === false);
+  const n2 = v => (v == null || isNaN(Number(v)) ? "-" : Number(v).toFixed(2));
+  const span = s => (s && s.min != null ? n2(s.min) + " to " + n2(s.max) : "-");
+  const mid = s => (s && s.median != null ? `${n2(s.median)} (${n2(s.min)} to ${n2(s.max)})` : "-");
+  const cap = s => { const t = String(s || ""); return t.charAt(0).toUpperCase() + t.slice(1); };
+  const STATUS = {
+    ok:    ["done", "Reliable", "th-vqa-o-sure-yes"],
+    weak:  ["waiting", "Weak", "sys-judge-warn"],
+    fail:  ["fail", "Not reliable", "th-vqa-o-sure-no"],
+    error: ["fail", "Check failed", "th-vqa-o-sure-no"],
+  };
+  const NONE = ["none", "Not checked", ""];
+  const rule = (key, label, why, value) => html`
+    <div className="th-tasks-row sys-judge-rule" key=${key}>
+      <span className="th-tasks-row-main">
+        <span className="th-tasks-row-label">${label}</span>
+        ${why && html`<span className="th-plan-verdict">${why}</span>`}
+      </span>
+      <span className="th-vqa-ans">${value || ""}</span>
+    </div>`;
+  const sub = (title, body) => html`
+    <div className="th-tasks-group">
+      <div className="th-tasks-group-head sys-judge-subhead"><span className="th-tasks-group-title">${title}</span></div>
+      ${body}
+    </div>`;
+  const mode = (rules && rules.mode) || null;
+  const model = (rules && rules.model) || null;
+  const ds = (rules && rules.dsCompare) || null;
+
+  return html`
+    <div className="ref-root">
+      <${SystemSectionHead}
+        name="Typed judges"
+        desc="A typed judge scores a yes or no question from 0 to 1. Auto reads those scores to pick a chat mode and a model, to trim the preamble and to compare a page with the design system. A check asks each judge questions with known answers."
+        action=${html`<button className="sysadd-bar-btn" type="button" disabled=${busy || running} onClick=${runCheck}>
+          <${Icon.Refresh}/><span>${busy || running ? "Checking..." : "Run check"}</span></button>`}
+        extra=${(err || (!running && run.error) || allOff) && html`<div className="sys-shead-extra">
+          ${err && html`<span className="th-vqa-o-sure-no">Could not read the judge check: ${err}</span>`}
+          ${!running && run.error && html`<span className="th-vqa-o-sure-no">The last check stopped: ${run.error}</span>`}
+          ${allOff && html`<span>Typed judgment is off. Turn it on in Settings, Context and cost, Typed judgment.</span>`}
+        </div>`}
+      />
+
+      <div className="ref-group">
+        <div className="ref-group-head"><div className="ref-group-title">Judge in use</div></div>
+        <div className="th-tasks-group">
+          ${!data && !err && html`<div className="th-tasks-agent-empty">Loading...</div>`}
+          ${!data && err && html`<div className="th-tasks-agent-empty">Not loaded.</div>`}
+          ${data && [["text", "Text"], ["image", "Images"]].map(([tier, label]) => {
+            const u = inUse[tier] || {};
+            const e = u.result || null;
+            const st = (e && STATUS[e.status]) || NONE;
+            const name = u.on === false ? "Off in Settings" : u.judge ? (u.judge.name || u.judge.id) : "No judge set up";
+            return html`
+              <div className="th-tasks-row" key=${tier}>
+                <span className="runs-row-dot" data-status=${st[0]}/>
+                <span className="th-tasks-row-type">${label}</span>
+                <span className="th-tasks-row-main">
+                  <span className="th-tasks-row-label">${name}</span>
+                  ${e && e.summary && html`<span className="th-plan-verdict">${e.summary}</span>`}
+                  ${u.stale && html`<span className="th-plan-verdict sys-judge-warn">${u.stale}</span>`}
+                  ${e && (e.errors || []).length > 0 && html`<span className="th-plan-verdict th-vqa-o-sure-no">${e.errors.join("; ")}</span>`}
+                </span>
+                <span className=${"th-tasks-row-state " + st[2]}>${st[1]}</span>
+                <span className="runs-row-age">${e && e.checkedAt ? "Checked " + relativeTime(e.checkedAt * 1000) : ""}</span>
+              </div>`;
+          })}
+        </div>
+      </div>
+
+      <div className="ref-group">
+        <div className="ref-group-head"><div className="ref-group-title">What the numbers mean</div></div>
+        ${textEntry && (textEntry.questions || []).length > 0 ? html`
+          <div className="md-table-wrap"><table className="md-table">
+            <thead><tr><th>Question</th><th>Yes scores</th><th>No scores</th><th>Cut-off</th><th>Right</th></tr></thead>
+            <tbody>
+              ${textEntry.questions.map(q => {
+                const bad = q.status && q.status !== "ok";
+                const cls = !bad ? undefined : q.status === "weak" ? "sys-judge-warn" : "th-vqa-o-sure-no";
+                return html`
+                  <tr key=${q.id}>
+                    <td><span className="th-tasks-row-type">${q.group === "model" ? "Model" : "Mode"}</span> ${q.text}</td>
+                    <td>${span(q.yes)}</td>
+                    <td>${span(q.no)}</td>
+                    <td>${q.cutoff != null ? String(q.cutoff) : "-"}</td>
+                    <td className=${cls}>${q.right != null ? `${q.right}/${q.total}` : "-"}</td>
+                  </tr>`;
+              })}
+            </tbody>
+          </table></div>` : html`<div className="th-tasks-agent-empty">Text judge: not checked.</div>`}
+        ${imageEntry ? html`
+          <div className="th-tasks-group">
+            ${rule("same", "Same component", null, mid(imageEntry.sameComponent))}
+            ${rule("other", "Another component", null, mid(imageEntry.otherComponent))}
+            ${rule("apart", "Components told apart", null, `${imageEntry.toldApart ?? "-"} of ${imageEntry.components ?? "-"}`)}
+            ${rule("variants", "Variants seen", null, `${imageEntry.variantsSeen ?? "-"} of ${imageEntry.variants ?? "-"}`)}
+          </div>` : html`<div className="th-tasks-agent-empty">Image judge: not checked.</div>`}
+      </div>
+
+      <div className="ref-group">
+        <div className="ref-group-head">
+          <div className="ref-group-title">Auto rules</div>
+          <div className="ref-group-desc">What Auto does with a score. These rules are fixed.</div>
+        </div>
+        ${!rules && html`<div className="th-tasks-agent-empty">${data ? "No rules reported." : err ? "Not loaded." : "Loading..."}</div>`}
+        ${rules && rules.error && html`<div className="th-tasks-agent-empty th-vqa-o-sure-no">${rules.error}</div>`}
+        ${rules && !rules.error && html`<${React.Fragment}>
+          ${mode && sub("Chat mode (Auto)", html`<${React.Fragment}>
+            ${(mode.ifOnlyYes || []).map(q => rule(q.id, q.text, q.why, cap(q.mode)))}
+            ${mode.ifNoneYes && rule("none", "None of them", mode.ifNoneYes.why, cap(mode.ifNoneYes.mode))}
+            ${mode.noJudge && rule("nojudge", "No judge", mode.noJudge.why, cap(mode.noJudge.mode))}
+            <div className="th-tasks-agent-empty">A yes is a score of ${mode.cutoff ?? 0.5} or more. Each row is the mode when only that question is a yes.</div>
+          <//>`)}
+          ${model && sub("Model (Auto)", html`<${React.Fragment}>
+            ${(model.thinking || []).map(q => rule(q.id, q.text, q.why, `Yes at ${q.cutoff}: ${q.tier} model`))}
+            ${model.simple && rule("simple", "Plan and Triage: " + model.simple.text, null, `Yes: ${model.simple.tier || "mid"} model, else strong`)}
+            <div className="th-tasks-agent-empty">No yes at all: ${model.noHit || "economy"} model. No judge: ${model.noJudge || "strong"} model.</div>
+          <//>`)}
+          ${rules.preamble && sub("Preamble", html`
+            <div className="th-tasks-agent-empty">A part is left out when its question scores under ${rules.preamble.skipBelow}.</div>`)}
+          ${ds && sub("Design-system compare", html`<${React.Fragment}>
+            ${ds.gate && rule("gate", ds.gate, null, "Built with it")}
+            ${["border", "shape", "font", "fill"].filter(d => ds.style && ds.style[d]).map(d => rule(d, ds.style[d], null, cap(d)))}
+            <div className="th-tasks-agent-empty">Read between two known pairs of the same component. Not this component: at or under ${ds.otherAt} of the way. Same component: at or over ${ds.sameAt}.</div>
+          <//>`)}
+        <//>`}
       </div>
     </div>
   `;

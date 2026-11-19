@@ -781,8 +781,8 @@ MAX_CHECKS = 64
 #          visual-qa agent reads every finding with its evidence and drops the
 #          non-issues.
 #   ds   - the elements the design system does not recognise: listed, then
-#          compared with the components the ds-compare subagent shortlists
-#          for them (shortlist_compare).
+#          each put beside the gallery's components and read between two
+#          known pairs of the same component (ds_compare).
 MAX_SCREENS = 8
 MAX_DRILL_CALLS = 60
 DRILL_NOUL = 0.5
@@ -2212,7 +2212,7 @@ def _label_font(size: int = 22) -> Any:
 
 def _side_by_side(a: Any, b: Any) -> Optional[bytes]:
     """A (the design system's own) on the left, B (the page's) on the right, in
-    one image at one height, each labelled. None without Pillow."""
+    one image at one scale, each labelled. None without Pillow."""
     if not _PIL_OK:
         return None
     import io
@@ -2224,14 +2224,14 @@ def _side_by_side(a: Any, b: Any) -> Optional[bytes]:
         A, B = load(a), load(b)
     except Exception:
         return None
-    h = max(80, min(220, max(A.height, B.height)))
-    A = A.resize((max(1, int(A.width * h / float(A.height))), h))
-    B = B.resize((max(1, int(B.width * h / float(B.height))), h))
-    if A.width + B.width + 60 > 1400:
-        f = 1340.0 / (A.width + B.width)
+    # ONE scale for both: each used to be resized to a common height, so a
+    # 60px row beside a 220px card was shown four times larger than it is and
+    # the judge compared sizes that do not exist (2026-11-19).
+    f = min(1.0, 1340.0 / float(A.width + B.width), 900.0 / float(max(A.height, B.height)))
+    if f < 1.0:
         A = A.resize((max(1, int(A.width * f)), max(1, int(A.height * f))))
         B = B.resize((max(1, int(B.width * f)), max(1, int(B.height * f))))
-        h = max(A.height, B.height)
+    h = max(A.height, B.height)
     canvas = Image.new("RGB", (A.width + B.width + 60, h + 40), (255, 255, 255))
     draw = ImageDraw.Draw(canvas)
     font = _label_font()
@@ -2622,104 +2622,382 @@ def _diffs(page_props: Dict[str, Any], ds_props: Dict[str, Any]) -> Dict[str, An
             if (ds_props or {}).get(k) not in (None, v)}
 
 
-def pair_chain(g: Any, pairs: List[Dict[str, Any]], calls: JudgeCalls, out_dir: str,
-               viewport_w: int) -> Dict[str, Dict[str, Any]]:
-    """The chained comparison of a page element (B) with a design-system
-    component (A), for each pair {id, title, a: {selector, path, label, props,
-    style}, b: {screen, box, selector, props, content, backdrop}}:
-      1. A beside B in one image, scored as a whole and per dimension
-         (PAIR_DIMS -> pair_verdict). Words, icon and arrangement are
-         content and never fail it.
-      2. Only when a style dimension (colour, border, shape, font) scored
-         PAIR_CLEAR or more: A is re-shot with B's words and icon (when they
-         are written in the DS's own classes) and on the colour B sits on, so
-         a transparent component on a coloured bar and the gallery's sample
-         text stop counting, and the dimensions are asked again. That answer
-         decides.
-    Rows go to calls.rows; returns {pair id: result}."""
-    out: Dict[str, Dict[str, Any]] = {}
+# ---------------------------------------------------------------------------
+# The design-system comparison (typed=ds). Measured on a real gallery with the
+# image judge, 2026-11-19 (56 pairs, each asked twice, identical answers):
+#   - with both crops at ONE scale, "B's border / shape / font / fill is
+#     visually different from A's" scored at most 0.33 for a component beside
+#     itself with other words, and 0.8 to 0.97 on the dimension a variant
+#     changes;
+#   - "B looks like it was built with the same component as A" scored 0.55 or
+#     more for the same component and 0.31 or less for another one;
+#   - "B is visually different from A" and "the same kind of UI component"
+#     did not separate anything, so they are not asked.
+# A fixed cut-off is still a guess about the judge in use, so every candidate
+# carries its own two known pairs from the gallery: the component beside
+# itself with other words (what "same" scores) and beside an unrelated
+# component (what "another component" scores). The page's element is read
+# between those two.
+# ---------------------------------------------------------------------------
+DS_GATE_Q = "B looks like it was built with the same component as A."
+DS_STYLE = {
+    "border": "B's border is visually different from A's.",
+    "shape": "B's shape or corner rounding is visually different from A's.",
+    "font": "B's font is visually different from A's.",
+    "fill": "B's background fill is visually different from A's.",
+}
+DS_GATE_MIN = 0.3        # under this at the first look, a component is not a candidate
+DS_GATE_TOP = 3          # candidates kept per element
+DS_BASE_GAP = 0.25       # the two known pairs must sit this far apart, or the judge cannot tell
+DS_SAME_AT = 0.6         # share of the way from "another component" to "same"
+DS_OTHER_AT = 0.25
+DS_DIFF_STEP = 0.4       # over the same-pair score: the dimension differs
+DS_SAME_STEP = 0.2       # within this of the same-pair score: the dimension matches
+DS_MAX_ITEMS = 6
+DS_MAX_REFS = 120
+DS_SIZE_RATIO = 6.0
+_PAIR_PAD = 0          # the crop is the element: a margin shows its parent's border as its own
 
-    def job(p: Dict[str, Any], a_path: str, rid: str, note: str) -> Optional[Dict[str, Any]]:
-        b, sc = p["b"], p["b"]["screen"]
-        crop = _crop(sc["path"], b["box"], viewport_w)
-        a = _png_bytes(a_path)
-        both = _side_by_side(a, crop) if (a and crop) else None
+# Other words in a gallery component, so "same component, other content" can
+# be shot: letters only, the numbers and symbols stay.
+_GALLERY_WORDS_JS = """(sel) => {
+  const el = document.querySelector(sel);
+  if (!el) return false;
+  const words = ['Orbit','Maple','Quartz','Lantern','Harbor','Velvet','Summit','Cobalt','Meadow','Signal','Atlas','Ember'];
+  let i = 0;
+  const saved = [];
+  const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let n;
+  while ((n = w.nextNode())) {
+    const t = n.nodeValue;
+    if (!/[A-Za-z]{3,}/.test(t)) continue;
+    saved.push([n, t]);
+    n.nodeValue = t.replace(/[A-Za-z]{3,}/g, () => words[(i++) % words.length]);
+  }
+  window.__wovenWords = saved;
+  return saved.length > 0;
+}"""
+_GALLERY_WORDS_RESTORE_JS = """() => {
+  for (const [n, t] of (window.__wovenWords || [])) n.nodeValue = t;
+  window.__wovenWords = null;
+}"""
+
+
+def ds_pair_outcome(v: Dict[str, Any], same: Optional[Dict[str, Any]],
+                    other: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """What one pair (the design system's component A, the page's element B)
+    is, read between A's two known pairs. v / same / other: {"gate": 0-1,
+    "border": .., "shape": .., "font": .., "fill": ..} for the page pair, for
+    A beside itself with other words, and for A beside an unrelated component.
+    Returns {outcome, answer, differs, unclear, position, passed, band,
+    confidence}:
+      cannot-judge - a known pair is missing, or the two score too close
+                     together: the judge does not tell this component apart;
+      other        - B is not this component;
+      copy         - B is this component and every style dimension matches;
+      variant      - B is this component and a style dimension differs;
+      maybe        - B sits between the two known pairs."""
+    def num(d: Optional[Dict[str, Any]], k: str) -> Optional[float]:
+        x = (d or {}).get(k)
+        return float(x) if isinstance(x, (int, float)) else None
+    g, gs, go = num(v, "gate"), num(same, "gate"), num(other, "gate")
+    base = {"differs": [], "unclear": [], "position": None}
+    if g is None or gs is None or go is None:
+        return dict(base, outcome="cannot-judge", answer="cannot judge: a known pair got no answer",
+                    passed=None, band=None, confidence=None)
+    if gs - go < DS_BASE_GAP:
+        return dict(base, outcome="cannot-judge", passed=None, band=None, confidence=None,
+                    answer="cannot judge: the judge scores this component beside itself %.2f and beside "
+                           "another component %.2f" % (gs, go))
+    pos = max(0.0, min(1.0, (g - go) / (gs - go)))
+    base["position"] = round(pos, 3)
+    if pos <= DS_OTHER_AT:
+        return dict(base, outcome="other", answer="not this component", passed=None, band="act",
+                    confidence=round(1 - pos, 4))
+    differs, unclear = [], []
+    for d in DS_STYLE:
+        x, floor = num(v, d), num(same, d)
+        if x is None or floor is None:
+            unclear.append(d)
+        elif x >= max(0.6, floor + DS_DIFF_STEP):
+            differs.append(d)
+        elif x > floor + DS_SAME_STEP and x >= 0.4:
+            unclear.append(d)
+    base.update(differs=differs, unclear=unclear)
+    if pos < DS_SAME_AT:
+        return dict(base, outcome="maybe", passed=None, band="escalate", confidence=round(pos, 4),
+                    answer="maybe this component" + (", differs in " + ", ".join(differs) if differs else ""))
+    if differs:
+        return dict(base, outcome="variant", answer="this component, differs in " + ", ".join(differs),
+                    passed=False, band="act", confidence=round(pos, 4))
+    if unclear:
+        return dict(base, outcome="maybe", answer="this component, unclear: " + ", ".join(unclear),
+                    passed=None, band="escalate", confidence=round(pos, 4))
+    return dict(base, outcome="copy", answer="this component, same style", passed=True, band="act",
+                confidence=round(pos, 4))
+
+
+def _ds_scores(answers: Any, rid: str) -> Dict[str, Optional[float]]:
+    tj = _typed_judge_module()
+    out: Dict[str, Optional[float]] = {"gate": tj.noul_value((answers or {}).get(rid))}
+    for d in DS_STYLE:
+        out[d] = tj.noul_value((answers or {}).get("%s__%s" % (rid, d)))
+    return {k: (round(v, 4) if v is not None else None) for k, v in out.items()}
+
+
+def _ds_questions(rid: str, style: bool) -> Dict[str, Any]:
+    out = {rid: {"type": "noul", "instructions": DS_GATE_Q}}
+    if style:
+        for d, text in DS_STYLE.items():
+            out["%s__%s" % (rid, d)] = {"type": "noul", "instructions": text}
+    return out
+
+
+def _ds_refs(g: Any, plan: Dict[str, Any], out_dir: str, keys: Optional[List[str]] = None) -> Dict[str, Dict[str, Any]]:
+    """The gallery's own components, each shot once: {key: {key, title,
+    selector, path, size, props, style, exact, label}}. `keys`: only these
+    (a shortlist, which may name variants); else every documented component."""
+    titles = {c["cls"]: c.get("title") or c["cls"] for c in (plan.get("components") or []) if c.get("cls")}
+    want = keys if keys is not None else list(titles)[:DS_MAX_REFS]
+    refs: Dict[str, Dict[str, Any]] = {}
+    for key in want:
+        parts = key.split(".")
+        try:
+            pick = g.evaluate(_GALLERY_PICK_JS, parts)
+        except Exception:
+            pick = None
+        if not pick or pick.get("stateMismatch"):
+            continue
+        path = os.path.join(out_dir, "ref_%s.png" % re.sub(r"[^\w-]", "_", key))
+        try:
+            loc = g.locator(pick["selector"]).first
+            _ref_shot(g, loc, path, _PAIR_PAD)
+            bb = loc.bounding_box() or {}
+        except Exception:
+            continue
+        if not bb or bb.get("width", 0) < 8 or bb.get("height", 0) < 8:
+            continue
+        shown, _state = _ref_name(key)
+        refs[key] = {"key": key, "title": titles.get(parts[0]) or parts[0], "selector": pick["selector"],
+                     "path": path, "size": (bb["width"], bb["height"]), "props": pick.get("props"),
+                     "style": pick.get("style"), "exact": bool(pick.get("exact")),
+                     "label": "the design system's own .%s" % shown}
+    return refs
+
+
+def _ds_comparable(ref: Dict[str, Any], box: Dict[str, Any]) -> bool:
+    """Scope only: a 24px badge is never put beside a 700px panel."""
+    w, h = ref["size"]
+    bw, bh = float(box.get("width") or 0), float(box.get("height") or 0)
+    if min(w, h, bw, bh) <= 0:
+        return False
+    return (1 / DS_SIZE_RATIO <= w / bw <= DS_SIZE_RATIO) and (1 / DS_SIZE_RATIO <= h / bh <= DS_SIZE_RATIO)
+
+
+def ds_compare(context: Any, gallery_url: str, plan: Dict[str, Any], items: List[Dict[str, Any]],
+               calls: JudgeCalls, settle_ms: int, out_dir: str, viewport_w: int,
+               compare: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+    """The design-system check on the unrecognised elements (_unrecognised),
+    judged by the image judge alone:
+      1. first look - each element (B) beside every gallery component (A) of
+         a comparable size, one question: built with the same component? The
+         DS_GATE_TOP best at DS_GATE_MIN or more are its candidates. `compare`
+         ([{selector, screen?, candidates}]) names the candidates instead.
+      2. known pairs - each candidate beside itself with other words, and
+         beside an unrelated gallery component: what "same" and "another
+         component" score for it, with this judge.
+      3. the pair - the candidate set on the colour B sits on, beside B,
+         asked the same questions and read between the known pairs
+         (ds_pair_outcome).
+    Returns {findings, unmatched, notes}; never raises past the gallery."""
+    out: Dict[str, Any] = {"findings": [], "unmatched": {}, "notes": []}
+    named: Dict[str, List[str]] = {}
+    for entry in compare or []:
+        if isinstance(entry, dict) and entry.get("selector"):
+            named[str(entry["selector"])] = [re.sub(r"\s+", "", str(k)).lstrip(".")
+                                             for k in entry.get("candidates") or [] if str(k).strip()][:DS_GATE_TOP]
+    todo = [it for it in items if not named or it["selector"] in named]
+    for sel in named:
+        if not any(it["selector"] == sel for it in items):
+            out["unmatched"][sel] = "not among the unrecognised elements on the screens"
+    todo.sort(key=lambda it: -int(it.get("count") or 1))
+    if len(todo) > DS_MAX_ITEMS:
+        out["notes"].append("%d unrecognised element(s) not compared (the %d most repeated were)"
+                            % (len(todo) - DS_MAX_ITEMS, DS_MAX_ITEMS))
+        todo = todo[:DS_MAX_ITEMS]
+    if not todo:
+        return out
+    try:
+        g = _open_gallery(context, gallery_url, settle_ms)
+    except Exception as exc:
+        out["error"] = "design-system gallery unavailable (%s)" % exc
+        return out
+
+    def pair_job(a_img: Any, b_img: Any, title: str, rid: str, style: bool, note: str,
+                 src: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        both = _side_by_side(a_img, b_img) if (a_img and b_img) else None
         if both is None:
             return None
-        return {"state": ("One image with two UI components side by side: A on the left is the design "
-                          "system's own %s, B on the right is one on the page.%s" % (p["title"], note)),
-                "questions": _pair_questions(rid), "images": [both],
-                "sources": [{"capture": sc["path"], "box": b["box"], "selector": b["selector"],
-                             "label": "A: %s; B: screen %d (%s) cropped to %s"
-                                      % (p["a"]["label"], sc["n"] + 1, sc.get("label"), b["selector"])}]}
+        return {"state": ("One image with two UI components side by side at the same scale: A on the left "
+                          "is the design system's own %s, B on the right is %s" % (title, note)),
+                "questions": _ds_questions(rid, style), "images": [both], "sources": [src]}
 
-    def record(p: Dict[str, Any], rid: str, answers: Any, exc: Any, call: Dict[str, Any],
-               chain: bool) -> Dict[str, Any]:
-        row: Dict[str, Any] = {"id": rid, "shape": "pair", "x": "%s component" % p["title"], "chain": chain,
-                               "at": "screen:%d" % p["b"]["screen"]["n"], "call": call["n"],
-                               "selector": p["b"]["selector"], "claim": "B is visually different from A.",
-                               "question": {"type": "noul", "instructions": "B is visually different from A."},
-                               "source": p.get("source") or "design system", "images":
-                               [im.get("label") for im in call["images"]]}
-        if exc is not None:
-            row.update(status="unavailable", message=str(exc)[:200], passed=None, band=None)
+    def row(rid: str, title: str, role: str, scores: Optional[Dict[str, Any]], exc: Any, call: Dict[str, Any],
+            sel: str, screen_n: int, verdict: Optional[Dict[str, Any]] = None, known: Any = None) -> None:
+        r: Dict[str, Any] = {"id": rid, "shape": "pair", "role": role, "x": "%s component" % title,
+                             "at": "screen:%d" % screen_n, "call": call["n"], "selector": sel,
+                             "claim": DS_GATE_Q, "question": {"type": "noul", "instructions": DS_GATE_Q},
+                             "source": "design system", "images": [im.get("label") for im in call["images"]],
+                             "probabilities": None}
+        if exc is not None or scores is None:
+            r.update(status="unavailable", message=str(exc)[:200], passed=None, band=None)
         else:
-            v = pair_verdict(answers, rid)
-            row.update({"answer": v["answer"], "noul": v["noul"], "dims": v["dims"], "passed": v["passed"],
-                        "confidence": v["confidence"], "band": v["band"], "probabilities": None,
-                        "status": "answered" if v["noul"] is not None else "no-answer"})
-        calls.rows.append(row)
-        return row
+            v = verdict or {}
+            r.update({"status": "answered" if scores.get("gate") is not None else "no-answer",
+                      "noul": scores.get("gate"), "gate": scores.get("gate"),
+                      "dims": {d: scores.get(d) for d in DS_STYLE}, "answer": v.get("answer"),
+                      "passed": v.get("passed"), "band": v.get("band"), "confidence": v.get("confidence"),
+                      "outcome": v.get("outcome"), "known": known})
+        calls.rows.append(r)
 
-    jobs, asked = [], []
-    for p in pairs:
-        rid = re.sub(r"[^\w.-]", "_", p["id"])[:84]
-        j = job(p, p["a"]["path"], rid, "")
-        if j:
-            jobs.append(j)
-            asked.append((p, rid))
-    first: Dict[str, Dict[str, Any]] = {}
-    for (p, rid), (answers, _th, exc, call) in zip(asked, calls.ask(jobs)):
-        first[p["id"]] = record(p, rid, answers, exc, call, False)
-    jobs2, asked2 = [], []
-    for p, rid in asked:
-        dims = first[p["id"]].get("dims") or {}
-        if not any((dims.get(d) or 0) >= PAIR_CLEAR for d in PAIR_STYLE):
-            continue
-        b = p["b"]
-        path = os.path.join(out_dir, "ref_%s__as_%s.png" % (re.sub(r"[^\w-]", "_", p["a"]["key"]), rid))
-        backdrop = _ring_colour(b["screen"]["path"], b["box"], viewport_w) or b.get("backdrop") or "rgb(255, 255, 255)"
-        note = " A has been given B's words and icon," if b.get("content") is not None else " A has been"
-        note += " placed on the colour B sits on (%s)" % backdrop
-        try:
-            if not g.evaluate(_GALLERY_NORMALISE_JS, {"selector": p["a"]["selector"], "html": b.get("content"),
-                                                      "backdrop": backdrop}):
-                continue
-            g.wait_for_timeout(120)
-            _ref_shot(g, g.locator(p["a"]["selector"]).first, path)
-        except Exception as exc:
-            log("chained comparison for %s skipped (%s)" % (p["id"], exc))
-            continue
-        finally:
+    try:
+        want = sorted({k for ks in named.values() for k in ks}) if named else None
+        refs = _ds_refs(g, plan, out_dir, want)
+        for k in (want or []):
+            if k not in refs:
+                out["unmatched"][k] = "the gallery shows no .%s" % _ref_name(k)[0]
+        crops = {it["id"]: _crop(it["_screen"]["path"], it["_el"]["box"], viewport_w, _PAIR_PAD) for it in todo}
+        # 1. the first look
+        cands: Dict[str, List[str]] = {}
+        first: Dict[Tuple[str, str], Optional[float]] = {}
+        if named:
+            for it in todo:
+                cands[it["id"]] = [k for k in named.get(it["selector"], []) if k in refs]
+        else:
+            jobs, asked = [], []
+            for it in todo:
+                for key, ref in refs.items():
+                    if not _ds_comparable(ref, it["_el"]["box"]):
+                        continue
+                    rid = re.sub(r"[^\w.-]", "_", "%s_is_%s" % (it["id"], key))[:84]
+                    j = pair_job({"path": ref["path"]}, crops[it["id"]], ref["title"], rid, False,
+                                 "an element on the page.",
+                                 {"capture": it["_screen"]["path"], "box": it["_el"]["box"],
+                                  "selector": it["selector"], "label": "A: %s; B: %s" % (ref["label"], it["selector"])})
+                    if j:
+                        jobs.append(j)
+                        asked.append((it["id"], key, rid))
+            tj = _typed_judge_module()
+            for (iid, key, rid), (answers, _th, exc, _call) in zip(asked, calls.ask(jobs)):
+                first[(iid, key)] = None if exc is not None else tj.noul_value((answers or {}).get(rid))
+            for it in todo:
+                scored = sorted(((v, k) for (iid, k), v in first.items() if iid == it["id"] and v is not None),
+                                reverse=True)
+                cands[it["id"]] = [k for v, k in scored if v >= DS_GATE_MIN][:DS_GATE_TOP]
+        # 2. the known pairs of every candidate
+        used = sorted({k for ks in cands.values() for k in ks})
+        keys = list(refs)
+        known: Dict[str, Dict[str, Any]] = {}
+        jobs, asked = [], []
+        for key in used:
+            ref = refs[key]
+            words = os.path.join(out_dir, "ref_%s__words.png" % re.sub(r"[^\w-]", "_", key))
             try:
-                g.evaluate(_GALLERY_RESTORE_JS)
+                changed = g.evaluate(_GALLERY_WORDS_JS, ref["selector"])
+                g.wait_for_timeout(80)
+                _ref_shot(g, g.locator(ref["selector"]).first, words, _PAIR_PAD)
             except Exception:
-                pass
-        j = job(p, path, rid + "_chain", note + ", so only the component's own style can differ.")
-        if j:
-            jobs2.append(j)
-            asked2.append((p, rid + "_chain", note.strip()))
-    second: Dict[str, Dict[str, Any]] = {}
-    for (p, rid, note), (answers, _th, exc, call) in zip(asked2, calls.ask(jobs2)):
-        second[p["id"]] = dict(record(p, rid, answers, exc, call, True), note=note)
-    for p, _rid in asked:
-        a, b = first[p["id"]], second.get(p["id"])
-        final = b if (b and b.get("status") == "answered") else a
-        out[p["id"]] = {"answer": final.get("answer"), "passed": final.get("passed"), "band": final.get("band"),
-                        "confidence": final.get("confidence"), "call": final.get("call"),
-                        "scores": a.get("dims"), "chainScores": (b or {}).get("dims"),
-                        "chain": (b or {}).get("note"), "differences": _diffs(p["b"].get("props"), p["a"]["props"]),
-                        "dsStyle": p["a"].get("style")}
+                changed = False
+            finally:
+                try:
+                    g.evaluate(_GALLERY_WORDS_RESTORE_JS)
+                except Exception:
+                    pass
+            base = key.split(".")[0]
+            # An unrelated component: another root name, a comparable size
+            # when the gallery has one, always the same one for this key.
+            pool = [k for k in keys if k.split(".")[0].split("-")[0] != base.split("-")[0]]
+            near = [k for k in pool if _ds_comparable(refs[k], {"width": ref["size"][0], "height": ref["size"][1]})]
+            pick = (near or pool or [None])[sum(ord(ch) for ch in key) % max(1, len(near or pool))] \
+                if (near or pool) else None
+            known[key] = {"same": None, "other": None, "otherKey": pick, "words": bool(changed)}
+            for role, b_img, note in (("same", {"path": words}, "the same component with other words."),
+                                      ("other", {"path": refs[pick]["path"]} if pick else None,
+                                       "another component of the design system.")):
+                rid = re.sub(r"[^\w.-]", "_", "known_%s_%s" % (role, key))[:84]
+                j = pair_job({"path": ref["path"]}, b_img, ref["title"], rid, True, note,
+                             {"capture": ref["path"], "box": None, "selector": ref["selector"],
+                              "label": "A: %s; B: %s" % (ref["label"], note)}) if b_img else None
+                if j:
+                    jobs.append(j)
+                    asked.append((key, role, rid))
+        for (key, role, rid), (answers, _th, exc, call) in zip(asked, calls.ask(jobs)):
+            sc = None if exc is not None else _ds_scores(answers, rid)
+            known[key][role] = sc
+            row(rid, refs[key]["title"], "known-" + role, sc, exc, call, refs[key]["selector"], 0,
+                {"answer": "known pair: %s" % ("the same component, other words" if role == "same"
+                                               else "another component (.%s)" % known[key]["otherKey"])})
+        # 3. the pair itself, A on the colour B sits on
+        jobs, asked = [], []
+        for it in todo:
+            b = it["_el"]
+            backdrop = _ring_colour(it["_screen"]["path"], b["box"], viewport_w) or b.get("backdrop") \
+                or "rgb(255, 255, 255)"
+            for key in cands.get(it["id"], []):
+                ref = refs[key]
+                path = os.path.join(out_dir, "ref_%s__on_%s.png" % (re.sub(r"[^\w-]", "_", key), it["id"]))
+                try:
+                    ok = g.evaluate(_GALLERY_NORMALISE_JS, {"selector": ref["selector"], "html": None,
+                                                           "backdrop": backdrop})
+                    g.wait_for_timeout(80)
+                    if ok:
+                        _ref_shot(g, g.locator(ref["selector"]).first, path, _PAIR_PAD)
+                except Exception:
+                    ok = False
+                finally:
+                    try:
+                        g.evaluate(_GALLERY_RESTORE_JS)
+                    except Exception:
+                        pass
+                rid = re.sub(r"[^\w.-]", "_", "%s_vs_%s" % (it["id"], key))[:84]
+                j = pair_job({"path": path if ok else ref["path"]}, crops[it["id"]], ref["title"], rid, True,
+                             "an element on the page. A is shown on the colour B sits on (%s)." % backdrop,
+                             {"capture": it["_screen"]["path"], "box": b["box"], "selector": it["selector"],
+                              "label": "A: %s; B: screen %d (%s) cropped to %s"
+                                       % (ref["label"], it["_screen"]["n"] + 1, it["_screen"].get("label"),
+                                          it["selector"])})
+                if j:
+                    jobs.append(j)
+                    asked.append((it, key, rid))
+        res: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        for (it, key, rid), (answers, _th, exc, call) in zip(asked, calls.ask(jobs)):
+            sc = None if exc is not None else _ds_scores(answers, rid)
+            v = ds_pair_outcome(sc or {}, known[key]["same"], known[key]["other"])
+            row(rid, refs[key]["title"], "compare", sc, exc, call, it["selector"], it["_screen"]["n"], v,
+                {"same": known[key]["same"], "other": known[key]["other"], "otherKey": known[key]["otherKey"]})
+            res[(it["id"], key)] = dict(v, key=key, title=refs[key]["title"], scores=sc, call=call["n"],
+                                        exactVariant=refs[key]["exact"], known=known[key],
+                                        differences=_diffs(it["_el"].get("props"), refs[key]["props"]),
+                                        dsStyle=refs[key].get("style"))
+        rank = {"copy": 0, "variant": 1, "maybe": 2, "cannot-judge": 3, "other": 4}
+        for it in todo:
+            mine = sorted((res[(it["id"], k)] for k in cands.get(it["id"], []) if (it["id"], k) in res),
+                          key=lambda c: (rank.get(c["outcome"], 9), -(c.get("position") or 0)))
+            best = mine[0] if mine else None
+            outcome = best["outcome"] if best and best["outcome"] != "other" else "new"
+            looked = sorted(((v, k) for (iid, k), v in first.items() if iid == it["id"] and v is not None),
+                            reverse=True)[:5]
+            out["findings"].append({
+                "id": it["id"], "kind": "compared", "label": it.get("source"), "count": it["count"],
+                "screen": it["screen"], "selector": it["selector"], "source": it.get("source"),
+                "size": it.get("size"), "evidence": {"code": it.get("code"), "style": it.get("look")},
+                "outcome": outcome, "component": best["key"] if outcome != "new" and best else None,
+                "answer": (best["answer"] if outcome != "new" and best
+                           else "no design-system component looks like it"),
+                "firstLook": [{"key": k, "score": round(v, 3)} for v, k in looked],
+                "candidates": mine, "call": best["call"] if best else None})
+    finally:
+        g.close()
     return out
 
 
@@ -2744,85 +3022,6 @@ def _unrecognised(screens: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return list(seen.values())
 
 
-def shortlist_compare(context: Any, gallery_url: str, plan: Dict[str, Any], items: List[Dict[str, Any]],
-                      compare: List[Dict[str, Any]], calls: JudgeCalls, settle_ms: int, out_dir: str,
-                      viewport_w: int) -> Dict[str, Any]:
-    """The second step of the design-system check. The ds-compare subagent
-    read the unrecognised elements (_unrecognised) against the design
-    system's catalog and shortlisted, for each, the components it may be a
-    hand-made copy of: compare = [{selector, screen?, candidates: ["btn",
-    "btn.btn--primary", ...]}]. The judge decides nothing here: each element
-    (B) is put beside each candidate (A, the gallery's own of that variant)
-    and scored (pair_chain). Returns {findings, unmatched}."""
-    titles = {c["cls"]: c["title"] for c in (plan.get("components") or [])}
-    out: Dict[str, Any] = {"findings": [], "unmatched": {}}
-    todo = []
-    for entry in compare or []:
-        if not isinstance(entry, dict):
-            continue
-        sel, scr = str(entry.get("selector") or ""), entry.get("screen")
-        it = next((i for i in items if i["selector"] == sel and (not scr or i["screen"] == scr)), None)
-        keys = [re.sub(r"\s+", "", str(k)).lstrip(".") for k in entry.get("candidates") or [] if str(k).strip()][:3]
-        if it is None:
-            out["unmatched"][sel] = "not among the unrecognised elements on %s" % (scr or "the screens")
-            continue
-        if keys:
-            todo.append((it, keys))
-    if not todo:
-        return out
-    try:
-        g = _open_gallery(context, gallery_url, settle_ms)
-    except Exception as exc:
-        out["error"] = "design-system gallery unavailable (%s)" % exc
-        return out
-    try:
-        refs: Dict[str, Optional[Dict[str, Any]]] = {}
-        for key in sorted({k for _it, ks in todo for k in ks}):
-            parts = key.split(".")
-            shown, _state = _ref_name(key)
-            try:
-                pick = g.evaluate(_GALLERY_PICK_JS, parts)
-            except Exception as exc:
-                pick = None
-                out["unmatched"][key] = "the gallery could not be read (%s)" % exc
-            if not pick or pick.get("stateMismatch"):
-                out["unmatched"].setdefault(key, "the gallery shows no .%s" % shown)
-                refs[key] = None
-                continue
-            p = os.path.join(out_dir, "ref_%s.png" % re.sub(r"[^\w-]", "_", key))
-            try:
-                _ref_shot(g, g.locator(pick["selector"]).first, p)
-            except Exception as exc:
-                out["unmatched"][key] = "the gallery's .%s could not be shot (%s)" % (shown, exc)
-                refs[key] = None
-                continue
-            refs[key] = {"key": key, "selector": pick["selector"], "path": p, "props": pick.get("props"),
-                         "style": pick.get("style"), "exact": pick.get("exact"),
-                         "label": "the design system's own .%s%s" % (
-                             shown, "" if pick.get("exact") else " (base: the gallery has no such variant)")}
-        pairs = []
-        for it, keys in todo:
-            for k in keys:
-                if refs.get(k):
-                    pairs.append({"id": "%s_vs_%s" % (it["id"], re.sub(r"[^\w-]", "_", k)),
-                                  "title": titles.get(k.split(".")[0]) or k.split(".")[0],
-                                  "source": "shortlisted: .%s" % k, "a": refs[k],
-                                  "b": dict(it["_el"], screen=it["_screen"]), "_item": it["id"], "_key": k})
-        res = pair_chain(g, pairs, calls, out_dir, viewport_w)
-        for it, keys in todo:
-            mine = [p for p in pairs if p["_item"] == it["id"]]
-            out["findings"].append({
-                "id": it["id"], "kind": "shortlisted", "label": it.get("source"), "count": it["count"],
-                "screen": it["screen"], "selector": it["selector"], "source": it.get("source"),
-                "evidence": {"code": it.get("code"), "style": it.get("look")},
-                "candidates": [dict(res.get(p["id"]) or {"answer": None}, key=p["_key"], title=p["title"],
-                                    exactVariant=bool(p["a"].get("exact"))) for p in mine],
-                "call": next((res[p["id"]]["call"] for p in mine if p["id"] in res), None)})
-    finally:
-        g.close()
-    return out
-
-
 def element_pass(context: Any, mode: str, screens: List[Dict[str, Any]], plan: Optional[Dict[str, Any]],
                  settle_ms: int, out_dir: str, viewport_w: int, judge_fn: Any = None,
                  scope: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -2832,9 +3031,9 @@ def element_pass(context: Any, mode: str, screens: List[Dict[str, Any]], plan: O
     never raises.
       page - region_drill: the judge walks the part of each screen the
              change reaches, from the region down to what it flags;
-      ds   - without scope.compare: the unrecognised elements, listed for
-             the ds-compare subagent to shortlist (no judge call); with it:
-             each beside its shortlisted components (shortlist_compare)."""
+      ds   - the unrecognised elements, each beside the gallery components
+             it may copy (ds_compare). scope.list: only list them (no judge
+             call); scope.compare: the candidates are named, not looked for."""
     out: Dict[str, Any] = {"mode": mode, "calls": [], "rows": [], "findings": [], "unmatched": {},
                            "message": None, "provider": None, "model": None}
     try:
@@ -2870,15 +3069,15 @@ def element_pass(context: Any, mode: str, screens: List[Dict[str, Any]], plan: O
         else:
             items = _unrecognised(screens)
             compare = (scope or {}).get("compare")
-            if not isinstance(compare, list):
-                out["unrecognised"] = [{k: v for k, v in it.items() if not k.startswith("_")} for it in items]
-                out["message"] = ("%d unrecognised element(s): shortlist the design-system components each may "
-                                  "copy, then run again with scope.compare" % len(items))
+            out["unrecognised"] = [{k: v for k, v in it.items() if not k.startswith("_")} for it in items]
+            if (scope or {}).get("list") or not items:
+                out["message"] = "%d unrecognised element(s) listed" % len(items)
             else:
-                ds = shortlist_compare(context, gallery, plan or {}, items, compare, calls, settle_ms, out_dir,
-                                       viewport_w)
+                ds = ds_compare(context, gallery, plan or {}, items, calls, settle_ms, out_dir, viewport_w,
+                                compare if isinstance(compare, list) else None)
                 findings = ds["findings"]
                 out["unmatched"] = ds["unmatched"]
+                notes.extend(ds.get("notes") or [])
                 if ds.get("error"):
                     out["message"] = ds["error"]
     except Exception as exc:
@@ -2959,7 +3158,7 @@ def _ref_name(key: str) -> Tuple[str, str]:
             ", ".join(p[6:] for p in parts if p.startswith("state-")))
 
 
-def _ref_shot(page: Any, loc: Any, path: str) -> None:
+def _ref_shot(page: Any, loc: Any, path: str, pad: int = _CROP_PAD) -> None:
     """A gallery component framed like a page crop: its box plus _CROP_PAD on
     every side, so the two images of a same_style check show the element at
     the same scale with the same margin. Falls back to the bare element."""
@@ -2967,10 +3166,10 @@ def _ref_shot(page: Any, loc: Any, path: str) -> None:
         loc.scroll_into_view_if_needed(timeout=5000)
         bb = loc.bounding_box()
         if bb and bb["width"] > 0 and bb["height"] > 0:
-            x, y = max(0.0, bb["x"] - _CROP_PAD), max(0.0, bb["y"] - _CROP_PAD)
+            x, y = max(0.0, bb["x"] - pad), max(0.0, bb["y"] - pad)
             page.screenshot(path=path, clip={"x": x, "y": y,
-                                             "width": bb["x"] + bb["width"] + _CROP_PAD - x,
-                                             "height": bb["y"] + bb["height"] + _CROP_PAD - y})
+                                             "width": bb["x"] + bb["width"] + pad - x,
+                                             "height": bb["y"] + bb["height"] + pad - y})
             return
     except Exception:
         pass
@@ -3042,16 +3241,16 @@ def _capture(report: Dict[str, Any], ref: str) -> Optional[Dict[str, Any]]:
             "boxes": ix.get("%sBoxes" % side)}
 
 
-def _crop(path: str, box: Dict[str, float], viewport_w: int) -> Optional[bytes]:
+def _crop(path: str, box: Dict[str, float], viewport_w: int, pad: int = _CROP_PAD) -> Optional[bytes]:
     if not _PIL_OK:
         return None
     import io
     img = Image.open(path)
     scale = img.width / float(viewport_w or img.width)
-    l = max(0, int((box["x"] - _CROP_PAD) * scale))
-    t = max(0, int((box["y"] - _CROP_PAD) * scale))
-    r = min(img.width, int((box["x"] + box["width"] + _CROP_PAD) * scale))
-    b = min(img.height, int((box["y"] + box["height"] + _CROP_PAD) * scale))
+    l = max(0, int((box["x"] - pad) * scale))
+    t = max(0, int((box["y"] - pad) * scale))
+    r = min(img.width, int((box["x"] + box["width"] + pad) * scale))
+    b = min(img.height, int((box["y"] + box["height"] + pad) * scale))
     if r - l < 4 or b - t < 4:
         return None
     buf = io.BytesIO()
