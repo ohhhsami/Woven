@@ -11843,11 +11843,12 @@ body[data-wf-bulk-active="true"] .workflow-node-bulk-check { opacity: 1; }
   top: 0; left: 0;
   width: auto; height: auto;
 }
-/* Swap veil: a still picture of the screen a prototype frame showed, laid
-   over the frame while it reloads or changes between Play and Edit. It turns
+/* Swap veil: a still picture of the screen a prototype frame or an HTML asset
+   showed, laid over the frame while it reloads or changes between Play and
+   Edit. It turns
    visible only once it has drawn (it matches what is under it, so that step
    needs no fade) and fades out when the new screen is ready. */
-.workflow-node-iframe-scale > .workflow-node-iframe-ghost {
+.workflow-node-iframe-ghost {
   position: absolute;
   top: 0; left: 0;
   z-index: 1;
@@ -11857,14 +11858,16 @@ body[data-wf-bulk-active="true"] .workflow-node-bulk-check { opacity: 1; }
   pointer-events: none;
   opacity: 0;
 }
-.workflow-node-iframe-scale > .workflow-node-iframe-ghost[data-shown="true"] { opacity: 1; }
-.workflow-node-iframe-scale > .workflow-node-iframe-ghost[data-leaving="true"] {
+.workflow-node-iframe-ghost[data-shown="true"] { opacity: 1; }
+.workflow-node-iframe-ghost[data-leaving="true"] {
   opacity: 0;
   transition: opacity 0.22s ease;
 }
 .workflow-node-iframe-scale:not([data-lod="full"]) > .workflow-node-iframe-ghost { display: none; }
+.workflow-node-asset[data-lod="off"] .workflow-node-iframe-ghost,
+.workflow-node-asset[data-lod="far"] .workflow-node-iframe-ghost { display: none; }
 @media (prefers-reduced-motion: reduce) {
-  .workflow-node-iframe-scale > .workflow-node-iframe-ghost[data-leaving="true"] { transition: none; }
+  .workflow-node-iframe-ghost[data-leaving="true"] { transition: none; }
 }
 
 /* ─── v3.9 - Canvas LOD: progressive loading + zoom-out placeholders ───

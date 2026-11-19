@@ -102,7 +102,8 @@ script-free second iframe, class `workflow-node-iframe-ghost`). The picture
 turns visible once it has drawn, the swap runs under it, and it fades out when
 the new screen has landed: the authoring copy at rest, the replayed page in
 Play. A veil that is already up is kept, so a burst of refreshes shows one
-fade. A frame the level of detail has hidden gets no veil.
+fade. A frame the level of detail has hidden gets no veil. The veil is the
+`useFrameVeil` hook; an HTML asset node uses it too when its file changes.
 
 The title bar holds the architecture views menu (user flow, information
 architecture, timeline and screen flows) and zoom, with the prototype tools.

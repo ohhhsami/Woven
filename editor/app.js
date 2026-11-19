@@ -84497,6 +84497,67 @@ function protoEditSummary(op, doc) {
   return { kind: KIND[op.type] || op.type, named, detail: clip(detail, 120) };
 }
 
+// ── Swap veil ───────────────────────────────────────────────────────────
+// Replacing a frame's document paints blank first, and a prototype frame does
+// it twice in a row (the live page, then its authoring copy). So a still
+// picture of the screen the frame shows is laid over it before the swap and
+// fades out once the new screen has drawn. `veil()` resolves when the picture
+// covers the frame (at once when there is nothing to picture); a veil that is
+// already up is kept, so a burst of refreshes shows one fade. `unveilSoon`
+// is called when the new screen has arrived. Used by prototype frames and
+// HTML asset nodes; whiteboard items have no live frame.
+function useFrameVeil(frameRef) {
+  const ghostRef = useRef(null);      // { el, ready, timer, gone }
+  const genRef = useRef(0);
+  const unveil = useCallback(() => {
+    const g = ghostRef.current;
+    if (!g) return;
+    ghostRef.current = null;
+    g.gone = true;
+    clearTimeout(g.timer);
+    g.el.setAttribute("data-leaving", "true");
+    setTimeout(() => { try { g.el.remove(); } catch {} }, 260);
+  }, []);
+  // Give the new screen a moment to paint, then fade. A veil asked for again
+  // in that moment (the next refresh) stays up.
+  const unveilSoon = useCallback((ms) => {
+    const gen = genRef.current;
+    setTimeout(() => { if (genRef.current === gen) unveil(); }, ms == null ? 90 : ms);
+  }, [unveil]);
+  const veil = useCallback(() => {
+    genRef.current++;
+    const cur = ghostRef.current;
+    if (cur) {
+      clearTimeout(cur.timer);
+      cur.timer = setTimeout(unveil, 4000);
+      return cur.ready;
+    }
+    const f = frameRef.current;
+    let made = null;
+    try { if (f && f.parentNode && f.getClientRects().length) made = WovenEdit.ghost(f); } catch {}
+    if (!made) return Promise.resolve();
+    // The picture takes the frame's own box (layout size, then the same scale).
+    const el = made.el;
+    el.className = "workflow-node-iframe-ghost";
+    el.style.left = f.offsetLeft + "px";
+    el.style.top = f.offsetTop + "px";
+    el.style.width = f.offsetWidth + "px";
+    el.style.height = f.offsetHeight + "px";
+    el.style.transform = f.style.transform;
+    const g = { el, gone: false, timer: setTimeout(unveil, 4000), ready: null };
+    g.ready = made.ready.then((ok) => { if (ok && !g.gone) el.setAttribute("data-shown", "true"); });
+    ghostRef.current = g;
+    f.parentNode.appendChild(el);
+    return g.ready;
+  }, [unveil]);
+  useEffect(() => () => {
+    const g = ghostRef.current;
+    ghostRef.current = null;
+    if (g) { g.gone = true; clearTimeout(g.timer); try { g.el.remove(); } catch {} }
+  }, []);
+  return { veil, unveil, unveilSoon };
+}
+
 function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMove, onResize, onRemove, onChange, onDragStart, onDragEnd, onStartEdge, onIframeState, onExpose, onZoom, onToggleCode, codeOpen, onToggleComments, commentsOpen, onToggleUserTesting, userTestingOpen, hasPickedChild, allNodes, allEdges, onOpenCanvasFrames, onOpenPrototypeView, lodVisible, onSpawnFrame, onNotice, onDone }) {
   const [dragging, setDragging] = useState(false);
   const iframeRef = useRef(null);
@@ -84551,60 +84612,8 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
   // and avoids the contentWindow.location.reload() quirks with cached
   // Babel-transpiled <script type="text/babel"> blocks.
   const [nonce, setNonce] = useState(0);
-  // ── Swap veil ─────────────────────────────────────────────────────────
-  // A refresh, Play and Edit each replace the frame's document, some of them
-  // twice (the live page, then its authoring copy), and every replacement
-  // paints blank first. So a still picture of the screen the frame shows is
-  // laid over it before the swap and fades out once the new screen has
-  // drawn. `veil()` resolves when the picture covers the frame (at once when
-  // there is nothing to picture); a veil that is already up is kept, so a
-  // burst of refreshes shows one fade. Whiteboard items have no live frame,
-  // so this is a node-only effect.
-  const ghostRef = useRef(null);      // { el, ready, timer, gone }
-  const veilGenRef = useRef(0);
-  const unveil = useCallback(() => {
-    const g = ghostRef.current;
-    if (!g) return;
-    ghostRef.current = null;
-    g.gone = true;
-    clearTimeout(g.timer);
-    g.el.setAttribute("data-leaving", "true");
-    setTimeout(() => { try { g.el.remove(); } catch {} }, 260);
-  }, []);
-  // The new screen arrived: give it a moment to paint, then fade. A veil
-  // asked for again in that moment (the next refresh) stays up.
-  const unveilSoon = useCallback((ms) => {
-    const gen = veilGenRef.current;
-    setTimeout(() => { if (veilGenRef.current === gen) unveil(); }, ms == null ? 90 : ms);
-  }, [unveil]);
-  const veil = useCallback(() => {
-    veilGenRef.current++;
-    const cur = ghostRef.current;
-    if (cur) {
-      clearTimeout(cur.timer);
-      cur.timer = setTimeout(unveil, 4000);
-      return cur.ready;
-    }
-    const f = iframeRef.current;
-    let made = null;
-    try { if (f && f.parentNode && f.getClientRects().length) made = WovenEdit.ghost(f); } catch {}
-    if (!made) return Promise.resolve();
-    const el = made.el;
-    el.className = "workflow-node-iframe-ghost";
-    el.style.width = f.style.width;
-    el.style.height = f.style.height;
-    el.style.transform = f.style.transform;
-    const g = { el, gone: false, timer: setTimeout(unveil, 4000), ready: null };
-    g.ready = made.ready.then((ok) => { if (ok && !g.gone) el.setAttribute("data-shown", "true"); });
-    ghostRef.current = g;
-    f.parentNode.appendChild(el);
-    return g.ready;
-  }, [unveil]);
-  useEffect(() => () => {
-    const g = ghostRef.current;
-    ghostRef.current = null;
-    if (g) { g.gone = true; clearTimeout(g.timer); try { g.el.remove(); } catch {} }
-  }, []);
+  // Swap veil (see useFrameVeil): refresh, Play and Edit run under it.
+  const { veil, unveilSoon } = useFrameVeil(iframeRef);
   // Reload the frame (a remount) under the veil.
   const refreshFrame = useCallback(() => {
     const go = () => setNonce(n => n + 1);
@@ -88538,6 +88547,8 @@ function WorkflowAssetNode({ node, zoom, orphaned, selected, onSelect, replaceTa
   const mediaRef = useRef(null);           // <video> ref
   const lottieIframeRef = useRef(null);    // lottie player iframe ref
   const htmlIframeRef = useRef(null);      // html-asset iframe ref (device-class probe)
+  // A refresh of an HTML asset reloads its frame under the swap veil.
+  const { veil: veilHtml, unveil: unveilHtml, unveilSoon: unveilHtmlSoon } = useFrameVeil(htmlIframeRef);
   // thumbState: "ok" → render normally; "missing" → render a placeholder
   // (file doesn't exist yet - typical for a fresh user-created asset awaiting
   // its first Run). Resets whenever path or bust changes so a successful Run
@@ -88943,7 +88954,8 @@ function WorkflowAssetNode({ node, zoom, orphaned, selected, onSelect, replaceTa
           && window.__thPendingInspectorEdits.byNode[node.id]) || 0;
         if (pendingForNode > 0) return;
       } catch {}
-      setBust(b => b + 1);
+      const go = () => setBust(b => b + 1);
+      veilHtml().then(go, go);
     };
     window.addEventListener("th:asset-refresh", handler);
     return () => window.removeEventListener("th:asset-refresh", handler);
@@ -89379,8 +89391,8 @@ function WorkflowAssetNode({ node, zoom, orphaned, selected, onSelect, replaceTa
             ? "allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
             : "allow-scripts allow-same-origin"}
           data-asset-id=${node.id}
-          onLoad=${onHtmlIframeLoad}
-          onError=${() => setThumbState("missing")}
+          onLoad=${() => { onHtmlIframeLoad(); unveilHtmlSoon(160); }}
+          onError=${() => { unveilHtml(); setThumbState("missing"); }}
           style=${{
             width:  _htmlVP.w + "px",
             height: _htmlVP.h + "px",
@@ -89400,8 +89412,8 @@ function WorkflowAssetNode({ node, zoom, orphaned, selected, onSelect, replaceTa
           ? "allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
           : "allow-scripts allow-same-origin"}
         data-asset-id=${node.id}
-        onLoad=${onHtmlIframeLoad}
-        onError=${() => setThumbState("missing")}
+        onLoad=${() => { onHtmlIframeLoad(); unveilHtmlSoon(160); }}
+        onError=${() => { unveilHtml(); setThumbState("missing"); }}
       />
     `);
   } else if (kind === "font") {

@@ -33,11 +33,12 @@ document.getElementById('tab-b').onclick = () => show('panel-b');
 document.getElementById('save').onclick = () => { document.getElementById('out').textContent = 'Saved for ' + document.getElementById('name').value; };
 setTimeout(() => { document.getElementById('rows').innerHTML = '<li>Order 1</li><li>Order 2</li>'; }, 120);
 </script></body></html>`;
-const files = new Map([[from, page1]]);
+const widget = 'source/demo/widget.html';
+const files = new Map([[from, page1], [widget, '<!doctype html><html><body><h2 id="w">Widget</h2></body></html>']]);
 const data = { meta: { project: 'Frames fixture', prototype: 'demo', sourceRoot: '../source/demo/', sourceEntry: 'index.html' }, frames: [], arrows: [], entities: [], tokens: [], primitives: [], library: [] };
 const bootstrap = `
 function FramesFixture() {
-  const [data,setData]=useState({pan:{x:40,y:120},zoom:1,nodes:[{id:'proto-one',kind:'prototype',prototype:'demo',x:0,y:0,w:720,h:450}],edges:[],wb:[]});
+  const [data,setData]=useState({pan:{x:40,y:120},zoom:1,nodes:[{id:'proto-one',kind:'prototype',prototype:'demo',x:0,y:0,w:720,h:450},{id:'asset-one',kind:'asset',assetKind:'html',path:'source/demo/widget.html',name:'Widget',x:0,y:470,w:320,h:200}],edges:[],wb:[]});
   const selected=useRef(null), deleted=useRef(new Set()), deletedWb=useRef(new Set());
   window.fixtureData=data; window.fixtureSetData=setData;
   return html\`<\${WorkflowSurface} data=\${data} setData=\${setData} selectionRef=\${selected} deletedIdsRef=\${deleted} deletedWbIdsRef=\${deletedWb} history=\${[]} openKinds=\${[]} />\`;
@@ -191,7 +192,7 @@ const server = http.createServer(async (req, res) => {
       assert.equal(await page.locator('.workflow-node-top-actions[data-node-id="proto-one"] button[aria-label="' + name + '"]').count(), 1, name + ' floats while playing');
     assert.equal(await page.locator('button[aria-label="Detach this frame"]').count(), 0, 'no Detach while playing');
     await page.getByRole('button', { name: 'New frame from this screen' }).click();
-    const nodes = await page.evaluate(() => window.fixtureData.nodes);
+    const nodes = (await page.evaluate(() => window.fixtureData.nodes)).filter(n => n.kind === 'prototype');
     assert.equal(nodes.length, 2, 'New frame adds a prototype node');
     const spun = nodes[1];
     assert.equal(spun.kind, 'prototype'); assert.equal(spun.prototype, 'demo');
@@ -222,6 +223,34 @@ const server = http.createServer(async (req, res) => {
       return d && d.querySelector('meta[name="woven-authoring"]') && d.getElementById('out').textContent === 'Saved for Ada';
     }, null, { timeout: 8000 }).catch(() => assert.fail('a refreshed frame comes back on its pinned screen'));
     await veiled('Refresh', 'remount');
+    // An HTML asset node reloads under the same veil when its file changes.
+    await page.frameLocator('iframe[data-asset-id="asset-one"]').locator('#w').waitFor();
+    await page.evaluate(() => {
+      const log = window.__assetVeil = [];
+      new MutationObserver(list => {
+        for (const m of list) {
+          if (m.type === 'attributes' && m.target.classList.contains('workflow-node-iframe-ghost') && m.target.hasAttribute(m.attributeName)) log.push(m.attributeName === 'data-shown' ? 'shown' : 'leaving');
+          else if (m.type === 'childList') for (const a of m.addedNodes) if (a.nodeType === 1 && a.getAttribute('data-asset-id') === 'asset-one') log.push('remount');
+        }
+      }).observe(document.querySelector('.workflow-node[data-node-id="asset-one"]'), { subtree: true, childList: true, attributes: true, attributeFilter: ['data-shown', 'data-leaving'] });
+    });
+    const fit = await page.evaluate(() => new Promise(resolve => {
+      const node = document.querySelector('.workflow-node[data-node-id="asset-one"]');
+      const seen = new MutationObserver(() => {
+        const g = node.querySelector('.workflow-node-iframe-ghost[data-shown="true"]');
+        if (!g) return;
+        seen.disconnect();
+        const a = g.getBoundingClientRect(), b = node.querySelector('iframe[data-asset-id]').getBoundingClientRect();
+        resolve(Math.max(Math.abs(a.left - b.left), Math.abs(a.top - b.top), Math.abs(a.width - b.width), Math.abs(a.height - b.height)));
+      });
+      seen.observe(node, { subtree: true, attributes: true, attributeFilter: ['data-shown'] });
+      window.dispatchEvent(new CustomEvent('th:asset-refresh', { detail: { paths: ['source/demo/widget.html'] } }));
+    }));
+    assert.ok(fit < 1.5, 'the veil sits exactly on the asset frame (off by ' + fit + 'px)');
+    await page.waitForFunction(() => window.__assetVeil.includes('leaving') && !document.querySelector('.workflow-node[data-node-id="asset-one"] .workflow-node-iframe-ghost'), null, { timeout: 8000 })
+      .catch(() => assert.fail('asset refresh: the veil came up and went away'));
+    const assetLog = await page.evaluate(() => window.__assetVeil);
+    assert.deepEqual(assetLog, ['shown', 'remount', 'leaving'], 'asset refresh: old screen, reload, fade');
 
     // 6. The new frame rests on the state it was made from: the page's own code
     //    rebuilt it, typed value and all.
