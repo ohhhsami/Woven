@@ -95,6 +95,15 @@ prototype node next to this one pinned to the reached screen, so one prototype
 can be laid out as several frames, one per screen or use case. On a frame too
 narrow for the whole strip, Play, Edit, New frame, Detach and Apply remain.
 
+A frame never shows a blank between two screens. Before a refresh (a page
+file changed), Play or Edit replaces the frame's document, `veil()` lays a
+still picture of the current screen over the frame (`WovenEdit.ghost`, a
+script-free second iframe, class `workflow-node-iframe-ghost`). The picture
+turns visible once it has drawn, the swap runs under it, and it fades out when
+the new screen has landed: the authoring copy at rest, the replayed page in
+Play. A veil that is already up is kept, so a burst of refreshes shows one
+fade. A frame the level of detail has hidden gets no veil.
+
 The title bar holds the architecture views menu (user flow, information
 architecture, timeline and screen flows) and zoom, with the prototype tools.
 On a narrow frame the label and the device toggle go first, then that cluster

@@ -163,6 +163,46 @@
       return fallback.startsWith('source/') ? fallback : null;
     } catch { return null; }
   }
+  // Makes a parsed page a still picture of itself: no scripts, no handlers,
+  // no refresh, animations and transitions held.
+  function inert(parsed, baseURI) {
+    parsed.querySelectorAll('script:not([type="application/json"]), meta[http-equiv="refresh"]').forEach(n => n.remove());
+    parsed.querySelectorAll('*').forEach(n => {
+      for (const a of Array.from(n.attributes)) if (/^on/i.test(a.name)) n.removeAttribute(a.name);
+    });
+    if (!parsed.querySelector('base')) {
+      const base = parsed.createElement('base'); base.href = baseURI; parsed.head.prepend(base);
+    }
+    const policy = parsed.createElement('meta'); policy.httpEquiv = 'Content-Security-Policy'; policy.content = "script-src 'none'";
+    parsed.head.prepend(policy);
+    const freeze = parsed.createElement('style'); freeze.setAttribute('data-woven-authoring-style', '');
+    freeze.textContent = '*{animation-play-state:paused!important;transition:none!important}'; parsed.head.append(freeze);
+  }
+  // A still picture of what the frame shows now, as a second iframe the caller
+  // lays over the frame while the frame loads something else. It is not an
+  // authoring copy (no marker, no edit session). `ready` resolves true once
+  // the picture has drawn, false if it did not load in time.
+  function ghost(frame) {
+    let doc = null;
+    try { doc = frame.contentDocument; } catch {}
+    if (!doc?.body || doc.location.href === 'about:blank') return null;
+    const taken = capture(doc);
+    const parsed = new doc.defaultView.DOMParser().parseFromString(taken.html, 'text/html');
+    inert(parsed, doc.baseURI);
+    parsed.querySelectorAll('meta[name="woven-authoring"], meta[name="woven-authoring-url"]').forEach(n => n.remove());
+    const el = root.document.createElement('iframe');
+    el.setAttribute('aria-hidden', 'true'); el.tabIndex = -1;
+    const ready = new Promise(resolve => {
+      const timer = setTimeout(() => resolve(false), 1500);
+      el.addEventListener('load', () => {
+        clearTimeout(timer);
+        try { hydrate(el.contentDocument, taken.anims, true); } catch {}
+        resolve(true);
+      }, { once: true });
+    });
+    el.setAttribute('srcdoc', '<!doctype html>' + parsed.documentElement.outerHTML);
+    return { el, ready };
+  }
   // `seed` (optional): serialized HTML of another live view of the same page,
   // so the authoring copy starts from the state the user was looking at.
   function isolate(frame, path, apiUrl, seed) {
@@ -173,20 +213,11 @@
     if (!state.dirty) state.matchWarnings = doc.defaultView.__wovenEditConflicts || [];
     const taken = state.dirty || seed ? null : capture(doc);
     const parsed = new doc.defaultView.DOMParser().parseFromString(state.dirty ? state.snapshot : (seed || taken.html), 'text/html');
-    parsed.querySelectorAll('script:not([type="application/json"]), meta[http-equiv="refresh"]').forEach(n => n.remove());
-    parsed.querySelectorAll('*').forEach(n => {
-      for (const a of Array.from(n.attributes)) if (/^on/i.test(a.name)) n.removeAttribute(a.name);
-    });
-    if (!parsed.querySelector('base')) {
-      const base = parsed.createElement('base'); base.href = doc.baseURI; parsed.head.prepend(base);
-    }
-    const policy = parsed.createElement('meta'); policy.httpEquiv = 'Content-Security-Policy'; policy.content = "script-src 'none'";
+    inert(parsed, doc.baseURI);
     const marker = parsed.createElement('meta'); marker.name = 'woven-authoring'; marker.content = path;
     const address = parsed.createElement('meta'); address.name = 'woven-authoring-url';
     address.content = doc.location.pathname + doc.location.search + doc.location.hash;
-    parsed.head.prepend(policy, marker, address);
-    const freeze = parsed.createElement('style'); freeze.setAttribute('data-woven-authoring-style', '');
-    freeze.textContent = '*{animation-play-state:paused!important;transition:none!important}'; parsed.head.append(freeze);
+    parsed.head.prepend(marker, address);
     const originalCanvases = [...doc.querySelectorAll('canvas')];
     [...parsed.querySelectorAll('canvas')].forEach((canvas, i) => {
       try { const img = parsed.createElement('img'); img.src = originalCanvases[i].toDataURL(); img.width = originalCanvases[i].width; img.height = originalCanvases[i].height; img.alt = 'Canvas preview'; canvas.replaceWith(img); } catch {}
@@ -756,6 +787,6 @@
   root.WovenEdit = { ID, uid, identify, selector, cleanClone, isTextInput, copy, setClipboard, readResponse,
     retry: doc => !docs.get(doc)?.baselineReady ? docs.get(doc)?.retry?.() : Promise.resolve(),
     getClipboard: () => clipboard, paste, applyStyles, styleErrors, sizing, sizeMode, dimension, sizingNote, OVERFLOW, overflowMode, overflowNote, move, variables, modes, bind, stage, save, digest,
-    state: doc => docs.get(doc), serialize, capture, liveUrl, restore, sourcePath, isolate, release, history, discard, forget, readSource, download, reload };
+    state: doc => docs.get(doc), serialize, capture, liveUrl, restore, sourcePath, isolate, ghost, release, history, discard, forget, readSource, download, reload };
   if (typeof module !== "undefined") module.exports = root.WovenEdit;
 })(typeof window !== "undefined" ? window : globalThis);

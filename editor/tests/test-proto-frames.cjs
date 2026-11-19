@@ -147,6 +147,28 @@ const server = http.createServer(async (req, res) => {
     assert.ok(Math.abs(pickedBox.left - leftBox.left) <= 2, 'the left bar keeps its left edge when an element is picked: ' + pickedBox.left + ' vs ' + leftBox.left);
     await page.keyboard.press('Escape');
 
+    // The swap veil: each time the first frame changes its document, a still
+    // picture of the old screen must cover it first and fade out after.
+    await page.evaluate(() => {
+      const log = window.__veilLog = [];
+      const mine = n => n.parentNode && n.parentNode.querySelector('iframe[data-prototype-id="proto-one"]');
+      new MutationObserver(list => {
+        for (const m of list) {
+          const n = m.target;
+          if (m.type === 'attributes' && n.classList.contains('workflow-node-iframe-ghost') && mine(n) && n.hasAttribute(m.attributeName)) log.push(m.attributeName === 'data-shown' ? 'shown' : 'leaving');
+          else if (m.type === 'attributes' && m.attributeName === 'srcdoc' && n.getAttribute('data-prototype-id') === 'proto-one') log.push('swap');
+          else if (m.type === 'childList') for (const a of m.addedNodes) if (a.nodeType === 1 && a.getAttribute('data-prototype-id') === 'proto-one') log.push('remount');
+        }
+      }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-shown', 'data-leaving', 'srcdoc'] });
+    });
+    const veiled = async (what, change) => {
+      await page.waitForFunction(() => window.__veilLog.includes('leaving') && !document.querySelector('.workflow-node-iframe-ghost'), null, { timeout: 8000 })
+        .catch(() => assert.fail(what + ': the veil came up and went away'));
+      const log = await page.evaluate(() => window.__veilLog.splice(0));
+      assert.ok(log.indexOf('shown') >= 0 && log.indexOf('shown') < log.indexOf(change), what + ': the old screen covers the frame before it changes (' + log.join(' ') + ')');
+      assert.ok(log.lastIndexOf('leaving') > log.lastIndexOf(change), what + ': the veil lifts after the last change (' + log.join(' ') + ')');
+    };
+
     // 3. Play: the live page, from the pinned screen.
     await page.locator('.workflow-node[data-node-id="proto-one"]').click({ position: { x: 360, y: 300 } });
     await page.waitForFunction(() => document.querySelector('.workflow-node[data-node-id="proto-one"]').getAttribute('data-selected') === 'true');
@@ -156,6 +178,7 @@ const server = http.createServer(async (req, res) => {
       return d && d.readyState === 'complete' && d.location.protocol !== 'about:' && !d.querySelector('meta[name="woven-authoring"]');
     });
     assert.equal(await page.locator('.workflow-node[data-node-id="proto-one"]').getAttribute('data-playing'), 'true');
+    await veiled('Play', 'swap');
     await page.waitForTimeout(250);
     await one.locator('#tab-b').click();
     await one.locator('#name').pressSequentially('Ada');
@@ -190,6 +213,15 @@ const server = http.createServer(async (req, res) => {
     assert.equal(await page.locator('.workflow-node[data-node-id="proto-one"]').getAttribute('data-playing'), 'false');
     const onePin = (await page.evaluate(() => window.fixtureData.nodes))[0].lockedState;
     assert.deepEqual(onePin.steps.map(s => s.t), ['click', 'input', 'click'], 'Stop pins the steps that lead to the reached screen');
+    await veiled('Edit', 'swap');
+    // A change to the page reloads the frame under the same veil.
+    await page.evaluate(p => window.dispatchEvent(new CustomEvent('th:asset-refresh', { detail: { paths: [p] } })), from);
+    await page.waitForFunction(() => window.__veilLog.includes('remount'));
+    await page.waitForFunction(() => {
+      const d = document.querySelector('iframe[data-prototype-id="proto-one"]').contentDocument;
+      return d && d.querySelector('meta[name="woven-authoring"]') && d.getElementById('out').textContent === 'Saved for Ada';
+    }, null, { timeout: 8000 }).catch(() => assert.fail('a refreshed frame comes back on its pinned screen'));
+    await veiled('Refresh', 'remount');
 
     // 6. The new frame rests on the state it was made from: the page's own code
     //    rebuilt it, typed value and all.

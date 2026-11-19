@@ -84551,6 +84551,65 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
   // and avoids the contentWindow.location.reload() quirks with cached
   // Babel-transpiled <script type="text/babel"> blocks.
   const [nonce, setNonce] = useState(0);
+  // ── Swap veil ─────────────────────────────────────────────────────────
+  // A refresh, Play and Edit each replace the frame's document, some of them
+  // twice (the live page, then its authoring copy), and every replacement
+  // paints blank first. So a still picture of the screen the frame shows is
+  // laid over it before the swap and fades out once the new screen has
+  // drawn. `veil()` resolves when the picture covers the frame (at once when
+  // there is nothing to picture); a veil that is already up is kept, so a
+  // burst of refreshes shows one fade. Whiteboard items have no live frame,
+  // so this is a node-only effect.
+  const ghostRef = useRef(null);      // { el, ready, timer, gone }
+  const veilGenRef = useRef(0);
+  const unveil = useCallback(() => {
+    const g = ghostRef.current;
+    if (!g) return;
+    ghostRef.current = null;
+    g.gone = true;
+    clearTimeout(g.timer);
+    g.el.setAttribute("data-leaving", "true");
+    setTimeout(() => { try { g.el.remove(); } catch {} }, 260);
+  }, []);
+  // The new screen arrived: give it a moment to paint, then fade. A veil
+  // asked for again in that moment (the next refresh) stays up.
+  const unveilSoon = useCallback((ms) => {
+    const gen = veilGenRef.current;
+    setTimeout(() => { if (veilGenRef.current === gen) unveil(); }, ms == null ? 90 : ms);
+  }, [unveil]);
+  const veil = useCallback(() => {
+    veilGenRef.current++;
+    const cur = ghostRef.current;
+    if (cur) {
+      clearTimeout(cur.timer);
+      cur.timer = setTimeout(unveil, 4000);
+      return cur.ready;
+    }
+    const f = iframeRef.current;
+    let made = null;
+    try { if (f && f.parentNode && f.getClientRects().length) made = WovenEdit.ghost(f); } catch {}
+    if (!made) return Promise.resolve();
+    const el = made.el;
+    el.className = "workflow-node-iframe-ghost";
+    el.style.width = f.style.width;
+    el.style.height = f.style.height;
+    el.style.transform = f.style.transform;
+    const g = { el, gone: false, timer: setTimeout(unveil, 4000), ready: null };
+    g.ready = made.ready.then((ok) => { if (ok && !g.gone) el.setAttribute("data-shown", "true"); });
+    ghostRef.current = g;
+    f.parentNode.appendChild(el);
+    return g.ready;
+  }, [unveil]);
+  useEffect(() => () => {
+    const g = ghostRef.current;
+    ghostRef.current = null;
+    if (g) { g.gone = true; clearTimeout(g.timer); try { g.el.remove(); } catch {} }
+  }, []);
+  // Reload the frame (a remount) under the veil.
+  const refreshFrame = useCallback(() => {
+    const go = () => setNonce(n => n + 1);
+    veil().then(go, go);
+  }, [veil]);
   // A remount (new nonce) loads the frame's CURRENT pin. Between remounts the
   // value never changes, so React never re-sets `src` on a living iframe:
   // every other navigation (Play, Stop, a new pin) is done by hand in goPin.
@@ -84683,11 +84742,11 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
           && window.__thPendingInspectorEdits.byNode[node.id]) || 0;
         if (pendingForNode > 0) return;
       } catch {}
-      setNonce(n => n + 1);
+      refreshFrame();
     };
     window.addEventListener("th:asset-refresh", handler);
     return () => window.removeEventListener("th:asset-refresh", handler);
-  }, [node.exposedAssets, node.lockedState]);
+  }, [node.exposedAssets, node.lockedState, refreshFrame]);
 
   // Track the iframe's live URL state. Fires on load + hashchange +
   // popstate inside the iframe. Reports up to the surface for orphan-map
@@ -85232,7 +85291,10 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
       let win, doc;
       try { win = f.contentWindow; doc = f.contentDocument; } catch { return; }
       if (!win || !doc || !doc.body || doc.location.href === "about:blank") return;
-      if (doc.querySelector('meta[name="woven-authoring"]')) return;   // the authoring copy itself
+      if (doc.querySelector('meta[name="woven-authoring"]')) {         // the authoring copy itself
+        if (!playingRef.current) unveilSoon();                         // the screen to edit has landed
+        return;
+      }
       if (doc.__wfArrived) return;
       doc.__wfArrived = true;
       const my = ++token;
@@ -85260,7 +85322,7 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
         return rec;
       };
       // A playing page the user walked to: nothing to replay, record at once.
-      if (playingRef.current && !steps.length) { setReplayMiss(null); startRecording([]); return; }
+      if (playingRef.current && !steps.length) { setReplayMiss(null); startRecording([]); unveilSoon(); return; }
       // A playing page records from the start: the replay's presses are not
       // trusted events, so only the user's are added, after the pin's steps.
       // Presses made while the replay still ran used to be lost.
@@ -85273,10 +85335,14 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
         if (playingRef.current) {
           if (early && recorderRef.current === early) early.setSeed(steps.slice(0, res.done));
           else startRecording(steps.slice(0, res.done));
+          unveilSoon();
           return;
         }
         f.__wfHold = false;
         window.dispatchEvent(new Event("th:pick-hosts-changed"));
+        // The authoring copy follows and lifts the veil when it lands. A frame
+        // nothing isolates (an embedded canvas) lifts it here instead.
+        unveilSoon(1200);
       });
     };
     f.addEventListener("load", arrive);
@@ -85297,21 +85363,26 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
     window.dispatchEvent(new Event("th:pick-hosts-changed"));
     navHistRef.current = { past: [], future: [], current: null };
     suppressNavTrackRef.current = true;
-    try {
-      if (f.hasAttribute("srcdoc")) {
-        if (f.getAttribute("src") !== url) f.setAttribute("src", url);
-        f.removeAttribute("srcdoc");
-        return;
-      }
-      const win = f.contentWindow;
-      const cur = new URL(win.location.href);
-      const next = new URL(url, window.location.href);
-      if (cur.pathname === next.pathname && cur.search === next.search) {
-        if (cur.hash !== next.hash) win.location.replace(next.href);
-        win.location.reload();
-      } else win.location.replace(next.href);
-    } catch { try { f.setAttribute("src", url); } catch {} }
-  }, [branch, nonce]);
+    // The swap waits for the veil, so the old screen stays up until then.
+    const swap = () => {
+      if (iframeRef.current !== f) return;   // remounted meanwhile: the new frame loads the pin itself
+      try {
+        if (f.hasAttribute("srcdoc")) {
+          if (f.getAttribute("src") !== url) f.setAttribute("src", url);
+          f.removeAttribute("srcdoc");
+          return;
+        }
+        const win = f.contentWindow;
+        const cur = new URL(win.location.href);
+        const next = new URL(url, window.location.href);
+        if (cur.pathname === next.pathname && cur.search === next.search) {
+          if (cur.hash !== next.hash) win.location.replace(next.href);
+          win.location.reload();
+        } else win.location.replace(next.href);
+      } catch { try { f.setAttribute("src", url); } catch {} }
+    };
+    veil().then(swap, swap);
+  }, [branch, nonce, veil]);
 
   // Unsaved edits on this frame: Play, Detach and Apply all work from the saved page.
   const frameDirty = useCallback(() => {
@@ -85359,6 +85430,7 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
       if (d && d.__wfArrived && recorderRef.current && replayingRef.current !== d && d.readyState === "complete") liveDoc = d;
     } catch {}
     if (liveDoc && reached && !offCopy) {
+      veil();   // the running page stays in view while its authoring copy loads
       try { recorderRef.current.stop(); } catch {}
       recorderRef.current = null;
       navHistRef.current = { past: [], future: [], current: null };
@@ -85504,7 +85576,7 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ path: detachedPath, html: saved, overwrite: true, project: activeProjectId() }),
           });
-          if (r.ok) { PROTO_DETACHED_STASH.delete(detachedPath); if (!cancelled) setNonce(n => n + 1); return; }
+          if (r.ok) { PROTO_DETACHED_STASH.delete(detachedPath); if (!cancelled) refreshFrame(); return; }
         } catch {}
       }
       if (cancelled || !nodeRef.current.detached || nodeRef.current.detached.path !== detachedPath) return;
