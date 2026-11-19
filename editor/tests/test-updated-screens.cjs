@@ -108,9 +108,21 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
     const touched = ['source/sample/index.html', 'source/sample/orders.html', 'source/sample/settings.html', 'source/sample/partial.html', 'source/sample/styles.css'];
     //    While it runs, the avatar on the frame shows what the last write
     //    holds, element by element, with a shimmer row for what comes next.
-    const writing = { path: 'source/sample/index.html', seq: 1, tags: [['nav', ''], ['h1', 'Orders'], ['input', 'text'], ['input', 'checkbox'], ['button', 'Save'], ['img', ''], ['p', '']] };
-    runs = [run({ touchedPaths: touched, writing })];
+    //    The write grows while the model types it: first three elements and
+    //    a half-typed button, then the rest under the same id.
+    const all = [['nav', ''], ['h1', 'Orders'], ['input', 'text'], ['input', 'checkbox'], ['button', 'Save'], ['img', ''], ['p', '']];
     const card = '.workflow-agent-badge .aab-build';
+    runs = [run({ touchedPaths: touched, writing: { path: 'source/sample/index.html', id: 1, n: 3, tags: all.slice(0, 3), partial: 'input' } })];
+    await page.waitForFunction((sel) => document.querySelectorAll(sel + ' .aab-build-row:not(.aab-build-next)').length === 3
+      && document.querySelector(sel + ' .aab-build-next').getAttribute('data-shape') === 'field', card, { timeout: 9000 })
+      .catch(() => assert.fail('the half-typed element shows as a placeholder of its kind'));
+    assert.equal(await page.locator(card + ' .aab-build-next .aab-build-tag').textContent(), 'input');
+    // A pushed update (the canvas event stream) lands without waiting for the poll.
+    await page.evaluate((tags) => wfWritingPush('run-1', { path: 'source/sample/index.html', id: 1, n: 4, tags, partial: 'button' }), all.slice(0, 4));
+    await page.waitForFunction((sel) => document.querySelector(sel + ' .aab-build-next').getAttribute('data-shape') === 'button', card, { timeout: 1200 })
+      .catch(() => assert.fail('a pushed update is drawn at once'));
+    const writing = { path: 'source/sample/index.html', id: 1, n: 7, tags: all, partial: '' };
+    runs = [run({ touchedPaths: touched, writing })];
     await page.waitForFunction((sel) => {
       const rows = [...document.querySelectorAll(sel + ' .aab-build-row:not(.aab-build-next)')];
       return rows.length === 5 && rows[4].getAttribute('data-kind') === 'text';

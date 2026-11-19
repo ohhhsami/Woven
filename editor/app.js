@@ -38717,6 +38717,14 @@ function WorkflowCanvas() {
           }
         } catch {}
       });
+      // What an agent is typing into a file right now (avatar preview).
+      es.addEventListener("agent-writing", (e) => {
+        refreshLiveness();
+        try {
+          const d = JSON.parse(e.data || "{}");
+          wfWritingPush(d.runId, d.writing);
+        } catch {}
+      });
       es.addEventListener("asset-changed", (e) => {
         refreshLiveness();
         let paths = [];
@@ -109403,15 +109411,34 @@ function workflowNodeIsWorking(n, chatBusy, activeProto, workingPaths) {
 }
 
 /* What the working agents are writing, for the avatar's preview. The daemon
-   reports each live run's last file write as an outline (`writing` on
-   /__runs: path, seq, [tag, hint] pairs, see editor/write_outline.py). The
-   poll below publishes the list here; the avatar layer redraws on the event. */
+   reports each live run's file write as an outline (see
+   editor/write_outline.py): `{ path, id, tags, n, partial }`, where one write
+   keeps one `id` while it grows, `n` counts its elements so far, `tags` is
+   their tail as [tag, hint] pairs and `partial` names the element that is
+   half typed. It arrives two ways: pushed on the canvas event stream while
+   the model types (`agent-writing`, Claude runtime), and on every /__runs
+   poll (all runtimes, and the catch-up after a reconnect). Both publish
+   here; the avatar layer redraws on the event. */
 let _wfWriting = [];
+function wfWritingEntry(runId, w) {
+  if (!runId || !w || !w.path || !Array.isArray(w.tags) || (!w.tags.length && !w.partial)) return null;
+  const n = typeof w.n === "number" ? w.n : w.tags.length;
+  return { runId, path: w.path, id: w.id || 0, seq: (w.id || 0) * 100000 + n, tags: w.tags, n, partial: w.partial || "" };
+}
 function wfWritingPublish(list) {
-  const key = (l) => l.map(w => w.runId + ":" + w.seq).join(",");
+  const key = (l) => l.map(w => w.runId + ":" + w.seq + ":" + w.partial).join(",");
   if (key(list) === key(_wfWriting)) return;
   _wfWriting = list;
   try { window.dispatchEvent(new Event("th:agent-writing")); } catch {}
+}
+// One pushed update: replaces that run's entry, never with an older one (a
+// poll answer and a push can cross).
+function wfWritingPush(runId, w) {
+  const one = wfWritingEntry(runId, w);
+  if (!one) return;
+  const old = _wfWriting.find(x => x.runId === runId);
+  if (old && old.seq > one.seq) return;
+  wfWritingPublish([..._wfWriting.filter(x => x.runId !== runId), one]);
 }
 // The write a node's avatar should show: the newest one whose file the node
 // holds. A prototype frame shows a page write only when it is on that page,
@@ -109448,36 +109475,46 @@ function aabBuildKind(tag, hint, alone) {
   return "box";
 }
 const AAB_BUILD_ROWS = 5;
-/* The avatar's preview: the elements of the agent's last write, shown one at
-   a time as small placeholders in a card above the diamond, with a shimmer
-   row under them while the agent is still at work (the next write has not
-   arrived yet). CSS only, no frame loop. */
+/* The avatar's preview: the elements of the write the agent is making, added
+   one at a time as small placeholders in a card above the diamond. The last
+   row is the element being typed now, drawn as a shimmer in the shape of its
+   kind (so a button reads as a button before it is finished), or a plain
+   shimmer while nothing is known yet. One write keeps its id while it grows:
+   only the elements not yet queued are added. CSS only, no frame loop. */
 function AabBuild({ writing, working }) {
   const [rows, setRows] = useState([]);
   const [pending, setPending] = useState(0);
   const queueRef = useRef([]);
-  const seenRef = useRef("");
+  const writeRef = useRef({ key: "", queued: 0 });
+  const timerRef = useRef(0);
   const nRef = useRef(0);
-  const key = writing ? writing.runId + ":" + writing.seq : "";
+  const key = writing ? writing.runId + ":" + writing.id : "";
+  const n = writing ? writing.n : 0;
   useEffect(() => {
-    if (!writing || !key || seenRef.current === key) return;
-    seenRef.current = key;
-    const alone = writing.tags.length === 1;
-    queueRef.current = writing.tags.map(([tag, hint]) => ({ tag, hint: hint || "", kind: aabBuildKind(tag, hint || "", alone) }));
+    if (!writing || !key) return;
+    if (writeRef.current.key !== key) writeRef.current = { key, queued: 0 };
+    const fresh = Math.min(n - writeRef.current.queued, writing.tags.length);
+    writeRef.current.queued = n;
+    if (fresh <= 0) return;
+    const alone = n === 1;
+    for (const [tag, hint] of writing.tags.slice(-fresh)) queueRef.current.push({ tag, hint: hint || "", kind: aabBuildKind(tag, hint || "", alone) });
     setPending(queueRef.current.length);
-    // A long write is shown faster, so the preview never runs far behind.
-    const step = Math.max(70, Math.min(260, Math.round(5000 / queueRef.current.length)));
-    const id = setInterval(() => {
+    const pump = () => {
       const next = queueRef.current.shift();
-      if (!next) { clearInterval(id); return; }
+      if (!next) { timerRef.current = 0; return; }
       next.n = ++nRef.current;
       setRows(r => [...r, next].slice(-AAB_BUILD_ROWS));
       setPending(queueRef.current.length);
-      if (!queueRef.current.length) clearInterval(id);
-    }, step);
-    return () => clearInterval(id);
-  }, [key]);
-  if (!working || (!rows.length && !pending)) return null;
+      // A long backlog is shown faster, so the card never runs far behind.
+      timerRef.current = queueRef.current.length
+        ? setTimeout(pump, Math.max(60, Math.min(240, Math.round(1400 / queueRef.current.length))))
+        : 0;
+    };
+    if (!timerRef.current) timerRef.current = setTimeout(pump, 40);
+  }, [key, n]);
+  useEffect(() => () => { clearTimeout(timerRef.current); timerRef.current = 0; }, []);
+  const partial = (writing && !pending && writing.partial) || "";
+  if (!working || (!rows.length && !pending && !partial)) return null;
   const file = writing ? writing.path.split("/").pop() : "";
   return html`<div className="aab-build" aria-hidden="true">
     ${file ? html`<div className="aab-build-file">${file}</div>` : null}
@@ -109485,8 +109522,8 @@ function AabBuild({ writing, working }) {
       <span className="aab-build-tag">${r.tag}</span>
       <span className="aab-build-shape">${r.kind === "heading" || r.kind === "button" || r.kind === "text" ? r.hint : ""}</span>
     </div>`)}
-    <div className="aab-build-row aab-build-next" data-kind="next">
-      <span className="aab-build-tag">${pending ? "+" + pending : ""}</span>
+    <div className="aab-build-row aab-build-next" data-kind="next" data-shape=${partial ? aabBuildKind(partial, "", false) : ""}>
+      <span className="aab-build-tag">${partial || (pending ? "+" + pending : "")}</span>
       <span className="aab-build-shape"></span>
     </div>
   </div>`;
@@ -109547,7 +109584,8 @@ function useWorkflowWorkingPaths(onTurnEnd) {
           if (proj && run.project && run.project !== proj) continue;
           for (const p of (run.touchedPaths || [])) if (p) set.add(p);
           const w = run.writing;
-          if (w && w.path && Array.isArray(w.tags) && w.tags.length) writing.push({ runId: run.runId, path: w.path, seq: w.seq || 0, tags: w.tags });
+          const one = wfWritingEntry(run.runId, w);
+          if (one) writing.push(one);
         }
         wfWritingPublish(writing);
         setPaths(prev =>

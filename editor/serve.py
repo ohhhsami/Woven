@@ -9022,6 +9022,9 @@ AGENT_DEFS = {
             "--input-format", "stream-json",
             "--output-format", "stream-json",
             "--verbose",
+            # The tool input as it is typed, for the canvas avatar's live
+            # preview. The reader loop consumes these frames itself.
+            "--include-partial-messages",
             "--disallowedTools", "AskUserQuestion",
         ],
         "permission_flag": "--permission-mode",
@@ -9748,6 +9751,37 @@ def _sanitize_wb_items(items):
         seen.add(wid)
         clean.append(entry)
     return clean
+
+
+def _run_writing_set(state, tool_use_id, file_path, tags, partial) -> None:
+    """Record what a run is writing (see write_outline.py) and tell the
+    canvases of its project. One write keeps one `id` from its first typed
+    piece to the complete call, so the canvas adds to the same card; `n` is
+    the count of elements so far and `tags` their tail."""
+    if not file_path or (not tags and not partial):
+        return
+    try:
+        rel = os.path.relpath(file_path, state.project_root)
+    except Exception:
+        return
+    if not rel or rel.startswith(".."):
+        return
+    cur = state.writing or {}
+    same = bool(tool_use_id) and cur.get("toolUseId") == tool_use_id
+    writing = {
+        "path": rel, "toolUseId": tool_use_id,
+        "id": (cur.get("id") or 0) + (0 if same else 1),
+        "tags": list(tags[-write_outline.MAX_TAGS:]), "n": len(tags), "partial": partial or "",
+    }
+    state.writing = writing
+    project_id = getattr(state, "project_id", None)
+    if not project_id:
+        return
+    with WORKFLOW_WAITERS_LOCK:
+        waiters = list(WORKFLOW_WAITERS.get(project_id) or [])
+    for w in waiters:
+        try: w.push("agent-writing", {"runId": state.run_id, "writing": writing})
+        except Exception: pass
 
 
 def _broadcast_asset_change(project_id: str, paths) -> None:
@@ -12936,10 +12970,12 @@ class RunState:
                  # ({buf, screens}, see updated_screens.py). /__runs reports
                  # the list so the canvas can show them.
                  "updated_screens",
-                 # The last file write of the turn as an outline
-                 # ({path, seq, tags}, see write_outline.py): the canvas
-                 # draws it above the working avatar.
+                 # The file write in progress or just made, as an outline
+                 # ({path, id, toolUseId, tags, n, partial}, see
+                 # write_outline.py): the canvas draws it above the working
+                 # avatar. `write_stream` holds the half-typed tool calls.
                  "writing",
+                 "write_stream",
                  # "waiting on YOU to pick a card" - see _gate_feed. Folded
                  # forward one event at a time by append(); rebuilt wholesale
                  # by _gate_recompute for rehydrated runs. gate_tail is the
@@ -12993,6 +13029,7 @@ class RunState:
         self.gate_tail = ""
         self.updated_screens = updated_screens.new_tracker()
         self.writing = None
+        self.write_stream = write_outline.stream_new()
         self.activity_seq = -1
         self.exit_settled = threading.Event()
         self.exit_settled.set()     # no drain yet; _drain_stdout clears it
@@ -15640,6 +15677,18 @@ def _drain_stdout_body(state: "RunState") -> None:
                 continue
             if state.agent_id == "claude" and _ctx_usage_take(state, frame):
                 continue
+            # Partial frames (--include-partial-messages) feed the avatar's
+            # live preview and NOTHING else: the complete assistant frame
+            # still carries the turn, so these never become run events (one
+            # per token would flood the event log and the chat file).
+            if isinstance(frame, dict) and frame.get("type") == "stream_event":
+                try:
+                    _upd = write_outline.stream_feed(state.write_stream, frame, time.time())
+                    if _upd:
+                        _run_writing_set(state, _upd["toolUseId"], _upd["path"], _upd["tags"], _upd["partial"])
+                except Exception:
+                    pass
+                continue
             _events = _oc_parser.feed(frame) if _oc_parser else _normalize_frame(state.agent_id, frame)
             _stale = (state._compact_epoch != _epoch)
             for ev in _events:
@@ -15689,14 +15738,10 @@ def _drain_stdout_body(state: "RunState") -> None:
                         if _rel and not _rel.startswith("..") and _rel not in state.touched_paths:
                             state.touched_paths.append(_rel)
                         # What that write holds, for the avatar's preview.
-                        if _rel and not _rel.startswith(".."):
-                            try:
-                                _tags = write_outline.outline(ev.get("name"), _inp)
-                                if _tags:
-                                    state.writing = {"path": _rel, "tags": _tags,
-                                                     "seq": ((state.writing or {}).get("seq") or 0) + 1}
-                            except Exception:
-                                pass
+                        try:
+                            _run_writing_set(state, ev.get("id"), _fp, write_outline.outline(ev.get("name"), _inp), "")
+                        except Exception:
+                            pass
                 # Turn lifecycle tracking - distinct from process lifecycle.
                 if ev.get("type") == "status" and not ev.get("sidechain"):
                     if ev.get("label") in ("done", "error"):
