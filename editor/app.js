@@ -68981,6 +68981,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
                 if (typeof h === "number" && h > 0) patch.h = h;
                 updateWbItem(id, patch);
               }}
+              onMeasure=${(id, h) => updateWbItem(id, { h })}
               onCommitLabel=${(id, idx, t) => commitWbArrowLabel(id, idx, t)}
               onLabelDown=${(e, id, idx) => wbLabelPointerDown(e, id, idx)}
               onEditDone=${(id) => {
@@ -111168,8 +111169,30 @@ function WorkflowEdgesLayer({ nodes, edges, orphanMap, pendingEdge, selectedEdge
 // clipped by the item's bbox-sized svg.
 const WB_SVG_PAD = 24;
 
-function WorkflowWbItem({ item, selected, editing, editingLabelIdx, zoom, paintZ, onCommitText, onCommitLabel, onLabelDown, onEditDone, minHeadPx }) {
+function WorkflowWbItem({ item, selected, editing, editingLabelIdx, zoom, paintZ, onCommitText, onCommitLabel, onLabelDown, onEditDone, onMeasure, minHeadPx }) {
   const c = wbColorCSS(item.color);
+  // A text item is auto-height: the DOM wraps freely, but the selection box,
+  // marquee and snapping read the cached item.h. That cache goes stale when
+  // anything but an edit commit changes the wrap (width, font size, weight,
+  // text written by an agent, a late web font), so re-measure whenever the
+  // rendered height disagrees and report it.
+  const textRootRef = useRef(null);
+  const onMeasureRef = useRef(onMeasure);
+  onMeasureRef.current = onMeasure;
+  const isAutoText = item.type === "text";
+  useLayoutEffect(() => {
+    if (!isAutoText || editing) return;
+    let dead = false;
+    const check = () => {
+      const el = textRootRef.current;
+      if (dead || !el || !onMeasureRef.current) return;
+      const h = el.offsetHeight;
+      if (h > 0 && Math.abs(h - (item.h || 0)) >= 1) onMeasureRef.current(h);
+    };
+    check();
+    try { if (document.fonts && document.fonts.ready) document.fonts.ready.then(check); } catch {}
+    return () => { dead = true; };
+  }, [isAutoText, editing, item.text, item.w, item.h, item.fontSize, item.bold, item.italic]);
   // Derived ladder position when the canvas supplied one (group-aware), else
   // the item's own z - the layer is also rendered from places that have no
   // group context, and an item must never paint at z "undefined".
@@ -111225,7 +111248,7 @@ function WorkflowWbItem({ item, selected, editing, editingLabelIdx, zoom, paintZ
   if (item.type === "text") {
     const fs = wbFontPx(item.fontSize, WB_FONT_SIZES.md);
     return html`
-      <div className="workflow-wb-item workflow-wb-text" data-wb-id=${item.id} data-selected=${sel} data-locked=${item.locked ? "true" : "false"} data-editing=${editing ? "true" : "false"}
+      <div ref=${textRootRef} className="workflow-wb-item workflow-wb-text" data-wb-id=${item.id} data-selected=${sel} data-locked=${item.locked ? "true" : "false"} data-editing=${editing ? "true" : "false"}
         style=${{ left: item.x + "px", top: item.y + "px", width: item.w + "px", zIndex: z, ...rotStyle }}>
         ${textBody("", {
           fontSize: fs + "px",
@@ -111792,7 +111815,7 @@ function WorkflowTableMenu({ menu, table, onOp, onClose, onLayer, wrapRef }) {
   `, document.body);
 }
 
-function WorkflowWhiteboardLayer({ items, selectedWbIds, editingWbId, editingWbLabelIdx, zoom, ghost, arrowSnap, paintOrder, liveStrokeRef, onCommitText, onCommitLabel, onLabelDown, onEditDone, onHandleDown, onItemDoubleClick, tableSel, onTableOp, onTableCellSelect, onTableCellMenu }) {
+function WorkflowWhiteboardLayer({ items, selectedWbIds, editingWbId, editingWbLabelIdx, zoom, ghost, arrowSnap, paintOrder, liveStrokeRef, onCommitText, onMeasure, onCommitLabel, onLabelDown, onEditDone, onHandleDown, onItemDoubleClick, tableSel, onTableOp, onTableCellSelect, onTableCellMenu }) {
   const zOf = useCallback((it) =>
     (paintOrder && paintOrder.get(it.id)) ?? (it.z || 0), [paintOrder]);
   const sorted = useMemo(() => {
@@ -111831,6 +111854,7 @@ function WorkflowWhiteboardLayer({ items, selectedWbIds, editingWbId, editingWbL
             editing=${editingWbId === it.id}
             editingLabelIdx=${editingWbId === it.id ? editingWbLabelIdx : null}
             onCommitText=${(t, h) => onCommitText && onCommitText(it.id, t, h)}
+            onMeasure=${onMeasure ? (h) => onMeasure(it.id, h) : undefined}
             onCommitLabel=${(idx, t) => onCommitLabel && onCommitLabel(it.id, idx, t)}
             onLabelDown=${(e, idx) => onLabelDown && onLabelDown(e, it.id, idx)}
             onEditDone=${() => onEditDone && onEditDone(it.id)}
