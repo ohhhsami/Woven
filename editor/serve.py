@@ -38668,6 +38668,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                 "modifying": s.modifying,
                 "touchedPaths": list(s.touched_paths),
                 "updatedScreens": list((getattr(s, "updated_screens", None) or {}).get("screens") or []),
+                "openedScreens": updated_screens.opened(getattr(s, "updated_screens", None)),
                 "writing": (getattr(s, "writing", None) if not (s.done or s.turn_done) else None),
                 "project": s.project_id,
                 "historical": False,

@@ -71,5 +71,28 @@ class FeedTest(unittest.TestCase):
         self.assertEqual(len(t["screens"]), 1)
 
 
+class OpenedTest(unittest.TestCase):
+    def test_tool_calls_record_the_address_each_page_was_opened_at(self):
+        t = us.new_tracker()
+        # A subagent's check counts, Woven's own query keys do not.
+        t = us.feed(t, "agent", {"type": "tool_use", "sidechain": True, "parentToolUseId": "x",
+                                 "input": {"url": "/source/sample-portal/orders.html?project=sample-portal&id=o1&edit=1"}})
+        t = us.feed(t, "agent", {"type": "tool_use", "input": {"command": 'curl --data-urlencode "page=sample-portal/list.html?role=manager#open" x'}})
+        # No query and no hash is not an address worth keeping.
+        t = us.feed(t, "agent", {"type": "tool_use", "input": {"file_path": "/x/source/sample-portal/plain.html"}})
+        t = us.feed(t, "agent", {"type": "tool_use", "input": {"url": "/source/sample-portal/only.html?project=sample-portal"}})
+        t = us.feed(t, "agent", {"type": "tool_use", "input": {"url": "/source/sample-portal/.detached-n1-a.html?id=1"}})
+        self.assertEqual(us.opened(t), [
+            {"path": "sample-portal/orders.html", "search": "?id=o1&edit=1", "hash": ""},
+            {"path": "sample-portal/list.html", "search": "?role=manager", "hash": "#open"}])
+        # The last address wins and moves to the end; the turn's end keeps them.
+        t = us.feed(t, "agent", {"type": "tool_use", "input": {"url": "/source/sample-portal/orders.html?id=o2"}})
+        t = us.feed(t, "agent", {"type": "status", "label": "done"})
+        self.assertEqual([o["path"] + o["search"] for o in us.opened(t)],
+                         ["sample-portal/list.html?role=manager", "sample-portal/orders.html?id=o2"])
+        # A new turn starts clean.
+        self.assertEqual(us.opened(us.feed(t, "user_message", {})), [])
+
+
 if __name__ == "__main__":
     unittest.main()

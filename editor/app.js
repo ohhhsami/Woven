@@ -65844,7 +65844,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
     const cur = updScreensRef.current;
     if (!((cur.data && cur.data.nodes) || []).some(n => n && n.kind === "prototype")) return;
     const missing = updatedScreensMissing(
-      updatedScreensMerge(info.screens, info.touched),
+      updatedScreensMerge(info.screens, info.touched, info.opened),
       updatedScreensShown(cur.data.nodes, cur.iframeStates));
     if (!missing.length) return;
     // A page the agent did not name must be a whole document, not a partial
@@ -84725,19 +84725,37 @@ function updatedScreenPin(screen) {
 }
 // The screens of one turn: the ones the agent named (with their state), then
 // any other page the turn wrote, shown as a fresh load.
-function updatedScreensMerge(declared, touched) {
+// A page with no state of its own opens at the address the turn's own checks
+// loaded it at (`opened`, /__runs openedScreens: the last address per page,
+// oldest first), so a page that reads a record from its query shows it.
+function updatedScreensMerge(declared, touched, opened) {
   const out = [], named = new Set();
+  const seen = Array.isArray(opened) ? opened : [];
+  const at = (page) => {
+    for (let i = seen.length - 1; i >= 0; i--) {
+      const o = seen[i];
+      if (o && o.path && ("/" + page).endsWith("/" + o.path)) return o;
+    }
+    return null;
+  };
+  const push = (sc) => {
+    if (!sc.search && !sc.hash && !sc.steps.length) {
+      const o = at(sc.page);
+      if (o) { sc.search = o.search || ""; sc.hash = o.hash || ""; }
+    }
+    out.push(sc);
+  };
   for (const d of (Array.isArray(declared) ? declared : [])) {
     const page = d && updatedScreenPage(d.page);
     if (!page) continue;
     named.add(page);
-    out.push({ page, label: String(d.label || "").trim(), search: d.search || "", hash: d.hash || "", steps: Array.isArray(d.steps) ? d.steps : [], declared: true });
+    push({ page, label: String(d.label || "").trim(), search: d.search || "", hash: d.hash || "", steps: Array.isArray(d.steps) ? d.steps : [], declared: true });
   }
   for (const t of (Array.isArray(touched) ? touched : [])) {
     const page = updatedScreenPage(t);
     if (!page || named.has(page)) continue;
     named.add(page);
-    out.push({ page, label: "", search: "", hash: "", steps: [], declared: false });
+    push({ page, label: "", search: "", hash: "", steps: [], declared: false });
   }
   return out;
 }
@@ -84799,10 +84817,17 @@ function updatedScreensPlan(d, screens, meta) {
   if (!list.length) return null;
   const origin = bySlug(list[0].page) || protos[0];
   const w = Math.round(origin.w || 720), h = Math.round(origin.h || 480);
-  const GAP = 60, LABEL_H = 32, LABEL_GAP = 8, HEAD_H = 44, HEAD_GAP = 20, PAD = 24;
+  const GAP = 60, LABEL_GAP = 8, HEAD_GAP = 20, PAD = 24;
   const cols = Math.min(list.length, 4), rows = Math.ceil(list.length / cols);
-  const cellH = LABEL_H + LABEL_GAP + h;
   const blockW = cols * w + (cols - 1) * GAP;
+  const title = String((meta && meta.title) || "").replace(/\s+/g, " ").trim();
+  const head = "Updated screens" + (title ? ": " + (title.length > 60 ? title.slice(0, 59) + "…" : title) : "");
+  // The header and the labels wrap, so each gets the height its text takes
+  // (measured a little narrow: the header is bold). A fixed one-line height
+  // let a wrapped header run over the label under it.
+  const HEAD_H = Math.max(44, _measureWrappedTextHeight(head, blockW * 0.92, WB_FONT_SIZES.lg));
+  const LABEL_H = list.reduce((m, sc) => Math.max(m, _measureWrappedTextHeight(updatedScreenLabel(sc), w * 0.96, WB_FONT_SIZES.md)), 32);
+  const cellH = LABEL_H + LABEL_GAP + h;
   const blockH = HEAD_H + HEAD_GAP + rows * cellH + (rows - 1) * GAP;
   const rects = [];
   for (const n of nodes) {
@@ -84846,8 +84871,6 @@ function updatedScreensPlan(d, screens, meta) {
   }
   let z = 0;
   for (const it of wb) if (it && typeof it.z === "number" && it.z > z) z = it.z;
-  const title = String((meta && meta.title) || "").replace(/\s+/g, " ").trim();
-  const head = "Updated screens" + (title ? ": " + (title.length > 60 ? title.slice(0, 59) + "…" : title) : "");
   const addWb = [{
     id: "wpf" + wfHashText(key + "|head"), z: ++z,
     ...WORKFLOW_WB_FACTORY.text({ x: at.x, y: at.y, w: blockW, h: HEAD_H, text: head, fontSize: "lg", bold: true }),
@@ -110047,7 +110070,7 @@ function useWorkflowWorkingPaths(onTurnEnd) {
           for (const p of fresh) st.handled.add(p);
           const screens = Array.isArray(run.updatedScreens) ? run.updatedScreens : [];
           if ((fresh.length || screens.length) && onTurnEndRef.current) {
-            try { onTurnEndRef.current({ runId: run.runId, turn: run.turnsCompleted || 0, title: run.title || "", touched: fresh, screens }); } catch {}
+            try { onTurnEndRef.current({ runId: run.runId, turn: run.turnsCompleted || 0, title: run.title || "", touched: fresh, screens, opened: Array.isArray(run.openedScreens) ? run.openedScreens : [] }); } catch {}
           }
         }
         first = false;

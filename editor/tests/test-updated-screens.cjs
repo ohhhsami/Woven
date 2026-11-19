@@ -89,6 +89,18 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
       pages: ['source/sample/a.html', '/source/sample/sub/b.html?x=1', 'source/sample/.detached-n1-a.html', 'source/sample/game/runtime.html',
         'source/sample/_polish/x.html', 'source/sample/styles.css', 'design-systems/sample/gallery.html'].map(updatedScreenPage),
       merged: updatedScreensMerge([{ page: 'source/sample/a.html', label: 'A', steps: [{ t: 'click', sel: '#x' }] }], ['source/sample/a.html', 'source/sample/b.html', 'source/sample/styles.css']),
+      // A page with no state opens where the turn's own checks loaded it.
+      opened: updatedScreensMerge([{ page: 'source/sample/a.html', label: 'A', steps: [{ t: 'click', sel: '#x' }] }, { page: 'source/sample/c.html', label: 'C' }],
+        ['source/sample/b.html', 'source/sample/d.html'],
+        [{ path: 'sample/b.html', search: '?id=1', hash: '' }, { path: 'a.html', search: '?no=1', hash: '' }, { path: 'c.html', search: '', hash: '#tab' },
+          { path: 'b.html', search: '?id=2', hash: '' }, { path: 'xb.html', search: '?id=3', hash: '' }]).map(s => s.page.slice('source/sample/'.length) + s.search + s.hash),
+      // A long title wraps: the header takes the height it needs.
+      tall: (() => {
+        const plan = updatedScreensPlan({ nodes: [{ id: 'p', kind: 'prototype', prototype: 'sample', x: 0, y: 0, w: 720, h: 450 }], wb: [] },
+          [{ page: 'source/sample/b.html', label: '', search: '', hash: '', steps: [] }],
+          { key: 'k', title: 'A long thread title that cannot fit on one line of a single frame' });
+        return { headH: plan.wb[0].h, gap: plan.wb[1].y - (plan.wb[0].y + plan.wb[0].h), frame: plan.nodes[0].y - (plan.wb[1].y + plan.wb[1].h) };
+      })(),
       // A frame on the page covers a plain page, not a named state of it.
       missing: updatedScreensMissing(
         [{ page: 'source/sample/index.html' }, { page: 'source/sample/index.html', steps: [{ t: 'click', sel: '#x' }] }, { page: 'source/sample/b.html' }],
@@ -100,6 +112,8 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
       streaming: parseQuestionForms('Done.\n<updated-screens>\n[{"page":"source/sample/or').segments.map(s => s.kind),
     }));
     assert.deepEqual(rules.pages, ['source/sample/a.html', 'source/sample/sub/b.html', null, null, null, null, null], 'only prototype pages count');
+    assert.deepEqual(rules.opened, ['a.html', 'c.html#tab', 'b.html?id=2', 'd.html'], 'a stateless page takes the last address the turn opened it at, a named state keeps its own');
+    assert.ok(rules.tall.headH >= 60 && rules.tall.gap === 20 && rules.tall.frame === 8, 'a wrapped header pushes the label and frame down: ' + JSON.stringify(rules.tall));
     assert.deepEqual(rules.merged.map(s => s.page + ':' + s.declared), ['source/sample/a.html:true', 'source/sample/b.html:false'], 'named screens first, then other written pages');
     assert.deepEqual(rules.missing, ['source/sample/index.html+steps', 'source/sample/b.html']);
     assert.deepEqual(rules.walked, ['source/sample/index.html']);
@@ -187,7 +201,7 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
     assert.equal(await page.locator(card + ' iframe.aab-live-frame').evaluate(f => f.contentDocument.querySelector('#app').textContent.trim()), 'Add order Rush', 'what was there before the write is not drawn again');
     assert.equal(await page.locator('iframe[data-wf-render]').count(), 0, 'the hidden reading frame is removed');
     assert.equal((await board()).nodes.length, 2, 'nothing is added while the turn runs');
-    runs = [run({ touchedPaths: touched, turnDone: true, turnsCompleted: 1, updatedScreens: [ordersState] })];
+    runs = [run({ touchedPaths: touched, turnDone: true, turnsCompleted: 1, updatedScreens: [ordersState], openedScreens: [{ path: 'sample/settings.html', search: '?tab=billing', hash: '' }] })];
     await page.waitForFunction(() => window.fixtureData.nodes.length === 4, null, { timeout: 8000 })
       .catch(async () => assert.fail('two frames are added: ' + JSON.stringify((await board()).nodes.map(n => n.id))));
     const after = await board();
@@ -195,6 +209,7 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
     assert.deepEqual(added.map(n => n.lockedState.pathname), ['/source/sample/orders.html', '/source/sample/settings.html'], 'the shown page and the partial get no frame');
     assert.deepEqual(added[0].lockedState.steps, ordersState.steps, 'the named state is the pin');
     assert.equal(added[0].lockedState.search, '?role=manager');
+    assert.equal(added[1].lockedState.search, '?tab=billing', 'a page the agent did not name is pinned where the turn opened it');
     assert.ok(added.every(n => /^n[0-9a-z]+$/.test(n.id) && n.kind === 'prototype' && n.prototype === 'sample' && n.w === 720 && n.h === 450), 'frames copy the size of the frame they sit beside');
     assert.deepEqual(after.wb.map(it => it.type + ':' + it.text),
       ['text:Updated screens: Tidy the orders flow', 'text:Orders, new order tab (orders.html)', 'text:settings.html'], 'a header and one label per frame, as whiteboard items');

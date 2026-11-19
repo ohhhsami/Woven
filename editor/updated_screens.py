@@ -14,8 +14,15 @@ list from /__runs, so the daemon folds it out of the run's own text here, one
 event at a time (the same shape as the gate tracker in serve.py: no rescan of
 the event log per poll).
 
-feed(tracker, ev_type, data) -> tracker     tracker = {"buf", "screens"}
+A turn that names no screen (or names a page with no state) still opened its
+pages somewhere: its checks load each page at the address that shows the
+change. The tracker keeps the last address per page from the turn's tool
+calls (`opened`), and the canvas pins an unnamed page there instead of at a
+bare load, which on a page that reads a record from its query shows nothing.
+
+feed(tracker, ev_type, data) -> tracker     tracker = {"buf", "screens", "opened"}
 parse(text) -> list of cleaned screens (the LAST block in the text wins)
+opened(tracker) -> [{"path", "search", "hash"}], oldest first
 
 Stdlib only, Python 3.9-safe.
 """
@@ -34,8 +41,54 @@ _MAX_STEPS = 40
 _STEP_KINDS = ("click", "input", "select", "key")
 
 
+# A page address inside a tool call: the path, then a query and/or a hash.
+_ADDR_RE = re.compile(
+    r"([A-Za-z0-9_.\-/]*[A-Za-z0-9_\-]\.html?)(\?[^\s\"'\\`<>)#]*)?(#[^\s\"'\\`<>)]*)?")
+# Query keys that are Woven's own, never the page's.
+_OWN_KEYS = ("project", "embed", "run", "node")
+_MAX_OPENED = 40
+
+
 def new_tracker() -> dict:
-    return {"buf": "", "screens": []}
+    return {"buf": "", "screens": [], "opened": {}}
+
+
+def _page_query(search: str) -> str:
+    parts = [p for p in search.lstrip("?").split("&") if p]
+    keep = [p for p in parts if p.split("=", 1)[0] not in _OWN_KEYS and not p.startswith("__")]
+    return ("?" + "&".join(keep)) if keep else ""
+
+
+def _scan_opened(seen: dict, text: str) -> None:
+    """Record every page address in `text` (last one per page wins)."""
+    if ".htm" not in text:
+        return
+    for m in _ADDR_RE.finditer(text):
+        if not (m.group(2) or m.group(3)):
+            continue
+        path = m.group(1).lstrip("/")
+        if path.startswith("source/"):
+            path = path[len("source/"):]
+        parts = path.split("/")
+        if not path or ".." in parts or any(x.startswith(".") for x in parts):
+            continue
+        search = _page_query(m.group(2) or "")[:300]
+        anchor = (m.group(3) or "")[:200]
+        if anchor == "#":
+            anchor = ""
+        if not search and not anchor:
+            continue
+        seen.pop(path, None)
+        seen[path] = {"path": path, "search": search, "hash": anchor}
+        while len(seen) > _MAX_OPENED:
+            seen.pop(next(iter(seen)))
+
+
+def opened(tracker) -> list:
+    """The addresses the turn opened its pages at, oldest first. `path` is the
+    page with any leading `source/` dropped; it may be only the file name."""
+    seen = (tracker or {}).get("opened") if isinstance(tracker, dict) else None
+    return list(seen.values()) if isinstance(seen, dict) else []
 
 
 def _clip(value, limit: int) -> str:
@@ -132,9 +185,21 @@ def feed(tracker, ev_type, data) -> dict:
     d = data if isinstance(data, dict) else {}
     if ev_type == "user_message":
         return new_tracker()
-    if ev_type != "agent" or d.get("sidechain") or d.get("parentToolUseId"):
+    if ev_type != "agent":
         return t
     kind = d.get("type")
+    # A check that loads the page usually runs in a subagent, so tool calls
+    # count from every thread. The block below is the main thread's only.
+    if kind == "tool_use":
+        try:
+            if not isinstance(t.get("opened"), dict):
+                t["opened"] = {}
+            _scan_opened(t["opened"], json.dumps(d.get("input"), ensure_ascii=False)[:20000])
+        except Exception:
+            pass
+        return t
+    if d.get("sidechain") or d.get("parentToolUseId"):
+        return t
     if kind == "text_delta":
         chunk = d.get("delta") or ""
         if chunk:
