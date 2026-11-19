@@ -14,7 +14,9 @@ const root = path.join(__dirname, '..');
 const revision = html => crypto.createHash('sha256').update(html).digest('hex').slice(0, 16);
 const doc = body => '<!doctype html><html><head><style>body{font:16px Arial;margin:24px}.panel{display:none}.panel.on{display:block}</style></head><body>' + body + '</body></html>';
 const files = new Map([
-  ['source/sample/index.html', doc('<h1 id="home">Home</h1>')],
+  // The home page builds part of itself in a script.
+  ['source/sample/index.html', doc('<h1 id="home">Home</h1><div id="app"></div><script src="app.js"></script>')],
+  ['source/sample/app.js', 'document.getElementById("app").innerHTML = "<p>One</p>";'],
   // A state no address names: the second tab, reached by a click.
   ['source/sample/orders.html', doc('<h1>Orders</h1><button id="tab-a">List</button><button id="tab-b">New order</button>'
     + '<section id="panel-a" class="panel on">List</section><section id="panel-b" class="panel">New order form</section>'
@@ -57,6 +59,7 @@ const server = http.createServer(async (req, res) => {
   let file = url.pathname.slice(1);
   if (file.endsWith('/')) file += 'index.html';
   if (file.startsWith('source/') && !files.has(file)) { res.statusCode = 404; return res.end('missing'); }
+  if (files.has(file) && file.endsWith('.js')) { res.setHeader('content-type', 'text/javascript'); return res.end(files.get(file)); }
   if (files.has(file)) { const html = files.get(file); res.setHeader('content-type', 'text/html'); return res.end(html.replace('<head>', '<head><meta name="woven-source-revision" content="' + revision(html) + '">')); }
   if (url.pathname === '/editor/app.js') { res.setHeader('content-type', 'text/javascript'); return res.end(app); }
   if (url.pathname === '/editor/kinds/logic_nodes.js') { res.setHeader('content-type', 'text/javascript'); return res.end(fs.readFileSync(path.join(root, 'kinds', 'logic_nodes.js'))); }
@@ -113,8 +116,9 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
     const all = [['nav', ''], ['h1', 'Orders'], ['input', 'text'], ['input', 'checkbox'], ['button', 'Save'], ['img', ''], ['p', '']];
     const card = '.workflow-agent-badge .aab-build';
     runs = [run({ touchedPaths: touched, writing: { path: 'source/sample/index.html', id: 1, n: 3, tags: all.slice(0, 3), partial: 'input' } })];
-    await page.waitForFunction((sel) => document.querySelectorAll(sel + ' .aab-build-row:not(.aab-build-next)').length === 3
-      && document.querySelector(sel + ' .aab-build-next').getAttribute('data-shape') === 'field', card, { timeout: 9000 })
+    await page.waitForFunction((sel) => { const rows = document.querySelectorAll(sel + ' .aab-build-row:not(.aab-build-next)');
+      return rows.length === 1 && rows[0].getAttribute('data-kind') === 'field'
+        && document.querySelector(sel + ' .aab-build-next').getAttribute('data-shape') === 'field'; }, card, { timeout: 9000 })
       .catch(() => assert.fail('the half-typed element shows as a placeholder of its kind'));
     assert.equal(await page.locator(card + ' .aab-build-next .aab-build-tag').textContent(), 'input');
     // A pushed update (the canvas event stream) lands without waiting for the poll.
@@ -125,17 +129,31 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
     runs = [run({ touchedPaths: touched, writing })];
     await page.waitForFunction((sel) => {
       const rows = [...document.querySelectorAll(sel + ' .aab-build-row:not(.aab-build-next)')];
-      return rows.length === 5 && rows[4].getAttribute('data-kind') === 'text';
+      return rows.length === 1 && rows[0].getAttribute('data-kind') === 'text';
     }, card, { timeout: 9000 }).catch(() => assert.fail('the avatar shows the written elements'));
     assert.equal(await page.locator(card).count(), 1, 'only the node being written has the card');
     assert.deepEqual(await page.locator(card + ' .aab-build-row').evaluateAll(els => els.map(e => e.getAttribute('data-kind') + ':' + e.textContent.replace(/\s+/g, ' ').trim())),
-      ['field:input', 'check:input', 'button:buttonSave', 'media:img', 'text:p', 'next:'], 'the last five elements, each drawn as its kind, then the still-writing row');
+      ['text:p', 'next:'], 'only the element before the current one, then the current one');
     assert.equal(await page.locator(card + ' .aab-build-file').textContent(), 'index.html');
     if (process.env.WOVEN_QA_OUTPUT) {
       // The avatar moves, so a clip of the page, not an element shot.
       const b = await page.locator(card).evaluate(el => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });
       await page.screenshot({ path: process.env.WOVEN_QA_OUTPUT.replace(/\.png$/, '-avatar.png'), clip: { x: Math.max(0, b.x - 40), y: Math.max(0, b.y - 10), width: b.w + 80, height: b.h + 110 } });
     }
+
+    //    A script write says little in its source. When it lands, the page is
+    //    read after it ran: the card shows the elements the script now builds.
+    runs = [run({ touchedPaths: touched, writing: { path: 'source/sample/app.js', id: 2, n: 1, tags: [['js', '']], partial: '' } })];
+    await page.waitForFunction((sel) => (document.querySelector(sel + ' .aab-build-file') || {}).textContent === 'app.js', card, { timeout: 6000 })
+      .catch(() => assert.fail('the script write shows on the frame of its prototype'));
+    await wait(2500);   // the "before" reading of the page
+    files.set('source/sample/app.js', 'document.getElementById("app").innerHTML = "<p>One</p><button>Add order</button><label><input type=checkbox> Rush</label>";');
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('th:asset-refresh', { detail: { paths: ['source/sample/app.js'] } })));
+    await page.waitForFunction((sel) => (document.querySelector(sel + ' .aab-build-file') || {}).textContent === 'app.js, rendered'
+      && (document.querySelector(sel + ' .aab-build-row:not(.aab-build-next)') || { getAttribute() {} }).getAttribute('data-kind') === 'check', card, { timeout: 12000 })
+      .catch(async () => assert.fail('the rendered elements are shown: ' + await page.locator(card).textContent().catch(() => 'no card')));
+    assert.deepEqual(await page.evaluate(() => _wfWriting[0].tags), [['button', 'Add order'], ['label', 'Rush'], ['input', 'checkbox']], 'only what the write added, as the page built it');
+    assert.equal(await page.locator('iframe[data-wf-render]').count(), 0, 'the hidden reading frame is removed');
     assert.equal((await board()).nodes.length, 2, 'nothing is added while the turn runs');
     runs = [run({ touchedPaths: touched, turnDone: true, turnsCompleted: 1, updatedScreens: [ordersState] })];
     await page.waitForFunction(() => window.fixtureData.nodes.length === 4, null, { timeout: 8000 })

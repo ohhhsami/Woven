@@ -109425,8 +109425,14 @@ function wfWritingEntry(runId, w) {
   const n = typeof w.n === "number" ? w.n : w.tags.length;
   return { runId, path: w.path, id: w.id || 0, seq: (w.id || 0) * 100000 + n, tags: w.tags, n, partial: w.partial || "" };
 }
-function wfWritingPublish(list) {
-  const key = (l) => l.map(w => w.runId + ":" + w.seq + ":" + w.partial).join(",");
+let _wfWritingRaw = [];   // what the daemon said, before rendered readings
+function wfWritingPublish(raw) {
+  _wfWritingRaw = raw;
+  for (const w of raw) wfRenderWatch(w);
+  for (const id of [..._wfRender.overlay.keys()]) if (!raw.some(w => w.runId === id)) _wfRender.overlay.delete(id);
+  // A write whose page was read after it ran shows that reading instead.
+  const list = raw.map(w => { const o = _wfRender.overlay.get(w.runId); return o && o.id === w.id ? o : w; });
+  const key = (l) => l.map(w => w.runId + ":" + w.seq + ":" + w.partial + (w.rendered ? "r" : "")).join(",");
   if (key(list) === key(_wfWriting)) return;
   _wfWriting = list;
   try { window.dispatchEvent(new Event("th:agent-writing")); } catch {}
@@ -109436,10 +109442,140 @@ function wfWritingPublish(list) {
 function wfWritingPush(runId, w) {
   const one = wfWritingEntry(runId, w);
   if (!one) return;
-  const old = _wfWriting.find(x => x.runId === runId);
+  const old = _wfWritingRaw.find(x => x.runId === runId);
   if (old && old.seq > one.seq) return;
-  wfWritingPublish([..._wfWriting.filter(x => x.runId !== runId), one]);
+  wfWritingPublish([..._wfWritingRaw.filter(x => x.runId !== runId), one]);
 }
+
+/* Rendered reading. A script write says little about the elements it builds
+   (a render function, createElement, a framework): only the browser knows.
+   So for a script file the card waits for the write to land, then the page
+   is loaded once in a hidden frame, in the state of a frame on the board
+   (its pin: query, hash, steps), and its real DOM is outlined. The elements
+   that were not there before the write are what the card shows. "Before" is
+   the same reading taken when the write starts, while the file on disk is
+   still the old one; each reading is kept as the next write's "before". */
+const _wfRender = { writes: new Map(), base: new Map(), overlay: new Map(), done: new Set() };
+let _wfBoardNodes = [];   // set by the avatar layer: where the frames are pinned
+const WF_RENDER_SCRIPT_RE = /\.(?:js|mjs|jsx|ts|tsx)$/i;
+const WF_OUTLINE_SKIP = new Set(["script", "style", "template", "noscript", "link", "meta", "br", "hr", "wbr", "span", "b", "i", "em",
+  "strong", "small", "u", "s", "code", "sub", "sup", "tbody", "thead", "tfoot", "colgroup", "col", "option", "optgroup", "source", "track"]);
+const WF_OUTLINE_TEXT = new Set(["h1", "h2", "h3", "h4", "h5", "h6", "button", "a", "label", "summary", "legend", "th"]);
+// The drawn elements of a document, in order: [tag, hint, identity].
+function wfDomOutline(doc) {
+  const out = [];
+  const all = doc && doc.body ? doc.body.querySelectorAll("*") : [];
+  for (let i = 0; i < all.length && i < 5000 && out.length < 800; i++) {
+    const el = all[i], tag = el.tagName.toLowerCase();
+    if (WF_OUTLINE_SKIP.has(tag)) continue;
+    if (tag !== "svg" && el.closest("svg")) continue;
+    if (!el.getClientRects().length) continue;
+    let hint = "";
+    if (tag === "input") hint = (el.getAttribute("type") || "text").toLowerCase();
+    else if (WF_OUTLINE_TEXT.has(tag)) hint = (el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 18);
+    out.push([tag, hint, tag + "|" + hint + "|" + (el.id || "") + "|" + (typeof el.className === "string" ? el.className : "")]);
+  }
+  return out;
+}
+// The elements of `after` that `before` does not account for, in order.
+function wfOutlineNew(before, after) {
+  const have = new Map();
+  for (const b of (before || [])) have.set(b[2], (have.get(b[2]) || 0) + 1);
+  const out = [];
+  for (const a of (after || [])) {
+    const c = have.get(a[2]) || 0;
+    if (c > 0) have.set(a[2], c - 1); else out.push([a[0], a[1]]);
+  }
+  return out;
+}
+// Load one pinned screen in a hidden frame, let it finish, outline it.
+async function wfRenderOutline(pin) {
+  const f = document.createElement("iframe");
+  f.setAttribute("aria-hidden", "true");
+  f.setAttribute("data-wf-render", "1");
+  f.tabIndex = -1;
+  f.style.cssText = "position:fixed;left:-10000px;top:0;width:1280px;height:800px;visibility:hidden;pointer-events:none;border:0";
+  try {
+    const loaded = new Promise((res) => { f.addEventListener("load", res, { once: true }); setTimeout(res, 8000); });
+    f.src = protoUrlWithNonce(protoPinUrl(pin, ""), Date.now());
+    document.body.appendChild(f);
+    await loaded;
+    const win = f.contentWindow;
+    if (!win || !win.document || win.location.href === "about:blank") return null;
+    try { for (const m of win.document.querySelectorAll("audio, video")) m.muted = true; } catch {}
+    const steps = Array.isArray(pin.steps) ? pin.steps : [];
+    if (typeof WovenSteps !== "undefined") {
+      if (steps.length) await WovenSteps.replay(win, steps, {}); else await WovenSteps.settle(win);
+    }
+    return wfDomOutline(win.document);
+  } catch { return null; }
+  finally { try { f.remove(); } catch {} }
+}
+const wfRenderPinKey = (pin) => pin.pathname + "|" + protoPinView(pin);
+// The screens to read for a script: where the board's frames of that
+// prototype are pinned (two at most), else the prototype's index page.
+function wfRenderPins(path) {
+  const pins = [], seen = new Set();
+  for (const n of _wfBoardNodes) {
+    if (!n || n.kind !== "prototype") continue;
+    const slug = prototypeSlugForNode(n);
+    if (!slug || !path.startsWith("source/" + slug + "/")) continue;
+    const pin = n.lockedState && n.lockedState.pathname ? n.lockedState : { pathname: "/source/" + slug + "/index.html", hash: "" };
+    const k = wfRenderPinKey(pin);
+    if (seen.has(k)) continue;
+    seen.add(k); pins.push(pin);
+    if (pins.length >= 2) break;
+  }
+  if (!pins.length) {
+    const seg = path.split("/")[1];
+    if (seg) pins.push({ pathname: "/source/" + seg + "/index.html", hash: "" });
+  }
+  return pins;
+}
+// A script write started: note it, and take the "before" reading now.
+function wfRenderWatch(w) {
+  if (!w || w.rendered || !WF_RENDER_SCRIPT_RE.test(w.path) || !w.path.startsWith("source/")) return;
+  const key = w.runId + ":" + w.id;
+  const cur = _wfRender.writes.get(w.path);
+  if ((cur && cur.key === key) || _wfRender.done.has(key)) return;
+  const pins = wfRenderPins(w.path);
+  _wfRender.writes.set(w.path, { key, runId: w.runId, id: w.id, pins });
+  for (const pin of pins) {
+    const k = wfRenderPinKey(pin);
+    if (!_wfRender.base.has(k)) _wfRender.base.set(k, wfRenderOutline(pin));
+  }
+}
+// Files changed on disk. A watched script landed: read its screens again
+// and show what is new. Any other change under a prototype makes the kept
+// readings of that prototype stale.
+async function wfRenderOnAssets(paths) {
+  for (const path of (paths || [])) {
+    if (typeof path !== "string") continue;
+    const w = _wfRender.writes.get(path);
+    if (!w) {
+      const seg = path.startsWith("source/") ? path.split("/")[1] : "";
+      const busy = seg && [..._wfRender.writes.keys()].some(p => p.startsWith("source/" + seg + "/"));
+      if (seg && !busy) for (const k of [..._wfRender.base.keys()]) if (k.startsWith("/source/" + seg + "/")) _wfRender.base.delete(k);
+      continue;
+    }
+    _wfRender.writes.delete(path);
+    _wfRender.done.add(w.key);
+    if (_wfRender.done.size > 200) _wfRender.done.delete(_wfRender.done.values().next().value);
+    const fresh = [];
+    for (const pin of w.pins) {
+      const k = wfRenderPinKey(pin);
+      const before = await (_wfRender.base.get(k) || null);
+      const after = await wfRenderOutline(pin);
+      if (after) _wfRender.base.set(k, Promise.resolve(after)); else _wfRender.base.delete(k);
+      if (before && after) fresh.push(...wfOutlineNew(before, after));
+    }
+    if (!fresh.length) continue;
+    _wfRender.overlay.set(w.runId, { runId: w.runId, path, id: w.id, rendered: true, seq: w.id * 100000 + 99999,
+      tags: fresh.slice(-80), n: fresh.length, partial: "" });
+    wfWritingPublish(_wfWritingRaw);
+  }
+}
+try { window.addEventListener("th:asset-refresh", (e) => { wfRenderOnAssets(e && e.detail && e.detail.paths); }); } catch {}
 // The write a node's avatar should show: the newest one whose file the node
 // holds. A prototype frame shows a page write only when it is on that page,
 // unless no frame of the prototype is (then every frame of it shows it).
@@ -109474,7 +109610,8 @@ function aabBuildKind(tag, hint, alone) {
   if (/^(p|li|label|a|blockquote|td|th|dt|dd|summary|legend|figcaption|caption|pre)$/.test(tag)) return "text";
   return "box";
 }
-const AAB_BUILD_ROWS = 5;
+// The card holds the element before the current one, then the current one.
+const AAB_BUILD_ROWS = 1;
 /* The avatar's preview: the elements of the write the agent is making, added
    one at a time as small placeholders in a card above the diamond. The last
    row is the element being typed now, drawn as a shimmer in the shape of its
@@ -109488,7 +109625,8 @@ function AabBuild({ writing, working }) {
   const writeRef = useRef({ key: "", queued: 0 });
   const timerRef = useRef(0);
   const nRef = useRef(0);
-  const key = writing ? writing.runId + ":" + writing.id : "";
+  // The rendered reading of a write is a new list: it is queued from its start.
+  const key = writing ? writing.runId + ":" + writing.id + (writing.rendered ? ":r" : "") : "";
   const n = writing ? writing.n : 0;
   useEffect(() => {
     if (!writing || !key) return;
@@ -109515,7 +109653,7 @@ function AabBuild({ writing, working }) {
   useEffect(() => () => { clearTimeout(timerRef.current); timerRef.current = 0; }, []);
   const partial = (writing && !pending && writing.partial) || "";
   if (!working || (!rows.length && !pending && !partial)) return null;
-  const file = writing ? writing.path.split("/").pop() : "";
+  const file = writing ? writing.path.split("/").pop() + (writing.rendered ? ", rendered" : "") : "";
   return html`<div className="aab-build" aria-hidden="true">
     ${file ? html`<div className="aab-build-file">${file}</div>` : null}
     ${rows.map(r => html`<div className="aab-build-row" key=${r.n} data-kind=${r.kind}>
@@ -110452,6 +110590,7 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, invZoom, zoom, pan, wrapRef, 
 // Counter-scaled by 1/zoom so the badge stays a constant on-screen size.
 function WorkflowAgentBadgeLayer({ nodes, zoom, pan, wrapRef, tetherHost, chatBusy, activeProto, workingPaths }) {
   const list = nodes || [];
+  _wfBoardNodes = list;
   const invZoom = Math.max(0.3, Math.min(3, 1 / (zoom || 1)));
   // What the agents are writing (wfWritingPublish): redraw when it changes.
   const [, setWritingTick] = useState(0);

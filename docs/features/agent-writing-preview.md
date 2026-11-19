@@ -4,9 +4,9 @@ While an agent works on a node, the yellow diamond avatar on that node shows a s
 
 ## What is shown
 
-- One row per element of the write the agent is making, added one at a time, the last five kept. Each row has the tag name and a placeholder drawn as its kind: heading (its words, or a thick bar), button (a filled block with its label), field (an outlined box), check box, picture (a box with a diagonal), text (its words, or two lines), container (a dashed outline).
-- A last row for the element being typed now: its tag name and a shimmer in the shape of its kind, so a button reads as a button before it is finished. When nothing is known yet it is a plain shimmer, with the count of elements still to show.
-- A file that is not HTML shows one chip with its kind (`css`, `js`). Markup built inside a script is read as elements.
+- Two rows: the element before the current one, then the current one. Elements are shown one at a time as the write grows. A finished row has the tag name and a placeholder drawn as its kind: heading (its words, or a thick bar), button (a filled block with its label), field (an outlined box), check box, picture (a box with a diagonal), text (its words, or two lines), container (a dashed outline).
+- The current row is the element being typed now: its tag name and a shimmer in the shape of its kind, so a button reads as a button before it is finished. When nothing is known yet it is a plain shimmer, with the count of elements still to show.
+- A file that is not HTML shows one chip with its kind (`css`, `js`) while it is typed. A script is then read from the rendered page (below), and the file name gets ", rendered".
 - The file name on top.
 
 The card leaves when the turn ends.
@@ -24,6 +24,18 @@ Both go through `_run_writing_set`, which stores `state.writing = { path, toolUs
 
 On the other runtimes the card replays a write just after it lands, and only the shimmer row moves between writes.
 
+## Scripts: the rendered reading
+
+A script's source says little about the elements it builds (a render function, `createElement`, a framework). Only the browser knows, and half-typed code cannot run. So for a script file under `source/` the card waits for the write to land, then reads the page after it ran (`wfRender*` in `editor/app.js`):
+
+1. **Before.** When the write starts (`wfRenderWatch`, on the first report of a new write id), the screens of that prototype are loaded once each in a hidden frame and outlined from the real DOM (`wfRenderOutline`, `wfDomOutline`). The file on disk is still the old one while the model types. The screens are where the board's frames of that prototype are pinned, with their query, hash and steps (two at most), else the index page.
+2. **After.** When the file changes on disk (`th:asset-refresh` names it, `wfRenderOnAssets`), the same screens are read again.
+3. **What is new.** `wfOutlineNew` keeps the elements of the second reading that the first does not account for (by tag, label, id and class). That list replaces the write's entry for the card. No new element: the card is left as it was.
+
+Each reading is kept as the next write's "before". A change to any other file of the prototype drops the kept readings. The hidden frame is 1280 by 800, off screen, its media muted, and removed after the reading.
+
+On a runtime that reports a write only when it is complete, the "before" reading can be too late to see the old page; then nothing is shown as new.
+
 ## The canvas
 
 The pushed event (`wfWritingPush`) and the `/__runs` poll in `useWorkflowWorkingPaths` (`wfWritingPublish`) fill one list and fire `th:agent-writing`. The poll also covers a reconnect and ends the card when the turn ends. `WorkflowAgentBadgeLayer` picks the write for each working node with `workflowNodeWriting`: the node's own file, a design system's folder, or a prototype frame. A page write shows on the frame that is on that page; when no frame is, it shows on every frame of the prototype. A section shows the newest write of the nodes inside it.
@@ -35,4 +47,4 @@ The avatar exists on workflow nodes only. Whiteboard items have no avatar, so th
 ## Tests
 
 - `editor/tests/test_write_outline.py`: the outline, the partial frames (growth, the half-typed element, cut escapes, throttle), and the daemon's write record.
-- `editor/tests/test-updated-screens.cjs`: the card on the real canvas during a scripted run, with a growing write and a pushed update.
+- `editor/tests/test-updated-screens.cjs`: the card on the real canvas during a scripted run, with a growing write, a pushed update, and a script write read from the rendered page.
