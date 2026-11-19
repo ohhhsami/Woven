@@ -146,6 +146,7 @@ SECTIONS = {
     "## Local font library": "fonts",
     "## The user's taste board": "direction",
     "## Never use em dashes": ALWAYS,
+    "## The user's hand edits on a page": ALWAYS,
     "## Explain in ASD-STE100 Simplified Technical English": ALWAYS,
     "## Product voice, never builder voice": ALWAYS,
     "## Exa web search": "web",

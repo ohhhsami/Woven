@@ -172,10 +172,47 @@ the shared page again and the copy is deleted with its edits.
 Detach and Apply are refused while the frame has unsaved edits.
 
 Edits are recorded as commands against persistent `data-woven-id` identities.
-Existing pages keep their selector and fingerprint fallbacks. Save merges the
-commands into the original source HTML; it does not replace React source with
-rendered DOM. Saved patches run before paint and replay after application
-rerenders, including text-node changes.
+Existing pages keep their selector and fingerprint fallbacks. Save never
+replaces source with rendered DOM. It puts each command in one of two places.
+
+**Written into the markup.** A text, style, theme-attribute or delete command
+whose target is plain markup in the file is written into the file itself
+(`_bakePatchOps`). Such an edit is in the first paint and needs no script. A
+command is written only when all of these hold:
+
+- Its target is found in the source parsed with no script run, by the selector
+  and fingerprint the replay uses. Markup a script renders is not there.
+- For text, the source holds exactly the text the user saw before the edit
+  (`was` on the command). A command saved before `was` existed is written only
+  when the source text has no digits, which the fingerprint ignores.
+- Only that element's bytes change; the file is never re-serialized. The new
+  file must parse to the same tree as the old tree with the edit applied, or
+  the write is dropped.
+- The running page keeps it. After the save the page is loaded out of sight,
+  given 600 ms, and checked (`_editsLostOnLoad`). An edit a script undid on
+  load is marked `replay` and saved again as a replay command. A script that
+  undoes an edit later than that is not seen by this check.
+
+Order keeps the two places consistent. Once a kept command moves elements
+(insert, duplicate, reorder, replace, delete), every later command is kept,
+because its selector was recorded after that move. A delete is written only
+when every earlier command was. Insert, duplicate, reorder and replace are
+always kept. A copy of a page (a detached frame's copy, a draft: a file name
+that starts with a dot) keeps all its commands, because Apply lists them.
+
+**Kept as replay commands.** The rest goes in a `<script data-th-patch="1">`
+block at the end of the body, under a `woven-held-edits` comment that tells an
+agent what the block is. The block runs when the parser reaches it, after the
+page's own scripts, so the old state can show first, and it replays after
+application rerenders, including text-node changes. The next save tries the
+commands already in the block again, so a page saved before the write-back
+existed moves its edits into the markup on its next save.
+
+The save message says how many edits were kept. In the preview's edit mode the
+agent button carries that count while nothing is unsaved, and hands the kept
+commands to an agent that implements them in real source (Save + agent does
+the same after a save, for the kept commands only). Every agent is told what
+the block is by the "hand edits" rule of the capabilities preamble.
 Reorders run once per live target/anchor pair, so replaying earlier movements
 cannot shuffle components inserted later. Remounted elements receive the
 command again. Runtime code that rearranges the same live nodes retains its

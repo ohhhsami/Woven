@@ -1,0 +1,199 @@
+/* A saved edit is written into the page markup when that is safe, and stays a
+   replay op when it is not. Runs the real save code in a real browser. */
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { chromium } = require('../tools/node_modules/playwright');
+const app = fs.readFileSync(path.join(__dirname, '../app.js'), 'utf8');
+const patchCode = app.slice(app.indexOf('function _extractPatchOps('), app.indexOf('function pickSerializeClean('));
+
+const PAGE = [
+  '<!doctype html>',
+  '<html lang="en">',
+  '<head>',
+  '  <meta charset="utf-8">',
+  '  <title>Sample portal</title>',
+  '  <!-- <h1 class="title">not a tag</h1> -->',
+  '</head>',
+  '<body>',
+  '  <header class="topbar"><h1 class="title">Orders</h1><a href="?a=1&b=2" title="a > b">Help</a></header>',
+  '  <main id="app">',
+  '    <p class="lead"  style="color:RED">Welcome back</p>',
+  '    <p class="note">Step 2 of 4</p>',
+  '    <span id="total">0</span>',
+  '    <ul class="rows"><li class="row">Alpha<li class="row">Beta</ul>',
+  '    <table><tr><td class="cell">Cell</td></tr></table>',
+  '    <input class="field" placeholder="Search">',
+  '    <svg width="8" height="8"><circle cx="4" cy="4" r="4"/></svg>',
+  '    <div class="banner"><b>Notice</b> read this</div>',
+  '  </main>',
+  '  <script>document.getElementById("total").textContent = "42";</script>',
+  '  <script>var late = document.createElement("p"); late.className = "late"; late.textContent = "Rendered late"; document.getElementById("app").append(late);</script>',
+  '</body>',
+  '</html>',
+  '',
+].join('\n');
+
+(async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    await page.setContent('<!doctype html><title>t</title>');
+    await page.addScriptTag({ content: patchCode + '\nwindow.T = { _injectInspectorPatch, _extractPatchOps, _mergePatchOps, _heldEditCount, _keepsEditsAsOps, _bakePatchOps, _editShows };' });
+    const save = (html, ops, opts) => page.evaluate(([h, o, x]) => {
+      const out = T._injectInspectorPatch(h, o, undefined, x);
+      return { html: out, held: T._extractPatchOps(out) };
+    }, [html, ops, opts || null]);
+    const fp = (tag, cls, text) => Object.assign({ tag }, cls ? { cls } : {}, text ? { text } : {});
+
+    // 1. Text and style on plain markup go into the markup. No replay block,
+    //    and every other byte of the file stays as it was.
+    {
+      const r = await save(PAGE, [
+        { type: 'text', selector: 'header.topbar > h1.title', fp: fp('h1', 'title', 'Orders'), was: 'Orders', text: 'Orders & <returns>' },
+        { type: 'style', selector: 'main#app > p.lead', fp: fp('p', 'lead', 'Welcome back'), styles: { fontSize: '20px', color: 'blue' } },
+        { type: 'text', selector: 'input.field', fp: fp('input', 'field'), was: 'Search', prop: 'placeholder', text: 'Find "it"' },
+      ]);
+      assert.equal(r.held.length, 0, 'nothing is left to replay');
+      assert.ok(!r.html.includes('data-th-patch') && !r.html.includes('woven-held-edits'), 'no replay block is written');
+      assert.ok(r.html.includes('<h1 class="title">Orders &amp; &lt;returns&gt;</h1>'), 'text is written, escaped');
+      assert.ok(r.html.includes('<p class="lead"  style="color: blue; font-size: 20px;">Welcome back</p>'), 'style is written on the element');
+      assert.ok(r.html.includes('<input class="field" placeholder="Find &quot;it&quot;">'), 'placeholder is written');
+      const untouched = ['<!-- <h1 class="title">not a tag</h1> -->', '<a href="?a=1&b=2" title="a > b">Help</a>', '<li class="row">Alpha<li class="row">Beta</ul>', '<circle cx="4" cy="4" r="4"/>', 'late.textContent = "Rendered late"'];
+      for (const part of untouched) assert.ok(r.html.includes(part), 'unrelated markup keeps its bytes: ' + part);
+      assert.equal(r.html.split('\n').length, PAGE.split('\n').length, 'the file keeps its lines');
+    }
+
+    // 2. A target a script renders is not in the source: it stays a replay op,
+    //    with the note that tells an agent what the block is.
+    {
+      const r = await save(PAGE, [{ type: 'text', selector: 'main#app > p.late', fp: fp('p', 'late', 'Rendered late'), was: 'Rendered late', text: 'Changed' }]);
+      assert.equal(r.held.length, 1);
+      assert.ok(/<!-- woven-held-edits: the script below holds 1 edit [^]*?--><script data-th-patch="1">/.test(r.html), 'the note sits right before the block');
+      assert.ok(!r.html.includes('>Changed<'), 'the markup is not touched');
+    }
+
+    // 3. A script fills the element in on load: the source text is not what the
+    //    user saw, so a write would be overwritten. It stays a replay op.
+    {
+      const r = await save(PAGE, [{ type: 'text', selector: '#total', fp: fp('span'), was: '42', text: '50' }]);
+      assert.equal(r.held.length, 1, 'filled-in text is not written');
+      assert.ok(r.html.includes('<span id="total">0</span>'));
+    }
+
+    // 4. An older op has no record of the text it replaced. It is written only
+    //    when the source text has no digits (the fingerprint drops digits).
+    {
+      const digits = await save(PAGE, [{ type: 'text', selector: 'main#app > p.note', fp: fp('p', 'note', 'Step of'), text: 'Step 3 of 4' }]);
+      assert.equal(digits.held.length, 1, 'digits without the replaced text stay a replay op');
+      const plain = await save(PAGE, [{ type: 'text', selector: 'header.topbar > h1.title', fp: fp('h1', 'title', 'Orders'), text: 'Invoices' }]);
+      assert.equal(plain.held.length, 0);
+      assert.ok(plain.html.includes('<h1 class="title">Invoices</h1>'));
+    }
+
+    // 5. Order. A kept edit that moves elements keeps every later edit. A
+    //    delete is written only when every earlier edit was.
+    {
+      const insert = { type: 'insert', anchor: 'header.topbar', position: 'after', html: '<div data-th-ins="k1">New</div>', key: 'k1' };
+      const text = { type: 'text', selector: 'header.topbar > h1.title', fp: fp('h1', 'title', 'Orders'), was: 'Orders', text: 'Invoices' };
+      const del = { type: 'delete', selector: 'main#app > div.banner', fp: fp('div', 'banner', 'Notice read this') };
+      const late = { type: 'text', selector: 'main#app > p.late', fp: fp('p', 'late', 'Rendered late'), was: 'Rendered late', text: 'Changed' };
+      const afterMove = await save(PAGE, [insert, text]);
+      assert.deepEqual(afterMove.held.map(o => o.type), ['insert', 'text'], 'an edit recorded after a kept move is kept');
+      assert.ok(afterMove.html.includes('<h1 class="title">Orders</h1>'));
+      const delAfterHeld = await save(PAGE, [late, del, text]);
+      assert.deepEqual(delAfterHeld.held.map(o => o.type), ['text', 'delete', 'text'], 'a delete after a kept edit is kept, and so is what follows');
+      const delClean = await save(PAGE, [text, del]);
+      assert.equal(delClean.held.length, 0);
+      assert.ok(!delClean.html.includes('class="banner"') && delClean.html.includes('<h1 class="title">Invoices</h1>'), 'a delete after written edits is written');
+      assert.ok(delClean.html.includes('<svg width="8" height="8">') && delClean.html.includes('</main>'), 'only the deleted element is gone');
+    }
+
+    // 6. Markup the simple tag reader gets wrong never produces a wrong file:
+    //    the edit lands on the right element, or it stays a replay op.
+    {
+      const li = await save(PAGE, [{ type: 'text', selector: 'ul.rows > li.row:nth-child(1 of li.row)', fp: fp('li', 'row', 'Alpha'), was: 'Alpha', text: 'First' }]);
+      const parsed = await page.evaluate(h => { const d = new DOMParser().parseFromString(h, 'text/html'); return [...d.querySelectorAll('li.row')].map(n => n.textContent); }, li.html);
+      if (li.held.length) assert.deepEqual(parsed, ['Alpha', 'Beta'], 'an unclosed element is left alone when it cannot be proven');
+      else assert.deepEqual(parsed, ['First', 'Beta'], 'or the edit lands on the right one');
+      const cell = await save(PAGE, [{ type: 'style', selector: 'td.cell', fp: fp('td', 'cell', 'Cell'), styles: { fontWeight: '600' } }]);
+      assert.equal(cell.held.length, 0, 'a table without a written tbody still lines up');
+      assert.ok(cell.html.includes('<td class="cell" style="font-weight: 600;">Cell</td>'));
+    }
+
+    // 7. A copy of a page keeps its edits as replay ops: Apply lists them.
+    {
+      const flags = await page.evaluate(() => ['source/sample/.detached-n1-index.html', 'source/sample/index.html', '.draft.html'].map(T._keepsEditsAsOps));
+      assert.deepEqual(flags, [true, false, true]);
+      const r = await save(PAGE, [{ type: 'text', selector: 'header.topbar > h1.title', fp: fp('h1', 'title', 'Orders'), was: 'Orders', text: 'Invoices' }], { keepOps: true });
+      assert.equal(r.held.length, 1);
+      assert.ok(r.html.includes('<h1 class="title">Orders</h1>'));
+    }
+
+    // 8. A page saved before this existed holds its edits as replay ops. The
+    //    next save writes them too, and the old block goes away.
+    {
+      const old = await save(PAGE, [{ type: 'text', selector: 'header.topbar > h1.title', fp: fp('h1', 'title', 'Orders'), was: 'Orders', text: 'Invoices' }], { keepOps: true });
+      assert.ok(old.html.includes('data-th-patch'));
+      const again = await save(old.html, [{ type: 'style', selector: 'main#app > p.lead', fp: fp('p', 'lead', 'Welcome back'), styles: { color: 'green' } }]);
+      assert.equal(again.held.length, 0);
+      assert.ok(!again.html.includes('data-th-patch') && !again.html.includes('woven-held-edits'));
+      assert.ok(again.html.includes('<h1 class="title">Invoices</h1>') && again.html.includes('style="color: green;"'));
+    }
+
+    // 9. Two text edits of one element merge into one op that still knows the
+    //    text the FIRST edit replaced.
+    {
+      const merged = await page.evaluate(() => T._mergePatchOps([], [
+        { type: 'text', selector: 'h1', id: 'a', was: 'Orders', text: 'Invoices' },
+        { type: 'text', selector: 'h1', id: 'a', was: 'Invoices', text: 'Bills' },
+      ]));
+      assert.equal(merged.length, 1);
+      assert.equal(merged[0].was, 'Orders');
+      assert.equal(merged[0].text, 'Bills');
+    }
+
+    // 10. The written page shows the edit with no script: it is in the HTML
+    //     the browser paints first, while the page's own scripts still run.
+    {
+      const r = await save(PAGE, [{ type: 'text', selector: 'header.topbar > h1.title', fp: fp('h1', 'title', 'Orders'), was: 'Orders', text: 'Invoices' }]);
+      const view = await browser.newPage({ javaScriptEnabled: false });
+      await view.setContent(r.html);
+      assert.equal(await view.textContent('h1.title'), 'Invoices', 'the edit needs no script');
+      await view.close();
+      const live = await browser.newPage();
+      await live.setContent(r.html);
+      assert.equal(await live.textContent('#total'), '42', 'the page scripts still run');
+      assert.equal(await live.textContent('p.late'), 'Rendered late');
+      await live.close();
+    }
+
+    // 11. The check of the running page. Each written edit says what the page
+    //     must show; a page that put the old state back fails it, and the
+    //     next save then keeps that edit as a replay op.
+    {
+      const ops = [
+        { type: 'text', selector: 'header.topbar > h1.title', fp: fp('h1', 'title', 'Orders'), was: 'Orders', text: 'Invoices' },
+        { type: 'style', selector: 'main#app > p.lead', fp: fp('p', 'lead', 'Welcome back'), styles: { color: 'blue' } },
+        { type: 'delete', selector: 'main#app > div.banner', fp: fp('div', 'banner', 'Notice read this') },
+      ];
+      const shows = await page.evaluate(([h, o]) => {
+        const baked = T._bakePatchOps(h, o);
+        const parse = x => new DOMParser().parseFromString(x, 'text/html');
+        const kept = parse(baked.html), undone = parse(h);
+        return { count: baked.written.length, kept: baked.written.map(w => T._editShows(kept, w)), undone: baked.written.map(w => T._editShows(undone, w)), keys: baked.written.map(w => w.key) };
+      }, [PAGE, ops]);
+      assert.equal(shows.count, 3);
+      assert.deepEqual(shows.kept, [true, true, true], 'a page that keeps the edits passes');
+      assert.deepEqual(shows.undone, [false, false, false], 'a page back in its old state fails each one');
+      const r = await page.evaluate(([h, o, keys]) => {
+        const out = T._injectInspectorPatch(h, o, undefined, { replay: new Set(keys.slice(0, 1)) });
+        return { html: out, held: T._extractPatchOps(out) };
+      }, [PAGE, ops, shows.keys]);
+      assert.deepEqual(r.held.map(o => [o.type, o.replay]), [['text', true], ['delete', undefined]], 'the undone edit is replayed, and the delete after it too');
+      assert.ok(r.html.includes('<h1 class="title">Orders</h1>') && r.html.includes('style="color: blue;"'));
+    }
+
+    console.log('edit write-back: ok');
+  } finally { await browser.close(); }
+})().catch(err => { console.error(err); process.exit(1); });

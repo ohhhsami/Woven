@@ -77,9 +77,13 @@ const server = http.createServer(async (req, res) => {
     assert.equal(await page.frameLocator('#preview').locator('button').textContent(),'Edited');
     await page.evaluate(async()=>{
       const doc=document.querySelector('#workflow').contentDocument;
-      await WovenEdit.save(doc,'source/demo/index.html',apiUrl,[],_injectInspectorPatch,'',true);
+      // The page's own script writes "Original" back every 10 ms. The save
+      // writes the edit into the markup, sees the running page undo it, and
+      // saves it again as a replay op.
+      await _saveEditsChecked(document.querySelector('#workflow'),doc,'source/demo/index.html',[],'',true);
     });
     assert.ok(source.includes('setInterval'), 'Authored application script must survive');
+    assert.ok(/"replay":true/.test(source) && source.includes('woven-held-edits'), 'An edit the page undoes on load is held as a replay op');
     assert.ok(source.includes('<button id="button">Original</button>'), 'Runtime DOM must not replace authored source');
     assert.ok(!source.includes('woven-authoring'), 'Editor isolation must not ship in source');
     assert.ok(source.includes('Edited'));

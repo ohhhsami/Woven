@@ -2,7 +2,7 @@
 
 > **Never use em dashes.** Do not use the em dash character (Unicode U+2014) anywhere you write or edit: source pages, design-system content, labels, headings, UI strings, docs, JSON, code comments, commit messages, chat. Use a comma, colon, parentheses, period, or a plain spaced hyphen ("-") instead. The en dash (U+2013) is banned in prose too; a plain hyphen "-" is the only dash. When editing content that already has an em dash, replace it.
 
-This repo is a **prototype workspace**: one project = one source tree. The editor (under `editor/`) renders it as a Canvas canvas.
+This repo is a **prototype workspace**: one project = one source tree. The editor (under `editor/`) renders it on a canvas.
 
 The **design system is a separate library asset** that lives at project root under `design-systems/<id>/`. Each project references it via `meta.dsRef`. Prototype regeneration is **gated on a DS existing first** - Workflow 1 will not run against a project whose `meta.dsRef` is unset. Build the DS via Workflow 0 first.
 
@@ -27,7 +27,7 @@ In single-project mode (no `TH_WORKSPACE_DIR`) the install root and the project 
 
 **Hard rule. Zero exceptions. This is the single most important constraint in this file.**
 
-The shared protocol mount (the path `$TH_PROTOCOL_ROOT` points at - typically `the Woven installation directory` or wherever the editor binary is installed) is the **editor itself**, not a project. You are spawned to work on a **project** under `$TH_PROJECT_ROOT`. The two are different trees with different lifecycles. The protocol mount is added to your context via `--add-dir` so you can READ documentation (`AGENTS.md`, `PROTOTYPE.md`, `docs/agents/**`, `.claude/agents/**`). It is **read-only by policy** - the filesystem may allow writes, but the policy does not.
+The shared protocol mount (the path `$TH_PROTOCOL_ROOT` points at) is the **editor itself**, not a project. You are spawned to work on a **project** under `$TH_PROJECT_ROOT`. The two are different trees with different lifecycles. The protocol mount is added to your context via `--add-dir` so you can READ documentation (`AGENTS.md`, `PROTOTYPE.md`, `docs/agents/**`, `.claude/agents/**`). It is **read-only by policy** - the filesystem may allow writes, but the policy does not.
 
 **You MUST NOT write, edit, or create any file under `$TH_PROTOCOL_ROOT`.** This includes (non-exhaustive):
 
@@ -173,7 +173,7 @@ The project's `source/` folder MAY include declarative sidecars that Workflow 1 
 
   "lanes": [
     { "id": "user",   "label": "User",       "kind": "user"    },
-    { "id": "margin", "label": "Margin app", "kind": "system"  }
+    { "id": "library-app", "label": "Reading list", "kind": "system"  }
   ],
 
   "frames": [
@@ -192,8 +192,8 @@ The project's `source/` folder MAY include declarative sidecars that Workflow 1 
   "arrows": [
     { "id": "a1", "from": "library", "to": "cmdk", "action": "Press ⌘K" },
     // Cross-lane handoff - see "Arrows and kinds" below.
-    { "id": "a2", "from": "pm-submit", "to": "ops-review-queue",
-      "action": "PM submits → lands in OPS review queue (Workflow 1.2)" }
+    { "id": "a2", "from": "author-submit", "to": "review-queue",
+      "action": "Author submits → lands in review queue (Workflow 1.2)" }
   ],
 
   "links": [
@@ -248,9 +248,9 @@ Any yes → do **one** of:
 2. Does the same entity record render on both `A` and `B`?
 3. Does the storyboard's `built:` / `pages:` list pair them under one workflow number?
 
-Any yes → **add a forward arrow `A → B`**, action quoting the workflow (`"PM submits → lands in OPS review queue (Workflow 1.2)"`). These edges are invisible to `<a href>` scanning - one actor writes a record, another reads it on their own page.
+Any yes → **add a forward arrow `A → B`**, action quoting the workflow (`"Author submits → lands in review queue (Workflow 1.2)"`). These edges are invisible to `<a href>` scanning - one actor writes a record, another reads it on their own page.
 
-**Cross-check with Step 5b** - terminal/success branches with cross-lane CTAs (`"View application status →"`) are the handoff origin. Source the cross-lane arrow from the **state frame** (success branch), not the page frame. Quote the literal CTA as the `action`. Cross-lane targets are **not** IA children of their handoff source - they keep their own `parent` within their lane.
+**Cross-check with Step 5b** - terminal/success branches with cross-lane CTAs (`"View request status →"`) are the handoff origin. Source the cross-lane arrow from the **state frame** (success branch), not the page frame. Quote the literal CTA as the `action`. Cross-lane targets are **not** IA children of their handoff source - they keep their own `parent` within their lane.
 
 ### Transactional flows - point of no return
 
@@ -337,6 +337,7 @@ Shared fields: `id` (`w…` namespace), `z` (stacking int). Colors are tokens `i
 - No auto-applying edits without reading the resulting diff into your reply.
 - No stub `DESIGN.md` if a DS's `styles.css` or `gallery.html` is empty - Workflow 3 reads the trio; if the trio is incomplete, surface to user.
 - Don't delete `edits.json` until every edit succeeded.
+- Don't drop a page's `<script data-th-patch="1">` block or the `woven-held-edits` note above it. Its `OPS` array holds edits the user made by hand that could not be written into the markup; the user sees them. Read `OPS` before you change the page. Remove an op only after you implemented it in the real source.
 - Don't author the design system from inside Subagent 1 (source build). DS lives at `design-systems/<id>/` and is owned by Workflow 0 / 6b. Feature pages consume; they don't co-author.
 - Don't run Workflow 1 against a project with no `meta.dsRef`. Run Workflow 0 first.
 - Don't write inline `style="color: #abc"` or raw px / hex literals in feature pages. Every value references a DS token; gaps go through `DS_PROPOSAL.md`.

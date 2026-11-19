@@ -257,7 +257,12 @@ const server = http.createServer(async (req, res) => {
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await page.waitForFunction(() => !WovenEdit.state(document.querySelector('.zoom-overlay iframe').contentDocument).dirty);
     const saved = saves.at(-1).html;
-    for (const want of ['"padding":"12px"', '"border-style":"solid"', '"opacity":"0.41"', '"font-weight":"700"', '"grid-template-columns":"repeat(4, 1fr)"', '"overflow":"hidden auto"', '"overflow":"hidden"', '"background-image":"linear-gradient(red, blue)"', '"type":"stylesheet"']) assert.ok(saved.includes(want), 'saved ops include ' + want);
+    // A style edit on plain markup is written on the element ("padding: 12px");
+    // one that cannot be written stays a replay op ("padding":"12px").
+    for (const [prop, value] of [['padding', '12px'], ['border-style', 'solid'], ['opacity', '0.41'], ['font-weight', '700'], ['grid-template-columns', 'repeat(4, 1fr)'], ['overflow', 'hidden auto'], ['overflow', 'hidden'], ['background-image', 'linear-gradient(red, blue)']]) {
+      assert.ok(saved.includes(prop + ': ' + value) || saved.includes('"' + prop + '":"' + value + '"'), 'the save keeps ' + prop + ': ' + value);
+    }
+    assert.ok(saved.includes('"type":"stylesheet"'), 'saved ops include the stylesheet link');
     for (const refused of ['qqq', 'notacolor', '-5px']) assert.ok(!saved.includes(refused), 'saved ops never carry ' + refused);
 
     // 8. Export: number + unit size, ancestor variables on the wrapper when asked.
