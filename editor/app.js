@@ -109755,7 +109755,7 @@ async function aabPageHead(path) {
 function AabLive({ live, path }) {
   const frameRef = useRef(null);
   const headRef = useRef(null);
-  const [view, setView] = useState({ s: AAB_LIVE_W / AAB_LIVE_PAGE_W, x: 0, y: 0, h: 60, fh: 900 });
+  const [view, setView] = useState({ s: AAB_LIVE_W / AAB_LIVE_PAGE_W, x: 0, y: 0, w: 120, h: 40, fh: 900 });
   useEffect(() => {
     const f = frameRef.current;
     let dead = false;
@@ -109784,11 +109784,27 @@ function AabLive({ live, path }) {
       }
       for (const el of doc.querySelectorAll("[data-aab-cur]")) el.removeAttribute("data-aab-cur");
       t.setAttribute("data-aab-cur", "1");
-      const r = t.getBoundingClientRect();
+      // A block is as wide as its parent even when it holds two words: the
+      // view takes what the element draws, not the empty rest of its row.
+      const tight = (el) => {
+        const box = el.getBoundingClientRect();
+        const cs = doc.defaultView.getComputedStyle(el);
+        const painted = cs.backgroundImage !== "none" || !/rgba\(0, 0, 0, 0\)|transparent/.test(cs.backgroundColor)
+          || parseFloat(cs.borderTopWidth) + parseFloat(cs.borderLeftWidth) > 0 || cs.boxShadow !== "none";
+        if (painted || /^(input|select|textarea|img|video|canvas|svg|button|table|iframe)$/i.test(el.tagName)) return box;
+        try {
+          const range = doc.createRange();
+          range.selectNodeContents(el);
+          const c = range.getBoundingClientRect();
+          if (c.width > 0 && c.height > 0) return { left: Math.max(box.left, c.left), top: box.top, right: Math.min(box.right, c.right), bottom: box.bottom, width: c.width, height: box.height };
+        } catch {}
+        return box;
+      };
+      const r = tight(t);
       let left = r.left, top = r.top, right = r.right, bottom = r.bottom;
       const prev = t.previousElementSibling;
       if (prev) {
-        const q = prev.getBoundingClientRect();
+        const q = tight(prev);
         if (q.height > 0 && bottom - q.top < 460) { left = Math.min(left, q.left); top = q.top; right = Math.max(right, q.right); }
       }
       const pad = 10;
@@ -109799,8 +109815,10 @@ function AabLive({ live, path }) {
       const s = Math.max(AAB_LIVE_MIN_SCALE, Math.min(1, AAB_LIVE_W / Math.max(w, 220)));
       if (w * s > AAB_LIVE_W) left = Math.max(0, Math.min(left, r.left - pad));
       const fh = Math.min(9000, Math.max(900, Math.ceil(doc.documentElement.scrollHeight)));
-      setView(v => (Math.abs(v.s - s) < 0.001 && Math.abs(v.x - left) < 1 && Math.abs(v.y - top) < 1 && v.fh === fh && Math.abs(v.h - Math.min(AAB_LIVE_H, h * s)) < 1)
-        ? v : { s, x: left, y: top, h: Math.max(24, Math.min(AAB_LIVE_H, h * s)), fh });
+      // The view is as big as the two elements, no bigger: the card fits it.
+      const vw = Math.round(Math.max(72, Math.min(AAB_LIVE_W, w * s))), vh = Math.round(Math.max(24, Math.min(AAB_LIVE_H, h * s)));
+      setView(v => (Math.abs(v.s - s) < 0.001 && Math.abs(v.x - left) < 1 && Math.abs(v.y - top) < 1 && v.fh === fh && v.w === vw && v.h === vh)
+        ? v : { s, x: left, y: top, w: vw, h: vh, fh });
     };
     const fill = (head) => {
       if (dead) return;
@@ -109821,7 +109839,7 @@ function AabLive({ live, path }) {
         const base = live.abs ? "" : '<base href="' + new URL(apiUrl("/" + path), location.href).href.replace(/"/g, "&quot;") + '">';
         doc.head.innerHTML = base + head
           + "<style>html,body{overflow:hidden!important;margin-top:0}*,*::before,*::after{animation:none!important;transition:none!important}"
-          + "[data-aab-cur]{outline:3px dashed #f5a524!important;outline-offset:3px}</style>";
+          + "</style>";
         for (const l of doc.head.querySelectorAll("link")) l.addEventListener("load", measure);
       }
       doc.body.className = live.bodyClass || "";
@@ -109832,7 +109850,7 @@ function AabLive({ live, path }) {
     if (live.head) fill(live.head); else aabPageHead(path).then(fill);
     return () => { dead = true; for (const t of timers) clearTimeout(t); };
   }, [live.v]);
-  return html`<div className="aab-live" style=${{ height: view.h + "px" }}>
+  return html`<div className="aab-live" style=${{ width: view.w + "px", height: view.h + "px" }}>
     <iframe ref=${frameRef} className="aab-live-frame" sandbox="allow-same-origin" tabIndex="-1" title=""
       style=${{ width: AAB_LIVE_PAGE_W + "px", height: view.fh + "px", transform: "scale(" + view.s + ") translate(" + (-view.x) + "px," + (-view.y) + "px)" }}/>
   </div>`;

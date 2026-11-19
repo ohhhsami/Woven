@@ -4,12 +4,12 @@ While an agent works on a node, the yellow diamond avatar on that node shows a s
 
 ## What is shown
 
-- **The real markup.** For a page, the card draws the elements themselves, with the page's own styles: the element being written (marked with a dashed outline) and the one before it, never smaller than half size. A wide block is cut at the right.
+- **The real markup.** For a page, the card draws the elements themselves, with the page's own styles: the element being written and the one before it, never smaller than half size. The view, and the card around it, are as big as what those two elements draw: a block that holds two words is not shown with the empty rest of its row. A block wider than the card is cut at the right.
 - **The element being typed.** Under the view, a row names the element that is half typed (its tag is open, or its label is not finished) with a shimmer in the shape of its kind.
 - **Placeholders, when there is no markup to draw.** A file that is not a page (`css`, `js`), or a write that reached the canvas only through the poll: two rows, the element before the current one and the current one, each a placeholder of its kind (heading, button, field, check box, picture, text, container).
 - The file name on top. A script is read from the rendered page once it lands (below), and the file name gets ", rendered".
 
-The card stays level whatever the avatar's lean, and leaves when the turn ends.
+The card stays level whatever the avatar's lean, and leaves when the turn ends. The avatar and its card are in front of every node and whiteboard item (the avatar layer sits above the board's paint ladder); only the tether line is behind the nodes.
 
 ## How it knows
 

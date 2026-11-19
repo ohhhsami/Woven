@@ -14446,7 +14446,11 @@ body:not([data-wf-no-simplify]) .workflow-node-fmttext[data-quiet="bare"]:not(:h
    box and diamond out of phase. The inner actor (orbiting glyph + ASCII
    dither particles) is drawn on the <canvas> by the rAF state machine in
    WorkflowAgentBadge. Tinted with --hot. Pure decoration. */
-.workflow-agent-badge-layer { position: absolute; inset: 0; pointer-events: none; overflow: visible; z-index: 6; }
+/* Above every node and whiteboard item: their z-index is their place on the
+   board's paint ladder (one step per item), so a small fixed number here put
+   the avatar and its card behind the nodes of any board with a few items.
+   Still below the whiteboard's own overlays (100000). */
+.workflow-agent-badge-layer { position: absolute; inset: 0; pointer-events: none; overflow: visible; z-index: 50000; }
 /* The connecting line + trail render in this BEHIND-the-nodes host (rendered
    just after sections, before the node maps) so the tether is occluded by the
    node it points at. z-index auto → painted under the node cards by DOM order. */
@@ -14623,14 +14627,14 @@ body:not([data-wf-no-simplify]) .workflow-node-fmttext[data-quiet="bare"]:not(:h
 @keyframes aab-build-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 /* The real markup, drawn with the page's styles (AabLive): a clipped view
    of a page-wide frame, scaled to the card. */
-.aab-build-live { width: 336px; }
+.aab-build-live { width: max-content; max-width: 336px; }
 .aab-live {
   position: relative; overflow: hidden;
-  width: 320px; min-height: 24px;
+  min-height: 24px; max-width: 320px;
   background: #fff;
   border: 1px solid var(--border);
   border-radius: 4px;
-  transition: height 0.18s ease-out;
+  transition: height 0.18s ease-out, width 0.18s ease-out;
 }
 .aab-live-frame {
   position: absolute; left: 0; top: 0;

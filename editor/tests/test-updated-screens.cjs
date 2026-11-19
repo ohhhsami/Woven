@@ -139,8 +139,17 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
       .catch(() => assert.fail('the real markup is drawn'));
     assert.deepEqual(await liveDoc(), { mode: 'CSS1Compat', bar: 'rgb(10, 20, 30)', cls: 'app', cur: 'LABEL.pick', scripts: 0, rows: 0 },
       'the markup is drawn with its styles, the current element is marked, and the placeholder rows give way');
+    await wait(700);   // the view eases to its size
     const viewBox = await page.locator(card + ' .aab-live').evaluate(el => { const r = el.getBoundingClientRect(); return { w: Math.round(r.width), h: r.height }; });
-    assert.ok(viewBox.h >= 24 && viewBox.h <= 200, 'the view is sized to the two elements: ' + viewBox.h);
+    assert.ok(viewBox.h >= 24 && viewBox.h <= 210 && viewBox.w <= 322, 'the view is sized to the two elements: ' + JSON.stringify(viewBox));
+    const cardW = await page.locator(card).evaluate(el => el.offsetWidth);
+    assert.ok(cardW <= viewBox.w + 20, 'the card is no wider than the markup it shows: ' + cardW + ' vs ' + viewBox.w);
+    // The avatar and its card are in front of every node; only the tether line is behind.
+    assert.ok(await page.evaluate(() => {
+      const layer = +getComputedStyle(document.querySelector('.workflow-agent-badge-layer')).zIndex;
+      const tether = getComputedStyle(document.querySelector('.workflow-agent-tether-layer')).zIndex;
+      return [...document.querySelectorAll('.workflow-node, .workflow-wb-layer [data-wb-id]')].every(n => (+getComputedStyle(n).zIndex || 0) < layer) && tether === 'auto';
+    }), 'the avatar layer is above the nodes');
     if (process.env.WOVEN_QA_OUTPUT) {
       const b = await page.locator(card).evaluate(el => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });
       await page.screenshot({ path: process.env.WOVEN_QA_OUTPUT.replace(/\.png$/, '-live.png'), clip: { x: Math.max(0, b.x - 40), y: Math.max(0, b.y - 10), width: b.w + 80, height: b.h + 110 } });
