@@ -46,6 +46,22 @@ class DecideTests(unittest.TestCase):
         self.assertEqual(mode, "triage")
         self.assertIn("adds work", why)
 
+    def test_a_message_about_the_report_or_plan_keeps_its_mode(self):
+        d = auto_mode.decide
+        # a short correction to a triage looks small, but it is not a screen change
+        mode, why = d(yes("about_last_reply", "straightforward"), "triage")
+        self.assertEqual(mode, "triage")
+        self.assertIn("report is updated", why)
+        self.assertEqual(d(yes("about_last_reply", "continues", "straightforward"), "triage")[0], "triage")
+        self.assertEqual(d(yes("about_last_reply", "adds_scope", "straightforward"), "plan")[0], "plan")
+        # with no plan or report before it there is nothing to speak about
+        self.assertEqual(d(yes("about_last_reply", "straightforward"))[0], "normal")
+        self.assertEqual(d(yes("about_last_reply", "straightforward"), "normal")[0], "normal")
+        # a question is still only a question
+        self.assertEqual(d(yes("question_only", "about_last_reply"), "triage")[0], "normal")
+        # a screen change after a triage is judged as before
+        self.assertEqual(d(yes("straightforward"), "triage")[0], "normal")
+
     def test_a_reply_to_a_plan_stays_in_plan(self):
         self.assertEqual(auto_mode.decide(yes("continues", "straightforward"), "plan")[0], "plan")
         # ...but a new request after a plan is judged afresh

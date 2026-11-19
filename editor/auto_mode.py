@@ -9,14 +9,20 @@ move the work on (to a plan, or straight to the change) unless they add new
 work that needs triaging again; a reply to a plan revises the plan.
 
   1. It only asks a question                          -> Normal
-  2. Last turn was a PLAN and this replies to it,
+  2. Last turn was a PLAN or a TRIAGE and this speaks
+     about that plan or report (changes, corrects or
+     answers what it says) and asks for no screen
+     change now                                       -> the same mode again
+       (the plan is revised, the report is updated: a short correction to
+       a report is small, but it is not a small change to a screen)
+  3. Last turn was a PLAN and this replies to it,
      adding nothing new                               -> Plan (revise / approve it)
-  3. Last turn was a TRIAGE and this replies to it,
+  4. Last turn was a TRIAGE and this replies to it,
      adding nothing new (the triage is answered):
        needs a new layout or interaction              -> Plan
        is one small, straightforward change           -> Normal
        otherwise                                      -> Plan
-  4. Otherwise (a new request, or a reply that adds new work):
+  5. Otherwise (a new request, or a reply that adds new work):
        starts a new app, site, game or prototype      -> Normal
          (its first build runs PROTOTYPE.md's direction pick, orchestrator
          plan and art direction, which Plan and Triage skip; the judge is
@@ -64,6 +70,14 @@ QUESTIONS = {
     "adds_scope": {
         "type": "noul",
         "instructions": "The new message asks for work that neither the earlier request nor the agent's last reply covered.",
+    },
+    "about_last_reply": {
+        "type": "noul",
+        "instructions": "The new message is about what the agent's last reply says: it changes, corrects, answers or adds a detail to that report or plan, and it does not ask for a screen to be changed or built now.",
+        "criteria": {
+            "true": "It says what the report or plan should say or decide differently, or answers one of its questions, and stops there. What it speaks of exists only in the report or plan so far, not on a screen.",
+            "false": "It tells the agent to go ahead, build or apply the work, or it asks for a change to a screen that is already built, or there is no last reply.",
+        },
     },
     "affects_other": {
         "type": "noul",
@@ -172,6 +186,9 @@ def decide(answers: Dict[str, Any], prev_mode: Optional[str] = None) -> Tuple[st
     yes = lambda q: _yes(answers, q)  # noqa: E731
     if yes("question_only"):
         return "normal", QUESTION_WHY
+    if prev_mode in ("plan", "triage") and yes("about_last_reply"):
+        return prev_mode, ("it changes the plan, not the screens, so the plan is revised" if prev_mode == "plan"
+                           else "it changes the triage, not the screens, so the report is updated")
     reply = yes("continues") and not yes("adds_scope")
     if prev_mode == "plan" and reply:
         return "plan", "it replies to the plan, so the plan is revised or approved"
