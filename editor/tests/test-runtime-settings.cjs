@@ -41,28 +41,20 @@ const { chromium } = require('../tools/node_modules/playwright');
       const apiUrl = p => p;
       ${components}
       function Fixture() {
-        const [config, setConfig] = useState({economyModels:{codex:'gpt-5.6-luna',claude:'claude-haiku-4-5',opencode:'opencode-default'},runtimeDrivers:{codex:'exec',opencode:'run'},modelCatalog:[],contractWriterModel:'fast'});
-        const save = async patch => { window.lastPatch = patch; setConfig(c => ({...c,...patch,economyModels:{...c.economyModels,...patch.economyModels},runtimeDrivers:{...c.runtimeDrivers,...patch.runtimeDrivers}})); };
+        const [config, setConfig] = useState({economyModels:{codex:'gpt-5.6-luna',claude:'claude-haiku-4-5',opencode:'opencode-default'},modelCatalog:[],contractWriterModel:'fast'});
+        const save = async patch => { window.lastPatch = patch; setConfig(c => ({...c,...patch,economyModels:{...c.economyModels,...patch.economyModels}})); };
         return html\`<div><\${RuntimeModelSettings} config=\${config} save=\${save}/><\${ContractWriterModelControl} config=\${config} save=\${save}/></div>\`;
       }
       ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(Fixture));
     ` });
-    // Gemini CLI is a fourth runtime: economy preset, helper limit, registration.
+    // Gemini CLI is a fourth runtime: economy preset, registration.
     assert.equal(await page.locator('#economy-gemini').count(), 1);
-    assert.equal(await page.locator('#helper-limit-gemini').count(), 1);
     await page.locator('#economy-gemini').fill('flash-lite');
     await page.locator('#economy-gemini').blur();
     assert.deepEqual(await page.evaluate(() => window.lastPatch), { economyModels: { gemini: 'flash-lite' } });
     await page.locator('#economy-codex').fill('gpt-6-astra');
     await page.locator('#economy-codex').blur();
     assert.deepEqual(await page.evaluate(() => window.lastPatch), { economyModels: { codex: 'gpt-6-astra' } });
-    await page.locator('#driver-codex').selectOption('app-server');
-    assert.deepEqual(await page.evaluate(() => window.lastPatch), { runtimeDrivers: { codex: 'app-server' } });
-    // Gemini's persistent ACP connection is opt-in: headless until chosen.
-    assert.equal(await page.locator('#driver-gemini').inputValue(), 'headless');
-    await page.locator('#driver-gemini').selectOption('acp');
-    assert.deepEqual(await page.evaluate(() => window.lastPatch), { runtimeDrivers: { gemini: 'acp' } });
-    assert.equal(await page.locator('#driver-gemini').inputValue(), 'acp');
     await page.evaluate(() => { window.promptAnswer = 'gpt-6-astra'; });
     await page.getByRole('button', { name: 'Add model', exact: true }).click();
     await page.getByLabel('Contract and brief writer model').selectOption('codex:gpt-6-astra');

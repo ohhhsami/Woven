@@ -111778,38 +111778,14 @@ function RuntimeModelSettings({ config, save, disabled, shown, setShown }) {
   </div>`;
 }
 
-/* Settings > Context and cost > Models, last and folded: how Woven runs each
-   CLI, how many helper jobs run at once, and model IDs the lists miss (for
-   the runtime picked on the Models card). */
+/* Settings > Context and cost > Models, last and folded: model IDs the lists
+   miss (for the runtime picked on the Models card). */
 function RuntimeAdvancedSettings({ config, save, disabled, shown }) {
   const [discovery, setDiscovery] = useState("");
   const [refreshing, setRefreshing] = useState(false);
-  const runtimes = ["claude", "codex", "opencode", "gemini"];
   const name = RUNTIME_NAMES[shown];
   return html`<details className="model-advanced">
-    <summary>Advanced<span className="model-advanced-hint">connections, helpers, extra models</span></summary>
-    <div className="model-part-columns">
-      <div className="model-part-group">
-        <div className="model-part-group-head">Connection</div>
-        ${[["codex", "exec", "app-server"], ["opencode", "run", "http"], ["gemini", "headless", "acp"]].map(([id, cli, persistent]) => html`<div key=${id} className="workflow-default-provider-row model-part-row">
-          <label className="workflow-default-provider-label" htmlFor=${"driver-" + id}>${RUNTIME_NAMES[id]}</label>
-          <select className="workflow-default-provider-select" id=${"driver-" + id} disabled=${disabled} value=${config?.runtimeDrivers?.[id] || cli}
-            onChange=${e => { __steerableAgentsPromise = null; save({ runtimeDrivers: { [id]: e.target.value } }); }}>
-            <option value=${cli}>CLI command</option>
-            <option value=${persistent}>Persistent (preview)</option>
-          </select>
-        </div>`)}
-      </div>
-      <div className="model-part-group">
-        <div className="model-part-group-head">Helper jobs at once</div>
-        ${runtimes.map(id => html`<div key=${"limit-" + id} className="workflow-default-provider-row model-part-row">
-          <label className="workflow-default-provider-label" htmlFor=${"helper-limit-" + id}>${RUNTIME_NAMES[id]}</label>
-          <input className="workflow-default-provider-select" id=${"helper-limit-" + id} type="number" min="1" max="16" disabled=${disabled}
-            value=${config?.helperConcurrency?.[id] || 2} aria-label=${id + " concurrent helpers"}
-            onChange=${e => { const value = Number(e.target.value); if (Number.isInteger(value) && value >= 1 && value <= 16) save({ helperConcurrency: { [id]: value } }); }}/>
-        </div>`)}
-      </div>
-    </div>
+    <summary>Advanced<span className="model-advanced-hint">extra models</span></summary>
     <div className="model-part-group"><div className="model-part-group-head">Extra ${name} models</div></div>
     <div className="workflow-default-provider-row model-part-row">
       <span className="workflow-default-provider-label">Model IDs the lists miss</span>

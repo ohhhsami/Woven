@@ -81,7 +81,6 @@ class GeminiSpawnTests(unittest.TestCase):
         with patch.object(serve, "_ensure_gemini_home", return_value="/managed/home"), \
              patch.object(serve, "_resolve_provider_key", return_value=None), \
              patch.object(serve, "_gemini_selected_auth", return_value="oauth-personal"), \
-             patch.object(serve, "_compact_config", return_value={"runtimeDrivers": {}}), \
              patch.object(serve.subprocess, "Popen") as popen:
             serve._spawn_runtime_process("gemini", list(argv), driver_mode=mode, env=dict(env or {}))
         return popen.call_args.args[0], popen.call_args.kwargs
@@ -117,18 +116,17 @@ class GeminiSpawnTests(unittest.TestCase):
 
 
 class GeminiAcpSpawnTests(unittest.TestCase):
-    """The opt-in persistent connection: runtimeDrivers.gemini = "acp", or
-    WOVEN_GEMINI_DRIVER, routes a spawn to runtime_drivers.GeminiAcpDriver."""
+    """The persistent connection: WOVEN_GEMINI_DRIVER=acp routes a spawn to
+    runtime_drivers.GeminiAcpDriver."""
     ARGV = ["/bin/gemini", "--output-format", "stream-json", "--approval-mode", "yolo", "--model", "pro", "fix the header"]
 
-    def spawn(self, argv=None, mode=None, configured=None, env=None, selected="oauth-personal", key=None, resume_id=None):
+    def spawn(self, argv=None, mode=None, env=None, selected="oauth-personal", key=None, resume_id=None):
         settings = Mock(return_value="/managed/home")
         with tempfile.TemporaryDirectory() as home, \
              patch.dict(os.environ, {"HOME": home}), \
              patch.object(serve, "_ensure_gemini_home", settings), \
              patch.object(serve, "_resolve_provider_key", return_value=key), \
              patch.object(serve, "_gemini_selected_auth", return_value=selected), \
-             patch.object(serve, "_compact_config", return_value={"runtimeDrivers": configured or {}}), \
              patch.object(serve, "_gemini_workspace_dirs", return_value=["/tmpdir"]), \
              patch.object(serve.runtime_drivers, "GeminiAcpDriver") as driver, \
              patch.object(serve.subprocess, "Popen") as popen:
@@ -136,8 +134,8 @@ class GeminiAcpSpawnTests(unittest.TestCase):
                                                 cwd="/proj", env={"PATH": "/usr/bin", **(env or {})})
         return proc, driver, popen, settings
 
-    def test_acp_setting_routes_to_the_driver(self):
-        proc, driver, popen, _ = self.spawn(configured={"gemini": "acp"})
+    def test_acp_routes_to_the_driver(self):
+        proc, driver, popen, _ = self.spawn(env={"WOVEN_GEMINI_DRIVER": "acp"})
         popen.assert_not_called()
         self.assertIs(proc, driver.return_value)
         binary, args, cwd, env, resume = driver.call_args.args
@@ -153,7 +151,7 @@ class GeminiAcpSpawnTests(unittest.TestCase):
         self.assertTrue(text.endswith("fix the header"))
 
     def test_env_kill_switch_forces_headless(self):
-        _, driver, popen, _ = self.spawn(configured={"gemini": "acp"}, env={"WOVEN_GEMINI_DRIVER": "headless"})
+        _, driver, popen, _ = self.spawn(mode=None, env={"WOVEN_GEMINI_DRIVER": "headless"})
         driver.assert_not_called()
         self.assertTrue(popen.call_args.args[0][-1].startswith("--prompt="))
 
@@ -184,23 +182,24 @@ class GeminiAcpSpawnTests(unittest.TestCase):
         self.assertNotIn("GEMINI_CLI_AUTH_OVERRIDE", driver.call_args.args[3])   # the user's own key needs no help
 
     def test_runtime_driver_precedence(self):
-        with patch.object(serve, "_compact_config", return_value={"runtimeDrivers": {"gemini": "acp"}}):
-            with patch.dict(os.environ, {"WOVEN_GEMINI_DRIVER": ""}):
-                self.assertEqual(serve._runtime_driver("gemini"), "acp")
-            with patch.dict(os.environ, {"WOVEN_GEMINI_DRIVER": "headless"}):
-                self.assertEqual(serve._runtime_driver("gemini"), "headless")
-            with patch.dict(os.environ, {"WOVEN_GEMINI_DRIVER": "bogus"}):
-                self.assertEqual(serve._runtime_driver("gemini"), "acp")
-        with patch.object(serve, "_compact_config", return_value={"runtimeDrivers": {}}), \
-             patch.dict(os.environ, {"WOVEN_GEMINI_DRIVER": ""}):
+        with patch.dict(os.environ, {"WOVEN_GEMINI_DRIVER": "", "WOVEN_CODEX_DRIVER": ""}):
             self.assertEqual(serve._runtime_driver("gemini"), "headless")
+            self.assertEqual(serve._runtime_driver("opencode"), "run")
+            self.assertEqual(serve._runtime_driver("codex"), "app-server")   # the one that steers
             self.assertIsNone(serve._runtime_driver("claude"))
+        with patch.dict(os.environ, {"WOVEN_GEMINI_DRIVER": "acp", "WOVEN_CODEX_DRIVER": "exec"}):
+            self.assertEqual(serve._runtime_driver("gemini"), "acp")
+            self.assertEqual(serve._runtime_driver("codex"), "exec")
+        with patch.dict(os.environ, {"WOVEN_GEMINI_DRIVER": "bogus"}):
+            self.assertEqual(serve._runtime_driver("gemini"), "headless")
+        self.assertEqual(serve._runtime_driver("gemini", {"WOVEN_GEMINI_DRIVER": "acp"}), "acp")
 
-    def test_saved_setting_accepts_acp_and_ignores_unknown(self):
-        with patch.object(serve, "_persist_json_load", return_value={"runtimeDrivers": {"gemini": "acp"}}):
-            self.assertEqual(serve._compact_config()["runtimeDrivers"]["gemini"], "acp")
-        with patch.object(serve, "_persist_json_load", return_value={"runtimeDrivers": {"gemini": "app-server"}}):
-            self.assertEqual(serve._compact_config()["runtimeDrivers"]["gemini"], "headless")
+    def test_a_saved_connection_is_ignored(self):
+        with patch.object(serve, "_persist_json_load", return_value={"runtimeDrivers": {"codex": "exec"}, "helperConcurrency": {"codex": 1}}), \
+             patch.dict(os.environ, {"WOVEN_CODEX_DRIVER": ""}):
+            self.assertNotIn("runtimeDrivers", serve._compact_config())
+            self.assertNotIn("helperConcurrency", serve._compact_config())
+            self.assertEqual(serve._runtime_driver("codex"), "app-server")
 
 
 class GeminiSettingsTests(unittest.TestCase):

@@ -1009,26 +1009,31 @@ COMPACT_DEFAULTS         = {"autoCompact": False, "thresholdTokens": 400_000,
                             "typedJudgeImageProvider": "auto",
                             "typedJudgeVisualMode": "shadow",
                             "contractWriterModel": "fast", "contractWriterOverrides": {},
-                            "economyModels": dict(model_routing.DEFAULTS), "modelCatalog": [],
-                            "runtimeDrivers": {"codex": "exec", "opencode": "run", "gemini": "headless"},
-                            "helperConcurrency": {"codex": 2, "claude": 2, "opencode": 2, "gemini": 2}}
+                            "economyModels": dict(model_routing.DEFAULTS), "modelCatalog": []}
 
 
-# Connection per runtime: the CLI command first (the default), then the
-# persistent preview transport (runtime_drivers). WOVEN_<RUNTIME>_DRIVER in
-# the daemon env overrides the saved choice for new runs.
+# Connection per runtime: the CLI command, or the persistent transport
+# (runtime_drivers). Not a setting: each runtime gets the one that serves it
+# best. Codex runs persistent because only that takes a message into a
+# running turn. OpenCode's and Gemini's persistent transports do not steer a
+# running turn, so they keep the CLI command. WOVEN_<RUNTIME>_DRIVER in the
+# daemon env overrides it for new runs.
 RUNTIME_DRIVER_CHOICES = {"codex": ("exec", "app-server"), "opencode": ("run", "http"),
                           "gemini": ("headless", "acp")}
+RUNTIME_DRIVER_DEFAULT = {"codex": "app-server", "opencode": "run", "gemini": "headless"}
+
+# Helper calls (summaries, writers, side chats, personas) that run at once
+# per runtime; the rest wait in line. Each one is a whole CLI process.
+HELPER_LIMIT = 4
 
 
-def _runtime_driver(runtime):
-    """The connection a new run of this runtime gets: env kill switch, then
-    the saved setting, then the CLI command."""
-    choices = RUNTIME_DRIVER_CHOICES.get(runtime, ())
-    env = os.environ.get("WOVEN_" + runtime.upper() + "_DRIVER")
-    if env in choices:
-        return env
-    return _compact_config().get("runtimeDrivers", {}).get(runtime) or (choices[0] if choices else None)
+def _runtime_driver(runtime, env=None):
+    """The connection a new run of this runtime gets: the env override, else
+    the runtime's own best."""
+    value = (os.environ if env is None else env).get("WOVEN_" + runtime.upper() + "_DRIVER")
+    if value in RUNTIME_DRIVER_CHOICES.get(runtime, ()):
+        return value
+    return RUNTIME_DRIVER_DEFAULT.get(runtime)
 
 
 def _compact_config() -> dict:
@@ -1043,12 +1048,6 @@ def _compact_config() -> dict:
             cfg["summaryModel"] = saved["summaryModel"]
         cfg["economyModels"] = {**model_routing.DEFAULTS, **model_routing.validate_economy(saved.get("economyModels", {}))}
         cfg["modelCatalog"] = model_routing.validate_catalog(saved.get("modelCatalog", []))
-        cfg["helperConcurrency"] = {**cfg["helperConcurrency"], **{k: v for k, v in saved.get("helperConcurrency", {}).items()
-            if k in model_routing.RUNTIMES and type(v) is int and 1 <= v <= 16}}
-        for runtime, choices in RUNTIME_DRIVER_CHOICES.items():
-            value = saved.get("runtimeDrivers", {}).get(runtime)
-            if value in choices:
-                cfg["runtimeDrivers"] = {**cfg["runtimeDrivers"], runtime: value}
         if contract_writer.valid_model(saved.get("contractWriterModel")):
             cfg["contractWriterModel"] = saved["contractWriterModel"]
         overrides = saved.get("contractWriterOverrides")
@@ -4509,7 +4508,7 @@ def _tracked_helper_complete(state, profile, system, prompt, **kwargs):
     emit("pending")
     try:
         with helper_jobs.execution(job_id, getattr(state, "run_id", None), profile["runtime"],
-                                   _compact_config().get("helperConcurrency", {}).get(profile["runtime"], 2),
+                                   HELPER_LIMIT,
                                    cancelled=lambda: getattr(state, "stop_reason", None) == "user-stop"):
             emit("running")
             result = _assistant_agent_complete(system, prompt, model=profile["model"],
@@ -9130,8 +9129,8 @@ AGENT_DEFS = {
         "permission_default": None,
         "prompt_via_stdin": False,
         "stdin_format": "argv",
-        # One-shot per turn. The opt-in `gemini --acp` connection
-        # (runtime_drivers.GeminiAcpDriver, runtimeDrivers.gemini = "acp")
+        # One-shot per turn. The `gemini --acp` connection
+        # (runtime_drivers.GeminiAcpDriver, WOVEN_GEMINI_DRIVER=acp)
         # steers, stops and resumes; /__media_config steerable_agents reports
         # it per the connection a new run gets.
         "steerable": False,
@@ -9167,8 +9166,9 @@ def _spawn_runtime_process(agent_id, argv, resume_id=None, driver_mode=None, res
     `restrict`: see _RESTRICT_CODEX_FEATURES (codex, opencode and gemini)."""
     runtime = agent_id
     env = dict(kwargs.get("env") or os.environ)
-    configured = _compact_config().get("runtimeDrivers", {})
-    mode = driver_mode or env.get("WOVEN_" + runtime.upper() + "_DRIVER") or configured.get(runtime)
+    mode = driver_mode or _runtime_driver(runtime, env)
+    if runtime == "codex" and restrict is not None and not driver_mode:
+        mode = "exec"   # a restricted spawn runs the CLI command, its flags intact
     if runtime == "codex" and "resume" in argv[1:3]:
         resume_id = resume_id or argv[-2]
     # Correct project/run scope and guard policy reach every managed MCP process.
@@ -26087,17 +26087,6 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self._reply(400, {"error": "body must be a JSON object"})
         cfg = _compact_config()
         try:
-            if "runtimeDrivers" in body:
-                if not isinstance(body["runtimeDrivers"], dict) or any(
-                    v not in RUNTIME_DRIVER_CHOICES.get(k, ())
-                    for k, v in body["runtimeDrivers"].items()):
-                    raise ValueError("invalid runtime driver")
-                cfg["runtimeDrivers"] = {**cfg.get("runtimeDrivers", {}), **body["runtimeDrivers"]}
-            if "helperConcurrency" in body:
-                values = body["helperConcurrency"]
-                if not isinstance(values, dict) or any(k not in model_routing.RUNTIMES or type(v) is not int or not 1 <= v <= 16 for k, v in values.items()):
-                    raise ValueError("helper concurrency must be between 1 and 16 per runtime")
-                cfg["helperConcurrency"] = {**cfg.get("helperConcurrency", {}), **values}
             if "economyModels" in body:
                 cfg["economyModels"] = {**cfg.get("economyModels", model_routing.DEFAULTS),
                     **model_routing.validate_economy(body["economyModels"])}
@@ -31388,7 +31377,7 @@ class H(http.server.SimpleHTTPRequestHandler):
 
         def caller(profile, timeout):
             def call(system, blocks):
-                with helper_jobs.execution("persona-" + uuid.uuid4().hex[:10], parent, profile["runtime"], 4):
+                with helper_jobs.execution("persona-" + uuid.uuid4().hex[:10], parent, profile["runtime"], HELPER_LIMIT):
                     return _multimodal_complete(profile, system, blocks, timeout=timeout)
             return call
 
@@ -40389,7 +40378,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         try:
             profile = model_routing.resolve("fast", runtime, None, cfg, role="summary")
             with helper_jobs.execution("side-" + uuid.uuid4().hex[:10], None, profile["runtime"],
-                                       cfg.get("helperConcurrency", {}).get(profile["runtime"], 2)):
+                                       HELPER_LIMIT):
                 if images:
                     # Pictures go to the model itself, on every runtime that
                     # takes them (OpenCode is told they could not be shown).

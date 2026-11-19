@@ -146,7 +146,8 @@ class RestrictedSpawnTests(unittest.TestCase):
             self.assertIn("mine", json.load(f)["mcpServers"], "the shared home is untouched")
 
     def test_unrestricted_spawns_are_unchanged(self):
-        argv, _ = self.spawn("codex", ["/bin/codex", "exec", "p"], None)
+        argv, _ = self.spawn("codex", ["/bin/codex", "exec", "p"], None,
+                             env={"TH_RUN_ID": "r1", "WOVEN_CODEX_DRIVER": "exec"})
         self.assertNotIn("--skip-git-repo-check", argv)
         self.assertIn('mcp_servers.chrome.env.TH_RUN_ID="r1"', argv)
         self.assertNotIn("features.plugins=false", " ".join(argv))

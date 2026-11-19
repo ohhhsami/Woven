@@ -1,8 +1,9 @@
 # Model routing and CLI portability
 
-The Codex app-server and
-OpenCode HTTP transports are opt-in previews; existing CLI command transports
-remain the defaults.
+Each runtime runs on the connection that serves it best; the connection is
+not a setting. Codex runs on the persistent app-server transport, because only
+that takes a message into a running turn. OpenCode and Gemini run their CLI
+command, because their persistent transports do not steer a running turn.
 
 ## Add models without editing code
 
@@ -53,9 +54,7 @@ GET/POST endpoint is `/__compact_config`. Example patch:
   ],
   "economyModels": {"codex": "gpt-5.6-luna"},
   "summaryModel": "fast",
-  "contractWriterModel": "inherit",
-  "runtimeDrivers": {"codex": "exec", "opencode": "run"},
-  "helperConcurrency": {"claude": 2, "codex": 2, "opencode": 2}
+  "contractWriterModel": "inherit"
 }
 ```
 
@@ -120,19 +119,24 @@ Use a persistent transport for native background worker testing. Unknown jobs
 require investigation or an explicit stop; they are not silently cleared after
 a daemon restart.
 
-## Persistent transport previews
+## Connections
 
-Choose the connection in the same settings section, then start a new run.
+`RUNTIME_DRIVER_DEFAULT` in `serve.py` names the connection a new run gets.
+`WOVEN_CODEX_DRIVER`, `WOVEN_OPENCODE_DRIVER` or `WOVEN_GEMINI_DRIVER` in the
+daemon environment overrides it for new runs. A restricted Codex spawn (a
+Caretaker worker) runs the CLI command with its flags intact. Helper calls
+(summaries, writers, side chats, personas) run four at once per runtime
+(`HELPER_LIMIT`); the rest wait in line.
 
 | Runtime mode | Mid-turn input | Stop | Resume |
 | --- | --- | --- | --- |
 | Claude stream-json | Native user frame | Process group and child runs | Existing session path |
-| Codex exec, default | Queued until the next turn | Process group and child runs | Existing exec resume path |
-| Codex app-server, preview | `turn/steer` with the expected turn ID | Interrupt root and native child turns | `thread/resume` |
+| Codex exec | Queued until the next turn | Process group and child runs | Existing exec resume path |
+| Codex app-server, default | `turn/steer` with the expected turn ID | Interrupt root and native child turns | `thread/resume` |
 | OpenCode run, default | Queued until the next turn | Process group and child runs | Existing run resume path |
-| OpenCode HTTP, preview | Queued; busy prompts are not treated as steering | Abort root and child sessions | Saved session ID |
+| OpenCode HTTP | Queued; busy prompts are not treated as steering | Abort root and child sessions | Saved session ID |
 | Gemini headless, default | Queued until the next turn | Process group | `--resume <session-id>` |
-| Gemini ACP, preview | Held until the running prompt ends, then sent in the same turn (see below) | `session/cancel`, session kept | `session/load` |
+| Gemini ACP | Held until the running prompt ends, then sent in the same turn (see below) | `session/cancel`, session kept | `session/load` |
 
 The transport is recorded at spawn and retained on resume. The queue's steering
 control follows that run's transport, even after the installation setting
@@ -144,14 +148,14 @@ subscribes before sending a prompt. Its HTTP mode needs an explicit
 `provider/model` or a configured default. Root and child sessions share the
 same event subscription but keep separate lifecycle state.
 
-Current previews retain the existing unattended permission policy. They do not
+The persistent transports retain the existing unattended permission policy. They do not
 provide an interactive approval inbox. Unsupported Codex client requests are
 answered with an error, and MCP content elicitation is declined with a visible
 status. OpenCode handles permission requests with a one-time response. SSE
 loss is reported and the owned server is stopped; reconnect/resynchronization
 and durable delivery receipts for arbitrary user messages remain future work.
 
-Rollback for new runs: choose **CLI command**, or set
+To put new runs back on the CLI command, set
 `WOVEN_CODEX_DRIVER=exec` / `WOVEN_OPENCODE_DRIVER=run` /
 `WOVEN_GEMINI_DRIVER=headless` before starting the daemon.
 Environment overrides take precedence for new runs; saved runs retain their
@@ -297,9 +301,7 @@ runs, planners, summaries and persona critiques run on `gemini`.
   settings file (`tools.core` matching nothing, no context files),
   `--allowed-mcp-server-names` naming no server, and `GEMINI_SYSTEM_MD` as the
   whole system prompt. Images attach as `@file`.
-- **Persistent connection (preview):** choose **gemini connection >
-  Persistent session** (`runtimeDrivers.gemini = "acp"`) or set
-  `WOVEN_GEMINI_DRIVER=acp`; `WOVEN_GEMINI_DRIVER=headless` is the kill switch.
+- **Persistent connection:** set `WOVEN_GEMINI_DRIVER=acp`; `WOVEN_GEMINI_DRIVER=headless` is the kill switch.
   `runtime_drivers.GeminiAcpDriver` runs `gemini --acp --approval-mode yolo
   [--model m] --include-directories <temp dir>` (same env and managed settings)
   and speaks Agent Client Protocol, JSON-RPC 2.0 over stdio, verified against
