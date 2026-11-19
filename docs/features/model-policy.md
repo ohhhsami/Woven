@@ -31,15 +31,24 @@ The pick is recorded on the thread's spawned banner as `modelPolicy` (`part`, `c
 
 ## Auto
 
-`model_policy.auto_tier` decides from how much the work leaves open, never from how big or how new it is: a new card whose place, parts and behaviour are written down is drawing, and the mid model draws it. Each part has a profile in `AUTO_PROFILES` that says what the judge is told the text is, and which questions it gets.
+`model_policy.auto_tier` decides from how much thinking the work needs. For a request, a build brief and a node task the judge answers one question per reason, and any one reason picks the strong model:
 
-| Part | The judge reads | Strong | Mid | Light |
-|---|---|---|---|---|
-| Normal, Preview, Canvas | the user's request | it leaves the main decisions to the agent: a new app, page or flow with no layout or content given, a cause to find, an analysis, conflicting rules | what to change and where is named, and it is more than one small change | one small change in one named place, or a short answer |
-| Plan, Triage | the user's request | always, unless the request is small | one small change in one named place | never |
-| Running a plan | the planner's brief | the brief leaves a design or logic decision to the builder | the brief names the files, elements and behaviour, however many | one small change |
-| Canvas nodes | the node's task and wired content | as Normal | as Normal | as Normal |
-| Plan check, Caretaker | nothing | never | always | never |
+| Question | Strong when |
+|---|---|
+| `open` | the solution is not in the text: a goal with no build named, a cause to find, an analysis, a decision left to the agent, rules that conflict |
+| `impact` | the change reaches parts the text does not list (a rule, status, data shape, shared component or navigation other screens use), or the text says a part is unknown. Needs a clear yes (0.6) |
+| `big` | a whole new app, a whole new page, or a flow across several screens |
+
+With no reason, `simple` (one small change in one named place) picks light, anything else mid. A section, card, field or column added to a page that exists, with its place and behaviour written down, is drawing: mid.
+
+Each part has a profile in `AUTO_PROFILES` that says what the judge is told the text is, and which questions it gets.
+
+| Part | The judge reads | Tier |
+|---|---|---|
+| Normal, Preview, Canvas, Canvas nodes | the user's request, or the node's task and wired content | the four questions above |
+| Running a plan | the planner's brief | the same, with `open` worded for a brief |
+| Plan, Triage | the user's request | strong, unless `simple`, then mid; never light |
+| Plan check, Caretaker | nothing | mid |
 
 - Planning and analysing run on the strong model because the plan is what the build threads draw from.
 - A plan check's first message is a daemon template and a Caretaker worker's is a pointer to its brief, so there is nothing to judge: Auto runs them on the mid model.

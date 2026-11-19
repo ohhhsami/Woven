@@ -123,9 +123,9 @@ def thread_chain(kind: str = "chat", mode: Optional[str] = None, surface: Option
     return chain + [mode if mode in MODE_PARTS else "normal"]
 
 
-# Auto. What decides the tier is how much the work leaves OPEN, never how
-# big or how new it is: a new card whose place, parts and behaviour are all
-# written down is drawing, and the mid model draws it. Each question is one
+# Auto. What decides the tier is how much THINKING the work needs: a card
+# added to a page with its place, parts and behaviour written down is
+# drawing, and the mid model draws it. Each question is one
 # literal claim (docs/features/typed-judgment.md, Writing questions); the
 # boundary cases sit in its criteria.
 _SIMPLE = {
@@ -136,28 +136,57 @@ _SIMPLE = {
         "false": "It touches several places, adds data or behaviour, or its result is not obvious from the text.",
     },
 }
+# Three reasons a piece of work needs the strong model, one question each;
+# any one is enough. `open`: the solution is not in the text. `impact`: the
+# change reaches parts the text does not list, so its effect must be worked
+# out. `big`: a whole new page, flow or app.
+_IMPACT = {
+    "type": "noul",
+    "instructions": "The change can affect parts of the app that the text does not list.",
+    "criteria": {
+        "true": "It changes a rule, calculation, status, data shape, shared component or navigation that other screens or steps use, and the text does not name every place that must follow; or it says some part is unknown or still to be found out.",
+        "false": "The change stays inside the places the text names, or the text lists each place that must change and what changes there.",
+    },
+}
+_BIG = {
+    "type": "noul",
+    "instructions": "The work builds a whole new app, a whole new page, or a flow across several screens.",
+    "criteria": {
+        "true": "A new app or prototype, a new page with its own content and behaviour, or a new or reworked flow that spans several screens.",
+        "false": "It adds or changes a section, card, field, table, column, control or text on pages that exist, or removes something.",
+    },
+}
 REQUEST_QUESTIONS = {
-    "needs_strong": {
+    "open": {
         "type": "noul",
         "instructions": "The request leaves the main decisions of the work to the agent.",
         "criteria": {
-            "true": "It asks for a new app, page or flow without giving its layout and content, asks to find the cause of a problem, asks to analyse, review, compare, research or plan, or holds rules that pull against each other.",
-            "false": "It names what to add, change or remove and where, even when that is a new section, card, field, chart or page whose content it spells out; or it asks for a lookup or a short answer.",
+            "true": "It gives a goal without saying what to build, asks to find the cause of a problem, asks to analyse, review, compare, research or plan, or holds rules that pull against each other.",
+            "false": "It names what to add, change or remove and where, or it asks for a lookup or a short answer.",
         },
     },
+    "impact": _IMPACT,
+    "big": _BIG,
     "simple": _SIMPLE,
 }
 BRIEF_QUESTIONS = {
-    "needs_strong": {
+    "open": {
         "type": "noul",
         "instructions": "The brief leaves a design or logic decision for the builder to make.",
         "criteria": {
             "true": "It tells the builder to decide, design, investigate, find the cause of something or choose between options, or it gives a goal without saying what to build.",
-            "false": "It names the files or screens, the elements to add or change and how they behave, even when there are many of them or the thing built is new. Being told to look up how existing code does something and follow it is not a decision.",
+            "false": "It names the files or screens, the elements to add or change and how they behave. Being told to look up how existing code does something and follow it is not a decision.",
         },
     },
+    "impact": _IMPACT,
+    "big": _BIG,
     "simple": _SIMPLE,
 }
+# (question, the answer it takes, why). Impact needs a clear yes: a brief
+# that lists the files it touches reads as "maybe" (about 0.5) to the judge.
+STRONG_REASONS = (("open", 0.5, "the solution is not written down"),
+                  ("impact", 0.6, "its effect on other parts must be worked out"),
+                  ("big", 0.5, "it is a whole new page or flow"))
 
 # How Auto decides per part. `what` tells the judge what the text is.
 # Planning and analysing run on the strong model (the plan is what the build
@@ -181,7 +210,7 @@ AUTO_PROFILES: Dict[str, Dict[str, Any]] = {
     "check": {"fixed": "mid", "why": "a plan check holds what was built against the written plan"},
     "caretaker": {"fixed": "mid", "why": "a Caretaker worker follows a written brief"},
 }
-_WHY = {"strong": "it leaves decisions open", "light": "it is one small, plain change",
+_WHY = {"light": "it is one small, plain change",
         "mid": "what to do is written down, and it is more than one small change"}
 
 
@@ -228,15 +257,17 @@ def auto_tier(text: str, judge: Optional[Callable[..., Dict[str, Any]]], part: s
         return {"tier": "strong", "why": "the judge did not answer", "judge": None}
     name = r.get("provider")
     qs = prof["questions"]
-    simple = _noul(answers.get("simple"))
-    hard = _noul(answers.get("needs_strong")) if "needs_strong" in qs else 0.0
-    if hard is None or simple is None:
+    got = {k: _noul(answers.get(k)) for k in qs}
+    if any(v is None for v in got.values()):
         return {"tier": "strong", "why": "the judge left a question unanswered", "judge": name}
-    if "needs_strong" not in qs:
-        if simple >= 0.5:
+    reasons = [why for k, at, why in STRONG_REASONS if got.get(k, 0.0) >= at]
+    if "open" not in qs:
+        if got["simple"] >= 0.5:
             return {"tier": "mid", "why": "it is one small change, so the mid model handles it", "judge": name}
         return {"tier": "strong", "why": prof["strong_why"], "judge": name}
-    tier = "strong" if hard >= 0.5 else "light" if simple >= 0.5 else "mid"
+    if reasons:
+        return {"tier": "strong", "why": " and ".join(reasons), "judge": name}
+    tier = "light" if got["simple"] >= 0.5 else "mid"
     return {"tier": tier, "why": _WHY[tier], "judge": name}
 
 

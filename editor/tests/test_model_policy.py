@@ -14,8 +14,9 @@ sys.path.insert(0, str(EDITOR))
 import model_policy as mp
 
 
-def judge(hard, simple, provider="clef"):
-    return lambda state, qs: {"answers": {"needs_strong": {"noul": hard}, "simple": {"noul": simple}}, "provider": provider}
+def judge(hard, simple, provider="clef", impact=0.1, big=0.1):
+    return lambda state, qs: {"answers": {"open": {"noul": hard}, "impact": {"noul": impact}, "big": {"noul": big},
+                                          "simple": {"noul": simple}}, "provider": provider}
 
 
 class Rows(unittest.TestCase):
@@ -102,14 +103,14 @@ class Pick(unittest.TestCase):
 
     def test_auto_never_weakens_on_a_guess(self):
         for j in (None, lambda s, q: (_ for _ in ()).throw(RuntimeError("down")), lambda s, q: {"nope": 1},
-                  lambda s, q: {"answers": {"needs_strong": {"noul": 0.1}}}):
+                  lambda s, q: {"answers": {"open": {"noul": 0.1}, "simple": {"noul": 0.9}}}):
             r = mp.pick(self.CFG, "claude", ["normal"], "x", j)
             self.assertEqual((r["tier"], r["setting"]), ("strong", None))
 
     def test_the_judge_reads_what_the_text_is_then_the_text(self):
         seen = []
         mp.pick(self.CFG, "claude", ["normal"], "make a flow chart", lambda s, q: seen.append((s, sorted(q))) or judge(0.1, 0.9)(s, q))
-        self.assertEqual(seen, [(mp.auto_state("normal", "make a flow chart"), ["needs_strong", "simple"])])
+        self.assertEqual(seen, [(mp.auto_state("normal", "make a flow chart"), ["big", "impact", "open", "simple"])])
         self.assertTrue(seen[0][0].endswith("Request: make a flow chart"))
 
 
@@ -127,11 +128,17 @@ class AutoPerPart(unittest.TestCase):
         self.assertEqual((r["tier"], r["setting"]), ("mid", "claude-sonnet-5-5"))
         self.assertIn("build brief", seen[0][0])
         self.assertIs(seen[0][1], mp.BRIEF_QUESTIONS)
-        # A new thing whose parts are written down is not a decision left open.
-        self.assertIn("even when", mp.BRIEF_QUESTIONS["needs_strong"]["criteria"]["false"])
-        self.assertIn("even when", mp.REQUEST_QUESTIONS["needs_strong"]["criteria"]["false"])
-        for qs in (mp.BRIEF_QUESTIONS, mp.REQUEST_QUESTIONS):
-            self.assertNotIn("new app, page or feature,", qs["needs_strong"]["criteria"]["true"])
+
+    def test_any_one_reason_for_thinking_is_strong(self):
+        for part in ("normal", "split", "nodes"):
+            for kw, why in (({"impact": 0.8}, "effect on other parts"), ({"big": 0.9}, "whole new page")):
+                r = mp.pick(self.cfg(part), "claude", [part], "x", judge(0.1, 0.9, **kw))   # small, yet it reaches further
+                self.assertEqual((r["tier"], r["setting"]), ("strong", None), (part, kw))
+                self.assertIn(why, r["why"])
+            r = mp.pick(self.cfg(part), "claude", [part], "x", judge(0.9, 0.1, impact=0.9))
+            self.assertIn("not written down and its effect", r["why"])
+            # Impact needs a clear yes; a maybe does not move the tier.
+            self.assertEqual(mp.pick(self.cfg(part), "claude", [part], "x", judge(0.1, 0.1, impact=0.55))["tier"], "mid")
 
     def test_planning_and_analysing_stay_strong_unless_small(self):
         for part in ("plan", "triage"):
