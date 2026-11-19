@@ -106,10 +106,69 @@ class Pick(unittest.TestCase):
             r = mp.pick(self.CFG, "claude", ["normal"], "x", j)
             self.assertEqual((r["tier"], r["setting"]), ("strong", None))
 
-    def test_the_judge_reads_both_questions(self):
+    def test_the_judge_reads_what_the_text_is_then_the_text(self):
         seen = []
         mp.pick(self.CFG, "claude", ["normal"], "make a flow chart", lambda s, q: seen.append((s, sorted(q))) or judge(0.1, 0.9)(s, q))
-        self.assertEqual(seen, [("make a flow chart", ["needs_strong", "simple"])])
+        self.assertEqual(seen, [(mp.auto_state("normal", "make a flow chart"), ["needs_strong", "simple"])])
+        self.assertTrue(seen[0][0].endswith("Request: make a flow chart"))
+
+
+class AutoPerPart(unittest.TestCase):
+    """What decides the tier is what the work leaves open, per kind of work."""
+    MID = {"claude": "claude-sonnet-5-5"}
+
+    def cfg(self, part):
+        return {"modelPolicy": {part: "auto"}, "midModels": self.MID}
+
+    def test_a_build_brief_is_judged_as_a_brief(self):
+        seen = []
+        j = lambda s, q: seen.append((s, q)) or judge(0.1, 0.1)(s, q)
+        r = mp.pick(self.cfg("split"), "claude", ["split"], "In page.html add a card titled X", j)
+        self.assertEqual((r["tier"], r["setting"]), ("mid", "claude-sonnet-5-5"))
+        self.assertIn("build brief", seen[0][0])
+        self.assertIs(seen[0][1], mp.BRIEF_QUESTIONS)
+        # A new thing whose parts are written down is not a decision left open.
+        self.assertIn("even when", mp.BRIEF_QUESTIONS["needs_strong"]["criteria"]["false"])
+        self.assertIn("even when", mp.REQUEST_QUESTIONS["needs_strong"]["criteria"]["false"])
+        for qs in (mp.BRIEF_QUESTIONS, mp.REQUEST_QUESTIONS):
+            self.assertNotIn("new app, page or feature,", qs["needs_strong"]["criteria"]["true"])
+
+    def test_planning_and_analysing_stay_strong_unless_small(self):
+        for part in ("plan", "triage"):
+            seen = []
+            j = lambda s, q: seen.append(sorted(q)) or {"answers": {"simple": {"noul": 0.1}}, "provider": "clef"}
+            r = mp.pick(self.cfg(part), "claude", [part], "rework the flow", j)
+            self.assertEqual((r["tier"], r["setting"], seen), ("strong", None, [["simple"]]), part)
+            r = mp.pick(self.cfg(part), "claude", [part], "rename a label",
+                        lambda s, q: {"answers": {"simple": {"noul": 0.9}}, "provider": "clef"})
+            self.assertEqual((r["tier"], r["setting"]), ("mid", "claude-sonnet-5-5"), part)   # never the light model
+
+    def test_a_template_or_a_pointer_is_not_judged(self):
+        boom = lambda s, q: (_ for _ in ()).throw(AssertionError("asked"))
+        for part in ("check", "caretaker"):
+            for j in (boom, None):
+                r = mp.pick(self.cfg(part), "claude", [part], "PLAN CHECK. ...", j)
+                self.assertEqual((r["tier"], r["setting"]), ("mid", "claude-sonnet-5-5"), part)
+            self.assertEqual(mp.pick(self.cfg(part), "codex", [part], "x")["tier"], "strong")   # no mid model there
+
+    def test_a_surface_on_auto_judges_as_its_mode(self):
+        cfg = {"modelPolicy": {"canvas": "auto"}, "midModels": self.MID}
+        r = mp.pick(cfg, "claude", ["canvas", "plan"], "rework the flow",
+                    lambda s, q: {"answers": {"simple": {"noul": 0.1}}, "provider": "clef"})
+        self.assertEqual((r["part"], r["tier"]), ("canvas", "strong"))
+
+    def test_every_auto_part_has_a_profile(self):
+        for p in mp.PARTS:
+            if mp.AUTO in mp.allowed(p["id"]):
+                self.assertIn(p["id"], mp.AUTO_PROFILES)
+
+    def test_work_text_keeps_the_users_words(self):
+        raw = ('<chat-target prototype="sample-portal">\nThe user is working on prototype `sample-portal`.\n</chat-target>\n\n'
+               '<pointed-targets>\n[1] element on source/sample-portal/a.html\n    selector: #x > div\n'
+               '    my note: "add a section below this one"\nIn the message, [1] points at exactly this target.\n'
+               '</pointed-targets>\n[1] and make it collapsible')
+        self.assertEqual(mp.work_text(raw), "Note on a pointed element: add a section below this one\n[1] and make it collapsible")
+        self.assertEqual(mp.work_text("plain"), "plain")
 
 
 class Agents(unittest.TestCase):
@@ -151,7 +210,13 @@ class DaemonSeams(unittest.TestCase):
             self.assertEqual((r["setting"], calls), ("fast", []))
             with patch.object(s, "_compact_config", return_value=dict(base, modelPolicy={"plan": "auto"})):
                 r = s._model_policy_pick(["plan"], "claude", "rename the button")
-            self.assertEqual((r["tier"], calls), ("light", ["model_tier"]))
+            self.assertEqual((r["tier"], calls), ("mid", ["model_tier"]))
+            with patch.object(s, "_compact_config", return_value=dict(base, modelPolicy={"split": "auto"})):
+                seen = []
+                with patch.object(s, "_typed_text_judge", lambda g, k: lambda st, q: seen.append(st) or judge(0.1, 0.1)(st, q)):
+                    s._model_policy_pick(["split"], "claude", "<chat-target a=\"b\">scope</chat-target>\nAdd a card." + s.plan_split.sibling_block(
+                        {"index": 0, "parent": "p", "items": [{"title": "a", "owns": ["x.html"]}, {"title": "b", "owns": ["y.html"]}]}))
+                self.assertTrue(seen[0].endswith("Brief: Add a card."), seen[0][-200:])
 
     def test_config_carries_the_rows(self):
         cfg = self.serve._compact_config()

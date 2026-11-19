@@ -17476,16 +17476,21 @@ def _mode_send(state, text: str, raw_mode, raw_critic=None):
 def _model_policy_pick(chain, runtime, text="", guards=None):
     """The model tier for a thread or run whose Settings rows are `chain`
     (model_policy.thread_chain), as model_policy.pick returns it. The typed
-    judge is asked only when the deciding row is Auto."""
+    judge is asked only when the deciding row is Auto, and reads the work in
+    its own words: the editor's routing block, pointed targets and a split's
+    note about its sibling threads are not part of it."""
     cfg = _compact_config()
     pol = model_policy.policy(cfg)
     judge = _typed_text_judge(guards, "model_tier") if any(pol.get(p) == model_policy.AUTO for p in chain) else None
+    text = text or ""
     try:
         import auto_mode
-        state = auto_mode.state_for(text or "")
+        if chain == ["split"]:
+            text = plan_split.strip_sibling_block(text)
+        text = auto_mode.subject(model_policy.work_text(text))
     except Exception:
-        state = text or ""
-    return model_policy.pick(cfg, runtime, chain, state, judge)
+        pass
+    return model_policy.pick(cfg, runtime, chain, text, judge)
 
 
 def _pipeline_open(project_root):

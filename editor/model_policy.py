@@ -6,9 +6,10 @@ subagent, a background job). A row is one of three tiers:
   default  the thread's own model: the one the user picked for agents, or
            for a subagent the model of the thread that dispatched it
   economy  the runtime's economy preset (Settings > economy model)
-  auto     a thread only: the typed judge reads the request when the thread
-           starts and picks strong (the thread's own model), mid (the
-           runtime's mid model) or light (the economy preset)
+  auto     a thread only: when the thread starts, the typed judge reads the
+           work (the request, or a plan's build brief) and picks strong (the
+           thread's own model), mid (the runtime's mid model) or light (the
+           economy preset) from how much the work leaves open
 
 Every tier is per runtime (Claude, Codex, OpenCode, Gemini): the row picks
 the tier, and the thread's runtime says which model that tier is.
@@ -23,6 +24,7 @@ Stdlib only, Python 3.9-safe.
 
 from __future__ import annotations
 
+import re
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
 DEFAULT, ECONOMY, AUTO = "default", "economy", "auto"
@@ -121,26 +123,78 @@ def thread_chain(kind: str = "chat", mode: Optional[str] = None, surface: Option
     return chain + [mode if mode in MODE_PARTS else "normal"]
 
 
-# The Auto questions: one literal claim each about the work being asked for
-# (docs/features/typed-judgment.md, Writing questions).
-AUTO_QUESTIONS = {
-    "needs_strong": {
-        "type": "noul",
-        "instructions": "The work being asked for needs careful reasoning: building something new, planning a change across several screens or flows, finding the cause of a bug, or weighing requirements that conflict.",
-        "criteria": {
-            "true": "It builds a new app, page or feature, plans or reworks a flow across screens, debugs something whose cause is unknown, or must reconcile rules that pull against each other.",
-            "false": "It asks for a small change, a wording or style tweak, a lookup, a check, a summary or a short answer.",
-        },
-    },
-    "simple": {
-        "type": "noul",
-        "instructions": "The work being asked for is small and plain: a short answer, a wording or style tweak, or one obvious change in one place.",
-        "criteria": {
-            "true": "One label, colour, size, spacing or text change, a question with a short answer, or a single fix whose place is named.",
-            "false": "It touches several places, needs a plan, or its result is not obvious from the request.",
-        },
+# Auto. What decides the tier is how much the work leaves OPEN, never how
+# big or how new it is: a new card whose place, parts and behaviour are all
+# written down is drawing, and the mid model draws it. Each question is one
+# literal claim (docs/features/typed-judgment.md, Writing questions); the
+# boundary cases sit in its criteria.
+_SIMPLE = {
+    "type": "noul",
+    "instructions": "The text asks for one small change in one named place, or for a short answer.",
+    "criteria": {
+        "true": "One label, colour, size, spacing or text change, one element added or removed in a named place, or a question with a short answer.",
+        "false": "It touches several places, adds data or behaviour, or its result is not obvious from the text.",
     },
 }
+REQUEST_QUESTIONS = {
+    "needs_strong": {
+        "type": "noul",
+        "instructions": "The request leaves the main decisions of the work to the agent.",
+        "criteria": {
+            "true": "It asks for a new app, page or flow without giving its layout and content, asks to find the cause of a problem, asks to analyse, review, compare, research or plan, or holds rules that pull against each other.",
+            "false": "It names what to add, change or remove and where, even when that is a new section, card, field, chart or page whose content it spells out; or it asks for a lookup or a short answer.",
+        },
+    },
+    "simple": _SIMPLE,
+}
+BRIEF_QUESTIONS = {
+    "needs_strong": {
+        "type": "noul",
+        "instructions": "The brief leaves a design or logic decision for the builder to make.",
+        "criteria": {
+            "true": "It tells the builder to decide, design, investigate, find the cause of something or choose between options, or it gives a goal without saying what to build.",
+            "false": "It names the files or screens, the elements to add or change and how they behave, even when there are many of them or the thing built is new. Being told to look up how existing code does something and follow it is not a decision.",
+        },
+    },
+    "simple": _SIMPLE,
+}
+
+# How Auto decides per part. `what` tells the judge what the text is.
+# Planning and analysing run on the strong model (the plan is what the build
+# threads draw from), so those parts ask only whether the request is one
+# small change, which the mid model plans. `fixed` is a part whose text is a
+# daemon template or a pointer to a brief: there is nothing for a judge to read.
+_REQUEST = {"what": "This is a request a user typed to an agent that builds app prototypes.",
+            "label": "Request", "questions": REQUEST_QUESTIONS}
+AUTO_PROFILES: Dict[str, Dict[str, Any]] = {
+    "normal": _REQUEST,
+    "preview": _REQUEST,
+    "canvas": _REQUEST,
+    "plan": {"what": "This is a request a user typed to an agent that plans a change to an app prototype before anything is built.",
+             "label": "Request", "questions": {"simple": _SIMPLE}, "strong_why": "planning runs on the strong model"},
+    "triage": {"what": "This is a request a user typed to an agent that analyses an app prototype and reports, changing nothing.",
+               "label": "Request", "questions": {"simple": _SIMPLE}, "strong_why": "analysing runs on the strong model"},
+    "split": {"what": "This is a build brief. A planner wrote it from a plan the user approved, and the agent that receives it builds it.",
+              "label": "Brief", "questions": BRIEF_QUESTIONS},
+    "nodes": {"what": "This is the task of one node on a canvas (research, a strategy board, a persona test or a custom agent step), with the content wired into it.",
+              "label": "Task", "questions": REQUEST_QUESTIONS},
+    "check": {"fixed": "mid", "why": "a plan check holds what was built against the written plan"},
+    "caretaker": {"fixed": "mid", "why": "a Caretaker worker follows a written brief"},
+}
+_WHY = {"strong": "it leaves decisions open", "light": "it is one small, plain change",
+        "mid": "what to do is written down, and it is more than one small change"}
+
+
+def work_text(text: str) -> str:
+    """The work in its own words, out of a composed first message: the
+    editor's <chat-target> scope note goes, and a <pointed-targets> block
+    keeps only the notes the user wrote on its points."""
+    t = re.sub(r"<chat-target\b.*?</chat-target>\s*", "", text or "", flags=re.S)
+
+    def notes(m):
+        found = re.findall(r'^\s*my note: "(.*)"\s*$', m.group(0), flags=re.M)
+        return "".join("Note on a pointed element: %s\n" % n for n in found)
+    return re.sub(r"<pointed-targets\b.*?</pointed-targets>\s*", notes, t, flags=re.S).strip()
 
 
 def _noul(a: Any) -> Optional[float]:
@@ -151,33 +205,46 @@ def _noul(a: Any) -> Optional[float]:
     return None
 
 
-def auto_tier(state: str, judge: Optional[Callable[..., Dict[str, Any]]]) -> Dict[str, Any]:
+def auto_state(part: str, text: str) -> str:
+    """What the judge reads for a part: what the text is, then the text."""
+    prof = AUTO_PROFILES.get(part) or _REQUEST
+    return "%s\n\n%s: %s" % (prof.get("what", _REQUEST["what"]), prof.get("label", "Request"), (text or "").strip())
+
+
+def auto_tier(text: str, judge: Optional[Callable[..., Dict[str, Any]]], part: str = "normal") -> Dict[str, Any]:
     """{"tier": strong|mid|light, "why", "judge"}. No judge, or no answer,
     is strong: Auto never makes a thread weaker on a guess."""
+    prof = AUTO_PROFILES.get(part) or _REQUEST
+    if prof.get("fixed"):
+        return {"tier": prof["fixed"], "why": prof["why"], "judge": None}
     if judge is None:
         return {"tier": "strong", "why": "no typed judge, so the thread's own model", "judge": None}
     try:
-        r = judge(state, AUTO_QUESTIONS)
+        r = judge(auto_state(part, text), prof["questions"])
     except Exception as e:  # a failed judge keeps the strong model
         return {"tier": "strong", "why": "the judge did not answer (%s)" % type(e).__name__, "judge": None}
     answers = (r or {}).get("answers") if isinstance(r, dict) else None
     if not isinstance(answers, dict):
         return {"tier": "strong", "why": "the judge did not answer", "judge": None}
     name = r.get("provider")
-    hard, simple = _noul(answers.get("needs_strong")), _noul(answers.get("simple"))
+    qs = prof["questions"]
+    simple = _noul(answers.get("simple"))
+    hard = _noul(answers.get("needs_strong")) if "needs_strong" in qs else 0.0
     if hard is None or simple is None:
         return {"tier": "strong", "why": "the judge left a question unanswered", "judge": name}
-    if hard >= 0.5:
-        return {"tier": "strong", "why": "it needs careful reasoning", "judge": name}
-    if simple >= 0.5:
-        return {"tier": "light", "why": "it is a small, plain request", "judge": name}
-    return {"tier": "mid", "why": "it is routine work, neither tiny nor hard", "judge": name}
+    if "needs_strong" not in qs:
+        if simple >= 0.5:
+            return {"tier": "mid", "why": "it is one small change, so the mid model handles it", "judge": name}
+        return {"tier": "strong", "why": prof["strong_why"], "judge": name}
+    tier = "strong" if hard >= 0.5 else "light" if simple >= 0.5 else "mid"
+    return {"tier": tier, "why": _WHY[tier], "judge": name}
 
 
-def pick(cfg: Optional[Dict[str, Any]], runtime: str, chain: List[str], state: str = "",
+def pick(cfg: Optional[Dict[str, Any]], runtime: str, chain: List[str], text: str = "",
          judge: Optional[Callable[..., Dict[str, Any]]] = None) -> Dict[str, Any]:
     """The tier for a thread whose rows are `chain`, as
-    {part, choice, tier, setting, why[, judge]}. `setting` is what
+    {part, choice, tier, setting, why[, judge]}. `text` is the work in its
+    own words (the request, the brief, the node's task). `setting` is what
     model_routing.resolve takes: None (keep the thread's own model), "fast"
     (the economy preset) or the runtime's mid model id."""
     pol = policy(cfg)
@@ -193,7 +260,8 @@ def pick(cfg: Optional[Dict[str, Any]], runtime: str, chain: List[str], state: s
         return dict(out, tier="light", setting="fast", why="set to the economy model")
     if choice != AUTO:
         return dict(out, tier="strong", setting=None, why="set to the thread's own model")
-    a = auto_tier(state, judge)
+    # A surface row on Auto judges the way the thread's mode row would.
+    a = auto_tier(text, judge, chain[-1] if part in SURFACES and chain else part)
     out.update(tier=a["tier"], why="Auto: " + a["why"], judge=a.get("judge"))
     if a["tier"] == "light":
         return dict(out, setting="fast")

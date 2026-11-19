@@ -31,7 +31,21 @@ The pick is recorded on the thread's spawned banner as `modelPolicy` (`part`, `c
 
 ## Auto
 
-`model_policy.auto_tier` asks the typed judge two questions about the request (the first message, read as the Auto chat mode reads it): does it need careful reasoning (a new build, a change across screens, an unknown bug, conflicting rules), and is it small and plain. Careful reasoning picks strong, small and plain picks light, anything else mid. A runtime with no mid model set runs mid picks on the thread's own model. No judge, a failed call or a missing answer keeps the thread's own model: Auto never makes a thread weaker on a guess.
+`model_policy.auto_tier` decides from how much the work leaves open, never from how big or how new it is: a new card whose place, parts and behaviour are written down is drawing, and the mid model draws it. Each part has a profile in `AUTO_PROFILES` that says what the judge is told the text is, and which questions it gets.
+
+| Part | The judge reads | Strong | Mid | Light |
+|---|---|---|---|---|
+| Normal, Preview, Canvas | the user's request | it leaves the main decisions to the agent: a new app, page or flow with no layout or content given, a cause to find, an analysis, conflicting rules | what to change and where is named, and it is more than one small change | one small change in one named place, or a short answer |
+| Plan, Triage | the user's request | always, unless the request is small | one small change in one named place | never |
+| Running a plan | the planner's brief | the brief leaves a design or logic decision to the builder | the brief names the files, elements and behaviour, however many | one small change |
+| Canvas nodes | the node's task and wired content | as Normal | as Normal | as Normal |
+| Plan check, Caretaker | nothing | never | always | never |
+
+- Planning and analysing run on the strong model because the plan is what the build threads draw from.
+- A plan check's first message is a daemon template and a Caretaker worker's is a pointer to its brief, so there is nothing to judge: Auto runs them on the mid model.
+- A surface row on Auto judges the way the thread's mode row would.
+- The judge reads the work in its own words (`model_policy.work_text`, then `auto_mode.subject`): the editor's routing and scope blocks go, a pointed-targets block keeps only the user's notes, and a split brief loses the note about its sibling threads.
+- A runtime with no mid model set runs mid picks on the thread's own model. No judge, a failed call or a missing answer keeps the thread's own model: Auto never makes a thread weaker on a guess.
 
 ## Seams
 
