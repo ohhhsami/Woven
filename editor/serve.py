@@ -60,6 +60,7 @@ import typed_judge
 import visual_report
 import plan_split
 import updated_screens
+import write_outline
 import side_chat as _side
 import caretaker as _caretaker
 import catalog as _catalog
@@ -12935,6 +12936,10 @@ class RunState:
                  # ({buf, screens}, see updated_screens.py). /__runs reports
                  # the list so the canvas can show them.
                  "updated_screens",
+                 # The last file write of the turn as an outline
+                 # ({path, seq, tags}, see write_outline.py): the canvas
+                 # draws it above the working avatar.
+                 "writing",
                  # "waiting on YOU to pick a card" - see _gate_feed. Folded
                  # forward one event at a time by append(); rebuilt wholesale
                  # by _gate_recompute for rehydrated runs. gate_tail is the
@@ -12987,6 +12992,7 @@ class RunState:
         self.gate_pending = False
         self.gate_tail = ""
         self.updated_screens = updated_screens.new_tracker()
+        self.writing = None
         self.activity_seq = -1
         self.exit_settled = threading.Event()
         self.exit_settled.set()     # no drain yet; _drain_stdout clears it
@@ -15682,6 +15688,15 @@ def _drain_stdout_body(state: "RunState") -> None:
                             _rel = None
                         if _rel and not _rel.startswith("..") and _rel not in state.touched_paths:
                             state.touched_paths.append(_rel)
+                        # What that write holds, for the avatar's preview.
+                        if _rel and not _rel.startswith(".."):
+                            try:
+                                _tags = write_outline.outline(ev.get("name"), _inp)
+                                if _tags:
+                                    state.writing = {"path": _rel, "tags": _tags,
+                                                     "seq": ((state.writing or {}).get("seq") or 0) + 1}
+                            except Exception:
+                                pass
                 # Turn lifecycle tracking - distinct from process lifecycle.
                 if ev.get("type") == "status" and not ev.get("sidechain"):
                     if ev.get("label") in ("done", "error"):
@@ -38605,6 +38620,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                 "modifying": s.modifying,
                 "touchedPaths": list(s.touched_paths),
                 "updatedScreens": list((getattr(s, "updated_screens", None) or {}).get("screens") or []),
+                "writing": (getattr(s, "writing", None) if not (s.done or s.turn_done) else None),
                 "project": s.project_id,
                 "historical": False,
                 "planRole": plan_split.thread_role(getattr(s, "guards", None),

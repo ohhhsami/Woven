@@ -1,8 +1,9 @@
 /* Updated screens: when a chat turn ends, each screen it changed that no
    frame on the canvas shows gets its own pinned frame (in the state the agent
    named), in a labelled block on free space; the chat draws the same list as
-   buttons that open the screen in Preview in that state. Real workflow
-   surface, no daemon: /__runs is scripted. */
+   buttons that open the screen in Preview in that state. While the turn
+   runs, the working avatar shows the elements of the agent's last write.
+   Real workflow surface, no daemon: /__runs is scripted. */
 const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
@@ -105,8 +106,24 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
     // 2. A turn runs, then ends. It wrote the page the frame shows, two other
     //    pages and a partial, and named one state of the orders page.
     const touched = ['source/sample/index.html', 'source/sample/orders.html', 'source/sample/settings.html', 'source/sample/partial.html', 'source/sample/styles.css'];
-    runs = [run({ touchedPaths: touched })];
-    await wait(3600);
+    //    While it runs, the avatar on the frame shows what the last write
+    //    holds, element by element, with a shimmer row for what comes next.
+    const writing = { path: 'source/sample/index.html', seq: 1, tags: [['nav', ''], ['h1', 'Orders'], ['input', 'text'], ['input', 'checkbox'], ['button', 'Save'], ['img', ''], ['p', '']] };
+    runs = [run({ touchedPaths: touched, writing })];
+    const card = '.workflow-agent-badge .aab-build';
+    await page.waitForFunction((sel) => {
+      const rows = [...document.querySelectorAll(sel + ' .aab-build-row:not(.aab-build-next)')];
+      return rows.length === 5 && rows[4].getAttribute('data-kind') === 'text';
+    }, card, { timeout: 9000 }).catch(() => assert.fail('the avatar shows the written elements'));
+    assert.equal(await page.locator(card).count(), 1, 'only the node being written has the card');
+    assert.deepEqual(await page.locator(card + ' .aab-build-row').evaluateAll(els => els.map(e => e.getAttribute('data-kind') + ':' + e.textContent.replace(/\s+/g, ' ').trim())),
+      ['field:input', 'check:input', 'button:buttonSave', 'media:img', 'text:p', 'next:'], 'the last five elements, each drawn as its kind, then the still-writing row');
+    assert.equal(await page.locator(card + ' .aab-build-file').textContent(), 'index.html');
+    if (process.env.WOVEN_QA_OUTPUT) {
+      // The avatar moves, so a clip of the page, not an element shot.
+      const b = await page.locator(card).evaluate(el => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });
+      await page.screenshot({ path: process.env.WOVEN_QA_OUTPUT.replace(/\.png$/, '-avatar.png'), clip: { x: Math.max(0, b.x - 40), y: Math.max(0, b.y - 10), width: b.w + 80, height: b.h + 110 } });
+    }
     assert.equal((await board()).nodes.length, 2, 'nothing is added while the turn runs');
     runs = [run({ touchedPaths: touched, turnDone: true, turnsCompleted: 1, updatedScreens: [ordersState] })];
     await page.waitForFunction(() => window.fixtureData.nodes.length === 4, null, { timeout: 8000 })
@@ -136,6 +153,7 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
     const old = after.nodes.filter(n => !n.id.startsWith('npf'));
     for (const item of [...added, ...after.wb]) for (const o of old) assert.ok(!hit(item, o), item.id + ' overlaps ' + o.id);
     await page.locator('.workflow-pick-toast-msg', { hasText: '2 updated screens added to the canvas' }).waitFor({ timeout: 3000 });
+    assert.equal(await page.locator(card).count(), 0, 'the card leaves when the turn ends');
     // Both families are drawn.
     assert.equal(await page.locator('.workflow-node[data-node-id^="npf"]').count(), 2);
     assert.equal(await page.locator('.workflow-wb-layer [data-wb-id^="wpf"]').count(), 3);

@@ -109402,6 +109402,96 @@ function workflowNodeIsWorking(n, chatBusy, activeProto, workingPaths) {
   return false;
 }
 
+/* What the working agents are writing, for the avatar's preview. The daemon
+   reports each live run's last file write as an outline (`writing` on
+   /__runs: path, seq, [tag, hint] pairs, see editor/write_outline.py). The
+   poll below publishes the list here; the avatar layer redraws on the event. */
+let _wfWriting = [];
+function wfWritingPublish(list) {
+  const key = (l) => l.map(w => w.runId + ":" + w.seq).join(",");
+  if (key(list) === key(_wfWriting)) return;
+  _wfWriting = list;
+  try { window.dispatchEvent(new Event("th:agent-writing")); } catch {}
+}
+// The write a node's avatar should show: the newest one whose file the node
+// holds. A prototype frame shows a page write only when it is on that page,
+// unless no frame of the prototype is (then every frame of it shows it).
+function workflowNodeWriting(n, nodes, writing) {
+  if (!n || !writing || !writing.length) return null;
+  const pageOf = (x) => updatedScreenOfPath((x.lockedState && x.lockedState.pathname) || "/source/" + (prototypeSlugForNode(x) || "") + "/");
+  let best = null;
+  for (const w of writing) {
+    let owns = n.path === w.path || (Array.isArray(n.paths) && n.paths.includes(w.path));
+    if (!owns && n.kind === "prototype") {
+      const slug = prototypeSlugForNode(n);
+      if (slug && w.path.startsWith("source/" + slug + "/")) {
+        const onPage = (nodes || []).some(x => x && x.kind === "prototype" && prototypeSlugForNode(x) === slug && pageOf(x) === w.path);
+        owns = !onPage || pageOf(n) === w.path;
+      }
+    }
+    if (!owns && n.kind === "design-system" && n.dsId) owns = w.path.startsWith("design-systems/" + n.dsId + "/");
+    if (owns && (!best || w.seq >= best.seq)) best = w;
+  }
+  return best;
+}
+// How one written element is drawn: a heading bar, a button block, a field
+// outline, a check box, a picture box, text lines, a container outline, or a
+// chip for a file that is not HTML.
+function aabBuildKind(tag, hint, alone) {
+  if (alone && !hint && /^(css|scss|less|js|jsx|ts|tsx|mjs|json|md|py|txt|yaml|yml|toml|glsl)$/.test(tag)) return "file";
+  if (/^h[1-6]$/.test(tag)) return "heading";
+  if (tag === "button" || (tag === "input" && /^(submit|button|reset)$/.test(hint))) return "button";
+  if (tag === "input" && /^(checkbox|radio)$/.test(hint)) return "check";
+  if (tag === "input" || tag === "select" || tag === "textarea") return "field";
+  if (/^(img|svg|canvas|video|picture|iframe|figure|audio)$/.test(tag)) return "media";
+  if (/^(p|li|label|a|blockquote|td|th|dt|dd|summary|legend|figcaption|caption|pre)$/.test(tag)) return "text";
+  return "box";
+}
+const AAB_BUILD_ROWS = 5;
+/* The avatar's preview: the elements of the agent's last write, shown one at
+   a time as small placeholders in a card above the diamond, with a shimmer
+   row under them while the agent is still at work (the next write has not
+   arrived yet). CSS only, no frame loop. */
+function AabBuild({ writing, working }) {
+  const [rows, setRows] = useState([]);
+  const [pending, setPending] = useState(0);
+  const queueRef = useRef([]);
+  const seenRef = useRef("");
+  const nRef = useRef(0);
+  const key = writing ? writing.runId + ":" + writing.seq : "";
+  useEffect(() => {
+    if (!writing || !key || seenRef.current === key) return;
+    seenRef.current = key;
+    const alone = writing.tags.length === 1;
+    queueRef.current = writing.tags.map(([tag, hint]) => ({ tag, hint: hint || "", kind: aabBuildKind(tag, hint || "", alone) }));
+    setPending(queueRef.current.length);
+    // A long write is shown faster, so the preview never runs far behind.
+    const step = Math.max(70, Math.min(260, Math.round(5000 / queueRef.current.length)));
+    const id = setInterval(() => {
+      const next = queueRef.current.shift();
+      if (!next) { clearInterval(id); return; }
+      next.n = ++nRef.current;
+      setRows(r => [...r, next].slice(-AAB_BUILD_ROWS));
+      setPending(queueRef.current.length);
+      if (!queueRef.current.length) clearInterval(id);
+    }, step);
+    return () => clearInterval(id);
+  }, [key]);
+  if (!working || (!rows.length && !pending)) return null;
+  const file = writing ? writing.path.split("/").pop() : "";
+  return html`<div className="aab-build" aria-hidden="true">
+    ${file ? html`<div className="aab-build-file">${file}</div>` : null}
+    ${rows.map(r => html`<div className="aab-build-row" key=${r.n} data-kind=${r.kind}>
+      <span className="aab-build-tag">${r.tag}</span>
+      <span className="aab-build-shape">${r.kind === "heading" || r.kind === "button" || r.kind === "text" ? r.hint : ""}</span>
+    </div>`)}
+    <div className="aab-build-row aab-build-next" data-kind="next">
+      <span className="aab-build-tag">${pending ? "+" + pending : ""}</span>
+      <span className="aab-build-shape"></span>
+    </div>
+  </div>`;
+}
+
 // Polls /__runs and returns the union of touched (written) paths across live,
 // this-project runs - the signal the worker badge uses to tether onto the node
 // an agent is editing. Updates in place only when the set actually changes so
@@ -109451,11 +109541,15 @@ function useWorkflowWorkingPaths(onTurnEnd) {
           }
         }
         first = false;
+        const writing = [];
         for (const run of (j.runs || [])) {
           if (run.done || run.turnDone) continue;
           if (proj && run.project && run.project !== proj) continue;
           for (const p of (run.touchedPaths || [])) if (p) set.add(p);
+          const w = run.writing;
+          if (w && w.path && Array.isArray(w.tags) && w.tags.length) writing.push({ runId: run.runId, path: w.path, seq: w.seq || 0, tags: w.tags });
         }
+        wfWritingPublish(writing);
         setPaths(prev =>
           (prev.length === set.size && prev.every(p => set.has(p)))
             ? prev
@@ -109820,7 +109914,7 @@ function aabTrackCursor() {
 }
 const AAB_BONK_PHRASES = ["excuse me", "sorry", "pardon me", "oops!", "'scuse me", "whoops"];
 
-function WorkflowAgentBadge({ keyId, nx, ny, w, h, invZoom, zoom, pan, wrapRef, working, count, title, onExited, tetherHost }) {
+function WorkflowAgentBadge({ keyId, nx, ny, w, h, invZoom, zoom, pan, wrapRef, working, count, title, onExited, tetherHost, writing }) {
   const canvasRef = useRef(null);      // inner face / sequence (front)
   const trailRef = useRef(null);       // tether LINE canvas (portaled BEHIND the nodes)
   const tetherWrapRef = useRef(null);  // wrapper for the behind canvas (positioned per frame)
@@ -110303,6 +110397,7 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, invZoom, zoom, pan, wrapRef, 
         <canvas ref=${canvasRef} className="aab-canvas" width="50" height="50"/>
         <span className="aab-wave" aria-hidden="true">👋</span>
         <span ref=${speakRef} className="aab-speak" aria-hidden="true"></span>
+        <${AabBuild} writing=${writing || null} working=${working !== false}/>
         ${count > 1 ? html`<span className="workflow-agent-count">${count}</span>` : null}
       </div>
       ${host ? createPortal(html`
@@ -110320,15 +110415,24 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, invZoom, zoom, pan, wrapRef, 
 function WorkflowAgentBadgeLayer({ nodes, zoom, pan, wrapRef, tetherHost, chatBusy, activeProto, workingPaths }) {
   const list = nodes || [];
   const invZoom = Math.max(0.3, Math.min(3, 1 / (zoom || 1)));
+  // What the agents are writing (wfWritingPublish): redraw when it changes.
+  const [, setWritingTick] = useState(0);
+  useEffect(() => {
+    const on = () => setWritingTick(t => (t + 1) | 0);
+    window.addEventListener("th:agent-writing", on);
+    return () => window.removeEventListener("th:agent-writing", on);
+  }, []);
   // Currently-working entries.
   const liveEntries = [];
   for (const n of list) {
-    let working = false, count = 0;
+    let working = false, count = 0, writing = null;
     if (n.kind === "section") {
       const inside = workflowSectionContainedNodes(n, list).filter(x => workflowNodeIsWorking(x, chatBusy, activeProto, workingPaths));
       count = inside.length; working = count > 0;
+      for (const x of inside) { const w = workflowNodeWriting(x, list, _wfWriting); if (w && (!writing || w.seq >= writing.seq)) writing = w; }
     } else {
       working = workflowNodeIsWorking(n, chatBusy, activeProto, workingPaths);
+      if (working) writing = workflowNodeWriting(n, list, _wfWriting);
     }
     if (!working) continue;
     const isSection = n.kind === "section";
@@ -110337,7 +110441,7 @@ function WorkflowAgentBadgeLayer({ nodes, zoom, pan, wrapRef, tetherHost, chatBu
     const title = isSection
       ? `An agent is working inside this section${count > 1 ? ` - ${count} nodes` : ""}`
       : "An agent is working on this node";
-    liveEntries.push({ id: n.id, nx: n.x || 0, ny: n.y || 0, w, h, count: isSection ? count : 0, title });
+    liveEntries.push({ id: n.id, nx: n.x || 0, ny: n.y || 0, w, h, count: isSection ? count : 0, title, writing });
   }
   const liveIds = new Set(liveEntries.map(e => e.id));
 
@@ -110396,7 +110500,7 @@ function WorkflowAgentBadgeLayer({ nodes, zoom, pan, wrapRef, tetherHost, chatBu
       key=${e.id} keyId=${e.id}
       nx=${e.nx} ny=${e.ny} w=${e.w} h=${e.h}
       invZoom=${invZoom} zoom=${zoom} pan=${pan} wrapRef=${wrapRef} tetherHost=${tetherHost}
-      working=${e.working} count=${e.count} title=${e.title} onExited=${onExited} />`)}
+      working=${e.working} count=${e.count} title=${e.title} onExited=${onExited} writing=${e.working ? e.writing : null} />`)}
   </div>`;
 }
 
