@@ -28922,7 +28922,19 @@ function splitChatImagePreamble(text) {
 // A thread title from the first message: the user's words, not the preambles.
 function chatTitleText(text) {
   const sent = splitChatImagePreamble(stripChatPreamble(text));
-  return (sent.text || "").trim() || (sent.images.length ? "Attached image" : text);
+  const typed = (sent.text || "").trim();
+  if (typed) return typed;
+  // Nothing typed in the message box: the words are the notes written at the
+  // points, and a point with no note is named by what it points at.
+  const pts = [...__pointsInMessage(text).values()];
+  const notes = pts.map(p => (p.note || "").trim()).filter(Boolean);
+  if (notes.length) return notes.join(" · ");
+  if (pts.length) {
+    const p = pts[0];
+    const what = p.nodeTitle || p.wbText || p.excerpt || (p.anchor && p.anchor.label) || (p.page || "").split("/").pop() || "";
+    return (pts.length === 1 ? "Point" : pts.length + " points") + (what ? " on " + what : "");
+  }
+  return sent.images.length ? "Attached image" : text;
 }
 // Attachment paths are project-root relative ("attachments/…", or
 // "source/<branch>/_attachments/…" for a dedup hit on a legacy file); only a
