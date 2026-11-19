@@ -31,23 +31,23 @@ The pick is recorded on the thread's spawned banner as `modelPolicy` (`part`, `c
 
 ## Auto
 
-`model_policy.auto_tier` decides from how much thinking the work needs. For a request, a build brief and a node task the judge answers one question per reason, and any one reason picks the strong model:
+`model_policy.auto_tier` decides from how much thinking the work needs. Work that needs none runs on the economy model, whatever its size in lines: it draws what is written down. Only thinking moves a thread up. For a request, a build brief and a node task the judge answers one question per reason:
 
-| Question | Strong when |
-|---|---|
-| `open` | the solution is not in the text: a goal with no build named, a cause to find, an analysis, a decision left to the agent, rules that conflict |
-| `impact` | the change reaches parts the text does not list (a rule, status, data shape, shared component or navigation other screens use), or the text says a part is unknown. Needs a clear yes (0.6) |
-| `big` | a whole new app, a whole new page, or a flow across several screens |
+| Question | Yes when | Tier |
+|---|---|---|
+| `open` | the solution is not in the text: a goal with no build named, a cause to find, an analysis, a decision left to the agent, rules that conflict | strong |
+| `impact` | the change reaches parts the text does not list (a rule, status, data shape, shared component or navigation other screens use), or the text says a part is unknown. Needs a clear yes (0.6) | strong |
+| `big` | a whole new app, a whole new page, or a flow across several screens, otherwise written down | mid |
 
-With no reason, `simple` (one small change in one named place) picks light, anything else mid. A section, card, field or column added to a page that exists, with its place and behaviour written down, is drawing: mid.
+No yes is economy; the strongest yes wins.
 
 Each part has a profile in `AUTO_PROFILES` that says what the judge is told the text is, and which questions it gets.
 
 | Part | The judge reads | Tier |
 |---|---|---|
-| Normal, Preview, Canvas, Canvas nodes | the user's request, or the node's task and wired content | the four questions above |
+| Normal, Preview, Canvas, Canvas nodes | the user's request, or the node's task and wired content | the three questions above |
 | Running a plan | the planner's brief | the same, with `open` worded for a brief |
-| Plan, Triage | the user's request | strong, unless `simple`, then mid; never light |
+| Plan, Triage | the user's request | thinking by nature: strong, unless it is one small change in one named place (`simple`), then mid; never economy |
 | Plan check, Caretaker | nothing | mid |
 
 - Planning and analysing run on the strong model because the plan is what the build threads draw from.

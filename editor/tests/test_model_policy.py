@@ -77,7 +77,7 @@ class Chain(unittest.TestCase):
         self.assertEqual(mp.pick(cfg, "claude", ["canvas", "plan"])["setting"], "fast")
         cfg = {"modelPolicy": {"plan": "default", "preview": "economy"}}
         r = mp.pick(cfg, "claude", ["preview", "plan"])
-        self.assertEqual((r["part"], r["tier"], r["setting"]), ("preview", "light", "fast"))
+        self.assertEqual((r["part"], r["tier"], r["setting"]), ("preview", "economy", "fast"))
 
 
 class Pick(unittest.TestCase):
@@ -87,17 +87,17 @@ class Pick(unittest.TestCase):
         r = mp.pick({}, "claude", ["normal"])
         self.assertEqual((r["tier"], r["setting"]), ("strong", None))
         r = mp.pick({"modelPolicy": {"normal": "economy"}}, "gemini", ["normal"])
-        self.assertEqual((r["tier"], r["setting"]), ("light", "fast"))
+        self.assertEqual((r["tier"], r["setting"]), ("economy", "fast"))
 
     def test_auto_picks_a_tier_per_runtime(self):
         r = mp.pick(self.CFG, "claude", ["normal"], "x", judge(0.9, 0.1))
         self.assertEqual((r["tier"], r["setting"]), ("strong", None))
         r = mp.pick(self.CFG, "claude", ["normal"], "x", judge(0.1, 0.9))
-        self.assertEqual((r["tier"], r["setting"]), ("light", "fast"))
-        r = mp.pick(self.CFG, "claude", ["normal"], "x", judge(0.2, 0.3))
+        self.assertEqual((r["tier"], r["setting"]), ("economy", "fast"))
+        r = mp.pick(self.CFG, "claude", ["normal"], "x", judge(0.2, 0.3, big=0.9))
         self.assertEqual((r["tier"], r["setting"], r["judge"]), ("mid", "claude-sonnet-5-5", "clef"))
         # No mid model set for that runtime: the thread's own model.
-        r = mp.pick(self.CFG, "codex", ["normal"], "x", judge(0.2, 0.3))
+        r = mp.pick(self.CFG, "codex", ["normal"], "x", judge(0.2, 0.3, big=0.9))
         self.assertEqual((r["tier"], r["setting"]), ("strong", None))
         self.assertIn("no mid model is set for codex", r["why"])
 
@@ -110,7 +110,7 @@ class Pick(unittest.TestCase):
     def test_the_judge_reads_what_the_text_is_then_the_text(self):
         seen = []
         mp.pick(self.CFG, "claude", ["normal"], "make a flow chart", lambda s, q: seen.append((s, sorted(q))) or judge(0.1, 0.9)(s, q))
-        self.assertEqual(seen, [(mp.auto_state("normal", "make a flow chart"), ["big", "impact", "open", "simple"])])
+        self.assertEqual(seen, [(mp.auto_state("normal", "make a flow chart"), ["big", "impact", "open"])])
         self.assertTrue(seen[0][0].endswith("Request: make a flow chart"))
 
 
@@ -125,20 +125,25 @@ class AutoPerPart(unittest.TestCase):
         seen = []
         j = lambda s, q: seen.append((s, q)) or judge(0.1, 0.1)(s, q)
         r = mp.pick(self.cfg("split"), "claude", ["split"], "In page.html add a card titled X", j)
-        self.assertEqual((r["tier"], r["setting"]), ("mid", "claude-sonnet-5-5"))
+        self.assertEqual((r["tier"], r["setting"]), ("economy", "fast"))   # written down: nothing to work out
         self.assertIn("build brief", seen[0][0])
         self.assertIs(seen[0][1], mp.BRIEF_QUESTIONS)
 
-    def test_any_one_reason_for_thinking_is_strong(self):
+    def test_only_thinking_moves_a_thread_off_economy(self):
         for part in ("normal", "split", "nodes"):
-            for kw, why in (({"impact": 0.8}, "effect on other parts"), ({"big": 0.9}, "whole new page")):
-                r = mp.pick(self.cfg(part), "claude", [part], "x", judge(0.1, 0.9, **kw))   # small, yet it reaches further
-                self.assertEqual((r["tier"], r["setting"]), ("strong", None), (part, kw))
-                self.assertIn(why, r["why"])
-            r = mp.pick(self.cfg(part), "claude", [part], "x", judge(0.9, 0.1, impact=0.9))
-            self.assertIn("not written down and its effect", r["why"])
-            # Impact needs a clear yes; a maybe does not move the tier.
-            self.assertEqual(mp.pick(self.cfg(part), "claude", [part], "x", judge(0.1, 0.1, impact=0.55))["tier"], "mid")
+            go = lambda **kw: mp.pick(self.cfg(part), "claude", [part], "x", judge(kw.pop("open", 0.1), 0.1, **kw))
+            # Nothing to work out is the economy model, however much there is to draw.
+            self.assertEqual((go()["tier"], go()["setting"]), ("economy", "fast"), part)
+            # The solution is missing, or the effect on other parts is unknown: strong.
+            self.assertEqual((go(open=0.9)["tier"], go(open=0.9)["setting"]), ("strong", None), part)
+            self.assertIn("effect on other parts", go(impact=0.8)["why"])
+            self.assertEqual(go(impact=0.8)["tier"], "strong")
+            self.assertEqual(go(impact=0.55)["tier"], "economy")     # impact needs a clear yes
+            # A whole new page or flow that is written down: mid.
+            r = go(big=0.9)
+            self.assertEqual((r["tier"], r["setting"]), ("mid", "claude-sonnet-5-5"), part)
+            self.assertEqual(go(big=0.9, impact=0.9)["tier"], "strong")
+            self.assertNotIn("simple", mp.AUTO_PROFILES[part]["questions"])
 
     def test_planning_and_analysing_stay_strong_unless_small(self):
         for part in ("plan", "triage"):
@@ -148,7 +153,7 @@ class AutoPerPart(unittest.TestCase):
             self.assertEqual((r["tier"], r["setting"], seen), ("strong", None, [["simple"]]), part)
             r = mp.pick(self.cfg(part), "claude", [part], "rename a label",
                         lambda s, q: {"answers": {"simple": {"noul": 0.9}}, "provider": "clef"})
-            self.assertEqual((r["tier"], r["setting"]), ("mid", "claude-sonnet-5-5"), part)   # never the light model
+            self.assertEqual((r["tier"], r["setting"]), ("mid", "claude-sonnet-5-5"), part)   # never the economy model
 
     def test_a_template_or_a_pointer_is_not_judged(self):
         boom = lambda s, q: (_ for _ in ()).throw(AssertionError("asked"))

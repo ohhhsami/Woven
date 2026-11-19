@@ -8,8 +8,8 @@ subagent, a background job). A row is one of three tiers:
   economy  the runtime's economy preset (Settings > economy model)
   auto     a thread only: when the thread starts, the typed judge reads the
            work (the request, or a plan's build brief) and picks strong (the
-           thread's own model), mid (the runtime's mid model) or light (the
-           economy preset) from how much the work leaves open
+           thread's own model), mid (the runtime's mid model) or economy from
+           how much thinking the work needs: none is economy
 
 Every tier is per runtime (Claude, Codex, OpenCode, Gemini): the row picks
 the tier, and the thread's runtime says which model that tier is.
@@ -125,7 +125,7 @@ def thread_chain(kind: str = "chat", mode: Optional[str] = None, surface: Option
 
 # Auto. What decides the tier is how much THINKING the work needs: a card
 # added to a page with its place, parts and behaviour written down is
-# drawing, and the mid model draws it. Each question is one
+# drawing, and the economy model draws it. Each question is one
 # literal claim (docs/features/typed-judgment.md, Writing questions); the
 # boundary cases sit in its criteria.
 _SIMPLE = {
@@ -136,10 +136,13 @@ _SIMPLE = {
         "false": "It touches several places, adds data or behaviour, or its result is not obvious from the text.",
     },
 }
-# Three reasons a piece of work needs the strong model, one question each;
-# any one is enough. `open`: the solution is not in the text. `impact`: the
-# change reaches parts the text does not list, so its effect must be worked
-# out. `big`: a whole new page, flow or app.
+# Work that needs no thinking runs on the economy model, whatever its size
+# in lines: it is drawing what is written down. Only thinking moves a thread
+# up, one question per reason. `open`: the solution is not in the text.
+# `impact`: the change reaches parts the text does not list, or a part is
+# unknown, so its effect must be worked out. Either one is the strong model.
+# `big`: a whole new page, flow or app that is otherwise written down, which
+# has to be held together: the mid model.
 _IMPACT = {
     "type": "noul",
     "instructions": "The change can affect parts of the app that the text does not list.",
@@ -167,7 +170,6 @@ REQUEST_QUESTIONS = {
     },
     "impact": _IMPACT,
     "big": _BIG,
-    "simple": _SIMPLE,
 }
 BRIEF_QUESTIONS = {
     "open": {
@@ -180,18 +182,18 @@ BRIEF_QUESTIONS = {
     },
     "impact": _IMPACT,
     "big": _BIG,
-    "simple": _SIMPLE,
 }
-# (question, the answer it takes, why). Impact needs a clear yes: a brief
-# that lists the files it touches reads as "maybe" (about 0.5) to the judge.
-STRONG_REASONS = (("open", 0.5, "the solution is not written down"),
-                  ("impact", 0.6, "its effect on other parts must be worked out"),
-                  ("big", 0.5, "it is a whole new page or flow"))
+# (question, the answer it takes, the tier it gives, why), strongest first.
+# Impact needs a clear yes: a brief that lists the files it touches reads as
+# "maybe" (about 0.5) to the judge.
+THINKING = (("open", 0.5, "strong", "the solution is not written down"),
+            ("impact", 0.6, "strong", "its effect on other parts must be worked out"),
+            ("big", 0.5, "mid", "it is a whole new page or flow to hold together"))
 
 # How Auto decides per part. `what` tells the judge what the text is.
-# Planning and analysing run on the strong model (the plan is what the build
-# threads draw from), so those parts ask only whether the request is one
-# small change, which the mid model plans. `fixed` is a part whose text is a
+# Planning and analysing are thinking by nature, so they run on the strong
+# model (the plan is what the build threads draw from) and ask only whether
+# the request is one small change, which the mid model plans. `fixed` is a part whose text is a
 # daemon template or a pointer to a brief: there is nothing for a judge to read.
 _REQUEST = {"what": "This is a request a user typed to an agent that builds app prototypes.",
             "label": "Request", "questions": REQUEST_QUESTIONS}
@@ -210,9 +212,6 @@ AUTO_PROFILES: Dict[str, Dict[str, Any]] = {
     "check": {"fixed": "mid", "why": "a plan check holds what was built against the written plan"},
     "caretaker": {"fixed": "mid", "why": "a Caretaker worker follows a written brief"},
 }
-_WHY = {"light": "it is one small, plain change",
-        "mid": "what to do is written down, and it is more than one small change"}
-
 
 def work_text(text: str) -> str:
     """The work in its own words, out of a composed first message: the
@@ -241,7 +240,7 @@ def auto_state(part: str, text: str) -> str:
 
 
 def auto_tier(text: str, judge: Optional[Callable[..., Dict[str, Any]]], part: str = "normal") -> Dict[str, Any]:
-    """{"tier": strong|mid|light, "why", "judge"}. No judge, or no answer,
+    """{"tier": strong|mid|economy, "why", "judge"}. No judge, or no answer,
     is strong: Auto never makes a thread weaker on a guess."""
     prof = AUTO_PROFILES.get(part) or _REQUEST
     if prof.get("fixed"):
@@ -260,15 +259,15 @@ def auto_tier(text: str, judge: Optional[Callable[..., Dict[str, Any]]], part: s
     got = {k: _noul(answers.get(k)) for k in qs}
     if any(v is None for v in got.values()):
         return {"tier": "strong", "why": "the judge left a question unanswered", "judge": name}
-    reasons = [why for k, at, why in STRONG_REASONS if got.get(k, 0.0) >= at]
-    if "open" not in qs:
+    if "open" not in qs:   # planning, analysing: thinking by nature
         if got["simple"] >= 0.5:
             return {"tier": "mid", "why": "it is one small change, so the mid model handles it", "judge": name}
         return {"tier": "strong", "why": prof["strong_why"], "judge": name}
-    if reasons:
-        return {"tier": "strong", "why": " and ".join(reasons), "judge": name}
-    tier = "light" if got["simple"] >= 0.5 else "mid"
-    return {"tier": tier, "why": _WHY[tier], "judge": name}
+    hits = [(tier, why) for k, at, tier, why in THINKING if got.get(k, 0.0) >= at]
+    if not hits:
+        return {"tier": "economy", "why": "what to do is written down, with nothing to work out", "judge": name}
+    tier = "strong" if any(t == "strong" for t, _ in hits) else "mid"
+    return {"tier": tier, "why": " and ".join(w for t, w in hits if t == tier), "judge": name}
 
 
 def pick(cfg: Optional[Dict[str, Any]], runtime: str, chain: List[str], text: str = "",
@@ -288,13 +287,13 @@ def pick(cfg: Optional[Dict[str, Any]], runtime: str, chain: List[str], text: st
     choice = pol.get(part, DEFAULT)
     out = {"part": part, "choice": choice}
     if choice == ECONOMY:
-        return dict(out, tier="light", setting="fast", why="set to the economy model")
+        return dict(out, tier="economy", setting="fast", why="set to the economy model")
     if choice != AUTO:
         return dict(out, tier="strong", setting=None, why="set to the thread's own model")
     # A surface row on Auto judges the way the thread's mode row would.
     a = auto_tier(text, judge, chain[-1] if part in SURFACES and chain else part)
     out.update(tier=a["tier"], why="Auto: " + a["why"], judge=a.get("judge"))
-    if a["tier"] == "light":
+    if a["tier"] == "economy":
         return dict(out, setting="fast")
     if a["tier"] == "mid":
         mid = ((cfg or {}).get("midModels") or {}).get(runtime) or ""
