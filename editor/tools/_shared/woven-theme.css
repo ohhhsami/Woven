@@ -166,6 +166,21 @@ input[type="range"]::-moz-range-thumb {
 input[type="range"]:active::-webkit-slider-thumb { cursor: grabbing; }
 input[type="range"]:disabled { opacity: 0.5; cursor: default; }
 input[type="checkbox"], input[type="radio"] { accent-color: var(--wv-accent); }
+/* Every dropdown: the browser's own arrow sits flush to the right edge, so
+   draw one inset arrow instead. The longhands are !important because many
+   class rules reset them with a `background:` or `padding:` shorthand. List
+   boxes (multiple / size) keep the native look. */
+select:not([multiple]):not([size]) {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 26px !important;
+  background-image: linear-gradient(45deg, transparent 50%, var(--wv-text-muted) 50%),
+                    linear-gradient(135deg, var(--wv-text-muted) 50%, transparent 50%) !important;
+  background-repeat: no-repeat !important;
+  background-size: 4px 4px, 4px 4px !important;
+  background-position: calc(100% - 15px) 50%, calc(100% - 11px) 50% !important;
+  text-overflow: ellipsis;
+}
 input[type="color"] {
   -webkit-appearance: none; appearance: none;
   width: 30px; height: 22px; padding: 0;
