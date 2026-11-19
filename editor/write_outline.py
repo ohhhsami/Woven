@@ -13,9 +13,18 @@ frames carry the tool input as pieces of JSON text, stream_feed() reads the
 file path and the text so far out of them, and the outline then also names
 the element that is half written (`partial`).
 
+The card also draws the real markup, with the page's own styles. preview()
+cuts it out of the same text: the page's style tags and stylesheet links
+(`head`), and the end of the body (`body`): the last part that was typed,
+with the open tags of its ancestors put back in front so classes and layout
+still apply. Scripts and comments are removed. It is pushed to the canvas
+with the outline and is never stored on the run or sent on /__runs (it can
+be tens of kilobytes).
+
 outline(tool_name, tool_input) -> list of [tag, hint] (may be empty)
+preview(tool_name, tool_input) -> {head, body, bodyClass} or None
 stream_new() / stream_feed(tracker, frame, now) -> None, or
-    {toolUseId, name, path, tags, partial} when the outline changed
+    {toolUseId, name, path, tags, partial, html} when the outline changed
 
 Stdlib only, Python 3.9-safe.
 """
@@ -114,6 +123,84 @@ def outline(tool_name, tool_input) -> list:
     return _outline_of(path, text if isinstance(text, str) else "", False)[0]
 
 
+# ── the real markup, for the card to draw ─────────────────────────────────
+_BODY_KEEP = 12000
+_HEAD_KEEP = 30000
+_SCRIPT_RE = re.compile(r"<script\b[^>]*>[\s\S]*?(?:</script\s*>|$)|<!--[\s\S]*?(?:-->|$)", re.I)
+_BODY_RE = re.compile(r"<body\b([^>]*)>", re.I)
+_HEAD_BITS_RE = re.compile(r"<style\b[^>]*>[\s\S]*?</style\s*>|<link\b[^>]*>", re.I)
+_CLASS_RE = re.compile(r"""\bclass\s*=\s*(?:"([^"]*)"|'([^']*)')""", re.I)
+_ANY_TAG_RE = re.compile(r"<(/?)([a-zA-Z][a-zA-Z0-9-]*)\b([^<>]*)>")
+_VOID = frozenset(("area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"))
+
+
+def _open_chain(html: str) -> str:
+    """The open tags of the elements still open at the end of `html`."""
+    stack = []
+    for m in _ANY_TAG_RE.finditer(html):
+        tag = m.group(2).lower()
+        if tag in _VOID or m.group(3).rstrip().endswith("/"):
+            continue
+        if m.group(1):
+            for i in range(len(stack) - 1, -1, -1):
+                if stack[i][0] == tag:
+                    del stack[i:]
+                    break
+        else:
+            stack.append((tag, m.group(0)))
+    return "".join(text for _, text in stack[-12:])
+
+
+def _preview_of(path: str, text: str, live: bool):
+    ext = path.rsplit(".", 1)[-1].lower() if "." in path.rsplit("/", 1)[-1] else ""
+    if ext not in ("html", "htm"):
+        return None
+    doc = _SCRIPT_RE.sub("", text or "")
+    if live:
+        # A tag that is still being typed is not markup yet.
+        doc = re.sub(r"<[^<>]*$", "", doc)
+    found = _BODY_RE.search(doc)
+    low = doc[:400].lower()
+    if found:
+        head_part, body = doc[:found.start()], doc[found.end():]
+        cls = _CLASS_RE.search(found.group(1) or "")
+        body_class = (cls.group(1) or cls.group(2) or "") if cls else ""
+    elif "<html" in low or "<!doctype" in low or "<head" in low:
+        head_part, body, body_class = doc, "", ""      # still in the head
+    else:
+        head_part, body, body_class = "", doc, ""      # a fragment (an edit)
+    body = re.sub(r"</body\s*>[\s\S]*$", "", body, flags=re.I)
+    head = "".join(_HEAD_BITS_RE.findall(head_part))[:_HEAD_KEEP]
+    if len(body) > _BODY_KEEP:
+        cut = body.find("<", len(body) - _BODY_KEEP)
+        if cut < 0:
+            cut = len(body) - _BODY_KEEP
+        body = _open_chain(body[:cut]) + body[cut:]
+    if not body.strip():
+        return None
+    return {"head": head, "body": body, "bodyClass": body_class[:300]}
+
+
+def _call_text(tool_name, inp):
+    if tool_name == "Write":
+        return inp.get("content")
+    if tool_name == "Edit":
+        return inp.get("new_string")
+    if tool_name == "MultiEdit":
+        edits = inp.get("edits") if isinstance(inp.get("edits"), list) else []
+        return "\n".join(str(e.get("new_string") or "") for e in edits if isinstance(e, dict))
+    return None
+
+
+def preview(tool_name, tool_input):
+    """The real markup of one complete write call, for the card to draw."""
+    inp = tool_input if isinstance(tool_input, dict) else {}
+    text = _call_text(tool_name, inp)
+    if not isinstance(text, str):
+        return None
+    return _preview_of(str(inp.get("file_path") or ""), text, False)
+
+
 # ── the call while it is being typed ──────────────────────────────────────
 def _field_re(name: str):
     # The string value of a top-level-looking key, as far as it has been
@@ -154,7 +241,7 @@ def _stream_read(block: dict):
     else:
         text = "\n".join(_unescape(g) for g in _NEW_RE.findall(raw))
     tags, partial = _outline_of(path, text, True)
-    return path, tags, partial
+    return path, tags, partial, _preview_of(path, text, True)
 
 
 def stream_feed(tracker: dict, frame, now: float):
@@ -196,13 +283,14 @@ def stream_feed(tracker: dict, frame, now: float):
     read = _stream_read(block)
     if not read:
         return None
-    path, tags, partial = read
+    path, tags, partial, html = read
     if done:
         partial = ""
-    sig = (len(tags), partial)
+    # Words typed into the same element change the markup, not the outline.
+    sig = (len(tags), partial, len(html["body"]) if html else 0)
     if sig == block["sig"] and not done:
         return None
     block["sig"] = sig
     if not tags and not partial:
         return None
-    return {"toolUseId": block["id"], "name": block["name"], "path": path, "tags": tags, "partial": partial}
+    return {"toolUseId": block["id"], "name": block["name"], "path": path, "tags": tags, "partial": partial, "html": html}

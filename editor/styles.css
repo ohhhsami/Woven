@@ -14543,7 +14543,9 @@ body:not([data-wf-no-simplify]) .workflow-node-fmttext[data-quiet="bare"]:not(:h
    It rides the floater's scale, so it stays a constant on-screen size. */
 .aab-build {
   position: absolute; left: 44px; bottom: 74px;
-  transform: translateX(-50%);
+  /* Level, whatever the avatar's lean (--aab-lean, set per frame). */
+  transform: translateX(-50%) rotate(calc(-1 * var(--aab-lean, 0rad)));
+  transform-origin: 50% calc(100% + 30px);
   width: 172px;
   display: flex; flex-direction: column; gap: 4px;
   padding: 6px 7px 7px;
@@ -14619,6 +14621,25 @@ body:not([data-wf-no-simplify]) .workflow-node-fmttext[data-quiet="bare"]:not(:h
   animation: aab-build-shimmer 1.1s linear infinite;
 }
 @keyframes aab-build-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+/* The real markup, drawn with the page's styles (AabLive): a clipped view
+   of a page-wide frame, scaled to the card. */
+.aab-build-live { width: 336px; }
+.aab-live {
+  position: relative; overflow: hidden;
+  width: 320px; min-height: 24px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  transition: height 0.18s ease-out;
+}
+.aab-live-frame {
+  position: absolute; left: 0; top: 0;
+  border: 0; background: #fff;
+  transform-origin: 0 0;
+  pointer-events: none;
+  transition: transform 0.22s ease-out;
+}
+@media (prefers-reduced-motion: reduce) { .aab-live, .aab-live-frame { transition: none; } }
 /* The element being typed now: the shimmer takes the shape of its kind. */
 .aab-build-next[data-shape="button"] .aab-build-shape { flex: 0 0 46px; height: 14px; }
 .aab-build-next[data-shape="field"] .aab-build-shape { height: 14px; }

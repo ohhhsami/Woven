@@ -30,7 +30,7 @@ const data = { meta: { project: 'Updated screens fixture', prototype: 'sample', 
 let runs = [];
 const bootstrap = `
 function ScreensFixture() {
-  const [data,setData]=useState({pan:{x:40,y:160},zoom:0.5,nodes:[
+  const [data,setData]=useState({pan:{x:300,y:420},zoom:0.5,nodes:[
     {id:'proto-one',kind:'prototype',prototype:'sample',x:0,y:0,w:720,h:450},
     {id:'note-one',kind:'prompt',title:'Note',text:'In the way',x:780,y:0,w:300,h:200}],edges:[],wb:[]});
   const selected=useRef(null), deleted=useRef(new Set()), deletedWb=useRef(new Set());
@@ -122,18 +122,38 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
       .catch(() => assert.fail('the half-typed element shows as a placeholder of its kind'));
     assert.equal(await page.locator(card + ' .aab-build-next .aab-build-tag').textContent(), 'input');
     // A pushed update (the canvas event stream) lands without waiting for the poll.
-    await page.evaluate((tags) => wfWritingPush('run-1', { path: 'source/sample/index.html', id: 1, n: 4, tags, partial: 'button' }), all.slice(0, 4));
+    //    The push also carries the real markup: the card draws it with the
+    //    page's own styles, on the element being written and the one before.
+    const typed = '<nav class="bar">Menu</nav><h1>Orders</h1><form><input name="q"><label class="pick"><input type="checkbox"> Rush</label>';
+    await page.evaluate(([tags, body]) => wfWritingPush('run-1', { path: 'source/sample/index.html', id: 1, n: 4, tags, partial: 'button' },
+      { head: '<style>.bar{background:rgb(10, 20, 30);color:#fff;height:40px}.pick{display:block;padding:8px;font-size:20px}</style>', body, bodyClass: 'app' }), [all.slice(0, 4), typed]);
     await page.waitForFunction((sel) => document.querySelector(sel + ' .aab-build-next').getAttribute('data-shape') === 'button', card, { timeout: 1200 })
       .catch(() => assert.fail('a pushed update is drawn at once'));
+    const liveDoc = () => page.locator(card + ' iframe.aab-live-frame').evaluate(f => {
+      const d = f.contentDocument, cur = d.querySelector('[data-aab-cur]');
+      return { mode: d.compatMode, bar: getComputedStyle(d.querySelector('.bar')).backgroundColor, cls: d.body.className,
+        cur: cur && cur.tagName + '.' + cur.className, scripts: d.scripts.length, rows: document.querySelectorAll('.aab-build-row:not(.aab-build-next)').length };
+    });
+    await page.locator(card + ' iframe.aab-live-frame').waitFor({ state: 'attached', timeout: 3000 });
+    await page.waitForFunction((sel) => { const f = document.querySelector(sel + ' iframe.aab-live-frame'); return f && f.contentDocument.querySelector('[data-aab-cur]'); }, card, { timeout: 3000 })
+      .catch(() => assert.fail('the real markup is drawn'));
+    assert.deepEqual(await liveDoc(), { mode: 'CSS1Compat', bar: 'rgb(10, 20, 30)', cls: 'app', cur: 'LABEL.pick', scripts: 0, rows: 0 },
+      'the markup is drawn with its styles, the current element is marked, and the placeholder rows give way');
+    const viewBox = await page.locator(card + ' .aab-live').evaluate(el => { const r = el.getBoundingClientRect(); return { w: Math.round(r.width), h: r.height }; });
+    assert.ok(viewBox.h >= 24 && viewBox.h <= 200, 'the view is sized to the two elements: ' + viewBox.h);
+    if (process.env.WOVEN_QA_OUTPUT) {
+      const b = await page.locator(card).evaluate(el => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });
+      await page.screenshot({ path: process.env.WOVEN_QA_OUTPUT.replace(/\.png$/, '-live.png'), clip: { x: Math.max(0, b.x - 40), y: Math.max(0, b.y - 10), width: b.w + 80, height: b.h + 110 } });
+    }
     const writing = { path: 'source/sample/index.html', id: 1, n: 7, tags: all, partial: '' };
     runs = [run({ touchedPaths: touched, writing })];
-    await page.waitForFunction((sel) => {
-      const rows = [...document.querySelectorAll(sel + ' .aab-build-row:not(.aab-build-next)')];
-      return rows.length === 1 && rows[0].getAttribute('data-kind') === 'text';
-    }, card, { timeout: 9000 }).catch(() => assert.fail('the avatar shows the written elements'));
+    // The poll brings the finished outline; the card keeps drawing the markup.
+    await page.waitForFunction(() => _wfWriting[0] && _wfWriting[0].n === 7 && !_wfWriting[0].partial, null, { timeout: 9000 })
+      .catch(() => assert.fail('the poll keeps the write up to date'));
     assert.equal(await page.locator(card).count(), 1, 'only the node being written has the card');
     assert.deepEqual(await page.locator(card + ' .aab-build-row').evaluateAll(els => els.map(e => e.getAttribute('data-kind') + ':' + e.textContent.replace(/\s+/g, ' ').trim())),
-      ['text:p', 'next:'], 'only the element before the current one, then the current one');
+      [], 'with the markup drawn and nothing half typed, no placeholder row is left');
+    assert.equal(await page.locator(card + ' iframe.aab-live-frame').count(), 1);
     assert.equal(await page.locator(card + ' .aab-build-file').textContent(), 'index.html');
     if (process.env.WOVEN_QA_OUTPUT) {
       // The avatar moves, so a clip of the page, not an element shot.
@@ -149,10 +169,13 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
     await wait(2500);   // the "before" reading of the page
     files.set('source/sample/app.js', 'document.getElementById("app").innerHTML = "<p>One</p><button>Add order</button><label><input type=checkbox> Rush</label>";');
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('th:asset-refresh', { detail: { paths: ['source/sample/app.js'] } })));
-    await page.waitForFunction((sel) => (document.querySelector(sel + ' .aab-build-file') || {}).textContent === 'app.js, rendered'
-      && (document.querySelector(sel + ' .aab-build-row:not(.aab-build-next)') || { getAttribute() {} }).getAttribute('data-kind') === 'check', card, { timeout: 12000 })
+    await page.waitForFunction((sel) => (document.querySelector(sel + ' .aab-build-file') || {}).textContent === 'app.js, rendered', card, { timeout: 12000 })
       .catch(async () => assert.fail('the rendered elements are shown: ' + await page.locator(card).textContent().catch(() => 'no card')));
     assert.deepEqual(await page.evaluate(() => _wfWriting[0].tags), [['button', 'Add order'], ['label', 'Rush'], ['input', 'checkbox']], 'only what the write added, as the page built it');
+    // And the card draws those real elements, inside their parent.
+    await page.waitForFunction((sel) => { const f = document.querySelector(sel + ' iframe.aab-live-frame'); return f && f.contentDocument.querySelector('#app > button'); }, card, { timeout: 3000 })
+      .catch(() => assert.fail('the rendered elements are drawn'));
+    assert.equal(await page.locator(card + ' iframe.aab-live-frame').evaluate(f => f.contentDocument.querySelector('#app').textContent.trim()), 'Add order Rush', 'what was there before the write is not drawn again');
     assert.equal(await page.locator('iframe[data-wf-render]').count(), 0, 'the hidden reading frame is removed');
     assert.equal((await board()).nodes.length, 2, 'nothing is added while the turn runs');
     runs = [run({ touchedPaths: touched, turnDone: true, turnsCompleted: 1, updatedScreens: [ordersState] })];

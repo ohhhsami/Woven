@@ -38722,7 +38722,7 @@ function WorkflowCanvas() {
         refreshLiveness();
         try {
           const d = JSON.parse(e.data || "{}");
-          wfWritingPush(d.runId, d.writing);
+          wfWritingPush(d.runId, d.writing, d.html);
         } catch {}
       });
       es.addEventListener("asset-changed", (e) => {
@@ -109426,22 +109426,37 @@ function wfWritingEntry(runId, w) {
   return { runId, path: w.path, id: w.id || 0, seq: (w.id || 0) * 100000 + n, tags: w.tags, n, partial: w.partial || "" };
 }
 let _wfWritingRaw = [];   // what the daemon said, before rendered readings
+const _wfWritingHtml = new Map();   // runId -> { id, v, head, body, bodyClass }
+let _wfHtmlV = 0;
 function wfWritingPublish(raw) {
   _wfWritingRaw = raw;
   for (const w of raw) wfRenderWatch(w);
   for (const id of [..._wfRender.overlay.keys()]) if (!raw.some(w => w.runId === id)) _wfRender.overlay.delete(id);
+  for (const id of [..._wfWritingHtml.keys()]) if (!raw.some(w => w.runId === id)) _wfWritingHtml.delete(id);
   // A write whose page was read after it ran shows that reading instead.
-  const list = raw.map(w => { const o = _wfRender.overlay.get(w.runId); return o && o.id === w.id ? o : w; });
-  const key = (l) => l.map(w => w.runId + ":" + w.seq + ":" + w.partial + (w.rendered ? "r" : "")).join(",");
+  const list = raw.map(w => {
+    const o = _wfRender.overlay.get(w.runId);
+    if (o && o.id === w.id) return o;
+    const h = _wfWritingHtml.get(w.runId);
+    return h && h.id === w.id ? { ...w, html: h } : w;
+  });
+  const key = (l) => l.map(w => w.runId + ":" + w.seq + ":" + w.partial + (w.rendered ? "r" : "") + ":" + (w.html ? w.html.v : 0)).join(",");
   if (key(list) === key(_wfWriting)) return;
   _wfWriting = list;
   try { window.dispatchEvent(new Event("th:agent-writing")); } catch {}
 }
 // One pushed update: replaces that run's entry, never with an older one (a
 // poll answer and a push can cross).
-function wfWritingPush(runId, w) {
+function wfWritingPush(runId, w, html) {
   const one = wfWritingEntry(runId, w);
   if (!one) return;
+  // The real markup rides the push only. The head comes once the body has
+  // started; an update without one keeps the head it had.
+  if (html && typeof html.body === "string") {
+    const had = _wfWritingHtml.get(runId);
+    _wfWritingHtml.set(runId, { id: one.id, v: ++_wfHtmlV, body: html.body, bodyClass: html.bodyClass || "",
+      head: html.head || (had && had.id === one.id ? had.head : "") });
+  }
   const old = _wfWritingRaw.find(x => x.runId === runId);
   if (old && old.seq > one.seq) return;
   wfWritingPublish([..._wfWritingRaw.filter(x => x.runId !== runId), one]);
@@ -109473,7 +109488,7 @@ function wfDomOutline(doc) {
     let hint = "";
     if (tag === "input") hint = (el.getAttribute("type") || "text").toLowerCase();
     else if (WF_OUTLINE_TEXT.has(tag)) hint = (el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 18);
-    out.push([tag, hint, tag + "|" + hint + "|" + (el.id || "") + "|" + (typeof el.className === "string" ? el.className : "")]);
+    out.push([tag, hint, tag + "|" + hint + "|" + (el.id || "") + "|" + (typeof el.className === "string" ? el.className : ""), el]);
   }
   return out;
 }
@@ -109488,8 +109503,37 @@ function wfOutlineNew(before, after) {
   }
   return out;
 }
-// Load one pinned screen in a hidden frame, let it finish, outline it.
-async function wfRenderOutline(pin) {
+// The markup the card draws for a rendered reading: the first new element
+// and the new siblings after it, inside the open tags of their ancestors,
+// with the page's own style tags and stylesheet links.
+function wfRenderHtml(doc, before, after) {
+  const have = new Map();
+  for (const b of (before || [])) have.set(b[2], (have.get(b[2]) || 0) + 1);
+  let first = null;
+  for (const a of after) {
+    const c = have.get(a[2]) || 0;
+    if (c > 0) { have.set(a[2], c - 1); continue; }
+    first = a[3]; break;
+  }
+  if (!first || !first.parentElement) return null;
+  let body = "";
+  for (let el = first; el && body.length < 12000; el = el.nextElementSibling) body += el.outerHTML;
+  for (let p = first.parentElement, k = 0; p && p !== doc.body && k < 12; p = p.parentElement, k++) {
+    const shell = p.cloneNode(false).outerHTML;
+    body = shell.slice(0, shell.lastIndexOf("</")) + body;
+  }
+  let head = "";
+  for (const el of doc.querySelectorAll('style, link[rel~="stylesheet"]')) {
+    if (el.tagName === "LINK") head += '<link rel="stylesheet" href="' + String(el.href).replace(/"/g, "&quot;") + '">';
+    else head += el.outerHTML;
+    if (head.length > 60000) break;
+  }
+  return { head, body: body.replace(/<script\b[\s\S]*?<\/script\s*>/gi, ""), bodyClass: doc.body.className || "", abs: true };
+}
+// Load one pinned screen in a hidden frame, let it finish, outline it. With
+// `before` (the earlier reading) the answer also carries `html`: the markup
+// of what is new, taken while the document is still there.
+async function wfRenderOutline(pin, before) {
   const f = document.createElement("iframe");
   f.setAttribute("aria-hidden", "true");
   f.setAttribute("data-wf-render", "1");
@@ -109507,7 +109551,10 @@ async function wfRenderOutline(pin) {
     if (typeof WovenSteps !== "undefined") {
       if (steps.length) await WovenSteps.replay(win, steps, {}); else await WovenSteps.settle(win);
     }
-    return wfDomOutline(win.document);
+    const out = wfDomOutline(win.document);
+    if (before) { try { out.html = wfRenderHtml(win.document, before, out); } catch {} }
+    for (const row of out) row.length = 3;   // drop the element references
+    return out;
   } catch { return null; }
   finally { try { f.remove(); } catch {} }
 }
@@ -109562,16 +109609,19 @@ async function wfRenderOnAssets(paths) {
     _wfRender.done.add(w.key);
     if (_wfRender.done.size > 200) _wfRender.done.delete(_wfRender.done.values().next().value);
     const fresh = [];
+    let html = null, page = "";
     for (const pin of w.pins) {
       const k = wfRenderPinKey(pin);
       const before = await (_wfRender.base.get(k) || null);
-      const after = await wfRenderOutline(pin);
+      const after = await wfRenderOutline(pin, before);
       if (after) _wfRender.base.set(k, Promise.resolve(after)); else _wfRender.base.delete(k);
       if (before && after) fresh.push(...wfOutlineNew(before, after));
+      if (!html && after && after.html) { html = after.html; page = updatedScreenOfPath(pin.pathname); }
     }
     if (!fresh.length) continue;
     _wfRender.overlay.set(w.runId, { runId: w.runId, path, id: w.id, rendered: true, seq: w.id * 100000 + 99999,
-      tags: fresh.slice(-80), n: fresh.length, partial: "" });
+      tags: fresh.slice(-80), n: fresh.length, partial: "",
+      html: html ? { ...html, id: w.id, v: ++_wfHtmlV, page } : null });
     wfWritingPublish(_wfWritingRaw);
   }
 }
@@ -109618,6 +109668,116 @@ const AAB_BUILD_ROWS = 1;
    kind (so a button reads as a button before it is finished), or a plain
    shimmer while nothing is known yet. One write keeps its id while it grows:
    only the elements not yet queued are added. CSS only, no frame loop. */
+const AAB_LIVE_W = 320, AAB_LIVE_H = 210, AAB_LIVE_PAGE_W = 1280, AAB_LIVE_MIN_SCALE = 0.5;
+const _aabHeadCache = new Map();   // page path -> its style tags and stylesheet links
+// The style tags and stylesheet links of a page on disk, for markup that
+// came without them (an edit is a fragment). Addresses are made absolute.
+async function aabPageHead(path) {
+  if (_aabHeadCache.has(path)) return _aabHeadCache.get(path);
+  const p = (async () => {
+    try {
+      const r = await fetch(apiUrl("/" + path));
+      if (!r.ok) return "";
+      const doc = new DOMParser().parseFromString(await r.text(), "text/html");
+      let head = "";
+      for (const el of doc.querySelectorAll('style, link[rel~="stylesheet"]')) head += el.outerHTML;
+      return head;
+    } catch { return ""; }
+  })();
+  _aabHeadCache.set(path, p);
+  setTimeout(() => _aabHeadCache.delete(path), 20000);
+  return p;
+}
+/* The real markup the agent is writing, drawn with the page's own styles in
+   a frame that runs no script. The frame is as wide as a page; the view
+   shows the element being written and the one before it, scaled to fit the
+   card. The body is replaced in place on every update (the stylesheets stay
+   loaded), so the view does not blink. */
+function AabLive({ live, path }) {
+  const frameRef = useRef(null);
+  const headRef = useRef(null);
+  const [view, setView] = useState({ s: AAB_LIVE_W / AAB_LIVE_PAGE_W, x: 0, y: 0, h: 60, fh: 900 });
+  useEffect(() => {
+    const f = frameRef.current;
+    let dead = false;
+    const timers = [];
+    const measure = () => {
+      if (dead) return;
+      let doc = null;
+      try { doc = f.contentDocument; } catch {}
+      if (!doc || !doc.body) return;
+      const all = doc.body.querySelectorAll("*");
+      let cur = null;
+      for (let i = all.length - 1; i >= 0 && !cur; i--) {
+        const el = all[i];
+        if (WF_OUTLINE_SKIP.has(el.tagName.toLowerCase()) || (el.closest("svg") && el.tagName.toLowerCase() !== "svg")) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) cur = el;
+      }
+      if (!cur) return;
+      // A small leaf (a label inside a button inside a row) reads better as its block.
+      let t = cur;
+      for (let k = 0; k < 3; k++) {
+        const r = t.getBoundingClientRect(), p = t.parentElement;
+        if (!p || p === doc.body || (r.height >= 28 && r.width >= 140)) break;
+        if (p.getBoundingClientRect().height > 360) break;
+        t = p;
+      }
+      for (const el of doc.querySelectorAll("[data-aab-cur]")) el.removeAttribute("data-aab-cur");
+      t.setAttribute("data-aab-cur", "1");
+      const r = t.getBoundingClientRect();
+      let left = r.left, top = r.top, right = r.right, bottom = r.bottom;
+      const prev = t.previousElementSibling;
+      if (prev) {
+        const q = prev.getBoundingClientRect();
+        if (q.height > 0 && bottom - q.top < 460) { left = Math.min(left, q.left); top = q.top; right = Math.max(right, q.right); }
+      }
+      const pad = 10;
+      left = Math.max(0, left - pad); top = Math.max(0, top - pad);
+      const w = right - left + pad * 2, h = bottom - top + pad;
+      // Never smaller than half size: a wide block is cut at the right
+      // instead, starting from the current element's left edge.
+      const s = Math.max(AAB_LIVE_MIN_SCALE, Math.min(1, AAB_LIVE_W / Math.max(w, 220)));
+      if (w * s > AAB_LIVE_W) left = Math.max(0, Math.min(left, r.left - pad));
+      const fh = Math.min(9000, Math.max(900, Math.ceil(doc.documentElement.scrollHeight)));
+      setView(v => (Math.abs(v.s - s) < 0.001 && Math.abs(v.x - left) < 1 && Math.abs(v.y - top) < 1 && v.fh === fh && Math.abs(v.h - Math.min(AAB_LIVE_H, h * s)) < 1)
+        ? v : { s, x: left, y: top, h: Math.max(24, Math.min(AAB_LIVE_H, h * s)), fh });
+    };
+    const fill = (head) => {
+      if (dead) return;
+      let doc = null;
+      try { doc = f.contentDocument; } catch {}
+      if (!doc) return;
+      // The frame starts as an empty document in quirks mode: give it a
+      // doctype once, so the markup lays out as it does on its page.
+      if (!f.dataset.ready) {
+        try { doc.open(); doc.write("<!doctype html><html><head></head><body></body></html>"); doc.close(); } catch {}
+        f.dataset.ready = "1";
+        headRef.current = null;
+        try { doc = f.contentDocument; } catch {}
+      }
+      if (!doc || !doc.body) return;
+      if (headRef.current !== head) {
+        headRef.current = head;
+        const base = live.abs ? "" : '<base href="' + new URL(apiUrl("/" + path), location.href).href.replace(/"/g, "&quot;") + '">';
+        doc.head.innerHTML = base + head
+          + "<style>html,body{overflow:hidden!important;margin-top:0}*,*::before,*::after{animation:none!important;transition:none!important}"
+          + "[data-aab-cur]{outline:3px dashed #f5a524!important;outline-offset:3px}</style>";
+        for (const l of doc.head.querySelectorAll("link")) l.addEventListener("load", measure);
+      }
+      doc.body.className = live.bodyClass || "";
+      doc.body.innerHTML = live.body;
+      measure();
+      timers.push(setTimeout(measure, 120), setTimeout(measure, 500));
+    };
+    if (live.head) fill(live.head); else aabPageHead(path).then(fill);
+    return () => { dead = true; for (const t of timers) clearTimeout(t); };
+  }, [live.v]);
+  return html`<div className="aab-live" style=${{ height: view.h + "px" }}>
+    <iframe ref=${frameRef} className="aab-live-frame" sandbox="allow-same-origin" tabIndex="-1" title=""
+      style=${{ width: AAB_LIVE_PAGE_W + "px", height: view.fh + "px", transform: "scale(" + view.s + ") translate(" + (-view.x) + "px," + (-view.y) + "px)" }}/>
+  </div>`;
+}
 function AabBuild({ writing, working }) {
   const [rows, setRows] = useState([]);
   const [pending, setPending] = useState(0);
@@ -109652,18 +109812,24 @@ function AabBuild({ writing, working }) {
   }, [key, n]);
   useEffect(() => () => { clearTimeout(timerRef.current); timerRef.current = 0; }, []);
   const partial = (writing && !pending && writing.partial) || "";
-  if (!working || (!rows.length && !pending && !partial)) return null;
+  if (!working || (!rows.length && !pending && !partial && !(writing && writing.html))) return null;
   const file = writing ? writing.path.split("/").pop() + (writing.rendered ? ", rendered" : "") : "";
-  return html`<div className="aab-build" aria-hidden="true">
+  // With the real markup the card draws it; the placeholder row is only for
+  // a write whose markup did not come (a file that is not a page, a poll).
+  const live = writing && writing.html && writing.html.body ? writing.html : null;
+  return html`<div className=${"aab-build" + (live ? " aab-build-live" : "")} aria-hidden="true">
     ${file ? html`<div className="aab-build-file">${file}</div>` : null}
-    ${rows.map(r => html`<div className="aab-build-row" key=${r.n} data-kind=${r.kind}>
+    ${live ? html`<${AabLive} live=${live} path=${live.page || writing.path}/>` : rows.map(r => html`<div className="aab-build-row" key=${r.n} data-kind=${r.kind}>
       <span className="aab-build-tag">${r.tag}</span>
       <span className="aab-build-shape">${r.kind === "heading" || r.kind === "button" || r.kind === "text" ? r.hint : ""}</span>
     </div>`)}
-    <div className="aab-build-row aab-build-next" data-kind="next" data-shape=${partial ? aabBuildKind(partial, "", false) : ""}>
+    ${live ? (writing.partial ? html`<div className="aab-build-row aab-build-next" data-kind="next" data-shape=${aabBuildKind(writing.partial, "", false)}>
+      <span className="aab-build-tag">${writing.partial}</span>
+      <span className="aab-build-shape"></span>
+    </div>` : null) : html`<div className="aab-build-row aab-build-next" data-kind="next" data-shape=${partial ? aabBuildKind(partial, "", false) : ""}>
       <span className="aab-build-tag">${partial || (pending ? "+" + pending : "")}</span>
       <span className="aab-build-shape"></span>
-    </div>
+    </div>`}
   </div>`;
 }
 
@@ -110464,6 +110630,8 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, invZoom, zoom, pan, wrapRef, 
       const ftx = (lastPx - SF) + bonkDirX * recoil;
       const fty = (lastPy - SF) + bonkDirY * recoil;
       floater.style.transform = `translate(${ftx.toFixed(2)}px, ${fty.toFixed(2)}px) scale(${(iz * scale * pop).toFixed(3)}) rotate(${(tilt + wob).toFixed(3)}rad)`;
+      // The writing card stays level: it turns back by the avatar's lean.
+      floater.style.setProperty("--aab-lean", (tilt + wob).toFixed(3) + "rad");
       floater.style.opacity = (phase === "vanish") ? String(Math.max(0, scale)) : "1";
 
       if (doTrail) { trail.push(lastPx, lastPy); if (trail.length > MAX * 2) trail.splice(0, trail.length - MAX * 2); }

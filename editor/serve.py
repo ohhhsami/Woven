@@ -9753,11 +9753,13 @@ def _sanitize_wb_items(items):
     return clean
 
 
-def _run_writing_set(state, tool_use_id, file_path, tags, partial) -> None:
+def _run_writing_set(state, tool_use_id, file_path, tags, partial, html=None) -> None:
     """Record what a run is writing (see write_outline.py) and tell the
     canvases of its project. One write keeps one `id` from its first typed
     piece to the complete call, so the canvas adds to the same card; `n` is
-    the count of elements so far and `tags` their tail."""
+    the count of elements so far and `tags` their tail. `html` (the real
+    markup, for the card to draw) rides the push only: it is not stored, so
+    /__runs stays small."""
     if not file_path or (not tags and not partial):
         return
     try:
@@ -9780,7 +9782,7 @@ def _run_writing_set(state, tool_use_id, file_path, tags, partial) -> None:
     with WORKFLOW_WAITERS_LOCK:
         waiters = list(WORKFLOW_WAITERS.get(project_id) or [])
     for w in waiters:
-        try: w.push("agent-writing", {"runId": state.run_id, "writing": writing})
+        try: w.push("agent-writing", {"runId": state.run_id, "writing": writing, "html": html})
         except Exception: pass
 
 
@@ -15685,7 +15687,7 @@ def _drain_stdout_body(state: "RunState") -> None:
                 try:
                     _upd = write_outline.stream_feed(state.write_stream, frame, time.time())
                     if _upd:
-                        _run_writing_set(state, _upd["toolUseId"], _upd["path"], _upd["tags"], _upd["partial"])
+                        _run_writing_set(state, _upd["toolUseId"], _upd["path"], _upd["tags"], _upd["partial"], _upd.get("html"))
                 except Exception:
                     pass
                 continue
@@ -15739,7 +15741,8 @@ def _drain_stdout_body(state: "RunState") -> None:
                             state.touched_paths.append(_rel)
                         # What that write holds, for the avatar's preview.
                         try:
-                            _run_writing_set(state, ev.get("id"), _fp, write_outline.outline(ev.get("name"), _inp), "")
+                            _run_writing_set(state, ev.get("id"), _fp, write_outline.outline(ev.get("name"), _inp), "",
+                                             write_outline.preview(ev.get("name"), _inp))
                         except Exception:
                             pass
                 # Turn lifecycle tracking - distinct from process lifecycle.

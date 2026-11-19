@@ -123,6 +123,42 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class PreviewTest(unittest.TestCase):
+    """The real markup the card draws: the page's styles and the end of the body."""
+
+    def test_page_write(self):
+        html = wo.preview("Write", {"file_path": "/p/source/sample/a.html", "content": PAGE.replace("<body>", '<body class="app dark">')
+                                    .replace("<head>", '<head><link rel="stylesheet" href="styles.css">')})
+        self.assertEqual(html["head"], '<link rel="stylesheet" href="styles.css"><style>.a{}</style>')
+        self.assertEqual(html["bodyClass"], "app dark")
+        self.assertIn('<button class="b">Save the order now please</button>', html["body"])
+        self.assertNotIn("<script", html["body"])
+        self.assertNotIn("<table>", html["body"], "comments are removed")
+        self.assertNotIn("</body>", html["body"])
+
+    def test_long_body_keeps_its_end_inside_its_ancestors(self):
+        page = '<html><head></head><body><main class="wrap"><ul class="list">' + "<li><p>row</p></li>" * 2000 + '</ul><section class="card"><h2>Tiers</h2>'
+        html = wo._preview_of("a.html", page + '<button class="btn">Add ti', True)
+        self.assertLess(len(html["body"]), 12500)
+        self.assertTrue(html["body"].startswith('<main class="wrap"><ul class="list">'), html["body"][:60])
+        self.assertTrue(html["body"].endswith('<section class="card"><h2>Tiers</h2><button class="btn">Add ti'))
+        # A tag that is still being typed is left out.
+        html = wo._preview_of("a.html", page + '<button class="bt', True)
+        self.assertTrue(html["body"].endswith("<h2>Tiers</h2>"))
+
+    def test_fragment_head_only_and_other_files(self):
+        self.assertEqual(wo.preview("Edit", {"file_path": "a.html", "new_string": "<button>Go</button>"}),
+                         {"head": "", "body": "<button>Go</button>", "bodyClass": ""})
+        self.assertIsNone(wo._preview_of("a.html", "<!doctype html><html><head><style>.a{}</sty", True), "still in the head")
+        self.assertIsNone(wo.preview("Write", {"file_path": "a.css", "content": ".a{}"}))
+        self.assertIsNone(wo.preview("Read", {"file_path": "a.html"}))
+
+    def test_stream_carries_it(self):
+        _, ups = StreamTest().run_frames(frames("Write", {"file_path": "a.html", "content": PAGE}))
+        self.assertIn("<h1>Orders", ups[-1]["html"]["body"])
+        self.assertTrue(any(u["html"] and u["html"]["body"].endswith("<h1>Orders ") or (u["html"] and "<h1>Or" in u["html"]["body"]) for u in ups))
+
+
 class DaemonTest(unittest.TestCase):
     """How serve.py keeps a run's write: one id from the first typed piece to
     the complete call, project-relative, and only the tail of a long write."""
