@@ -38999,6 +38999,18 @@ function WorkflowCanvas() {
   // daemon's wb merge doesn't restore items the user just deleted (agents
   // add wb items via POST /__workflow/wb between editor refetches).
   const deletedWbIdsRef = useRef(new Set());
+  // Deletes the daemon has CONFIRMED: "n:<id>" / "wb:<id>" -> the number of
+  // the newest reload that had STARTED when the confirming save returned.
+  // A tombstone above ends at that moment, but a reload already on its way
+  // read the doc BEFORE the delete landed: it still carries the item, and
+  // with no tombstone left the merge took it for an agent's new item, put it
+  // back and saved it again - the delete that comes back. Any reload numbered
+  // at or below the stored value may be that stale read, so it cannot re-add
+  // the id; a reload started later reads the truth (an agent that really
+  // re-creates the id afterwards is honoured). Causal, no time window.
+  const confirmedDeletesRef = useRef(new Map());
+  const reloadSeqRef = useRef(0);       // bumped as each reload's GET starts
+  const reloadAppliedRef = useRef(0);   // newest reload already merged
   // save-failure UX state. saveFailedAt is timestamp of the last
   // failure; the canvas shows a persistent banner while it's set. Clears
   // when a save succeeds. Auto-retry runs from the catch handler with
@@ -39114,8 +39126,14 @@ function WorkflowCanvas() {
             if (rid) window.__thLastSaveRequestId = rid;
           } catch {}
           // Success.
-          for (const id of deletedIds) deletedIdsRef.current.delete(id);
-          for (const id of deletedWbIds) deletedWbIdsRef.current.delete(id);
+          for (const id of deletedIds) {
+            deletedIdsRef.current.delete(id);
+            confirmedDeletesRef.current.set("n:" + id, reloadSeqRef.current);
+          }
+          for (const id of deletedWbIds) {
+            deletedWbIdsRef.current.delete(id);
+            confirmedDeletesRef.current.set("wb:" + id, reloadSeqRef.current);
+          }
           // Mark clean ONLY what the user has not changed since this payload
           // was built. This bump is what the reload-merge reads as "no unsaved
           // edit here, safe to take disk" - so bumping it to a value the user
@@ -39244,10 +39262,22 @@ function WorkflowCanvas() {
     const onReload = async (ev) => {
       if (!loadedRef.current) return;
       const forceReplace = !!(ev && ev.detail && ev.detail.replace);
+      // Numbered at the moment the GET starts (see confirmedDeletesRef).
+      const seq = ++reloadSeqRef.current;
+      // A reload that started EARLIER than one already merged holds an older
+      // read of the doc - merging it now would roll the canvas back.
+      const superseded = () => !forceReplace && seq < reloadAppliedRef.current;
+      // True when this reload may have read the doc before a delete of ours
+      // was saved: it must not put that id back.
+      const staleDelete = (key) => {
+        const at = confirmedDeletesRef.current.get(key);
+        return at != null && seq <= at;
+      };
       try {
         const r = await fetch(apiUrl("/__workflow"));
         if (!r.ok) return;
         const fresh = await r.json();
+        if (superseded()) return;
         // Refresh the echo-save baseline to what's now on disk, BEFORE the
         // merge preserves any local-dirty fields. A pure pull then matches
         // this baseline and won't echo-save; a real local edit diverges from
@@ -39300,6 +39330,13 @@ function WorkflowCanvas() {
               }
             }
           } catch {}
+        }
+        if (superseded()) return;   // a newer reload merged during the exit beat
+        if (seq > reloadAppliedRef.current) reloadAppliedRef.current = seq;
+        // Every reload still to be merged is numbered above this one, so a
+        // confirmed delete older than it can no longer meet a stale read.
+        for (const [k, at] of confirmedDeletesRef.current) {
+          if (at < seq) confirmedDeletesRef.current.delete(k);
         }
         setData(prev => {
           if (!prev) return fresh;
@@ -39356,7 +39393,7 @@ function WorkflowCanvas() {
           // mid-flight resurrection is impossible. Human delete = truth.
           const deletedSet = (deletedIdsRef && deletedIdsRef.current) || new Set();
           const addedNodes = (fresh.nodes || []).filter(n =>
-            !memNodeIds.has(n.id) && !deletedSet.has(n.id)
+            !memNodeIds.has(n.id) && !deletedSet.has(n.id) && !staleDelete("n:" + n.id)
           );
           // Edges into/out of a just-deleted node should also stay dropped
           // - they'd dangle otherwise, and the cascade in removeNode
@@ -39364,7 +39401,8 @@ function WorkflowCanvas() {
           const edgeRefersToDeleted = (e) => {
             const f = (e.from || "").split(".", 1)[0];
             const t = (e.to   || "").split(".", 1)[0];
-            return deletedSet.has(f) || deletedSet.has(t);
+            return deletedSet.has(f) || deletedSet.has(t)
+              || staleDelete("n:" + f) || staleDelete("n:" + t);
           };
           const addedEdges = (fresh.edges || []).filter(e =>
             !memEdgeKeys.has(`${e.from}→${e.to}`) && !edgeRefersToDeleted(e)
@@ -39568,7 +39606,7 @@ function WorkflowCanvas() {
           const deletedWbSet = (deletedWbIdsRef && deletedWbIdsRef.current) || new Set();
           let wbChanged = false;
           const addedWb = diskWb.filter(it =>
-            it && !memWbIds.has(it.id) && !deletedWbSet.has(it.id)
+            it && !memWbIds.has(it.id) && !deletedWbSet.has(it.id) && !staleDelete("wb:" + it.id)
           );
           for (const it of addedWb) {
             savedSnapshotRef.current.set("wb:" + it.id, _stableClone(it));
