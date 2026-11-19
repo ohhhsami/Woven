@@ -49036,6 +49036,27 @@ function WorkflowConnectorSpawn({ node, leftMenu, rightMenu, leftBundles, rightB
   `, wfChromeHost());
 }
 
+/* Point toast: the chat is closed and the point tool is on ("Annotating"),
+   or notes made that way wait to be sent ("2 notes"). It stands in for the
+   message box the user cannot see; a click opens the chat, where the notes
+   sit as attachments. Enters and leaves softly (usePanelPresence), the dot
+   breathes while pointing, and the words cross-fade when they change. */
+function WorkflowPointToast({ state, onOpenChat }) {
+  const [shown, closing] = usePanelPresence(state, 220);
+  if (!shown) return null;
+  const armed = shown[0] === "a", notes = Number(shown.slice(1)) || 0;
+  const words = armed ? "Annotating" : notes + (notes === 1 ? " note" : " notes");
+  const hint = armed ? (notes ? notes + (notes === 1 ? " note so far" : " notes so far") : "click anything") : "open chat to send";
+  return createPortal(html`
+    <button type="button" className="wf-point-toast" data-armed=${armed ? "true" : "false"} data-closing=${closing ? "true" : null}
+      aria-live="polite" aria-label=${words + " - " + hint + ". Open the chat"} onClick=${onOpenChat}>
+      <span className="wf-point-toast-dot" aria-hidden="true"/>
+      <span key=${words} className="wf-point-toast-words">${words}${armed ? html`<span className="wf-point-toast-ellipsis" aria-hidden="true"><i/><i/><i/></span>` : null}</span>
+      <span key=${hint} className="wf-point-toast-hint">${hint}</span>
+    </button>
+  `, document.body);
+}
+
 /* Toast for pick-mode element ops (copy / paste / delete).
    Portaled to document.body, fixed at bottom-center, auto-dismisses via
    the flashPickOp dwell timer in WorkflowSurface. Three visual variants:
@@ -52895,8 +52916,12 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
   // LEFT chat panel - the chat's home after the move off the right dock.
   // Mirrors onRailPanel's "asking for the panel" semantics: always opens,
   // never toggles closed.
+  // quietChatOpenRef: "=" with no chat open starts a thread for the notes
+  // to belong to WITHOUT opening the column (the point toast stands in).
+  const quietChatOpenRef = useRef(false);
   useEffect(() => {
     if (!chatOpenTick) return;
+    if (quietChatOpenRef.current) { quietChatOpenRef.current = false; return; }
     // Deliberately does NOT force mainView back to "canvas": in the prototype
     // viewer the chat opens as a side column beside the preview (the proto
     // grid shows the chat column via data-left-panel="chat").
@@ -57084,11 +57109,13 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
     return () => window.removeEventListener("keydown", onKey, true);
   }, [pointArmed]);
   // "=" with no chat on screen. The composer owns "=" while it shows; with
-  // the chat column closed, hidden or given to another panel nothing was
-  // listening (or the point landed in a thread out of sight). So "=" brings
-  // the chat up first: a new thread when none is open, else the open one,
-  // and points once in it as soon as that thread is the active one.
+  // no thread open nothing was listening. The chat column stays closed:
+  // "=" quietly starts a new thread for the notes to belong to (its message
+  // box is mounted, hidden) and points once in it, and the point toast
+  // (WorkflowPointToast) says so. Only Layers holding the column, which
+  // unmounts the message box, makes "=" bring the chat back.
   const pointChatShown = leftPanel === "chat" && !!chatExists;
+  const pointChatMounted = leftPanel !== "layers";
   const pointArmPendingRef = useRef(false);
   useEffect(() => {
     if (embedded || !pointWP || pointChatShown) return;
@@ -57098,26 +57125,27 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
     };
     const onKey = (e) => {
       if (e.key !== "=" || e.metaKey || e.ctrlKey || e.altKey || e.isComposing || e.repeat || typing(e.target)) return;
-      // A hidden composer may have taken the key already (it armed or
-      // disarmed); "=" while pointing only turns pointing off.
-      const handled = e.defaultPrevented;
-      if (!handled) {
-        e.preventDefault();
-        if (pointWP.mode().armed) { pointWP.disarm(); return; }
-        pointArmPendingRef.current = true;
-      } else if (!pointWP.mode().armed) return;
-      try { window.dispatchEvent(new CustomEvent("th:chat-claim", { detail: { owner: "main" } })); } catch {}
-      if (!chatExists && onOpenNewChat) onOpenNewChat();
-      setLeftPanel("chat");
-      setRunsOverlay(false);
+      // A hidden message box may have taken the key already.
+      if (e.defaultPrevented) return;
+      e.preventDefault();
+      if (pointWP.mode().armed) { pointWP.disarm(); return; }
+      pointArmPendingRef.current = true;
+      if (!chatExists && onOpenNewChat) { quietChatOpenRef.current = pointChatMounted; onOpenNewChat(); }
+      if (!pointChatMounted) { setLeftPanel("chat"); setRunsOverlay(false); }
     };
     return listenKeysWithFocusedFrame(onKey, true);
-  }, [embedded, pointChatShown, chatExists, onOpenNewChat]);
+  }, [embedded, pointChatShown, pointChatMounted, chatExists, onOpenNewChat]);
   useEffect(() => {
-    if (!pointArmPendingRef.current || !pointWP || !pointChatShown || !pointThread) return;
+    if (!pointArmPendingRef.current || !pointWP || !pointChatMounted || !chatExists || !pointThread) return;
     pointArmPendingRef.current = false;
     if (!pointWP.mode().armed) pointWP.arm({ threadKey: pointThread, oneShot: true });
-  }, [pointChatShown, pointThread]);
+  }, [pointChatMounted, chatExists, pointThread]);
+  // The toast: while pointing, or while notes wait, with the chat closed.
+  // A string ("a2": pointing, 2 notes; "n2": 2 notes wait), so the presence
+  // hook sees a change only when there is one.
+  const pointToast = embedded || pointChatShown || !pointWP ? null
+    : pointArmed ? "a" + pointList.length
+    : pointList.length ? "n" + pointList.length : null;
   // Pointer -> point target on the canvas (shared by hover and click).
   const pointHitAtEvent = (e) => {
     const world = screenToWorld(e.clientX, e.clientY);
@@ -68813,6 +68841,11 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
           onGo=${() => window.dispatchEvent(new CustomEvent("th:focus-wb", { detail: { wbId: mk.targetWb } }))}/>`;
       })()}
       ${pickOpState && html`<${WorkflowPickOpToast} state=${pickOpState}/>`}
+      ${!embedded && html`<${WorkflowPointToast} state=${pointToast} onOpenChat=${() => {
+        try { window.dispatchEvent(new CustomEvent("th:chat-claim", { detail: { owner: "main" } })); } catch {}
+        setLeftPanel("chat");
+        setRunsOverlay(false);
+      }}/>`}
       ${connectorNode && connectorMenus && html`<${WorkflowConnectorSpawn}
         node=${connectorNode}
         leftMenu=${connectorMenus.left}

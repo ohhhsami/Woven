@@ -656,23 +656,50 @@ function ChatPointsHarness() {
     assert.equal(await page.locator('.chat-composer-pointnote').count(), 0, 'the point left the draft');
     assert.equal(posts.slice(beforeSide).some(p => /\/(resume|user-message)$/.test(p.path)), false, 'nothing went to the thread');
 
-    // 16. "=" with no chat open: a new thread opens in the chat column and
-    //     the next press points in it.
+    // 16. "=" with no chat open: the chat stays closed. A new thread is
+    //     started quietly for the notes, a small toast says "Annotating",
+    //     and the next press points. The note waits, the toast counts it,
+    //     and a click on the toast opens the chat with the note attached.
     await page.evaluate(() => window.__harnessCanvas('own'));
     await page.locator('#canvas-host .workflow-canvas-wrap').waitFor();
     await page.waitForTimeout(400);
     assert.equal(await page.locator('.chat-composer-input').count(), 0, 'no chat yet');
+    assert.equal(await page.locator('.wf-point-toast').count(), 0, 'no toast yet');
     await page.evaluate(() => { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); });
     await page.keyboard.press('=');
-    await page.locator('.workflow-left-chat:not(.is-hidden) .chat-composer-input').waitFor();
-    await page.waitForTimeout(200);
-    assert.deepEqual(await page.evaluate(() => { const m = window.WovenPoints.mode(); return [m.armed, m.oneShot, m.threadKey]; }), [true, true, 'draft'], 'pointing once, in the new thread');
+    const toast = page.locator('.wf-point-toast');
+    await toast.waitFor();
+    await page.waitForTimeout(450);
+    assert.equal(await toast.locator('.wf-point-toast-words').textContent(), 'Annotating');
+    assert.equal(await toast.getAttribute('data-armed'), 'true');
+    assert.equal(await page.locator('.workflow-left-chat.is-hidden').count(), 1, 'the chat column stays closed');
+    assert.deepEqual(await page.evaluate(() => { const m = window.WovenPoints.mode(); return [m.armed, m.oneShot, m.threadKey]; }), [true, true, 'draft'], 'pointing once, in a new thread');
+    await shot('8-annotating-toast');
     const sticky2 = await page.locator('#canvas-host [data-wb-id="wb-s"]').boundingBox();
     await page.mouse.click(sticky2.x + sticky2.width / 2, sticky2.y + sticky2.height / 2);
     await box.waitFor();
     assert.deepEqual(await page.evaluate(() => window.WovenPoints.list('draft').map(p => [p.kind, p.wbId])), [['wb', 'wb-s']], 'the point is in the new thread');
-    assert.equal(await page.locator('.chat-composer-pointnote').count(), 1, 'and on its message');
-    await shot('8-equals-opens-chat');
+    await page.keyboard.type('rounder corners');
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(500);
+    assert.equal(await box.count(), 0);
+    assert.equal(await page.locator('.workflow-left-chat.is-hidden').count(), 1, 'still closed after the note');
+    assert.equal(await toast.locator('.wf-point-toast-words').textContent(), '1 note', 'the toast counts the waiting note');
+    assert.equal(await page.locator('#canvas-host .wf-point-badge').count(), 1, 'its badge stays on the canvas');
+    await shot('9-note-waiting-toast');
+    // "=" again points once more, then off: the toast follows.
+    await page.evaluate(() => { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); });
+    await page.keyboard.press('=');
+    await page.waitForTimeout(300);
+    assert.equal(await toast.locator('.wf-point-toast-words').textContent(), 'Annotating');
+    await page.keyboard.press('=');
+    await page.waitForTimeout(300);
+    assert.equal(await toast.locator('.wf-point-toast-words').textContent(), '1 note');
+    await toast.click();
+    await page.locator('.workflow-left-chat:not(.is-hidden) .chat-composer-input').waitFor();
+    assert.equal(await page.locator('.chat-composer-pointnote .chat-composer-pointnote-text').textContent(), 'rounder corners', 'the note is on the message');
+    await page.waitForTimeout(400);
+    assert.equal(await toast.count(), 0, 'the toast leaves once the chat shows');
 
     assert.deepEqual(errors, [], 'no page errors');
     console.log('ok - chat points');

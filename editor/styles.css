@@ -38430,6 +38430,77 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
 .wf-point-note-bar .chat-composer-side[disabled] { opacity: 0.5; cursor: not-allowed; }
 .wf-point-note-keep svg { width: 15px; height: 15px; }
 
+/* Point toast (WorkflowPointToast): pointing, or notes waiting, with the
+   chat closed. Top centre, clear of the bottom tool bar. */
+.wf-point-toast {
+  position: fixed;
+  left: 50%;
+  top: 62px;
+  z-index: 9590;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 12px 0 10px;
+  border: 1px solid color-mix(in oklab, var(--wf-point-ring) 40%, var(--border));
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: 500 12px/1 var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+  transform: translate(-50%, 0);
+  animation: wf-point-toast-in 0.36s cubic-bezier(0.2, 0.9, 0.25, 1.15) both;
+}
+.wf-point-toast:hover { border-color: var(--wf-point-ring); }
+.wf-point-toast[data-closing="true"] { animation: wf-point-toast-out 0.22s ease-in both; pointer-events: none; }
+.wf-point-toast-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--wf-point-bg);
+  flex: none;
+}
+.wf-point-toast[data-armed="true"] .wf-point-toast-dot { animation: wf-point-toast-breathe 1.8s ease-out infinite; }
+.wf-point-toast-words, .wf-point-toast-hint { animation: wf-point-toast-swap 0.26s ease-out both; }
+.wf-point-toast-hint { color: var(--text-faint); font-weight: 400; }
+.wf-point-toast-ellipsis { display: inline-flex; gap: 2px; margin-left: 2px; }
+.wf-point-toast-ellipsis i {
+  width: 2px;
+  height: 2px;
+  border-radius: 50%;
+  background: currentColor;
+  align-self: flex-end;
+  animation: wf-point-toast-tick 1.4s ease-in-out infinite;
+}
+.wf-point-toast-ellipsis i:nth-child(2) { animation-delay: 0.18s; }
+.wf-point-toast-ellipsis i:nth-child(3) { animation-delay: 0.36s; }
+@keyframes wf-point-toast-in {
+  from { opacity: 0; transform: translate(-50%, -10px) scale(0.96); }
+  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
+@keyframes wf-point-toast-out {
+  from { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  to { opacity: 0; transform: translate(-50%, -8px) scale(0.97); }
+}
+@keyframes wf-point-toast-breathe {
+  0% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--wf-point-bg) 55%, transparent); }
+  70%, 100% { box-shadow: 0 0 0 7px color-mix(in oklab, var(--wf-point-bg) 0%, transparent); }
+}
+@keyframes wf-point-toast-swap {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes wf-point-toast-tick {
+  0%, 60%, 100% { opacity: 0.25; transform: none; }
+  30% { opacity: 1; transform: translateY(-2px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wf-point-toast, .wf-point-toast[data-closing="true"], .wf-point-toast-words, .wf-point-toast-hint,
+  .wf-point-toast[data-armed="true"] .wf-point-toast-dot, .wf-point-toast-ellipsis i { animation: none; }
+}
+
 /* A point in the message box's attachment row: its number and its note. */
 .chat-composer-pointnote {
   padding: 2px 4px 2px 3px;
