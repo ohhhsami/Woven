@@ -110074,9 +110074,10 @@ function useWorkflowWorkingPaths(onTurnEnd) {
           st.ending = false;
           const fresh = touched.filter(p => !st.handled.has(p));
           for (const p of fresh) st.handled.add(p);
-          // A page another thread wrote while this one was at work is that
-          // thread's screen, not this one's (/__runs sharedPaths).
-          const shared = new Set(Array.isArray(run.sharedPaths) ? run.sharedPaths : []);
+          // A page that changed while this thread was at work, and that it did
+          // not write, is not its screen (/__runs watchedPaths): another
+          // thread's page, a file the user saved, a git operation.
+          const shared = new Set(Array.isArray(run.watchedPaths) ? run.watchedPaths : []);
           const mine = fresh.filter(p => !shared.has(p));
           const screens = Array.isArray(run.updatedScreens) ? run.updatedScreens : [];
           if ((mine.length || screens.length) && onTurnEndRef.current) {

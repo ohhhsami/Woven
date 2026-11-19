@@ -67,5 +67,62 @@ class WatcherAttributesWrites(unittest.TestCase):
         self.assertEqual(len(r.touched_paths), serve._FILE_WATCHER_TOUCHED_CAP)
 
 
+class WatcherCreditsTheWriter(unittest.TestCase):
+    """A changed file lights the badge for every mid-turn run, but it is
+    credited (own_paths) only to the one run whose turn made a call that can
+    write. /__runs names the rest as watchedPaths, and the canvas adds no
+    Updated screens frame for them."""
+
+    def setUp(self):
+        self.root = os.path.join(tempfile.mkdtemp(), "sample-portal")
+        os.makedirs(self.root)
+        self.rels = ["source/sample/orders.html"]
+
+    def _attribute(self, runs):
+        with patch.dict(serve.RUNS, runs, clear=True):
+            serve._file_watcher_attribute_to_runs(self.root, self.rels)
+
+    def _run(self, **kw):
+        base = dict(own_paths=set(), turns_completed=2, writer_turn=None)
+        base.update(kw)
+        return _run(self.root, **base)
+
+    def test_talk_only_turn_is_not_credited(self):
+        r = self._run()
+        self._attribute({"a": r})
+        self.assertEqual(r.touched_paths, self.rels)
+        self.assertEqual(serve._runs_watched_paths(r), self.rels)
+
+    def test_shell_call_in_an_earlier_turn_does_not_count(self):
+        r = self._run(writer_turn=1)
+        self._attribute({"a": r})
+        self.assertEqual(serve._runs_watched_paths(r), self.rels)
+
+    def test_the_one_writing_turn_is_credited(self):
+        writer, talker = self._run(writer_turn=2), self._run()
+        self._attribute({"a": writer, "b": talker})
+        self.assertEqual(serve._runs_watched_paths(writer), [])
+        self.assertEqual(serve._runs_watched_paths(talker), self.rels)
+
+    def test_path_seen_before_the_shell_call_is_credited_on_the_next_change(self):
+        r = self._run()
+        self._attribute({"a": r})
+        r.writer_turn = 2
+        self._attribute({"a": r})
+        self.assertEqual(serve._runs_watched_paths(r), [])
+
+    def test_two_writing_turns_credit_nobody(self):
+        a, b = self._run(writer_turn=2), self._run(writer_turn=2)
+        self._attribute({"a": a, "b": b})
+        self.assertEqual(serve._runs_watched_paths(a), self.rels)
+        self.assertEqual(serve._runs_watched_paths(b), self.rels)
+
+    def test_tool_names_across_runtimes(self):
+        for name in ("Bash", "bash", "exec", "shell", "apply_patch", "Write", "edit", "MultiEdit", "run_shell_command"):
+            self.assertTrue(serve._tool_may_write(name), name)
+        for name in ("Read", "Grep", "Glob", "WebFetch", "Agent", "mcp__woven__qa_run", None, ""):
+            self.assertFalse(serve._tool_may_write(name), name)
+
+
 if __name__ == "__main__":
     unittest.main()

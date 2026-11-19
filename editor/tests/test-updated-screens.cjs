@@ -253,17 +253,18 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
     assert.equal(again.nodes.length, 4, 'a state already on the board is not added again');
     assert.equal(again.wb.length, 3);
 
-    // 4b. Two threads at work: the file watcher gives each the other's page.
-    // The thread that did not write it adds no frame for it.
+    // 4b. The file watcher gives a thread mid-turn every page that changes,
+    // whoever wrote it (a sibling thread here; a save or a git operation the
+    // same way). The thread that did not write it adds no frame for it.
     const sibling = (over) => run(Object.assign({ runId: 'run-2', title: 'Rename a helper' }, over));
     const base = run({ touchedPaths: touched, turnDone: true, turnsCompleted: 2, updatedScreens: [ordersState] });
     const theirs = ['source/sample/app.js', 'source/sample/reports.html'];
     runs = [base, sibling({ touchedPaths: theirs })];
     await wait(1800);
-    runs = [base, sibling({ touchedPaths: theirs, sharedPaths: ['source/sample/reports.html'], turnDone: true, turnsCompleted: 1 })];
+    runs = [base, sibling({ touchedPaths: theirs, watchedPaths: ['source/sample/reports.html'], turnDone: true, turnsCompleted: 1 })];
     await wait(4000);
     const shared = await board();
-    assert.equal(shared.nodes.length, 4, 'a page only a sibling thread wrote adds no frame');
+    assert.equal(shared.nodes.length, 4, 'a page the thread did not write adds no frame');
     assert.equal(shared.wb.length, 3);
 
     if (process.env.WOVEN_QA_OUTPUT) await page.screenshot({ path: process.env.WOVEN_QA_OUTPUT, clip: { x: 30, y: 40, width: 1340, height: 480 } });

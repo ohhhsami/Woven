@@ -10599,46 +10599,64 @@ def _file_watcher_attribute_to_runs(project_root: str, rels) -> None:
     in touched_paths, so an agent that edits through its shell (a python or
     sed rewrite, a script, another runtime's patch tool) lit no node with the
     canvas worker badge. Concurrent runs in one project each get the path;
-    the badge layer unions them, so that costs nothing there."""
+    the badge layer unions them, so that costs nothing there.
+
+    Who wrote the file is a separate question (own_paths, the screens a turn
+    changed). A changed file is credited to a run only when that run is the
+    one mid-turn run of the project whose turn made a call that can write
+    (_tool_may_write). A turn that only talked, a file the user saved, a git
+    operation, or two threads writing through their shells credit nobody."""
     try:
         root = os.path.realpath(project_root)
     except Exception:
         return
     with RUNS_LOCK:
         states = list(RUNS.values())
+    mid = []
     for s in states:
         try:
             if s.done or s.turn_done or not s.process_running:
                 continue
             if not s.project_root or os.path.realpath(s.project_root) != root:
                 continue
+            mid.append(s)
+        except Exception:
+            continue
+    writers = [s for s in mid
+               if getattr(s, "writer_turn", None) is not None
+               and getattr(s, "writer_turn", None) == getattr(s, "turns_completed", None)]
+    writer = writers[0] if len(writers) == 1 else None
+    for s in mid:
+        try:
             with s.lock:
+                own = getattr(s, "own_paths", None) if s is writer else None
                 for rel in rels:
+                    if own is not None:
+                        own.add(rel)
+                    if rel in s.touched_paths:
+                        continue
                     if len(s.touched_paths) >= _FILE_WATCHER_TOUCHED_CAP:
-                        break
-                    if rel not in s.touched_paths:
-                        s.touched_paths.append(rel)
+                        continue
+                    s.touched_paths.append(rel)
         except Exception:
             continue
 
-def _runs_shared_paths(state, states) -> list:
+# Tool names that can change a file, across the runtimes' own spellings
+# (Bash, exec, shell, apply_patch, write, edit, MultiEdit, NotebookEdit).
+_TOOL_MAY_WRITE_RX = re.compile(r"bash|shell|exec|command|patch|write|edit", re.I)
+
+def _tool_may_write(name) -> bool:
+    return bool(name) and bool(_TOOL_MAY_WRITE_RX.search(str(name)))
+
+def _runs_watched_paths(state) -> list:
     """Paths `state` holds only because the file watcher saw them change
-    while it was mid-turn, and that ANOTHER run of the same project wrote
-    with its own tool calls. The watcher gives a changed file to every run
-    mid-turn, so with two threads at work each one also carries the other's
-    pages. The worker badge wants that union; a thread's list of the screens
-    it changed does not, so /__runs names these apart (`sharedPaths`)."""
+    while it was mid-turn: it did not write them with a tool call, and the
+    watcher did not credit them to it (_file_watcher_attribute_to_runs). The
+    worker badge wants them; a thread's list of the screens it changed does
+    not, so /__runs names them apart (`watchedPaths`)."""
     try:
         own = set(getattr(state, "own_paths", None) or ())
-        mine = [p for p in list(state.touched_paths) if p not in own]
-        if not mine:
-            return []
-        theirs = set()
-        for other in states:
-            if other is state or other.project_id != state.project_id:
-                continue
-            theirs.update(getattr(other, "own_paths", None) or ())
-        return [p for p in mine if p in theirs]
+        return [p for p in list(state.touched_paths) if p not in own]
     except Exception:
         return []
 
@@ -12914,8 +12932,11 @@ class RunState:
                  "touched_paths",
                  # The subset of touched_paths this run wrote with its own
                  # tool calls. A path only the watcher gave it may be another
-                 # run's write (see _runs_shared_paths).
+                 # run's write (see _runs_watched_paths).
                  "own_paths",
+                 # turns_completed at the last tool call that can write a
+                 # file (_tool_may_write); None before any.
+                 "writer_turn",
                  # daemon-side build-chain. Ordered node ids to
                  # auto-dispatch after THIS node completes cleanly (set from
                  # the /run `chain` query param). See __init__ for the full
@@ -13140,6 +13161,7 @@ class RunState:
         # files a shell edit changed, which no tool call names.
         self.touched_paths: list = []
         self.own_paths: set = set()
+        self.writer_turn = None
         # Set by /__workflow/node/<id>/run?parent=<runId> (and carried down an
         # auto-chain) so a stalled child can be reported UP to whoever is
         # waiting on it. None for a run nobody dispatched.
@@ -15751,6 +15773,8 @@ def _drain_stdout_body(state: "RunState") -> None:
                 # actually touches a file. The lock is scoped to runs that
                 # need it; ad-hoc chats (visualization, Q&A) don't freeze
                 # the UI even though they're "active."
+                if ev.get("type") == "tool_use" and _tool_may_write(ev.get("name")):
+                    state.writer_turn = state.turns_completed
                 if (ev.get("type") == "tool_use"
                         and ev.get("name") in ("Write", "Edit", "MultiEdit", "NotebookEdit")):
                     state.modifying = True
@@ -38709,7 +38733,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                 "activitySeq": activity_seq,
                 "modifying": s.modifying,
                 "touchedPaths": list(s.touched_paths),
-                "sharedPaths": _runs_shared_paths(s, states),
+                "watchedPaths": _runs_watched_paths(s),
                 "updatedScreens": list((getattr(s, "updated_screens", None) or {}).get("screens") or []),
                 "openedScreens": updated_screens.opened(getattr(s, "updated_screens", None)),
                 "writing": (getattr(s, "writing", None) if not (s.done or s.turn_done) else None),
