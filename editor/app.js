@@ -65708,7 +65708,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
   // A frame already on the page refreshes in place and needs nothing here.
   // Whiteboard items cannot show a page, so they only carry the labels.
   const updScreensRef = useRef(null);
-  updScreensRef.current = { data, iframeStates };
+  updScreensRef.current = { data, iframeStates, pan, zoom };
   turnEndRef.current = async (info) => {
     const cur = updScreensRef.current;
     if (!((cur.data && cur.data.nodes) || []).some(n => n && n.kind === "prototype")) return;
@@ -65728,6 +65728,12 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
     }
     const list = whole.slice(0, UPDATED_SCREENS_MAX);
     const meta = { key: info.runId + "|" + info.turn, title: info.title };
+    // The part of the board on screen now, in world units.
+    try {
+      const wrap = wrapRef && wrapRef.current, v = updScreensRef.current;
+      const z = v.zoom || 1;
+      if (wrap && wrap.clientWidth && v.pan) meta.view = { x: -v.pan.x / z, y: -v.pan.y / z, w: wrap.clientWidth / z, h: wrap.clientHeight / z };
+    } catch {}
     const first = updatedScreensPlan(updScreensRef.current.data, list, meta);
     if (!first) return;
     setData(d => {
@@ -84624,7 +84630,8 @@ function updatedScreenLabel(screen) {
 }
 /* The frames and whiteboard labels to add for `screens`: a header, then rows
    of up to four frames, each under its own label, placed as one block on the
-   first free space beside a frame of the same prototype. Pure: ids come from
+   free space nearest the middle of the user's view (else beside a frame of
+   the same prototype). Pure: ids come from
    `key` (run + turn), so two windows on one board add the same items once.
    Returns null when the board has no prototype frame to size the new ones by. */
 function updatedScreensPlan(d, screens, meta) {
@@ -84665,6 +84672,21 @@ function updatedScreensPlan(d, screens, meta) {
   const x0 = Math.round((origin.x || 0) + ow + GAP);
   const y0 = Math.round((origin.y || 0) - (HEAD_H + HEAD_GAP + LABEL_H + LABEL_GAP));
   let at = null;
+  // Where the user is looking wins: the free spot nearest the middle of the
+  // view (`meta.view`, a world rect). Beside the origin frame is the fallback.
+  const view = meta && meta.view;
+  if (view && view.w > 0 && view.h > 0) {
+    const tx = Math.round(view.x + (view.w - blockW) / 2), ty = Math.round(view.y + (view.h - blockH) / 2);
+    let best = Infinity;
+    for (let i = -30; i <= 30; i++) {
+      for (let j = -30; j <= 30; j++) {
+        const dist = i * i + j * j;
+        if (dist >= best) continue;
+        const x = tx + i * 120, y = ty + j * 120;
+        if (free(x, y)) { best = dist; at = { x, y }; }
+      }
+    }
+  }
   for (let r = 0; r < 6 && !at; r++) {
     for (let c = 0; c < 40 && !at; c++) {
       const x = x0 + c * 120, y = y0 + r * (blockH + GAP);

@@ -122,7 +122,15 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
     // Arranged: one row, labels above their frames, nothing on top of what was there.
     assert.equal(added[0].y, added[1].y, 'one row');
     assert.equal(added[1].x - added[0].x, 720 + 60, 'even spacing');
-    assert.equal(added[0].y, 0, 'the row lines up with the frame it sits beside');
+    // Placed where the user is looking: the whole block is inside the view.
+    const seen = await page.evaluate(() => {
+      const wrap = document.querySelector('.workflow-canvas-wrap').getBoundingClientRect();
+      return [...document.querySelectorAll('.workflow-node[data-node-id^="npf"], .workflow-wb-layer [data-wb-id^="wpf"]')].every(el => {
+        const r = el.getBoundingClientRect();
+        return r.left >= wrap.left && r.right <= wrap.right && r.top >= wrap.top && r.bottom <= wrap.bottom;
+      });
+    });
+    assert.ok(seen, 'the new frames and labels are inside the view');
     assert.ok(after.wb[1].x === added[0].x && after.wb[1].y + after.wb[1].h <= added[0].y, 'a label sits above its frame');
     const hit = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
     const old = after.nodes.filter(n => !n.id.startsWith('npf'));
