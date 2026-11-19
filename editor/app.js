@@ -57086,6 +57086,12 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
   // tool or opening the full-screen edit overlay disarms points.
   useEffect(() => {
     if (!pointArmed) { setPointRing(null); return; }
+    // A frame edited at rest keeps its edit overlay, but its page takes no
+    // pointer while points are made: drop the hover outline it last drew, or
+    // it stays lit under the point ring.
+    for (const ifr of wfPickHostIframes()) {
+      try { ifr.contentDocument.querySelectorAll(".th-pick-hover, .th-inspect-overlay").forEach(n => n.classList.contains("th-pick-hover") ? n.classList.remove("th-pick-hover") : n.remove()); } catch {}
+    }
     if (pickModeNodeId) window.dispatchEvent(new CustomEvent("th:exit-pick-mode"));
     if (wbToolRef.current && wbToolRef.current !== "select") setWbTool("select");
   }, [pointArmed]);
@@ -66789,6 +66795,11 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
             if (!e.target || !e.target.closest) return;
             // Point badges own their clicks (hover x) in every mode.
             if (e.target.closest(".wf-point-badge")) return;
+            // So do the bars that float outside a node or item (Play / Edit on
+            // a prototype frame, the edit tools): they are not something to
+            // point at, and a frame must still go between Play and Edit while
+            // the tool is on. They portal out of the canvas but bubble here.
+            if (pointArmed && e.target.closest("#wf-chrome-layer")) return;
             // Point tool armed: a plain left press points at whatever is under
             // it (wb item, node, or an element in the node's page) and does
             // nothing else - no select, drag, marquee or edge. Pan gestures

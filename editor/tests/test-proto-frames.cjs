@@ -45,7 +45,7 @@ function FramesFixture() {
 createRoot(document.getElementById('root')).render(html\`<\${React.Fragment}><\${FramesFixture}/><\${DialogHost}/><//>\`);
 `;
 const app = fs.readFileSync(process.env.APP_JS || path.join(root, 'app.js'), 'utf8').replace('createRoot(document.getElementById("root")).render(html`<${React.Fragment}><${Root}/><${DialogHost}/><//>`);', bootstrap);
-const scripts = ['context-policy.js', 'edit-engine.js', 'proto-steps.js', 'edit-components.js', 'edit-controls.js'];
+const scripts = ['points.js', 'context-policy.js', 'edit-engine.js', 'proto-steps.js', 'edit-components.js', 'edit-controls.js'];
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://fixture');
   res.setHeader('cache-control', 'no-store');
@@ -81,12 +81,13 @@ const server = http.createServer(async (req, res) => {
   if (files.has(file)) { const html = files.get(file); res.setHeader('content-type', 'text/html'); return res.end(html.replace('<head>', '<head><meta name="woven-source-revision" content="' + revision(html) + '">')); }
   if (url.pathname === '/editor/app.js') { res.setHeader('content-type', 'text/javascript'); return res.end(app); }
   if (url.pathname === '/editor/kinds/logic_nodes.js') { res.setHeader('content-type', 'text/javascript'); return res.end(fs.readFileSync(path.join(root, 'kinds', 'logic_nodes.js'))); }
+  if (url.pathname === '/editor/tools/_shared/interaction.js') { res.setHeader('content-type', 'text/javascript'); return res.end(fs.readFileSync(path.join(root, 'tools', '_shared', 'interaction.js'))); }
   if (url.pathname === '/editor/styles.css') { res.setHeader('content-type', 'text/css'); return res.end(fs.readFileSync(path.join(root, 'styles.css'))); }
   if (scripts.some(s => url.pathname === '/editor/' + s)) { res.setHeader('content-type', 'text/javascript'); return res.end(fs.readFileSync(path.join(root, path.basename(url.pathname)))); }
   res.setHeader('content-type', 'text/html');
   res.end('<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/editor/styles.css"></head><body><div id="root"></div><script>localStorage.setItem("th-workflow-wb-mode","0");window.EDITOR_DATA=' + JSON.stringify(data) + ';</script>'
     + ['https://unpkg.com/react@18.3.1/umd/react.development.js', 'https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js', 'https://unpkg.com/htm@3.1.1/dist/htm.umd.js',
-      ...scripts.map(s => '/editor/' + s), '/editor/kinds/logic_nodes.js', '/editor/app.js'].map(src => '<script src="' + src + '"></script>').join('') + '</body></html>');
+      '/editor/tools/_shared/interaction.js', ...scripts.map(s => '/editor/' + s), '/editor/kinds/logic_nodes.js', '/editor/app.js'].map(src => '<script src="' + src + '"></script>').join('') + '</body></html>');
 });
 (async () => {
   await new Promise(r => server.listen(0, '127.0.0.1', r));
@@ -305,6 +306,49 @@ const server = http.createServer(async (req, res) => {
     await page.evaluate((f) => window.fixtureSetData(x => ({ ...x, nodes: x.nodes.map(n => n.id === 'proto-one' ? { ...n, detached: { path: 'source/demo/.detached-gone-index.html', from: f } } : n) })), from);
     await page.waitForFunction(() => window.fixtureData.nodes.find(n => n.id === 'proto-one').detached === null, null, { timeout: 5000 })
       .catch(() => assert.fail('a frame with a missing copy re-attaches'));
+
+    // 14. The point tool on a frame. At rest it points at an element of the
+    //     edit copy and the copy's own hover outline is dropped; the floating
+    //     Play / Edit buttons still work while the tool is on.
+    const pf = 'iframe[data-prototype-id="proto-one"]';
+    const pOne = page.frameLocator(pf);
+    await pOne.locator('meta[name="woven-authoring"]').waitFor({ state: 'attached' });
+    const inFrame = (sel) => page.locator(pf).evaluate((f, sel) => {
+      const e = f.contentDocument.querySelector(sel).getBoundingClientRect(), r = f.getBoundingClientRect(), k = r.width / f.clientWidth;
+      return { x: r.left + (e.left + e.width / 2) * k, y: r.top + (e.top + e.height / 2) * k };
+    }, sel);
+    const pointed = () => page.evaluate(() => window.WovenPoints.list('draft').map(p => p.anchor && p.anchor.selector));
+    let at = await inFrame('#hero');
+    await page.mouse.click(at.x, at.y);   // selects the frame, so its page takes the pointer
+    await page.waitForFunction(() => document.querySelector('.workflow-node[data-node-id="proto-one"]').getAttribute('data-selected') === 'true');
+    at = await inFrame('#tab-a');
+    await page.mouse.move(at.x, at.y);
+    await pOne.locator('#tab-a.th-pick-hover').waitFor({ state: 'attached' });
+    await page.evaluate(() => { window.WovenPoints.setActive('draft'); window.WovenPoints.arm({ threadKey: 'draft', oneShot: false }); });
+    await pOne.locator('.th-pick-hover').waitFor({ state: 'detached' }).catch(() => assert.fail('arming drops the edit hover outline'));
+    at = await inFrame('#tab-b');
+    await page.mouse.click(at.x, at.y);
+    await page.waitForFunction(() => window.WovenPoints.list('draft').length === 1);
+    assert.deepEqual(await pointed(), ['#tab-b'], 'a click on the resting frame points at the element');
+    assert.equal(await pOne.locator('.th-pick-selected').count(), 0, 'and does not pick it for editing');
+    const press = async (name) => {
+      const b = await page.locator('.workflow-node-top-actions[data-node-id="proto-one"] button[aria-label="' + name + '"]').boundingBox();
+      await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+    };
+    await press('Play');
+    await page.waitForFunction(() => document.querySelector('.workflow-node[data-node-id="proto-one"]').getAttribute('data-playing') === 'true', null, { timeout: 3000 })
+      .catch(() => assert.fail('Play works while the point tool is on'));
+    await pOne.locator('#save').waitFor({ state: 'attached' });
+    await page.waitForFunction((sel) => !document.querySelector(sel).contentDocument.querySelector('meta[name="woven-authoring"]'), pf);
+    at = await inFrame('#tab-a');
+    await page.mouse.click(at.x, at.y);
+    await page.waitForFunction(() => window.WovenPoints.list('draft').length === 2);
+    assert.equal(await page.evaluate(() => window.WovenPoints.mode().armed), true, 'the tool stays on through Play');
+    await press('Edit this screen');
+    await page.waitForFunction(() => document.querySelector('.workflow-node[data-node-id="proto-one"]').getAttribute('data-playing') === 'false', null, { timeout: 3000 })
+      .catch(() => assert.fail('Edit works while the point tool is on'));
+    assert.equal((await pointed()).length, 2, 'the bar buttons are not pointed at');
+    await page.evaluate(() => window.WovenPoints.disarm());
 
     assert.deepEqual(errors, [], 'no page errors');
     console.log('proto frames: ok');
