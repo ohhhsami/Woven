@@ -1,0 +1,50 @@
+# Updated screens
+
+When a chat turn changes what a prototype page shows, the user sees the result where they are: the frame on that page refreshes in place, each changed screen that no frame shows gets its own frame on the canvas, and the chat has a button per screen that opens it in Preview. Frames and buttons open the screen in the state that shows the change.
+
+## The block the agent writes
+
+A reply that changed a page under `source/` ends with one block (preamble part "Screens you changed", `UPDATED_SCREENS_STUB` in `editor/kinds/capabilities.py`, checklist row `builds_now`):
+
+```
+<updated-screens>
+[{"page": "source/sample-portal/orders.html", "label": "Orders, filter panel open",
+  "search": "?role=manager", "hash": "#open",
+  "steps": [{"t": "click", "sel": "#filter-toggle"}]}]
+</updated-screens>
+```
+
+- `page`, `label`: the page file and a few words for the screen and its state.
+- `search`, `hash`: the query and hash the page reads.
+- `steps`: what to do on a fresh load to reach the state. The shapes are the ones `editor/proto-steps.js` records and replays: `click`, `input`, `select`, `key` (Enter or Escape).
+
+There is no separate data seed. The page builds the state with its own code and data, so records the state needs go into the prototype's own seed data file, and the steps reach them.
+
+## The daemon
+
+`editor/updated_screens.py` folds the block out of a run's events one at a time (`feed`), the same way the gate tracker does: the tail of the main thread's text is kept, a subagent's text is not, and the turn's `done` parses the last block (`parse`). A user message starts a new turn and drops the list. Entries are cleaned: only `source/**.html` pages, no dot files, at most 24 screens and 40 steps each.
+
+`GET /__runs` reports the list per live run as `updatedScreens`, next to `touchedPaths`.
+
+## The canvas
+
+`useWorkflowWorkingPaths(onTurnEnd)` already polls `/__runs`. It reports each finished turn once, one poll after the run stops being live: `{ runId, turn, title, touched, screens }`. `touched` holds only the paths that turn added. A run first seen already finished is history and reports nothing. Scratchpad boards take none.
+
+The surface (`turnEndRef` in `WorkflowSurface`) then:
+
+1. Merges the named screens with any other page the turn wrote (`updatedScreensMerge`). A written page counts when it is under `source/<slug>/`, is not a dot or underscore path or a `runtime.html`, and, if the agent did not name it, is a whole HTML document.
+2. Drops what the board shows (`updatedScreensShown`, `updatedScreensMissing`). A frame shows its live page while it plays, else its pin, else the index page. HTML asset nodes count too. A plain page needs any frame on it. A named state needs a frame pinned to that state (`protoPinView`), so a modal the agent built opens as its own frame even when the page is on the board.
+3. Adds the rest (`updatedScreensPlan`), at most 12 per turn: a header text item, then rows of up to four frames, each under a text label, as one block on the first free space beside a frame of the same prototype (else below everything). Frames copy the size, viewport and design system of that frame and are pinned with `lockedState = { pathname, search, hash, steps }`, so they replay the steps like any pinned frame. Header and labels are whiteboard text items.
+
+Ids come from the run, the turn and the screen (`npf…`, `wpf…`), so two windows on one board add the same items once. A board with no prototype frame gets nothing: the first-build Preview flow owns that case.
+
+Whiteboard items cannot show a page, so on this feature they only carry the labels. A label does not follow its frame when the frame is moved.
+
+## The chat
+
+`parseQuestionForms` turns the block into an `updscreens` segment (`UPDATED_SCREENS_RE_G`, `parseUpdatedScreens`); a block still streaming is hidden. `UpdatedScreensCard` draws one row per screen with an Open in Preview button, which calls `openInPreview(page, { state })`. In Preview, `ProtoViewerFrame` loads the page with the query and hash and replays the steps. The tab's reload goes back to the plain page.
+
+## Tests
+
+- `editor/tests/test_updated_screens.py`: parse and fold.
+- `editor/tests/test-updated-screens.cjs`: the real workflow surface with a scripted `/__runs`: rules, the added frames and labels, the replayed state, no second add, and Preview.

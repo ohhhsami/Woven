@@ -871,6 +871,25 @@ REPORT the checks in ONE fenced `checks` block, which the chat draws as one tab 
     return text
 
 
+# Rides on the interactive tiers. The reply names the screens it changed,
+# each with the state that shows the change, so the chat can open them in
+# Preview and the canvas can add a frame for each one no frame shows
+# (editor/updated_screens.py reads the block, docs/features/updated-screens.md).
+UPDATED_SCREENS_STUB = """
+
+### Screens you changed - name them in ONE `<updated-screens>` block (mandatory)
+A reply that changed what a page under `source/` shows ends with ONE `<updated-screens>` block, after the `checks` block and before any decision card. The chat draws a button per screen that opens it in Preview in that state, and the canvas adds a frame for each screen that no frame shows. The body is a JSON array, one entry per screen:
+<updated-screens>
+[{"page": "source/<slug>/orders.html", "label": "Orders, filter panel open", "search": "?role=manager", "hash": "#open", "steps": [{"t": "click", "sel": "#filter-toggle"}, {"t": "input", "sel": "input[name='q']", "value": "late"}]}]
+</updated-screens>
+  - `page` (required): the page file, project-relative. `label` (required): the screen and its state in a few plain words.
+  - `search`, `hash` (optional): the query and the hash the page reads to reach the state.
+  - `steps` (optional): what to do on a fresh load to reach the state, in order: `{"t":"click","sel"}`, `{"t":"input","sel","value"}`, `{"t":"select","sel","value":[...]}`, `{"t":"key","sel","key":"Enter"}` (or `"Escape"`). `sel` is a CSS selector that matches ONE element on a fresh load: prefer an id, a `data-testid` or a `name`. Give no steps when the fresh page already shows the change.
+  - The state must show real data. When the change only shows with records that are not there (an empty list, a status no record has), add those records to the prototype's own seed data file first, then give the steps that reach them. Never name a state the page cannot reach from a fresh load.
+  - One entry per changed page. Add a second entry for a page only when the change shows in two different states. For a change to shared CSS or JS, name the one or two pages that show it best, not every page.
+  - Write the block as plain text, not inside a code fence. A reply that changed no page has no block."""
+
+
 # Rides on the interactive tiers ONLY when the user ticks it on (default off).
 # The failure it targets is the one no visual check and no linter can see: the
 # build is rendered, styled and internally consistent, and it quietly says
@@ -4006,7 +4025,7 @@ Rule of thumb: when in doubt, `curl $TH_DAEMON_URL/__capabilities` before saying
     if tier == "scoped":
         _preamble = _strip_disabled_orchestrator_blocks(_preamble, set())
         _preamble = _strip_sections_by_header(_preamble, _ROUTING_FRAME_HEADERS + [_END_OF_WORK_HEADER])
-        return _preamble + _scoped_iteration_stub(prototype, project_root=project_root, embedded=_catalog_embedded) + _iteration_orchestrator_note(enabled_orchestrators) + _catalog + _ds_block + _req_block + _impact_block + _jev_block + GATE_CARD_SYNTAX + _visual_block + DURABLE_WRITE_DISCIPLINE + CONTENT_FIDELITY_REFLECTION + _plan_block
+        return _preamble + _scoped_iteration_stub(prototype, project_root=project_root, embedded=_catalog_embedded) + _iteration_orchestrator_note(enabled_orchestrators) + _catalog + _ds_block + _req_block + _impact_block + _jev_block + GATE_CARD_SYNTAX + _visual_block + UPDATED_SCREENS_STUB + DURABLE_WRITE_DISCIPLINE + CONTENT_FIDELITY_REFLECTION + _plan_block
     # NORMAL path: the project's everyday chat, the untargeted default. Same
     # routing strip as scoped (routing is fetched on demand only when the user
     # asks for a genuine new build), but NOT bound to one prototype - a general
@@ -4014,13 +4033,13 @@ Rule of thumb: when in doubt, `curl $TH_DAEMON_URL/__capabilities` before saying
     if tier == "normal":
         _preamble = _strip_disabled_orchestrator_blocks(_preamble, set())
         _preamble = _strip_sections_by_header(_preamble, _ROUTING_FRAME_HEADERS + [_END_OF_WORK_HEADER])
-        return _preamble + _normal_general_stub() + _iteration_orchestrator_note(enabled_orchestrators) + _catalog + _ds_block + _req_block + _impact_block + _jev_block + GATE_CARD_SYNTAX + _visual_block + DURABLE_WRITE_DISCIPLINE + CONTENT_FIDELITY_REFLECTION + _plan_block
+        return _preamble + _normal_general_stub() + _iteration_orchestrator_note(enabled_orchestrators) + _catalog + _ds_block + _req_block + _impact_block + _jev_block + GATE_CARD_SYNTAX + _visual_block + UPDATED_SCREENS_STUB + DURABLE_WRITE_DISCIPLINE + CONTENT_FIDELITY_REFLECTION + _plan_block
     # SETUP path (default): a new prototype build. Keeps the full routing
     # catalog. Append manifest-carried hard rules for orchestrators added
     # after ship time (not covered by the static prose above). Appended AFTER
     # the strip pass - _dynamic_hard_rule_sections self-filters on enabled ids.
     _preamble = _preamble + _dynamic_hard_rule_sections(enabled_orchestrators)
-    return _preamble + _catalog + _ds_block + _req_block + _impact_block + _jev_block + GATE_REPLY_RULE + _visual_block + DURABLE_WRITE_DISCIPLINE + CONTENT_FIDELITY_REFLECTION + _plan_block
+    return _preamble + _catalog + _ds_block + _req_block + _impact_block + _jev_block + GATE_REPLY_RULE + _visual_block + UPDATED_SCREENS_STUB + DURABLE_WRITE_DISCIPLINE + CONTENT_FIDELITY_REFLECTION + _plan_block
 
 
 def orchestrator_routing_text(project_root: Optional[str] = None) -> str:

@@ -190,6 +190,7 @@ SUBSECTIONS = {
     "### Durability - write as you go": "acts",
     "### Content fidelity - reflect before every concept gate": "screens",
     "### The checks before you say a changed screen is done": "builds_now",
+    "### Screens you changed - name them": "builds_now",
     "### Typed judgment is available on this install": "builds_now",
     "### DS GUARD - mandatory drift gate": "builds_now",
     "### DS GUARD - component design system": "builds_now",

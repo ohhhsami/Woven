@@ -26607,6 +26607,17 @@ const DIRECTION_OPTIONS_RE_G = /<direction-options\b([^>]*)>([\s\S]*?)<\/directi
 // Both carry an optional prototype="<slug>" attr; body is the message text.
 const INIT_CARD_RE_G        = /<init-card\b([^>]*)>([\s\S]*?)<\/init-card>/gi;
 const HANDOFF_CARD_RE_G     = /<handoff-card\b([^>]*)>([\s\S]*?)<\/handoff-card>/gi;
+// The screens a reply changed (see "Updated screens" by updatedScreenPage).
+// A block still streaming has no close tag yet: it runs to the end of the
+// text, so its JSON never shows as raw text.
+const UPDATED_SCREENS_RE_G  = /<updated-screens\b([^>]*)>([\s\S]*?)(?:<\/updated-screens>|$)/gi;
+function parseUpdatedScreens(body) {
+  const text = String(body || "").trim().replace(/^```[^\n]*\n?/, "").replace(/\n?```\s*$/, "").trim();
+  let data = null;
+  try { data = JSON.parse(text); } catch { return []; }
+  if (data && !Array.isArray(data)) data = Array.isArray(data.screens) ? data.screens : [data];
+  return updatedScreensMerge(data, []);
+}
 const INLINE_SVG_RE_G       = /<svg\b[\s\S]*?<\/svg>/gi;
 const INLINE_HTML_RE_G      = /(?:<!doctype html\b|<html\b)[\s\S]*?<\/html>/gi;
 const FENCE_RE_G            = /```[\s\S]*?```/g;
@@ -27093,11 +27104,12 @@ function parseQuestionForms(text) {
   const hasDirection = text.includes("<direction-options");
   const hasInit      = text.includes("<init-card");
   const hasHandoff   = text.includes("<handoff-card");
+  const hasUpdScreens = text.includes("<updated-screens");
   // Caretaker's end-of-run review card (CARETAKER_REVIEW_RE_G lives in caretaker.js).
   const hasCkReview  = typeof CARETAKER_REVIEW_RE_G !== "undefined" && text.includes("<caretaker-review");
   const hasSvg       = !looksLikeDiff && /<svg\b/i.test(text);
   const hasHtml      = !looksLikeDiff && /<(?:html\b|!doctype html\b)/i.test(text);
-  if (!hasForm && !hasDecision && !hasDirection && !hasInit && !hasHandoff && !hasCkReview && !hasSvg && !hasHtml) {
+  if (!hasForm && !hasDecision && !hasDirection && !hasInit && !hasHandoff && !hasUpdScreens && !hasCkReview && !hasSvg && !hasHtml) {
     // No gate tag at all - but the model may have dumped its native
     // AskUserQuestion JSON straight into the message (strict shape check
     // inside; prose that merely mentions "questions" stays inert).
@@ -27131,6 +27143,7 @@ function parseQuestionForms(text) {
   if (hasDirection) collect(DIRECTION_OPTIONS_RE_G, "direction");
   if (hasInit)      collect(INIT_CARD_RE_G,         "init");
   if (hasHandoff)   collect(HANDOFF_CARD_RE_G,      "handoff");
+  if (hasUpdScreens) collect(UPDATED_SCREENS_RE_G,  "updscreens");
   if (hasCkReview)  collect(CARETAKER_REVIEW_RE_G,  "ckreview");
   if (hasSvg)       collect(INLINE_SVG_RE_G,        "svg");
   if (hasHtml)      collect(INLINE_HTML_RE_G,       "html");
@@ -27368,6 +27381,9 @@ function parseQuestionForms(text) {
       const prototype = protoM ? protoM[1] : null;
       const message = (c.m[2] || "").replace(/\s+/g, " ").trim();
       segments.push({ kind: c.kind, [c.kind]: { prototype, message }, raw: c.m[0] });
+    } else if (c.kind === "updscreens") {
+      const screens = parseUpdatedScreens(c.m[2]);
+      if (screens.length) segments.push({ kind: "updscreens", screens, raw: c.m[0] });
     } else if (c.kind === "ckreview") {
       const runM = /run\s*=\s*["']([^"']+)["']/i.exec(c.m[1] || "");
       const workerM = /worker\s*=\s*["']([^"']+)["']/i.exec(c.m[1] || "");
@@ -29102,6 +29118,26 @@ function InitCard({ init }) {
   </div>`;
 }
 
+// The screens a reply changed, one row each. The button opens the screen in
+// Preview in the state the agent named (query, hash, then its steps).
+function UpdatedScreensCard({ screens }) {
+  if (!screens || !screens.length) return null;
+  return html`<div className="chat-upd-screens" role="group" aria-label="Updated screens">
+    <div className="chat-upd-screens-head">Updated screens</div>
+    ${screens.map((sc, i) => {
+      const file = sc.page.replace(/^source\//, "");
+      return html`<div className="chat-upd-screens-row" key=${i}>
+        <span className="chat-upd-screens-name">${sc.label || file}</span>
+        ${sc.label ? html`<span className="chat-upd-screens-file">${file}</span>` : null}
+        <button type="button" className="chat-upd-screens-btn"
+          onClick=${() => openInPreview(sc.page, { state: { search: sc.search || "", hash: sc.hash || "", steps: sc.steps || [] } }, null, sc.label || null)}>
+          <${Icon.Eye}/><span>Open in Preview</span>
+        </button>
+      </div>`;
+    })}
+  </div>`;
+}
+
 function HandoffCard({ handoff, runId }) {
   const [busy, setBusy] = useState(false);
   const proto = handoff && handoff.prototype;
@@ -29243,6 +29279,9 @@ function ChatBlock({ block, runId, answers, onAnswered, processEnded }) {
           }
           if (seg.kind === "ckreview" && typeof CaretakerReviewCard === "function") {
             return html`<${CaretakerReviewCard} key=${`ck${i}`} run=${seg.ckreview.run} worker=${seg.ckreview.worker}/>`;
+          }
+          if (seg.kind === "updscreens") {
+            return html`<${UpdatedScreensCard} key=${`us${i}`} screens=${seg.screens}/>`;
           }
           if (seg.kind === "handoff") {
             // "continue in a working thread" call-to-action. The button opens a
@@ -51911,7 +51950,11 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
   const projectLabel = useActiveProjectLabel();
   // Files the live agent run is touching - tethers the worker badge onto the
   // node holding them (covers freeform chat runs that never flip runStatus).
-  const workingPaths = useWorkflowWorkingPaths();
+  // A finished chat turn's screens become frames (see showUpdatedScreens,
+  // set further down where the board's state is in scope). Scratchpad boards
+  // are embedded and take none.
+  const turnEndRef = useRef(null);
+  const workingPaths = useWorkflowWorkingPaths(embedded ? null : (info) => { if (turnEndRef.current) turnEndRef.current(info); });
   // Behind-nodes host for the agent worker's tether/trail canvases (portaled
   // in per badge) so the connecting line is occluded by the node it points at.
   const agentTetherRef = useRef(null);
@@ -65645,6 +65688,44 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
       return { ...d, nodes: [...(d.nodes || []), next] };
     });
   }, [setData]);
+  // A chat turn ended: every screen it changed that no frame shows gets its
+  // own pinned frame, in a labelled block on free space (updatedScreensPlan).
+  // A frame already on the page refreshes in place and needs nothing here.
+  // Whiteboard items cannot show a page, so they only carry the labels.
+  const updScreensRef = useRef(null);
+  updScreensRef.current = { data, iframeStates };
+  turnEndRef.current = async (info) => {
+    const cur = updScreensRef.current;
+    if (!((cur.data && cur.data.nodes) || []).some(n => n && n.kind === "prototype")) return;
+    const missing = updatedScreensMissing(
+      updatedScreensMerge(info.screens, info.touched),
+      updatedScreensShown(cur.data.nodes, cur.iframeStates));
+    if (!missing.length) return;
+    // A page the agent did not name must be a whole document, not a partial
+    // that another page loads.
+    const whole = [];
+    for (const sc of missing) {
+      if (sc.declared) { whole.push(sc); continue; }
+      try {
+        const r = await fetch(apiUrl("/" + sc.page));
+        if (r.ok && /<!doctype html|<html[\s>]/i.test((await r.text()).slice(0, 4000))) whole.push(sc);
+      } catch {}
+    }
+    const list = whole.slice(0, UPDATED_SCREENS_MAX);
+    const meta = { key: info.runId + "|" + info.turn, title: info.title };
+    const first = updatedScreensPlan(updScreensRef.current.data, list, meta);
+    if (!first) return;
+    setData(d => {
+      const still = updatedScreensMissing(list, updatedScreensShown(d.nodes, updScreensRef.current.iframeStates));
+      const plan = updatedScreensPlan(d, still, meta);
+      if (!plan) return d;
+      const haveWb = new Set((d.wb || []).map(it => it && it.id));
+      return { ...d, nodes: [...(d.nodes || []), ...plan.nodes], wb: [...(d.wb || []), ...plan.wb.filter(it => !haveWb.has(it.id))] };
+    });
+    const n = first.nodes.length, more = whole.length - list.length;
+    flashPickOp("done", n + (n === 1 ? " updated screen" : " updated screens") + " added to the canvas"
+      + (more > 0 ? ", " + more + " more not added" : ""));
+  };
   const exposePrototype = useCallback((protoId, lockedState, assetSpecs) => {
     setData(d => {
       const proto = (d.nodes || []).find(n => n.id === protoId);
@@ -69527,6 +69608,28 @@ function ProtoViewerFrame({ tab, src, isActive, zoom = 1, deviceVp = null, regis
     return () => { done = true; clearTimeout(timer); f.removeEventListener("load", onLoad); };
   }, [focus]);
 
+  // Opened for one state of the page (a chat "Open in Preview" button): load
+  // the page with that query and hash, then run the steps that reach it, the
+  // same way a pinned frame replays its pin. The `src` prop does not change,
+  // so React leaves the frame alone; the tab's reload goes back to the plain page.
+  useEffect(() => {
+    const f = iframeRef.current;
+    const st = focus && focus.state;
+    if (!st || !f) return;
+    let dead = false;
+    const onLoad = () => {
+      f.removeEventListener("load", onLoad);
+      const steps = Array.isArray(st.steps) ? st.steps : [];
+      let win = null;
+      try { win = f.contentWindow; } catch {}
+      if (dead || !win || !steps.length || typeof WovenSteps === "undefined") return;
+      WovenSteps.replay(win, steps, {}).catch(() => {});
+    };
+    f.addEventListener("load", onLoad);
+    f.src = protoUrlWithNonce(protoPinUrl({ pathname: "/" + tab.path, search: st.search || "", hash: st.hash || "" }), focus.n);
+    return () => { dead = true; f.removeEventListener("load", onLoad); };
+  }, [focus && focus.state ? focus.n : 0]);
+
   useEffect(() => {
     const f = iframeRef.current;
     if (!f) return;
@@ -72241,7 +72344,7 @@ function WorkflowProtoViewer({ active, onEditTab, onActivePathChange, awaitingFi
       if (kind === "code" || kind === "app") tab.kind = kind;
       return { tabs: [...s.tabs, tab], activeId: id };
     });
-    if (focus && (focus.el || focus.find)) setFocusReq(m => ({ ...m, [path]: { el: focus.el || null, anchor: focus.anchor || null, find: focus.find || null, n: Date.now() } }));
+    if (focus && (focus.el || focus.find || focus.state)) setFocusReq(m => ({ ...m, [path]: { el: focus.el || null, anchor: focus.anchor || null, find: focus.find || null, state: focus.state || null, n: Date.now() } }));
     setPickerOpen(false);
   }, []);
   const closeTab = useCallback((id) => {
@@ -84419,6 +84522,177 @@ function protoPinLabel(pin, branch) {
   const page = pin.pathname.replace(/^\/+source\/[^/]+\//, "") || "index.html";
   const steps = Array.isArray(pin.steps) ? pin.steps.length : 0;
   return page + (pin.hash || "") + (steps ? " + " + steps + (steps === 1 ? " step" : " steps") : "");
+}
+/* Updated screens: what a chat turn changed, shown where the user can see it.
+   The agent names the screens its reply changed in an <updated-screens> block
+   (page, label, and the query, hash and steps that reach the state). The
+   daemon reports that list with the run (/__runs updatedScreens), next to
+   the files the turn wrote. When the turn ends the canvas adds one pinned
+   frame for each screen that no frame shows, in a labelled block on free
+   space, and the chat draws the block as buttons that open the screen in
+   Preview in the same state. docs/features/updated-screens.md. */
+const UPDATED_SCREENS_MAX = 12;
+// A project-relative page path, or null. Dot files are Woven's own (detached
+// copies, drafts) and `runtime.html` is the inside of an embedded piece.
+function updatedScreenPage(p) {
+  const page = String(p || "").replace(/^\/+/, "").replace(/[?#].*$/, "");
+  if (!/^source\/[^/]+\/(?:.+\/)?[^/]+\.html?$/i.test(page)) return null;
+  const parts = page.split("/");
+  if (parts.some(x => x === ".." || x.startsWith(".") || x.startsWith("_"))) return null;
+  if (/^runtime\.html?$/i.test(parts[parts.length - 1])) return null;
+  return page;
+}
+// The page a frame address names: "/source/sample/" is its index page.
+function updatedScreenOfPath(pathname) {
+  let p = String(pathname || "").replace(/^\/+/, "").replace(/[?#].*$/, "");
+  try { p = decodeURIComponent(p); } catch {}
+  if (p.endsWith("/")) p += "index.html";
+  return p;
+}
+function updatedScreenPin(screen) {
+  const pin = { pathname: "/" + screen.page, hash: screen.hash || "" };
+  if (screen.search) pin.search = screen.search;
+  if (Array.isArray(screen.steps) && screen.steps.length) pin.steps = screen.steps;
+  return pin;
+}
+// The screens of one turn: the ones the agent named (with their state), then
+// any other page the turn wrote, shown as a fresh load.
+function updatedScreensMerge(declared, touched) {
+  const out = [], named = new Set();
+  for (const d of (Array.isArray(declared) ? declared : [])) {
+    const page = d && updatedScreenPage(d.page);
+    if (!page) continue;
+    named.add(page);
+    out.push({ page, label: String(d.label || "").trim(), search: d.search || "", hash: d.hash || "", steps: Array.isArray(d.steps) ? d.steps : [], declared: true });
+  }
+  for (const t of (Array.isArray(touched) ? touched : [])) {
+    const page = updatedScreenPage(t);
+    if (!page || named.has(page)) continue;
+    named.add(page);
+    out.push({ page, label: "", search: "", hash: "", steps: [], declared: false });
+  }
+  return out;
+}
+// What each frame on the board shows now: its live page while it plays
+// (`live`, from the frame's own reports), else its pin, else the index page.
+function updatedScreensShown(nodes, live) {
+  const shown = [];
+  for (const n of (nodes || [])) {
+    if (!n) continue;
+    if (n.kind === "prototype") {
+      const pin = n.lockedState || null;
+      const at = live && live[n.id];
+      const pinPage = updatedScreenOfPath(pin && pin.pathname ? pin.pathname : "/source/" + (prototypeSlugForNode(n) || "") + "/");
+      if (at && at.pathname) {
+        const livePage = updatedScreenOfPath(protoReportPath(n, at.pathname));
+        // On its pinned page the frame is in the pin's state; elsewhere it is
+        // wherever the user walked, with no known state.
+        shown.push({ page: livePage, view: livePage === pinPage ? protoPinView(pin) : "" });
+        if (livePage !== pinPage) continue;
+      } else shown.push({ page: pinPage, view: protoPinView(pin) });
+    } else if (n.kind === "asset" && (n.assetKind === "html" || n.assetKind === "html-set") && n.path) {
+      shown.push({ page: updatedScreenOfPath(n.path), view: "" });
+    }
+  }
+  return shown;
+}
+// A named state needs a frame in that state. A plain page needs any frame on it.
+function updatedScreensMissing(screens, shown) {
+  return (screens || []).filter(sc => {
+    const view = protoPinView(updatedScreenPin(sc));
+    return !(shown || []).some(f => f.page === sc.page && (!view || f.view === view));
+  });
+}
+function updatedScreenLabel(screen) {
+  const file = screen.page.replace(/^source\/[^/]+\//, "");
+  return screen.label ? screen.label + " (" + file + ")" : file;
+}
+/* The frames and whiteboard labels to add for `screens`: a header, then rows
+   of up to four frames, each under its own label, placed as one block on the
+   first free space beside a frame of the same prototype. Pure: ids come from
+   `key` (run + turn), so two windows on one board add the same items once.
+   Returns null when the board has no prototype frame to size the new ones by. */
+function updatedScreensPlan(d, screens, meta) {
+  const nodes = (d && d.nodes) || [], wb = (d && d.wb) || [];
+  const protos = nodes.filter(n => n && n.kind === "prototype");
+  if (!protos.length || !screens || !screens.length) return null;
+  const key = (meta && meta.key) || "";
+  const have = new Set(nodes.map(n => n && n.id));
+  const bySlug = (page) => {
+    let best = null, bestLen = -1;
+    for (const n of protos) {
+      const slug = prototypeSlugForNode(n) || "";
+      if (slug && page.startsWith("source/" + slug + "/") && slug.length > bestLen) { best = n; bestLen = slug.length; }
+    }
+    return best;
+  };
+  const list = screens.filter(sc => !have.has("npf" + wfHashText(key + "|" + sc.page + "|" + protoPinView(updatedScreenPin(sc)))));
+  if (!list.length) return null;
+  const origin = bySlug(list[0].page) || protos[0];
+  const w = Math.round(origin.w || 720), h = Math.round(origin.h || 480);
+  const GAP = 60, LABEL_H = 32, LABEL_GAP = 8, HEAD_H = 44, HEAD_GAP = 20, PAD = 24;
+  const cols = Math.min(list.length, 4), rows = Math.ceil(list.length / cols);
+  const cellH = LABEL_H + LABEL_GAP + h;
+  const blockW = cols * w + (cols - 1) * GAP;
+  const blockH = HEAD_H + HEAD_GAP + rows * cellH + (rows - 1) * GAP;
+  const rects = [];
+  for (const n of nodes) {
+    if (!n) continue;
+    let size = null;
+    try { size = workflowNodeDrawnSize(n); } catch {}
+    rects.push({ x: n.x || 0, y: n.y || 0, w: (size && size.w) || n.w || 280, h: (size && size.h) || n.h || 200 });
+  }
+  for (const it of wb) { if (it) rects.push(wbItemBBox(it)); }
+  const free = (x, y) => !rects.some(r =>
+    x - PAD < r.x + r.w && x + blockW + PAD > r.x && y - PAD < r.y + r.h && y + blockH + PAD > r.y);
+  const ow = Math.round(origin.w || 720);
+  // First row of frames lines up with the frame they sit beside.
+  const x0 = Math.round((origin.x || 0) + ow + GAP);
+  const y0 = Math.round((origin.y || 0) - (HEAD_H + HEAD_GAP + LABEL_H + LABEL_GAP));
+  let at = null;
+  for (let r = 0; r < 6 && !at; r++) {
+    for (let c = 0; c < 40 && !at; c++) {
+      const x = x0 + c * 120, y = y0 + r * (blockH + GAP);
+      if (free(x, y)) at = { x, y };
+    }
+  }
+  if (!at) {
+    const bottom = rects.reduce((m, r) => Math.max(m, r.y + r.h), 0);
+    at = { x: Math.round(origin.x || 0), y: Math.round(bottom + 120) };
+  }
+  let z = 0;
+  for (const it of wb) if (it && typeof it.z === "number" && it.z > z) z = it.z;
+  const title = String((meta && meta.title) || "").replace(/\s+/g, " ").trim();
+  const head = "Updated screens" + (title ? ": " + (title.length > 60 ? title.slice(0, 59) + "…" : title) : "");
+  const addWb = [{
+    id: "wpf" + wfHashText(key + "|head"), z: ++z,
+    ...WORKFLOW_WB_FACTORY.text({ x: at.x, y: at.y, w: blockW, h: HEAD_H, text: head, fontSize: "lg", bold: true }),
+  }];
+  const addNodes = [];
+  list.forEach((sc, i) => {
+    const col = i % cols, row = Math.floor(i / cols);
+    const x = at.x + col * (w + GAP);
+    const y = at.y + HEAD_H + HEAD_GAP + row * (cellH + GAP);
+    const view = protoPinView(updatedScreenPin(sc));
+    const like = bySlug(sc.page);
+    const node = {
+      id: "npf" + wfHashText(key + "|" + sc.page + "|" + view), kind: "prototype",
+      x, y: y + LABEL_H + LABEL_GAP, w, h,
+      prototype: like ? nodePrototype(like) : sc.page.split("/")[1],
+      lockedState: updatedScreenPin(sc),
+    };
+    if (like && like.subpath) node.subpath = like.subpath;
+    const style = like || origin;
+    if (style.viewport) node.viewport = style.viewport;
+    if (style.dsRef) node.dsRef = style.dsRef;
+    if (style.dsStrictness) node.dsStrictness = style.dsStrictness;
+    addNodes.push(node);
+    addWb.push({
+      id: "wpf" + wfHashText(key + "|" + sc.page + "|" + view), z: ++z,
+      ...WORKFLOW_WB_FACTORY.text({ x, y, w, h: LABEL_H, text: updatedScreenLabel(sc), fontSize: "md", color: "gray" }),
+    });
+  });
+  return { nodes: addNodes, wb: addWb };
 }
 /* A detached frame, `node.detached = { path, from, fromHash }`, shows its own
    copy of the pinned page instead of the page itself, so its edits save into
@@ -108963,10 +109237,21 @@ function workflowNodeIsWorking(n, chatBusy, activeProto, workingPaths) {
 // this-project runs - the signal the worker badge uses to tether onto the node
 // an agent is editing. Updates in place only when the set actually changes so
 // the badge layer doesn't churn every poll.
-function useWorkflowWorkingPaths() {
+//
+// `onTurnEnd`, when given, is called once per finished turn of a run that
+// wrote files or named screens: { runId, turn, title, touched, screens }.
+// `touched` holds only the paths that turn added (the daemon's list grows for
+// the whole run). A run first seen already finished is history, not news. The
+// end is reported one poll late, so the screens the daemon reads out of the
+// turn's last event are in the same answer.
+function useWorkflowWorkingPaths(onTurnEnd) {
   const [paths, setPaths] = useState([]);
+  const onTurnEndRef = useRef(onTurnEnd);
+  onTurnEndRef.current = onTurnEnd;
   useEffect(() => {
     let cancelled = false;
+    const seen = new Map();   // runId -> { live, ending, handled:Set }
+    let first = true;
     const tick = async () => {
       try {
         const r = await fetch(apiUrl("/__runs"));
@@ -108975,6 +109260,28 @@ function useWorkflowWorkingPaths() {
         if (cancelled) return;
         const proj = activeProjectId();
         const set = new Set();
+        for (const run of (j.runs || [])) {
+          if (!run || run.historical || !run.runId) continue;
+          if (proj && run.project && run.project !== proj) continue;
+          const live = !(run.done || run.turnDone);
+          const touched = (run.touchedPaths || []).filter(Boolean);
+          let st = seen.get(run.runId);
+          if (!st) {
+            st = { live: first ? live : true, ending: false, handled: new Set(first && !live ? touched : []) };
+            seen.set(run.runId, st);
+          }
+          if (live) { st.live = true; st.ending = false; continue; }
+          if (st.live) { st.live = false; st.ending = true; continue; }
+          if (!st.ending) continue;
+          st.ending = false;
+          const fresh = touched.filter(p => !st.handled.has(p));
+          for (const p of fresh) st.handled.add(p);
+          const screens = Array.isArray(run.updatedScreens) ? run.updatedScreens : [];
+          if ((fresh.length || screens.length) && onTurnEndRef.current) {
+            try { onTurnEndRef.current({ runId: run.runId, turn: run.turnsCompleted || 0, title: run.title || "", touched: fresh, screens }); } catch {}
+          }
+        }
+        first = false;
         for (const run of (j.runs || [])) {
           if (run.done || run.turnDone) continue;
           if (proj && run.project && run.project !== proj) continue;

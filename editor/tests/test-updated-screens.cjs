@@ -1,0 +1,162 @@
+/* Updated screens: when a chat turn ends, each screen it changed that no
+   frame on the canvas shows gets its own pinned frame (in the state the agent
+   named), in a labelled block on free space; the chat draws the same list as
+   buttons that open the screen in Preview in that state. Real workflow
+   surface, no daemon: /__runs is scripted. */
+const fs = require('node:fs');
+const path = require('node:path');
+const http = require('node:http');
+const crypto = require('node:crypto');
+const assert = require('node:assert/strict');
+const { chromium } = require('../tools/node_modules/playwright');
+const root = path.join(__dirname, '..');
+const revision = html => crypto.createHash('sha256').update(html).digest('hex').slice(0, 16);
+const doc = body => '<!doctype html><html><head><style>body{font:16px Arial;margin:24px}.panel{display:none}.panel.on{display:block}</style></head><body>' + body + '</body></html>';
+const files = new Map([
+  ['source/sample/index.html', doc('<h1 id="home">Home</h1>')],
+  // A state no address names: the second tab, reached by a click.
+  ['source/sample/orders.html', doc('<h1>Orders</h1><button id="tab-a">List</button><button id="tab-b">New order</button>'
+    + '<section id="panel-a" class="panel on">List</section><section id="panel-b" class="panel">New order form</section>'
+    + '<p id="role"></p><script>document.getElementById("tab-b").onclick=()=>{document.getElementById("panel-a").classList.remove("on");document.getElementById("panel-b").classList.add("on");};'
+    + 'document.getElementById("role").textContent=new URLSearchParams(location.search).get("role")||"none";</script>')],
+  ['source/sample/settings.html', doc('<h1 id="settings">Settings</h1>')],
+  // Not a page: a partial another page loads.
+  ['source/sample/partial.html', '<div class="row">partial</div>'],
+]);
+const data = { meta: { project: 'Updated screens fixture', prototype: 'sample', sourceRoot: '../source/sample/', sourceEntry: 'index.html' }, frames: [], arrows: [], entities: [], tokens: [], primitives: [], library: [] };
+let runs = [];
+const bootstrap = `
+function ScreensFixture() {
+  const [data,setData]=useState({pan:{x:40,y:160},zoom:0.5,nodes:[
+    {id:'proto-one',kind:'prototype',prototype:'sample',x:0,y:0,w:720,h:450},
+    {id:'note-one',kind:'prompt',title:'Note',text:'In the way',x:780,y:0,w:300,h:200}],edges:[],wb:[]});
+  const selected=useRef(null), deleted=useRef(new Set()), deletedWb=useRef(new Set());
+  window.fixtureData=data; window.fixtureSetData=setData;
+  return html\`<\${WorkflowSurface} data=\${data} setData=\${setData} selectionRef=\${selected} deletedIdsRef=\${deleted} deletedWbIdsRef=\${deletedWb} history=\${[]} openKinds=\${[]} />\`;
+}
+createRoot(document.getElementById('root')).render(html\`<\${React.Fragment}><\${ScreensFixture}/><\${DialogHost}/><//>\`);
+`;
+const app = fs.readFileSync(process.env.APP_JS || path.join(root, 'app.js'), 'utf8').replace('createRoot(document.getElementById("root")).render(html`<${React.Fragment}><${Root}/><${DialogHost}/><//>`);', bootstrap);
+const scripts = ['points.js', 'context-policy.js', 'edit-engine.js', 'proto-steps.js', 'edit-components.js', 'edit-controls.js'];
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://fixture');
+  res.setHeader('cache-control', 'no-store');
+  if (url.pathname.startsWith('/__')) {
+    res.setHeader('content-type', 'application/json');
+    if (url.pathname === '/__runs') return res.end(JSON.stringify({ runs }));
+    if (url.pathname === '/__edit_source') {
+      const html = files.get(url.searchParams.get('path'));
+      if (html == null) { res.statusCode = 404; return res.end('{"error":"Missing fixture source"}'); }
+      return res.end(JSON.stringify({ html, version: revision(html) }));
+    }
+    if (url.pathname === '/__edit_components') return res.end('{"definitions":[],"version":"v1"}');
+    if (url.pathname === '/__projects') return res.end('{"projects":[]}');
+    return res.end('{}');
+  }
+  let file = url.pathname.slice(1);
+  if (file.endsWith('/')) file += 'index.html';
+  if (file.startsWith('source/') && !files.has(file)) { res.statusCode = 404; return res.end('missing'); }
+  if (files.has(file)) { const html = files.get(file); res.setHeader('content-type', 'text/html'); return res.end(html.replace('<head>', '<head><meta name="woven-source-revision" content="' + revision(html) + '">')); }
+  if (url.pathname === '/editor/app.js') { res.setHeader('content-type', 'text/javascript'); return res.end(app); }
+  if (url.pathname === '/editor/kinds/logic_nodes.js') { res.setHeader('content-type', 'text/javascript'); return res.end(fs.readFileSync(path.join(root, 'kinds', 'logic_nodes.js'))); }
+  if (url.pathname === '/editor/tools/_shared/interaction.js') { res.setHeader('content-type', 'text/javascript'); return res.end(fs.readFileSync(path.join(root, 'tools', '_shared', 'interaction.js'))); }
+  if (url.pathname === '/editor/styles.css') { res.setHeader('content-type', 'text/css'); return res.end(fs.readFileSync(path.join(root, 'styles.css'))); }
+  if (scripts.some(s => url.pathname === '/editor/' + s)) { res.setHeader('content-type', 'text/javascript'); return res.end(fs.readFileSync(path.join(root, path.basename(url.pathname)))); }
+  res.setHeader('content-type', 'text/html');
+  res.end('<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/editor/styles.css"></head><body><div id="root"></div><script>localStorage.setItem("th-workflow-wb-mode","0");window.EDITOR_DATA=' + JSON.stringify(data) + ';</script>'
+    + ['https://unpkg.com/react@18.3.1/umd/react.development.js', 'https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js', 'https://unpkg.com/htm@3.1.1/dist/htm.umd.js',
+      '/editor/tools/_shared/interaction.js', ...scripts.map(s => '/editor/' + s), '/editor/kinds/logic_nodes.js', '/editor/app.js'].map(src => '<script src="' + src + '"></script>').join('') + '</body></html>');
+});
+const run = (over) => Object.assign({ runId: 'run-1', project: 'fixture', title: 'Tidy the orders flow', done: false, turnDone: false, turnsCompleted: 0, touchedPaths: [], updatedScreens: [] }, over);
+const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new order tab', search: '?role=manager', steps: [{ t: 'click', sel: '#tab-b' }] };
+(async () => {
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const browser = await chromium.launch({ headless: true });
+  const page = await browser.newPage({ viewport: { width: 1900, height: 1000 } });
+  const errors = []; page.on('pageerror', e => { errors.push(e.message); console.error(e.stack); });
+  try {
+    await page.goto('http://127.0.0.1:' + server.address().port + '/editor/index.html?project=fixture&prototype=sample');
+    await page.locator('.workflow-node[data-node-id="proto-one"]').waitFor();
+    const board = () => page.evaluate(() => ({ nodes: window.fixtureData.nodes, wb: window.fixtureData.wb || [] }));
+    const wait = ms => new Promise(r => setTimeout(r, ms));
+
+    // 1. Pure rules, on the real functions.
+    const rules = await page.evaluate(() => ({
+      pages: ['source/sample/a.html', '/source/sample/sub/b.html?x=1', 'source/sample/.detached-n1-a.html', 'source/sample/game/runtime.html',
+        'source/sample/_polish/x.html', 'source/sample/styles.css', 'design-systems/sample/gallery.html'].map(updatedScreenPage),
+      merged: updatedScreensMerge([{ page: 'source/sample/a.html', label: 'A', steps: [{ t: 'click', sel: '#x' }] }], ['source/sample/a.html', 'source/sample/b.html', 'source/sample/styles.css']),
+      // A frame on the page covers a plain page, not a named state of it.
+      missing: updatedScreensMissing(
+        [{ page: 'source/sample/index.html' }, { page: 'source/sample/index.html', steps: [{ t: 'click', sel: '#x' }] }, { page: 'source/sample/b.html' }],
+        updatedScreensShown([{ id: 'p', kind: 'prototype', prototype: 'sample' }], {})).map(s => s.page + (s.steps ? '+steps' : '')),
+      // A frame the user walked away from shows where it is now.
+      walked: updatedScreensMissing([{ page: 'source/sample/index.html' }, { page: 'source/sample/b.html' }],
+        updatedScreensShown([{ id: 'p', kind: 'prototype', prototype: 'sample' }], { p: { pathname: '/source/sample/b.html', hash: '' } })).map(s => s.page),
+      card: parseQuestionForms('Done.\n<updated-screens>\n[{"page":"source/sample/orders.html","label":"Orders, new order tab","steps":[{"t":"click","sel":"#tab-b"}]}]\n</updated-screens>').segments.map(s => s.kind + (s.screens ? ':' + s.screens.length : '')),
+      streaming: parseQuestionForms('Done.\n<updated-screens>\n[{"page":"source/sample/or').segments.map(s => s.kind),
+    }));
+    assert.deepEqual(rules.pages, ['source/sample/a.html', 'source/sample/sub/b.html', null, null, null, null, null], 'only prototype pages count');
+    assert.deepEqual(rules.merged.map(s => s.page + ':' + s.declared), ['source/sample/a.html:true', 'source/sample/b.html:false'], 'named screens first, then other written pages');
+    assert.deepEqual(rules.missing, ['source/sample/index.html+steps', 'source/sample/b.html']);
+    assert.deepEqual(rules.walked, ['source/sample/index.html']);
+    assert.deepEqual(rules.card, ['text', 'updscreens:1'], 'the block becomes a card');
+    assert.deepEqual(rules.streaming, ['text'], 'a half-written block shows no raw JSON');
+
+    // 2. A turn runs, then ends. It wrote the page the frame shows, two other
+    //    pages and a partial, and named one state of the orders page.
+    const touched = ['source/sample/index.html', 'source/sample/orders.html', 'source/sample/settings.html', 'source/sample/partial.html', 'source/sample/styles.css'];
+    runs = [run({ touchedPaths: touched })];
+    await wait(3600);
+    assert.equal((await board()).nodes.length, 2, 'nothing is added while the turn runs');
+    runs = [run({ touchedPaths: touched, turnDone: true, turnsCompleted: 1, updatedScreens: [ordersState] })];
+    await page.waitForFunction(() => window.fixtureData.nodes.length === 4, null, { timeout: 8000 })
+      .catch(async () => assert.fail('two frames are added: ' + JSON.stringify((await board()).nodes.map(n => n.id))));
+    const after = await board();
+    const added = after.nodes.filter(n => n.id.startsWith('npf'));
+    assert.deepEqual(added.map(n => n.lockedState.pathname), ['/source/sample/orders.html', '/source/sample/settings.html'], 'the shown page and the partial get no frame');
+    assert.deepEqual(added[0].lockedState.steps, ordersState.steps, 'the named state is the pin');
+    assert.equal(added[0].lockedState.search, '?role=manager');
+    assert.ok(added.every(n => /^n[0-9a-z]+$/.test(n.id) && n.kind === 'prototype' && n.prototype === 'sample' && n.w === 720 && n.h === 450), 'frames copy the size of the frame they sit beside');
+    assert.deepEqual(after.wb.map(it => it.type + ':' + it.text),
+      ['text:Updated screens: Tidy the orders flow', 'text:Orders, new order tab (orders.html)', 'text:settings.html'], 'a header and one label per frame, as whiteboard items');
+    // Arranged: one row, labels above their frames, nothing on top of what was there.
+    assert.equal(added[0].y, added[1].y, 'one row');
+    assert.equal(added[1].x - added[0].x, 720 + 60, 'even spacing');
+    assert.equal(added[0].y, 0, 'the row lines up with the frame it sits beside');
+    assert.ok(after.wb[1].x === added[0].x && after.wb[1].y + after.wb[1].h <= added[0].y, 'a label sits above its frame');
+    const hit = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+    const old = after.nodes.filter(n => !n.id.startsWith('npf'));
+    for (const item of [...added, ...after.wb]) for (const o of old) assert.ok(!hit(item, o), item.id + ' overlaps ' + o.id);
+    await page.locator('.workflow-pick-toast-msg', { hasText: '2 updated screens added to the canvas' }).waitFor({ timeout: 3000 });
+    // Both families are drawn.
+    assert.equal(await page.locator('.workflow-node[data-node-id^="npf"]').count(), 2);
+    assert.equal(await page.locator('.workflow-wb-layer [data-wb-id^="wpf"]').count(), 3);
+
+    // 3. The new frame opens in the named state: query read, steps replayed.
+    const orders = page.frameLocator('iframe[data-prototype-id="' + added[0].id + '"]');
+    await orders.locator('#panel-b.on').waitFor({ state: 'attached', timeout: 8000 }).catch(() => assert.fail('the steps are replayed in the new frame'));
+    assert.equal(await orders.locator('#role').textContent(), 'manager', 'the query reaches the page');
+
+    // 4. The next turn names the same state: it is on the board, nothing is added.
+    runs = [run({ touchedPaths: touched, turnsCompleted: 1 })];
+    await wait(1800);
+    runs = [run({ touchedPaths: touched, turnDone: true, turnsCompleted: 2, updatedScreens: [ordersState] })];
+    await wait(4000);
+    const again = await board();
+    assert.equal(again.nodes.length, 4, 'a state already on the board is not added again');
+    assert.equal(again.wb.length, 3);
+
+    if (process.env.WOVEN_QA_OUTPUT) await page.screenshot({ path: process.env.WOVEN_QA_OUTPUT, clip: { x: 30, y: 40, width: 1340, height: 480 } });
+
+    // 5. The chat button: Preview opens the page in the named state.
+    await page.evaluate((sc) => openInPreview(sc.page, { state: { search: sc.search, hash: '', steps: sc.steps } }, null, sc.label), ordersState);
+    const preview = page.frameLocator('iframe.workflow-proto-frame[data-active="true"]');
+    await preview.locator('#panel-b.on').waitFor({ state: 'attached', timeout: 8000 }).catch(() => assert.fail('Preview replays the steps'));
+    assert.equal(await preview.locator('#role').textContent(), 'manager');
+
+    assert.deepEqual(errors, [], 'no page errors');
+    console.log('updated screens: ok');
+  } finally {
+    await browser.close(); server.close();
+  }
+})().catch(e => { console.error(e); process.exit(1); });

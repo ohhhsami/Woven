@@ -1,0 +1,75 @@
+"""The <updated-screens> block an agent ends a reply with, folded out of a
+run's events one at a time.
+
+Run: python3 -m unittest discover -s editor/tests -p test_updated_screens.py -v
+"""
+
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import updated_screens as us
+
+BLOCK = """Done.
+<updated-screens>
+[{"page": "source/sample-portal/orders.html", "label": "Orders, filter open",
+  "search": "role=manager", "hash": "open",
+  "steps": [{"t": "click", "sel": "#filter-toggle"}, {"t": "key", "sel": "#q", "key": "Tab"},
+            {"t": "select", "sel": "#status", "value": "late"}, {"t": "hover", "sel": "#x"}]},
+ {"page": "source/sample-portal/.detached-n1-orders.html", "label": "copy"},
+ {"page": "../secrets.html", "label": "outside"},
+ {"page": "source/sample-portal/styles.css", "label": "not a page"}]
+</updated-screens>"""
+
+
+class ParseTest(unittest.TestCase):
+    def test_cleans_and_drops(self):
+        screens = us.parse(BLOCK)
+        self.assertEqual(len(screens), 1)
+        s = screens[0]
+        self.assertEqual(s["page"], "source/sample-portal/orders.html")
+        self.assertEqual(s["search"], "?role=manager")
+        self.assertEqual(s["hash"], "#open")
+        # An unknown key and an unknown step kind are dropped, the rest kept.
+        self.assertEqual(s["steps"], [{"t": "click", "sel": "#filter-toggle"},
+                                      {"t": "select", "sel": "#status", "value": ["late"]}])
+
+    def test_last_block_wins_and_bad_json_is_no_block(self):
+        two = BLOCK + '\n<updated-screens>[{"page":"source/sample-portal/b.html","label":"B"}]</updated-screens>'
+        self.assertEqual([s["page"] for s in us.parse(two)], ["source/sample-portal/b.html"])
+        self.assertEqual(us.parse("<updated-screens>[{oops</updated-screens>"), [])
+        self.assertEqual(us.parse("no block here"), [])
+
+    def test_fenced_body_and_duplicates(self):
+        text = '<updated-screens>\n```json\n[{"page":"source/sample/a.html"},{"page":"source/sample/a.html"}]\n```\n</updated-screens>'
+        self.assertEqual([s["page"] for s in us.parse(text)], ["source/sample/a.html"])
+
+
+class FeedTest(unittest.TestCase):
+    def test_turn(self):
+        t = us.new_tracker()
+        half = len(BLOCK) // 2
+        # A tag split across two deltas still reads; a subagent's text does not count.
+        t = us.feed(t, "agent", {"type": "text_delta", "delta": BLOCK[:half]})
+        t = us.feed(t, "agent", {"type": "text_delta", "delta": "<updated-screens>[]</updated-screens>", "sidechain": True})
+        t = us.feed(t, "agent", {"type": "text_delta", "delta": BLOCK[half:]})
+        self.assertEqual(t["screens"], [])
+        t = us.feed(t, "agent", {"type": "status", "label": "done", "sidechain": True})
+        self.assertEqual(t["screens"], [])
+        t = us.feed(t, "agent", {"type": "status", "label": "done"})
+        self.assertEqual([s["page"] for s in t["screens"]], ["source/sample-portal/orders.html"])
+        self.assertEqual(t["buf"], "")
+        # The next message starts a new turn: the old list is gone.
+        t = us.feed(t, "user_message", {"text": "more"})
+        self.assertEqual(t["screens"], [])
+        t = us.feed(t, "agent", {"type": "status", "label": "done", "result": "Changed nothing."})
+        self.assertEqual(t["screens"], [])
+
+    def test_result_only_runtime(self):
+        t = us.feed(us.new_tracker(), "agent", {"type": "status", "label": "done", "result": BLOCK})
+        self.assertEqual(len(t["screens"]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -59,6 +59,7 @@ import helper_jobs
 import typed_judge
 import visual_report
 import plan_split
+import updated_screens
 import side_chat as _side
 import caretaker as _caretaker
 import catalog as _catalog
@@ -12930,6 +12931,10 @@ class RunState:
                  # A planning thread's latest plan check (plan_split.check_feed):
                  # the runs list's done / ongoing mark on the plan row.
                  "plan_check",
+                 # The screens the last turn's <updated-screens> block named
+                 # ({buf, screens}, see updated_screens.py). /__runs reports
+                 # the list so the canvas can show them.
+                 "updated_screens",
                  # "waiting on YOU to pick a card" - see _gate_feed. Folded
                  # forward one event at a time by append(); rebuilt wholesale
                  # by _gate_recompute for rehydrated runs. gate_tail is the
@@ -12981,6 +12986,7 @@ class RunState:
         self.execution_profile = None
         self.gate_pending = False
         self.gate_tail = ""
+        self.updated_screens = updated_screens.new_tracker()
         self.activity_seq = -1
         self.exit_settled = threading.Event()
         self.exit_settled.set()     # no drain yet; _drain_stdout clears it
@@ -13129,6 +13135,7 @@ class RunState:
             _gate_feed(gate, ev_type, data)
             self.gate_pending, self.gate_tail = bool(gate["pending"]), gate["tail"]
             self.plan_check = plan_split.check_feed(self.plan_check, ev_type, data)
+            self.updated_screens = updated_screens.feed(self.updated_screens, ev_type, data)
             if not _is_lifecycle_event(ev_type, data):
                 self.activity_seq = seq
             waiters = list(self.waiters)
@@ -38597,6 +38604,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                 "activitySeq": activity_seq,
                 "modifying": s.modifying,
                 "touchedPaths": list(s.touched_paths),
+                "updatedScreens": list((getattr(s, "updated_screens", None) or {}).get("screens") or []),
                 "project": s.project_id,
                 "historical": False,
                 "planRole": plan_split.thread_role(getattr(s, "guards", None),
