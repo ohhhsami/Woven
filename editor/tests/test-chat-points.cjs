@@ -60,7 +60,7 @@ function ChatPointsHarness() {
   // the new-chat shell's first send swaps in the spawned run.
   const [run, setRun] = useState(() => ({ runId: 'run1', title: 'Fixture chat', historical: true }));
   window.__harnessSetRun = setRun;
-  const spawn = async () => { const r = { runId: 'run2', title: 'New chat', historical: true }; setRun(r); return r; };
+  const spawn = async (...a) => { window.__spawnArgs = JSON.stringify(a); const r = { runId: 'run2', title: 'New chat', historical: true }; setRun(r); return r; };
   // The canvas mounts on demand (step 14), beside the drawer like the app.
   const [canvas, setCanvas] = useState(false);
   window.__harnessCanvas = setCanvas;
@@ -679,8 +679,10 @@ function ChatPointsHarness() {
     await page.mouse.click(sticky2.x + sticky2.width / 2, sticky2.y + sticky2.height / 2);
     await box.waitFor();
     assert.deepEqual(await page.evaluate(() => window.WovenPoints.list('draft').map(p => [p.kind, p.wbId])), [['wb', 'wb-s']], 'the point is in the new thread');
-    await page.keyboard.type('rounder corners');
-    await page.keyboard.press('Enter');
+    // A note left without Enter (a press elsewhere) waits, and the toast
+    // counts it.
+    await page.keyboard.type('rounder');
+    await page.mouse.click(sticky2.x + sticky2.width + 260, sticky2.y + sticky2.height + 200);
     await page.waitForTimeout(500);
     assert.equal(await box.count(), 0);
     assert.equal(await page.locator('.workflow-left-chat.is-hidden').count(), 1, 'still closed after the note');
@@ -695,11 +697,21 @@ function ChatPointsHarness() {
     await page.keyboard.press('=');
     await page.waitForTimeout(300);
     assert.equal(await toast.locator('.wf-point-toast-words').textContent(), '1 note');
-    await toast.click();
-    await page.locator('.workflow-left-chat:not(.is-hidden) .chat-composer-input').waitFor();
-    assert.equal(await page.locator('.chat-composer-pointnote .chat-composer-pointnote-text').textContent(), 'rounder corners', 'the note is on the message');
-    await page.waitForTimeout(400);
-    assert.equal(await toast.count(), 0, 'the toast leaves once the chat shows');
+    // Enter on a written note, with the chat closed, sends the message: no
+    // trip to the chat to press Send.
+    await page.locator('#canvas-host .wf-point-badge').click();
+    await box.waitFor();
+    assert.equal(await box.locator('.chat-composer-send').getAttribute('title'), 'Send message  Enter');
+    await page.keyboard.type(' corners');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => /my note: \\"rounder corners\\"/.test(window.__spawnArgs || ''), null, { timeout: 8000 })
+      .catch(() => assert.fail('Enter started the thread with the note'));
+    await page.waitForTimeout(500);
+    assert.equal(await box.count(), 0, 'the box closes');
+    assert.equal(await page.evaluate(() => window.WovenPoints.list(window.WovenPoints.active()).filter(p => !p.sent).length), 0, 'nothing is left waiting');
+    assert.equal(await page.locator('.workflow-left-chat.is-hidden').count(), 1, 'the chat stays closed');
+    assert.equal(await toast.locator('.wf-point-toast-words').textContent(), 'Sent', 'the toast says it went');
+    await shot('10-direct-send');
 
     assert.deepEqual(errors, [], 'no page errors');
     console.log('ok - chat points');

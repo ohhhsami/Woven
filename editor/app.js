@@ -24134,7 +24134,12 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
           onPasteImage=${(f) => uploadAttachment(f, { point: editingPoint.n })}
           onRamble=${side ? null : ramblePoint}
           onSide=${onSide && !side ? sidePoint : null}
-          onSend=${send} canSend=${canSend}
+          onSend=${() => {
+            // Sent with the chat closed: the canvas keeps it closed and its
+            // point toast says "Sent" (WorkflowSurface listens for this).
+            if (taRef.current && taRef.current.closest(".workflow-left-chat.is-hidden")) window.dispatchEvent(new CustomEvent("th:point-quiet-send"));
+            return send();
+          }} canSend=${canSend}
           enterSends=${() => !!(taRef.current && taRef.current.closest(".workflow-left-chat.is-hidden"))}
           onDone=${pointNoteDone} flushRef=${pointNoteFlushRef}/>
       `}
@@ -49298,8 +49303,9 @@ function WorkflowPointToast({ state, onOpenChat }) {
   const [shown, closing] = usePanelPresence(state, 220);
   if (!shown) return null;
   const armed = shown[0] === "a", notes = Number(shown.slice(1)) || 0;
-  const words = armed ? "Annotating" : notes + (notes === 1 ? " note" : " notes");
-  const hint = armed ? (notes ? notes + (notes === 1 ? " note so far" : " notes so far") : "click anything") : "open chat to send";
+  const sent = shown[0] === "s";
+  const words = armed ? "Annotating" : sent ? "Sent" : notes + (notes === 1 ? " note" : " notes");
+  const hint = armed ? (notes ? notes + (notes === 1 ? " note so far" : " notes so far") : "click anything") : sent ? "open chat to follow" : "open chat to send";
   return createPortal(html`
     <button type="button" className="wf-point-toast" data-armed=${armed ? "true" : "false"} data-closing=${closing ? "true" : null}
       aria-live="polite" aria-label=${words + " - " + hint + ". Open the chat"} onClick=${onOpenChat}>
@@ -53175,10 +53181,15 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
   // never toggles closed.
   // quietChatOpenRef: "=" with no chat open starts a thread for the notes
   // to belong to WITHOUT opening the column (the point toast stands in).
+  // quietSendUntilRef: a note sent from its box with the chat closed starts
+  // the run the same quiet way (the toast says "Sent"); the picture of the
+  // point can take seconds, hence a time window and not a flag.
   const quietChatOpenRef = useRef(false);
+  const quietSendUntilRef = useRef(0);
   useEffect(() => {
     if (!chatOpenTick) return;
     if (quietChatOpenRef.current) { quietChatOpenRef.current = false; return; }
+    if (Date.now() < quietSendUntilRef.current) return;
     // Deliberately does NOT force mainView back to "canvas": in the prototype
     // viewer the chat opens as a side column beside the preview (the proto
     // grid shows the chat column via data-left-panel="chat").
@@ -57406,9 +57417,25 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
   // The toast: while pointing, or while notes wait, with the chat closed.
   // A string ("a2": pointing, 2 notes; "n2": 2 notes wait), so the presence
   // hook sees a change only when there is one.
+  // "s": a note was just sent from its box with the chat still closed.
+  const [pointSentFlash, setPointSentFlash] = useState(false);
+  const pointSentCount = pointWP && pointThread ? pointWP.list(pointThread).length - pointList.length : 0;
+  useEffect(() => {
+    if (embedded) return;
+    const onQuiet = () => { quietSendUntilRef.current = Date.now() + 20000; };
+    window.addEventListener("th:point-quiet-send", onQuiet);
+    return () => window.removeEventListener("th:point-quiet-send", onQuiet);
+  }, [embedded]);
+  useEffect(() => {
+    if (!pointSentCount || Date.now() >= quietSendUntilRef.current) return;
+    setPointSentFlash(true);
+    const t = setTimeout(() => { setPointSentFlash(false); quietSendUntilRef.current = 0; }, 3200);
+    return () => clearTimeout(t);
+  }, [pointSentCount, pointThread]);
   const pointToast = embedded || pointChatShown || !pointWP ? null
     : pointArmed ? "a" + pointList.length
-    : pointList.length ? "n" + pointList.length : null;
+    : pointList.length ? "n" + pointList.length
+    : pointSentFlash ? "s0" : null;
   // Pointer -> point target on the canvas (shared by hover and click).
   const pointHitAtEvent = (e) => {
     const world = screenToWorld(e.clientX, e.clientY);
