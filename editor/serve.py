@@ -31088,6 +31088,20 @@ class H(http.server.SimpleHTTPRequestHandler):
                 return self._reply(400, {"error": "scope must be an object {states, changed, cases, compare}"})
             if not scope_doc.get("cases"):
                 use_cases = False
+        # A page check says where the turn's change shows (the address, and
+        # the scoped state's steps: a tab, a dialog). The run keeps it, so an
+        # updated-screens frame opens there (updated_screens.note_check).
+        if info.get("target") == "page":
+            try:
+                _rid = (_qs_get(qs, "run") or "").strip()
+                with RUNS_LOCK:
+                    _rs = RUNS.get(_rid) if _rid else None
+                if _rs is not None:
+                    with _rs.lock:
+                        updated_screens.note_check(_rs.updated_screens, info.get("page"), info.get("query"),
+                                                   (scope_doc or {}).get("states"))
+            except Exception:
+                pass
         out_dir = tempfile.mkdtemp(prefix="woven-qa-")
         # Run on the same interpreter that runs the daemon (system python).
         cmd = [sys.executable, qa_tool, "--url", url, "--out", out_dir,

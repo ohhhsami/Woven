@@ -20,9 +20,14 @@ change. The tracker keeps the last address per page from the turn's tool
 calls (`opened`), and the canvas pins an unnamed page there instead of at a
 bare load, which on a page that reads a record from its query shows nothing.
 
-feed(tracker, ev_type, data) -> tracker     tracker = {"buf", "screens", "opened"}
+A check (/__qa/run) also says which state the change shows in, as steps: the
+tab to press, the dialog to open. `note_check` keeps that state per page, so
+the frame opens on the tab or the dialog, not on the page behind it.
+
+feed(tracker, ev_type, data) -> tracker     tracker = {"buf", "screens", "opened", "checked"}
+note_check(tracker, page, query, states)    a check ran on a page
 parse(text) -> list of cleaned screens (the LAST block in the text wins)
-opened(tracker) -> [{"path", "search", "hash"}], oldest first
+opened(tracker) -> [{"path", "search", "hash", "steps"?, "label"?}], oldest first
 
 Stdlib only, Python 3.9-safe.
 """
@@ -84,11 +89,81 @@ def _scan_opened(seen: dict, text: str) -> None:
             seen.pop(next(iter(seen)))
 
 
+# A check's step ({"type", "selector"}, tools/qa/visual_qa.py run_step) as
+# the step a pinned frame replays (editor/proto-steps.js). A hover or a
+# pointer move has no replay and is left out.
+_CHECK_STEP = {"click": "click", "check": "click", "fill": "input", "select": "select", "key": "key"}
+
+
+def _check_steps(steps) -> list:
+    out = []
+    for step in (steps if isinstance(steps, list) else [])[:_MAX_STEPS]:
+        if not isinstance(step, dict):
+            continue
+        kind = _CHECK_STEP.get(step.get("type"))
+        if not kind:
+            continue
+        one = _clean_step({"t": kind, "sel": step.get("selector"), "value": step.get("value"),
+                           "key": step.get("key", "Enter")})
+        if one:
+            out.append(one)
+    return out
+
+
+def note_check(tracker, page, query, states) -> None:
+    """A check ran on `page` (project-relative) at `query`, in the scoped
+    `states` ([{label, query, steps}], the states the change shows in). The
+    first state that takes steps is where the change is, a tab, a dialog or
+    an open panel, so that is the state kept for the page; with none, the
+    address alone is kept. The latest check of a page wins."""
+    if not isinstance(tracker, dict):
+        return
+    path = str(page or "").lstrip("/").split("?")[0].split("#")[0]
+    if path.startswith("source/"):
+        path = path[len("source/"):]
+    parts = path.split("/")
+    if not re.search(r"\.html?$", path) or ".." in parts or any(x.startswith(".") for x in parts):
+        return
+    entry = {"path": path, "search": _page_query(str(query or ""))[:300], "hash": ""}
+    for st in (states if isinstance(states, list) else []):
+        if not isinstance(st, dict):
+            continue
+        steps = _check_steps(st.get("steps"))
+        if not steps:
+            continue
+        both = "&".join(q for q in (str(query or "").lstrip("?").strip("&"),
+                                    str(st.get("query") or "").lstrip("?").strip("&")) if q)
+        keys = {}
+        for part in both.split("&"):
+            if part:
+                keys[part.split("=", 1)[0]] = part
+        entry["search"] = _page_query("&".join(keys.values()))[:300]
+        entry["steps"] = steps
+        label = _clip(st.get("label"), 80)
+        if label:
+            entry["label"] = label
+        break
+    if not entry["search"] and not entry.get("steps"):
+        return
+    checked = tracker.get("checked")
+    if not isinstance(checked, dict):
+        checked = tracker["checked"] = {}
+    checked.pop(path, None)
+    checked[path] = entry
+    while len(checked) > _MAX_OPENED:
+        checked.pop(next(iter(checked)))
+
+
 def opened(tracker) -> list:
-    """The addresses the turn opened its pages at, oldest first. `path` is the
-    page with any leading `source/` dropped; it may be only the file name."""
-    seen = (tracker or {}).get("opened") if isinstance(tracker, dict) else None
-    return list(seen.values()) if isinstance(seen, dict) else []
+    """Where the turn opened its pages, oldest first: {path, search, hash} and,
+    from a check's scoped state, {steps, label}. `path` is the page with any
+    leading `source/` dropped; it may be only the file name. What a check
+    ran on comes last, so it wins over an address seen in a tool call."""
+    if not isinstance(tracker, dict):
+        return []
+    seen = tracker.get("opened") if isinstance(tracker.get("opened"), dict) else {}
+    checked = tracker.get("checked") if isinstance(tracker.get("checked"), dict) else {}
+    return [v for k, v in seen.items() if k not in checked] + list(checked.values())
 
 
 def _clip(value, limit: int) -> str:

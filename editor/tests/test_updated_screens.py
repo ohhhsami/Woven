@@ -94,5 +94,32 @@ class OpenedTest(unittest.TestCase):
         self.assertEqual(us.opened(us.feed(t, "user_message", {})), [])
 
 
+    def test_a_check_keeps_the_state_the_change_shows_in(self):
+        t = us.new_tracker()
+        t = us.feed(t, "agent", {"type": "tool_use", "input": {"url": "/source/sample-portal/orders.html?id=o1"}})
+        us.note_check(t, "source/sample-portal/orders.html", "project=sample-portal&id=o1&edit=1", [
+            "click #x",
+            {"label": "plain", "query": "id=o9"},
+            {"label": "Notes tab, add dialog", "query": "id=o2", "steps": [
+                {"type": "click", "selector": ".tab[data-pane='notes']"}, {"type": "hover", "selector": "#tip"},
+                {"type": "fill", "selector": "#q", "value": "late"}, {"type": "check", "selector": "#all"},
+                {"type": "key", "selector": "#q", "key": "Tab"}]},
+            {"label": "second", "steps": [{"type": "click", "selector": "#other"}]}])
+        # The first state with steps; its query wins key by key; a check's
+        # entry replaces the plain address of the same page.
+        self.assertEqual(us.opened(t), [{
+            "path": "sample-portal/orders.html", "search": "?id=o2&edit=1", "hash": "", "label": "Notes tab, add dialog",
+            "steps": [{"t": "click", "sel": ".tab[data-pane='notes']"}, {"t": "input", "sel": "#q", "value": "late"},
+                      {"t": "click", "sel": "#all"}]}])
+        # No state with steps: the address alone. A later tool call does not undo it.
+        us.note_check(t, "sample-portal/list.html", "role=manager", None)
+        t = us.feed(t, "agent", {"type": "tool_use", "input": {"url": "/source/sample-portal/orders.html?id=o7"}})
+        self.assertEqual([(o["path"], o["search"], len(o.get("steps") or [])) for o in us.opened(t)],
+                         [("sample-portal/orders.html", "?id=o2&edit=1", 3), ("sample-portal/list.html", "?role=manager", 0)])
+        us.note_check(t, "source/sample-portal/.detached-n1-a.html", "id=1", None)
+        us.note_check(t, "source/sample-portal/styles.css", "id=1", None)
+        self.assertEqual(len(us.opened(t)), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

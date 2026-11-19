@@ -84725,9 +84725,10 @@ function updatedScreenPin(screen) {
 }
 // The screens of one turn: the ones the agent named (with their state), then
 // any other page the turn wrote, shown as a fresh load.
-// A page with no state of its own opens at the address the turn's own checks
-// loaded it at (`opened`, /__runs openedScreens: the last address per page,
-// oldest first), so a page that reads a record from its query shows it.
+// A page with no state of its own opens where the turn's own checks loaded
+// it (`opened`, /__runs openedScreens: the last address per page, oldest
+// first, with the steps of the state a check was scoped to), so a page that
+// reads a record from its query shows it, on the tab or dialog that changed.
 function updatedScreensMerge(declared, touched, opened) {
   const out = [], named = new Set();
   const seen = Array.isArray(opened) ? opened : [];
@@ -84741,7 +84742,12 @@ function updatedScreensMerge(declared, touched, opened) {
   const push = (sc) => {
     if (!sc.search && !sc.hash && !sc.steps.length) {
       const o = at(sc.page);
-      if (o) { sc.search = o.search || ""; sc.hash = o.hash || ""; }
+      if (o) {
+        sc.search = o.search || ""; sc.hash = o.hash || "";
+        // A check's scoped state: the tab, dialog or panel the change is in.
+        if (Array.isArray(o.steps) && o.steps.length) sc.steps = o.steps;
+        if (!sc.label && o.label) sc.label = String(o.label);
+      }
     }
     out.push(sc);
   };

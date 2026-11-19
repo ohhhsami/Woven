@@ -93,7 +93,8 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
       opened: updatedScreensMerge([{ page: 'source/sample/a.html', label: 'A', steps: [{ t: 'click', sel: '#x' }] }, { page: 'source/sample/c.html', label: 'C' }],
         ['source/sample/b.html', 'source/sample/d.html'],
         [{ path: 'sample/b.html', search: '?id=1', hash: '' }, { path: 'a.html', search: '?no=1', hash: '' }, { path: 'c.html', search: '', hash: '#tab' },
-          { path: 'b.html', search: '?id=2', hash: '' }, { path: 'xb.html', search: '?id=3', hash: '' }]).map(s => s.page.slice('source/sample/'.length) + s.search + s.hash),
+          { path: 'b.html', search: '?id=2', hash: '' }, { path: 'xb.html', search: '?id=3', hash: '' },
+          { path: 'sample/d.html', search: '?id=4', hash: '', label: 'Details tab', steps: [{ t: 'click', sel: '#tab-d' }] }]).map(s => s.page.slice('source/sample/'.length) + s.search + s.hash + (s.steps.length ? '+' + s.steps[0].sel + '|' + s.label : '')),
       // A long title wraps: the header takes the height it needs.
       tall: (() => {
         const plan = updatedScreensPlan({ nodes: [{ id: 'p', kind: 'prototype', prototype: 'sample', x: 0, y: 0, w: 720, h: 450 }], wb: [] },
@@ -112,7 +113,7 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
       streaming: parseQuestionForms('Done.\n<updated-screens>\n[{"page":"source/sample/or').segments.map(s => s.kind),
     }));
     assert.deepEqual(rules.pages, ['source/sample/a.html', 'source/sample/sub/b.html', null, null, null, null, null], 'only prototype pages count');
-    assert.deepEqual(rules.opened, ['a.html', 'c.html#tab', 'b.html?id=2', 'd.html'], 'a stateless page takes the last address the turn opened it at, a named state keeps its own');
+    assert.deepEqual(rules.opened, ['a.html+#x|A', 'c.html#tab', 'b.html?id=2', 'd.html?id=4+#tab-d|Details tab'], 'a stateless page takes the last address the turn opened it at, a named state keeps its own');
     assert.ok(rules.tall.headH >= 60 && rules.tall.gap === 20 && rules.tall.frame === 8, 'a wrapped header pushes the label and frame down: ' + JSON.stringify(rules.tall));
     assert.deepEqual(rules.merged.map(s => s.page + ':' + s.declared), ['source/sample/a.html:true', 'source/sample/b.html:false'], 'named screens first, then other written pages');
     assert.deepEqual(rules.missing, ['source/sample/index.html+steps', 'source/sample/b.html']);
@@ -201,7 +202,7 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
     assert.equal(await page.locator(card + ' iframe.aab-live-frame').evaluate(f => f.contentDocument.querySelector('#app').textContent.trim()), 'Add order Rush', 'what was there before the write is not drawn again');
     assert.equal(await page.locator('iframe[data-wf-render]').count(), 0, 'the hidden reading frame is removed');
     assert.equal((await board()).nodes.length, 2, 'nothing is added while the turn runs');
-    runs = [run({ touchedPaths: touched, turnDone: true, turnsCompleted: 1, updatedScreens: [ordersState], openedScreens: [{ path: 'sample/settings.html', search: '?tab=billing', hash: '' }] })];
+    runs = [run({ touchedPaths: touched, turnDone: true, turnsCompleted: 1, updatedScreens: [ordersState], openedScreens: [{ path: 'sample/settings.html', search: '?tab=billing', hash: '', label: 'Billing, plan dialog', steps: [{ t: 'click', sel: '#open-plan' }] }] })];
     await page.waitForFunction(() => window.fixtureData.nodes.length === 4, null, { timeout: 8000 })
       .catch(async () => assert.fail('two frames are added: ' + JSON.stringify((await board()).nodes.map(n => n.id))));
     const after = await board();
@@ -210,9 +211,10 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
     assert.deepEqual(added[0].lockedState.steps, ordersState.steps, 'the named state is the pin');
     assert.equal(added[0].lockedState.search, '?role=manager');
     assert.equal(added[1].lockedState.search, '?tab=billing', 'a page the agent did not name is pinned where the turn opened it');
+    assert.deepEqual(added[1].lockedState.steps, [{ t: 'click', sel: '#open-plan' }], 'with the steps of the state its check was scoped to');
     assert.ok(added.every(n => /^n[0-9a-z]+$/.test(n.id) && n.kind === 'prototype' && n.prototype === 'sample' && n.w === 720 && n.h === 450), 'frames copy the size of the frame they sit beside');
     assert.deepEqual(after.wb.map(it => it.type + ':' + it.text),
-      ['text:Updated screens: Tidy the orders flow', 'text:Orders, new order tab (orders.html)', 'text:settings.html'], 'a header and one label per frame, as whiteboard items');
+      ['text:Updated screens: Tidy the orders flow', 'text:Orders, new order tab (orders.html)', 'text:Billing, plan dialog (settings.html)'], 'a header and one label per frame, as whiteboard items');
     // Arranged: one row, labels above their frames, nothing on top of what was there.
     assert.equal(added[0].y, added[1].y, 'one row');
     assert.equal(added[1].x - added[0].x, 720 + 60, 'even spacing');
