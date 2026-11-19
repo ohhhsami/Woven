@@ -110074,9 +110074,13 @@ function useWorkflowWorkingPaths(onTurnEnd) {
           st.ending = false;
           const fresh = touched.filter(p => !st.handled.has(p));
           for (const p of fresh) st.handled.add(p);
+          // A page another thread wrote while this one was at work is that
+          // thread's screen, not this one's (/__runs sharedPaths).
+          const shared = new Set(Array.isArray(run.sharedPaths) ? run.sharedPaths : []);
+          const mine = fresh.filter(p => !shared.has(p));
           const screens = Array.isArray(run.updatedScreens) ? run.updatedScreens : [];
-          if ((fresh.length || screens.length) && onTurnEndRef.current) {
-            try { onTurnEndRef.current({ runId: run.runId, turn: run.turnsCompleted || 0, title: run.title || "", touched: fresh, screens, opened: Array.isArray(run.openedScreens) ? run.openedScreens : [] }); } catch {}
+          if ((mine.length || screens.length) && onTurnEndRef.current) {
+            try { onTurnEndRef.current({ runId: run.runId, turn: run.turnsCompleted || 0, title: run.title || "", touched: mine, screens, opened: Array.isArray(run.openedScreens) ? run.openedScreens : [] }); } catch {}
           }
         }
         first = false;

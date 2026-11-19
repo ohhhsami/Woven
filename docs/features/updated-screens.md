@@ -32,7 +32,7 @@ A page check also says which state the change shows in. `/__qa/run` hands its pa
 
 ## The canvas
 
-`useWorkflowWorkingPaths(onTurnEnd)` already polls `/__runs`. It reports each finished turn once, one poll after the run stops being live: `{ runId, turn, title, touched, screens }`. `touched` holds only the paths that turn added. A run first seen already finished is history and reports nothing. Scratchpad boards take none.
+`useWorkflowWorkingPaths(onTurnEnd)` already polls `/__runs`. It reports each finished turn once, one poll after the run stops being live: `{ runId, turn, title, touched, screens }`. `touched` holds only the paths that turn added. The file watcher gives a changed file to every run mid-turn in the project, so with two threads at work each one also carries the other's pages: `/__runs` names those apart as `sharedPaths` (paths a run has only from the watcher and another run of the project wrote with its own tool calls, `_runs_shared_paths` in `editor/serve.py`), and they are left out of `touched`. A run first seen already finished is history and reports nothing. Scratchpad boards take none.
 
 The surface (`turnEndRef` in `WorkflowSurface`) then:
 

@@ -23,6 +23,8 @@ const files = new Map([
     + '<p id="role"></p><script>document.getElementById("tab-b").onclick=()=>{document.getElementById("panel-a").classList.remove("on");document.getElementById("panel-b").classList.add("on");};'
     + 'document.getElementById("role").textContent=new URLSearchParams(location.search).get("role")||"none";</script>')],
   ['source/sample/settings.html', doc('<h1 id="settings">Settings</h1>')],
+  // A page a sibling thread writes while this one is at work.
+  ['source/sample/reports.html', doc('<h1 id="reports">Reports</h1>')],
   // Not a page: a partial another page loads.
   ['source/sample/partial.html', '<div class="row">partial</div>'],
 ]);
@@ -250,6 +252,19 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
     const again = await board();
     assert.equal(again.nodes.length, 4, 'a state already on the board is not added again');
     assert.equal(again.wb.length, 3);
+
+    // 4b. Two threads at work: the file watcher gives each the other's page.
+    // The thread that did not write it adds no frame for it.
+    const sibling = (over) => run(Object.assign({ runId: 'run-2', title: 'Rename a helper' }, over));
+    const base = run({ touchedPaths: touched, turnDone: true, turnsCompleted: 2, updatedScreens: [ordersState] });
+    const theirs = ['source/sample/app.js', 'source/sample/reports.html'];
+    runs = [base, sibling({ touchedPaths: theirs })];
+    await wait(1800);
+    runs = [base, sibling({ touchedPaths: theirs, sharedPaths: ['source/sample/reports.html'], turnDone: true, turnsCompleted: 1 })];
+    await wait(4000);
+    const shared = await board();
+    assert.equal(shared.nodes.length, 4, 'a page only a sibling thread wrote adds no frame');
+    assert.equal(shared.wb.length, 3);
 
     if (process.env.WOVEN_QA_OUTPUT) await page.screenshot({ path: process.env.WOVEN_QA_OUTPUT, clip: { x: 30, y: 40, width: 1340, height: 480 } });
 

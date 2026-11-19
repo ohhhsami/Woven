@@ -10621,6 +10621,27 @@ def _file_watcher_attribute_to_runs(project_root: str, rels) -> None:
         except Exception:
             continue
 
+def _runs_shared_paths(state, states) -> list:
+    """Paths `state` holds only because the file watcher saw them change
+    while it was mid-turn, and that ANOTHER run of the same project wrote
+    with its own tool calls. The watcher gives a changed file to every run
+    mid-turn, so with two threads at work each one also carries the other's
+    pages. The worker badge wants that union; a thread's list of the screens
+    it changed does not, so /__runs names these apart (`sharedPaths`)."""
+    try:
+        own = set(getattr(state, "own_paths", None) or ())
+        mine = [p for p in list(state.touched_paths) if p not in own]
+        if not mine:
+            return []
+        theirs = set()
+        for other in states:
+            if other is state or other.project_id != state.project_id:
+                continue
+            theirs.update(getattr(other, "own_paths", None) or ())
+        return [p for p in mine if p in theirs]
+    except Exception:
+        return []
+
 def _file_watcher_loop():
     """Daemon-thread main loop. Polls every project at
     FILE_WATCHER_INTERVAL_SEC. First pass per project seeds a baseline
@@ -12891,6 +12912,10 @@ class RunState:
                  # MultiEdit/NotebookEdit, plus what the file watcher sees
                  # change mid-turn). Drives the canvas worker badge.
                  "touched_paths",
+                 # The subset of touched_paths this run wrote with its own
+                 # tool calls. A path only the watcher gave it may be another
+                 # run's write (see _runs_shared_paths).
+                 "own_paths",
                  # daemon-side build-chain. Ordered node ids to
                  # auto-dispatch after THIS node completes cleanly (set from
                  # the /run `chain` query param). See __init__ for the full
@@ -13114,6 +13139,7 @@ class RunState:
         # whitelist as `modifying`; _file_watcher_attribute_to_runs adds the
         # files a shell edit changed, which no tool call names.
         self.touched_paths: list = []
+        self.own_paths: set = set()
         # Set by /__workflow/node/<id>/run?parent=<runId> (and carried down an
         # auto-chain) so a stalled child can be reported UP to whoever is
         # waiting on it. None for a run nobody dispatched.
@@ -15739,6 +15765,8 @@ def _drain_stdout_body(state: "RunState") -> None:
                             _rel = None
                         if _rel and not _rel.startswith("..") and _rel not in state.touched_paths:
                             state.touched_paths.append(_rel)
+                        if _rel and not _rel.startswith(".."):
+                            state.own_paths.add(_rel)
                         # What that write holds, for the avatar's preview.
                         try:
                             _run_writing_set(state, ev.get("id"), _fp, write_outline.outline(ev.get("name"), _inp), "",
@@ -38681,6 +38709,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                 "activitySeq": activity_seq,
                 "modifying": s.modifying,
                 "touchedPaths": list(s.touched_paths),
+                "sharedPaths": _runs_shared_paths(s, states),
                 "updatedScreens": list((getattr(s, "updated_screens", None) or {}).get("screens") or []),
                 "openedScreens": updated_screens.opened(getattr(s, "updated_screens", None)),
                 "writing": (getattr(s, "writing", None) if not (s.done or s.turn_done) else None),
