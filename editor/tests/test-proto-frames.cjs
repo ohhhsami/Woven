@@ -223,6 +223,25 @@ const server = http.createServer(async (req, res) => {
       return d && d.querySelector('meta[name="woven-authoring"]') && d.getElementById('out').textContent === 'Saved for Ada';
     }, null, { timeout: 8000 }).catch(() => assert.fail('a refreshed frame comes back on its pinned screen'));
     await veiled('Refresh', 'remount');
+    // A second change that comes while the first reload is still landing: the
+    // veil stays up until the LAST reload has drawn.
+    await page.evaluate(p => {
+      const fire = () => window.dispatchEvent(new CustomEvent('th:asset-refresh', { detail: { paths: [p] } }));
+      let again = true;
+      const mo = new MutationObserver(list => {
+        for (const m of list) if (again && m.attributeName === 'srcdoc' && m.target.getAttribute('data-prototype-id') === 'proto-one' && m.target.hasAttribute('srcdoc')) { again = false; mo.disconnect(); fire(); }
+      });
+      mo.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['srcdoc'] });
+      fire();
+    }, from);
+    await page.waitForFunction(() => window.__veilLog.filter(x => x === 'remount').length >= 2 && window.__veilLog.includes('leaving') && !document.querySelector('.workflow-node-iframe-ghost'), null, { timeout: 12000 })
+      .catch(() => assert.fail('two refreshes in a row both reload the frame'));
+    const burst = await page.evaluate(() => window.__veilLog.splice(0));
+    assert.ok(burst.indexOf('leaving') > burst.lastIndexOf('remount'), 'the veil stays up across both reloads (' + burst.join(' ') + ')');
+    await page.waitForFunction(() => {
+      const d = document.querySelector('iframe[data-prototype-id="proto-one"]').contentDocument;
+      return d && d.querySelector('meta[name="woven-authoring"]') && d.getElementById('out').textContent === 'Saved for Ada';
+    }, null, { timeout: 8000 });
     // An HTML asset node reloads under the same veil when its file changes.
     await page.frameLocator('iframe[data-asset-id="asset-one"]').locator('#w').waitFor();
     await page.evaluate(() => {

@@ -21425,7 +21425,7 @@ function wfPointDropAtt(tk, n, kind, item) {
    attachment in the message box. Placed on events and a slow timer, never
    per frame. */
 const POINT_NOTE_W = 300;
-function PointNoteBox({ point, threadKey, addBusy, onAttach, onUpload, onScratchpad, onPasteImage, onRamble, onSide, onSend, canSend, onDone, flushRef }) {
+function PointNoteBox({ point, threadKey, addBusy, onAttach, onUpload, onScratchpad, onPasteImage, onRamble, onSide, onSend, canSend, enterSends, onDone, flushRef }) {
   const WP = window.WovenPoints;
   const [draft, setDraft] = useState(point.note || "");
   const draftRef = useRef(draft);
@@ -21554,7 +21554,11 @@ function PointNoteBox({ point, threadKey, addBusy, onAttach, onUpload, onScratch
     if (e.key !== "Enter" || e.shiftKey) return;
     e.preventDefault();
     if (e.altKey) { if (onSide && draft.trim()) { flush(); onSide(point.n); } return; }
-    if (e.metaKey || e.ctrlKey) { if (canSend) { flush(); onSend(); } return; }
+    // With the chat closed there is no message box to go back to, so a
+    // plain Enter on a written note sends it: nobody should have to open the
+    // chat only to press Send.
+    const direct = !!(enterSends && enterSends() && draft.trim());
+    if (e.metaKey || e.ctrlKey || direct) { if (canSend) { flush(); onSend(); } return; }
     done(true);
   };
   const fileChip = (kind, x, icon) => html`
@@ -21624,9 +21628,9 @@ function PointNoteBox({ point, threadKey, addBusy, onAttach, onUpload, onScratch
           <button type="button" className="chat-composer-ramble" title="Ramble - talk the note" aria-label="Ramble into this note"
             onClick=${() => { flush(); onRamble(point.n); }}><${Icon.Wave}/></button>
         `}
-        <button type="button" className="chat-composer-attach wf-point-note-keep" title="Keep note  Enter" aria-label="Keep note"
+        <button type="button" className="chat-composer-attach wf-point-note-keep" title=${enterSends && enterSends() ? "Keep note" : "Keep note  Enter"} aria-label="Keep note"
           onClick=${() => done(true)}><${Icon.Check}/></button>
-        <button type="button" className="chat-composer-send" disabled=${!canSend} title="Send message  ⌘/Ctrl+Enter" aria-label="Send message"
+        <button type="button" className="chat-composer-send" disabled=${!canSend} title=${enterSends && enterSends() ? "Send message  Enter" : "Send message  ⌘/Ctrl+Enter"} aria-label="Send message"
           onClick=${() => { flush(); onSend(); }}><${Icon.ArrowUp}/></button>
       </div>
     </div>
@@ -24131,6 +24135,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
           onRamble=${side ? null : ramblePoint}
           onSide=${onSide && !side ? sidePoint : null}
           onSend=${send} canSend=${canSend}
+          enterSends=${() => !!(taRef.current && taRef.current.closest(".workflow-left-chat.is-hidden"))}
           onDone=${pointNoteDone} flushRef=${pointNoteFlushRef}/>
       `}
       ${pointHover && !(editingPoint && editingPoint.n === pointHover.n) && WP && pointThreadKey && WP.get(pointThreadKey, pointHover.n) && html`
@@ -67124,6 +67129,21 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
               wfPointSwallowGesture([window], () => { if (made) wfPointEndOneShot(mode0); });
               return;
             }
+            // A press on the canvas takes the keyboard from a field OUTSIDE
+            // it (the chat composer in the left panel, a side panel input).
+            // Node handles and whiteboard items preventDefault their press to
+            // start a drag, which also skips the browser's focus shift: the
+            // caret stayed in that field, so Delete, the arrows and Cmd+D went
+            // to it and never reached the selection - nodes and whiteboard
+            // items alike. Fields inside the canvas keep their own rules.
+            if (e.button === 0 && e.currentTarget.contains(e.target)) {
+              const ae = document.activeElement;
+              const aeTag = ae ? (ae.tagName || "").toLowerCase() : "";
+              if (ae && ae !== document.body && !e.currentTarget.contains(ae)
+                  && (aeTag === "input" || aeTag === "textarea" || aeTag === "select" || ae.isContentEditable)) {
+                try { ae.blur(); } catch {}
+              }
+            }
             // Whiteboard resize/endpoint handles own their events in BOTH
             // modes (they're visible whenever a wb item is selected).
             if (e.target.closest(".workflow-wb-handle, .workflow-group-handle")) return;
@@ -84846,7 +84866,13 @@ const wfIsBackKey = (e) => e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey &
 // already up is kept, so a burst of refreshes shows one fade. `unveilSoon`
 // is called when the new screen has arrived. Used by prototype frames and
 // HTML asset nodes; whiteboard items have no live frame.
-function useFrameVeil(frameRef) {
+// `blockRef` (optional): while it holds true, a reload is asked for but has
+// not started, so an arrival is the OLD load finishing and must not lift the
+// veil. Without it, a second change that came while the first reload was
+// still landing left the second reload bare.
+// A veil never outlives this: a page that never finishes must not stay covered.
+const VEIL_CAP_MS = 10000;
+function useFrameVeil(frameRef, blockRef) {
   const ghostRef = useRef(null);      // { el, ready, timer, gone }
   const genRef = useRef(0);
   const unveil = useCallback(() => {
@@ -84862,14 +84888,14 @@ function useFrameVeil(frameRef) {
   // in that moment (the next refresh) stays up.
   const unveilSoon = useCallback((ms) => {
     const gen = genRef.current;
-    setTimeout(() => { if (genRef.current === gen) unveil(); }, ms == null ? 90 : ms);
-  }, [unveil]);
+    setTimeout(() => { if (genRef.current === gen && !(blockRef && blockRef.current)) unveil(); }, ms == null ? 90 : ms);
+  }, [unveil, blockRef]);
   const veil = useCallback(() => {
     genRef.current++;
     const cur = ghostRef.current;
     if (cur) {
       clearTimeout(cur.timer);
-      cur.timer = setTimeout(unveil, 4000);
+      cur.timer = setTimeout(unveil, VEIL_CAP_MS);
       return cur.ready;
     }
     const f = frameRef.current;
@@ -84884,7 +84910,7 @@ function useFrameVeil(frameRef) {
     el.style.width = f.offsetWidth + "px";
     el.style.height = f.offsetHeight + "px";
     el.style.transform = f.style.transform;
-    const g = { el, gone: false, timer: setTimeout(unveil, 4000), ready: null };
+    const g = { el, gone: false, timer: setTimeout(unveil, VEIL_CAP_MS), ready: null };
     g.ready = made.ready.then((ok) => { if (ok && !g.gone) el.setAttribute("data-shown", "true"); });
     ghostRef.current = g;
     f.parentNode.appendChild(el);
@@ -84953,10 +84979,13 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
   // Babel-transpiled <script type="text/babel"> blocks.
   const [nonce, setNonce] = useState(0);
   // Swap veil (see useFrameVeil): refresh, Play and Edit run under it.
-  const { veil, unveilSoon } = useFrameVeil(iframeRef);
+  const refreshPendingRef = useRef(false);   // a remount is asked for and has not happened yet
+  const { veil, unveilSoon } = useFrameVeil(iframeRef, refreshPendingRef);
+  useEffect(() => { refreshPendingRef.current = false; }, [nonce]);
   // Reload the frame (a remount) under the veil.
   const refreshFrame = useCallback(() => {
     const go = () => setNonce(n => n + 1);
+    refreshPendingRef.current = true;
     veil().then(go, go);
   }, [veil]);
   // A remount (new nonce) loads the frame's CURRENT pin. Between remounts the
@@ -85740,7 +85769,7 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
         window.dispatchEvent(new Event("th:pick-hosts-changed"));
         // The authoring copy follows and lifts the veil when it lands. A frame
         // nothing isolates (an embedded canvas) lifts it here instead.
-        unveilSoon(1200);
+        unveilSoon(3000);
       });
     };
     f.addEventListener("load", arrive);
@@ -88999,13 +89028,15 @@ function WorkflowAssetNode({ node, zoom, orphaned, selected, onSelect, replaceTa
   const lottieIframeRef = useRef(null);    // lottie player iframe ref
   const htmlIframeRef = useRef(null);      // html-asset iframe ref (device-class probe)
   // A refresh of an HTML asset reloads its frame under the swap veil.
-  const { veil: veilHtml, unveil: unveilHtml, unveilSoon: unveilHtmlSoon } = useFrameVeil(htmlIframeRef);
+  const htmlRefreshPendingRef = useRef(false);   // a reload is asked for and has not happened yet
+  const { veil: veilHtml, unveil: unveilHtml, unveilSoon: unveilHtmlSoon } = useFrameVeil(htmlIframeRef, htmlRefreshPendingRef);
   // thumbState: "ok" → render normally; "missing" → render a placeholder
   // (file doesn't exist yet - typical for a fresh user-created asset awaiting
   // its first Run). Resets whenever path or bust changes so a successful Run
   // un-flags it automatically.
   const [thumbState, setThumbState] = useState("ok");
   useEffect(() => { setThumbState("ok"); }, [node.path, bust]);
+  useEffect(() => { htmlRefreshPendingRef.current = false; }, [bust]);
   // Transparent-background detection - flips to true once an image thumb loads
   // and its border ring reads as fully transparent (a cutout). When true the
   // body drops its checkerboard and shows the asset on a transparent ground.
@@ -89406,6 +89437,7 @@ function WorkflowAssetNode({ node, zoom, orphaned, selected, onSelect, replaceTa
         if (pendingForNode > 0) return;
       } catch {}
       const go = () => setBust(b => b + 1);
+      htmlRefreshPendingRef.current = true;
       veilHtml().then(go, go);
     };
     window.addEventListener("th:asset-refresh", handler);

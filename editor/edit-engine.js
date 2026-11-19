@@ -193,7 +193,7 @@
     const el = root.document.createElement('iframe');
     el.setAttribute('aria-hidden', 'true'); el.tabIndex = -1;
     const ready = new Promise(resolve => {
-      const timer = setTimeout(() => resolve(false), 1500);
+      const timer = setTimeout(() => resolve(false), 3000);   // a heavy page on a busy canvas draws slowly
       el.addEventListener('load', () => {
         clearTimeout(timer);
         try { hydrate(el.contentDocument, taken.anims, true); } catch {}
