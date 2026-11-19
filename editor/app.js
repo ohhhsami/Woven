@@ -44895,7 +44895,8 @@ function installPickOverlay(iframeEl, onPick, opts = {}) {
   style.textContent = `
     .th-pick-hover    { outline: 2px solid #3b82f6 !important; outline-offset: -2px !important; cursor: crosshair !important; }
     .th-pick-selected { outline: 2px solid #ef4444 !important; outline-offset: -2px !important; }
-    body.th-pick-mode, body.th-pick-mode * { cursor: crosshair !important; user-select: none !important; }
+    body.th-pick-mode, body.th-pick-mode * { user-select: none !important; }
+    body.th-pick-mode:not(.th-pick-press), body.th-pick-mode:not(.th-pick-press) * { cursor: crosshair !important; }
     .th-inspect-overlay { position: fixed !important; pointer-events: none !important; z-index: 2147483646 !important; box-sizing: border-box !important; margin: 0 !important; padding: 0 !important; border: 0 !important; }
     .th-inspect-pad  { background: rgba(94, 199, 124, 0.32) !important; }
     .th-inspect-gap  { background: rgba(247, 91, 199, 0.32) !important; }
@@ -45026,8 +45027,28 @@ function installPickOverlay(iframeEl, onPick, opts = {}) {
     onRelocate: opts.onRelocate,
     onStart: () => { if (currentHover) { currentHover.classList.remove("th-pick-hover"); currentHover = null; } clearInspectOverlays(); },
   }) : null;
+  // Shift held on a frame that takes real presses: the page reads as the
+  // running page (its own cursors, no pick outline) until Shift is let go.
+  let pressHeld = false, lastOver = null;
+  const setPress = (on) => {
+    on = !!(on && opts.onPress);
+    if (on === pressHeld) return;
+    pressHeld = on;
+    doc.body.classList.toggle("th-pick-press", on);
+    if (on) {
+      if (currentHover) { currentHover.classList.remove("th-pick-hover"); currentHover = null; }
+      try { WovenComponents.tint(doc, null); } catch {}
+      clearInspectOverlays();
+    } else if (lastOver && lastOver.isConnected) {
+      onMove({ target: lastOver, shiftKey: false });
+    }
+  };
   const onMove = (e) => {
     const t = e.target;
+    lastOver = t && t.nodeType === 1 ? t : null;
+    // The move knows the key's state even when the key went down elsewhere.
+    setPress(e.shiftKey);
+    if (pressHeld) return;
     if (isChrome(t)) {
       if (currentHover) { currentHover.classList.remove("th-pick-hover"); currentHover = null; }
       return;
@@ -45084,7 +45105,15 @@ function installPickOverlay(iframeEl, onPick, opts = {}) {
     cmdHeld = false;
     clearInspectOverlays();
   };
-  const onBlurClear = () => { cmdHeld = false; clearInspectOverlays(); };
+  const onBlurClear = () => { cmdHeld = false; clearInspectOverlays(); setPress(false); };
+  // Shift typed into a text field is a capital letter, not a press.
+  const isTyping = (t) => {
+    const tag = (t && t.tagName || "").toLowerCase();
+    return tag === "input" || tag === "textarea" || tag === "select" || !!(t && t.isContentEditable);
+  };
+  const onShiftDown = (e) => { if (e.key === "Shift" && !isTyping(e.target)) setPress(true); };
+  const onShiftUp = (e) => { if (e.key === "Shift") setPress(false); };
+  const onLeave = () => { lastOver = null; };
   // ` / ~ exits selection mode from INSIDE the iframe too. A keydown in a
   // same-origin child document never reaches the editor window's listener,
   // so without this the toggle would be one-way whenever focus had drifted
@@ -45106,6 +45135,13 @@ function installPickOverlay(iframeEl, onPick, opts = {}) {
   if (win) win.addEventListener("blur", onBlurClear);
   try { window.addEventListener("keydown", onKeyDown, true); } catch {}
   try { window.addEventListener("keyup", onKeyUp, true); } catch {}
+  if (opts.onPress) {
+    doc.addEventListener("keydown", onShiftDown, true);
+    doc.addEventListener("keyup", onShiftUp, true);
+    doc.documentElement.addEventListener("mouseleave", onLeave);
+    try { window.addEventListener("keydown", onShiftDown, true); } catch {}
+    try { window.addEventListener("keyup", onShiftUp, true); } catch {}
+  }
   try { window.addEventListener("blur", onBlurClear); } catch {}
   return () => {
     try {
@@ -45121,10 +45157,15 @@ function installPickOverlay(iframeEl, onPick, opts = {}) {
       try { window.removeEventListener("keydown", onKeyDown, true); } catch {}
       try { window.removeEventListener("keyup",   onKeyUp,   true); } catch {}
       try { window.removeEventListener("blur",    onBlurClear); } catch {}
+      doc.removeEventListener("keydown", onShiftDown, true);
+      doc.removeEventListener("keyup", onShiftUp, true);
+      doc.documentElement.removeEventListener("mouseleave", onLeave);
+      try { window.removeEventListener("keydown", onShiftDown, true); } catch {}
+      try { window.removeEventListener("keyup", onShiftUp, true); } catch {}
       clearInspectOverlays();
       doc.querySelectorAll(".th-pick-hover").forEach(el => el.classList.remove("th-pick-hover"));
       doc.querySelectorAll(".th-pick-selected").forEach(el => el.classList.remove("th-pick-selected"));
-      doc.body.classList.remove("th-pick-mode");
+      doc.body.classList.remove("th-pick-mode", "th-pick-press");
       style.remove();
     } catch {}
   };
@@ -45632,7 +45673,7 @@ function pickSerializeClean(doc) {
     clone.querySelectorAll("[data-th-pick-style]").forEach(s => s.remove());
     // Strip the pick-mode marker class from the body clone.
     const bodyClone = clone.querySelector("body");
-    if (bodyClone) bodyClone.classList.remove("th-pick-mode");
+    if (bodyClone) bodyClone.classList.remove("th-pick-mode", "th-pick-press");
     // Strip per-element highlight classes everywhere in the clone.
     clone.querySelectorAll(".th-pick-hover, .th-pick-selected").forEach(el => {
       el.classList.remove("th-pick-hover");
@@ -58393,7 +58434,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
           let doc;
           try { doc = ifr.contentDocument; } catch { return; }
           if (!doc) return;
-          try { doc.body && doc.body.classList && doc.body.classList.remove("th-pick-mode"); } catch {}
+          try { doc.body && doc.body.classList && doc.body.classList.remove("th-pick-mode", "th-pick-press"); } catch {}
           try { doc.querySelectorAll(".th-pick-hover, .th-pick-selected").forEach(el => {
             el.classList.remove("th-pick-hover");
             el.classList.remove("th-pick-selected");
