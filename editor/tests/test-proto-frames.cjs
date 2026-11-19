@@ -288,6 +288,53 @@ const server = http.createServer(async (req, res) => {
     assert.notEqual(apart[0], apart[1], 'a frame in another state has its own session');
     if (shot) await page.screenshot({ path: path.join(shot, 'proto-frames-rest.png') });
 
+    // 7b. Shortcuts on the selected frame. Shift+click presses the element for
+    //     real and comes back to Edit on the result; Shift+Backspace goes back
+    //     to the screen before; the backtick key switches Play and Edit.
+    const oneNode = page.locator('.workflow-node[data-node-id="proto-one"]');
+    if (await oneNode.getAttribute('data-selected') !== 'true') await oneNode.click({ position: { x: 360, y: 300 } });
+    const restOn = (panel, why) => page.waitForFunction((id) => {
+      const d = document.querySelector('iframe[data-prototype-id="proto-one"]').contentDocument;
+      return d && d.querySelector('meta[name="woven-authoring"]') && getComputedStyle(d.getElementById(id)).display === 'block';
+    }, panel, { timeout: 9000 }).catch(() => assert.fail(why));
+    const pinOne = async () => (await page.evaluate(() => window.fixtureData.nodes))[0].lockedState;
+    const before = await pinOne();
+    const nodeCount = (await page.evaluate(() => window.fixtureData.nodes)).length;
+    await page.evaluate(() => {
+      window.__played = false;
+      new MutationObserver(() => { if (document.querySelector('.workflow-node[data-node-id="proto-one"]').getAttribute('data-playing') === 'true') window.__played = true; })
+        .observe(document.querySelector('.workflow-node[data-node-id="proto-one"]'), { attributes: true, attributeFilter: ['data-playing'] });
+    });
+    const tabB = await one.locator('#tab-b').boundingBox();
+    await page.keyboard.down('Shift');
+    await page.mouse.click(tabB.x + tabB.width / 2, tabB.y + tabB.height / 2);
+    await page.keyboard.up('Shift');
+    await restOn('panel-b', 'Shift+click presses the tab for real and rests on the result');
+    const pressed = await pinOne();
+    assert.equal(pressed.steps.length, before.steps.length + 1, 'the press is one more step in the pin');
+    assert.equal(pressed.steps[pressed.steps.length - 1].sel, '#tab-b');
+    assert.equal(await one.locator('.th-pick-selected').count(), 0, 'Shift+click picks nothing');
+    assert.equal(await page.evaluate(() => window.__played), false, 'the strip never flips to Play for a press');
+    assert.equal(await one.locator('#agree').evaluate(n => n.checked), true, 'the rest of the screen is as it was');
+    await page.keyboard.press('Shift+Backspace');
+    await restOn('panel-a', 'Shift+Backspace goes back to the screen before');
+    assert.deepEqual(await pinOne(), before, 'the pin is the earlier one again');
+    assert.equal((await page.evaluate(() => window.fixtureData.nodes)).length, nodeCount, 'Shift+Backspace deletes nothing');
+    await page.waitForFunction(() => !document.querySelector('.workflow-node-iframe-ghost'));
+    await page.keyboard.press('`');
+    await page.waitForFunction(() => {
+      const d = document.querySelector('iframe[data-prototype-id="proto-one"]').contentDocument;
+      return document.querySelector('.workflow-node[data-node-id="proto-one"]').getAttribute('data-playing') === 'true'
+        && d && d.readyState === 'complete' && d.location.protocol !== 'about:' && d.getElementById('agree').checked;
+    }, null, { timeout: 8000 }).catch(() => assert.fail('the backtick key starts Play'));
+    await page.waitForTimeout(300);
+    // The page has the focus now, and not in a field (typing is left alone).
+    await page.evaluate(() => { const w = document.querySelector('iframe[data-prototype-id="proto-one"]').contentWindow; w.focus(); const a = w.document.activeElement; if (a && a.blur) a.blur(); });
+    await page.keyboard.press('`');
+    await restOn('panel-a', 'the backtick key pressed inside the playing page goes back to Edit');
+    assert.equal(await oneNode.getAttribute('data-playing'), 'false');
+    assert.deepEqual(await pinOne(), before, 'a Play that went nowhere keeps the pin');
+
     // 8. Detach: the second frame gets its own copy of the page. Its edits save
     //    into the copy, the original stays as it was until Apply.
     const twoNode = page.locator('.workflow-node[data-node-id="' + spun.id + '"]');

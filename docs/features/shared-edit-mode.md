@@ -105,6 +105,22 @@ Play. A veil that is already up is kept, so a burst of refreshes shows one
 fade. A frame the level of detail has hidden gets no veil. The veil is the
 `useFrameVeil` hook; an HTML asset node uses it too when its file changes.
 
+Three shortcuts work on the selected frame (or on the one frame that plays):
+
+- The backtick key switches Play and Edit. On other nodes it still toggles
+  selection mode, and it does so on a frame too while selection mode is on.
+- Shift+click presses the element for real: the pin is loaded as the live
+  page, its steps replay, the element is pressed there, and the screen that
+  follows is frozen and pinned, with the press as one more step. The strip
+  does not flip to Play, and the veil holds the old screen until the result
+  has drawn. A frame with unsaved edits does not press.
+- Shift+Delete or Shift+Backspace goes back: in Play to the page before, at
+  rest to the screen the frame was pinned to before (kept in memory, up to 30
+  screens, lost on reload). It never deletes the frame or a picked element.
+
+Keys pressed while the page has the focus are caught by a listener the frame
+puts in the page. A key typed in a field is left alone.
+
 The title bar holds the architecture views menu (user flow, information
 architecture, timeline and screen flows) and zoom, with the prototype tools.
 On a narrow frame the label and the device toggle go first, then that cluster

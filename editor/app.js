@@ -44768,7 +44768,7 @@ function installElementDrag(doc, frameEl, cfg) {
   };
   const onMouseDown = (e) => {
     swallowClick = false;   // a new press: only the click that ends a drag is swallowed
-    if (e.button !== 0 || e.metaKey || e.ctrlKey) return;
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
     // A drag starts on the selection or its handle. Option/Alt + drag takes
     // the element under the pointer straight away when that is not selected.
     const t = e.target, sel = cfg.selected();
@@ -45039,6 +45039,8 @@ function installPickOverlay(iframeEl, onPick, opts = {}) {
     try { const a = document.activeElement; if (a && a !== document.body && a.blur) a.blur(); } catch {}
     const t = e.target;
     if (!t || t === doc.body || t === doc.documentElement || isChrome(t)) return;
+    // Shift+click on a prototype frame is a real press on the page, not a pick.
+    if (e.shiftKey && opts.onPress) { try { opts.onPress(t); } catch (err) { console.error("[press]", err); } return; }
     if (currentHover) { currentHover.classList.remove("th-pick-hover"); currentHover = null; }
     doc.querySelectorAll(".th-pick-selected").forEach(el => el.classList.remove("th-pick-selected"));
     t.classList.add("th-pick-selected");
@@ -58244,6 +58246,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
               },
             }));
           }, {
+            onPress: ifr.hasAttribute("data-prototype-id") ? (el) => wfProtoKey(owningId, "press", el) : null,
             // A drag's drop: the same command and staging as the inspector.
             onRelocate: (el, anchor, position) => {
               try {
@@ -59811,6 +59814,10 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
         e.preventDefault(); e.stopPropagation();
         if (pickedElement) duplicatePickedElement();
         else flashPickOp("error", "Cmd+D: pick a target element first.");
+      } else if (wfIsBackKey(e) && wfProtoKeyTarget()) {
+        // Shift+Delete on a prototype frame goes back a screen; it never deletes.
+        wfProtoKey(wfProtoKeyTarget(), "back");
+        e.preventDefault(); e.stopPropagation();
       } else if (e.key === "Delete" || e.key === "Backspace") {
         if (pickedElement) { deletePickedElement(); e.preventDefault(); e.stopPropagation(); }
       }
@@ -59852,9 +59859,13 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
       // node (same toggle as its select badge). Bare key, no modifier, so
       // it never collides with the Cmd shortcuts below; the shifted twin is
       // accepted because ` and ~ are one physical key.
+      // On a prototype frame, which is editable at rest, the same key
+      // switches between Play and Edit instead.
       if (!cmd && !e.altKey && (e.key === "`" || e.key === "~")) {
         e.preventDefault();
-        togglePickMode();
+        let picking = false;
+        try { picking = !!window.__thPickModeNodeId; } catch {}
+        if (picking || !wfProtoKey(wfProtoKeyTarget(), "toggle")) togglePickMode();
         return;
       }
       // ── Layering: [ / ] restack the selected nodes one layer at a time;
@@ -59891,6 +59902,10 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
       // both modes). Cmd+C/V for wb items ride the native copy/paste
       // events (see the wb clipboard listeners) - crucially we must NOT
       // preventDefault Cmd+V, or the browser never emits the paste event.
+      if (wfIsBackKey(e) && wfProtoKeyTarget()) {
+        if (!e.defaultPrevented) { wfProtoKey(wfProtoKeyTarget(), "back"); e.preventDefault(); }
+        return;
+      }
       if (e.key === "Delete" || e.key === "Backspace") {
         if (deleteSelection() > 0) e.preventDefault();
         return;
@@ -84771,6 +84786,27 @@ function protoEditSummary(op, doc) {
   return { kind: KIND[op.type] || op.type, named, detail: clip(detail, 120) };
 }
 
+// ── Prototype frame shortcuts ───────────────────────────────────────────
+// ` toggles Play and Edit, Shift+Delete / Shift+Backspace goes back a screen,
+// Shift+click presses the element for real. The canvas key handlers and the
+// pick overlay find the frame and send it the action; the frame owns what
+// each one does (see `protoKeyRef` in WorkflowPrototypeNode).
+// The frame the keys go to: the one selected prototype frame, else the one
+// frame that is playing. Null when that is not a single frame.
+function wfProtoKeyTarget() {
+  const pick = (sel) => {
+    const list = document.querySelectorAll(sel);
+    return list.length === 1 ? list[0].getAttribute("data-node-id") : null;
+  };
+  return pick('.workflow-node-proto[data-selected="true"]') || pick('.workflow-node-proto[data-playing="true"]');
+}
+function wfProtoKey(nodeId, action, el) {
+  if (!nodeId) return false;
+  window.dispatchEvent(new CustomEvent("th:proto-key", { detail: { nodeId, action, el: el || null } }));
+  return true;
+}
+const wfIsBackKey = (e) => e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && (e.key === "Delete" || e.key === "Backspace");
+
 // ── Swap veil ───────────────────────────────────────────────────────────
 // Replacing a frame's document paints blank first, and a prototype frame does
 // it twice in a row (the live page, then its authoring copy). So a still
@@ -85558,6 +85594,10 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
   const replayingRef = useRef(null);     // the document whose pinned steps are replaying
   const playStartRef = useRef(null);     // address the playing document loaded at
   const pinLoadRef = useRef(true);       // the next load is a load OF the pin
+  const pressRef = useRef(null);         // a Shift+click on its way: { step, landing, timer }
+  const pinPastRef = useRef([]);         // pins this frame left, for Shift+Delete at rest
+  const protoKeyRef = useRef(null);      // (action, el) => void, set below
+  const finishPressRef = useRef(null);
   const [replayMiss, setReplayMiss] = useState(null);
   const setIframeEl = useCallback((el) => {
     iframeRef.current = el;
@@ -85574,6 +85614,21 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
       let win, doc;
       try { win = f.contentWindow; doc = f.contentDocument; } catch { return; }
       if (!win || !doc || !doc.body || doc.location.href === "about:blank") return;
+      // The frame's shortcuts, for a key pressed while the page has the focus
+      // (the editor's own key handlers never see it). Typing is left alone.
+      if (!doc.__wfKeys) {
+        doc.__wfKeys = true;
+        doc.addEventListener("keydown", (e) => {
+          if (!protoKeyRef.current) return;
+          const t = e.target;
+          const tag = (t && t.tagName || "").toLowerCase();
+          if (tag === "input" || tag === "textarea" || tag === "select" || (t && t.isContentEditable)) return;
+          const toggle = !e.metaKey && !e.ctrlKey && !e.altKey && (e.key === "`" || e.key === "~");
+          if (!toggle && !(wfIsBackKey(e) && !e.defaultPrevented)) return;
+          e.preventDefault(); e.stopPropagation();
+          protoKeyRef.current(toggle ? "toggle" : "back");
+        }, true);
+      }
       if (doc.querySelector('meta[name="woven-authoring"]')) {         // the authoring copy itself
         if (!playingRef.current) unveilSoon();                         // the screen to edit has landed
         return;
@@ -85605,7 +85660,17 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
         return rec;
       };
       // A playing page the user walked to: nothing to replay, record at once.
-      if (playingRef.current && !steps.length) { setReplayMiss(null); startRecording([]); unveilSoon(); return; }
+      const pressing = pressRef.current;
+      if (playingRef.current && !steps.length && !(pressing && !pressing.landing)) {
+        setReplayMiss(null);
+        startRecording([]);
+        if (pressing) {
+          // The press opened this page: once it has drawn, it is the result.
+          const done = () => { if (pressRef.current === pressing && f.contentDocument === doc) finishPressRef.current(); };
+          WovenSteps.settle(win, { cap: 2500 }).then(done, done);
+        } else unveilSoon();
+        return;
+      }
       // A playing page records from the start: the replay's presses are not
       // trusted events, so only the user's are added, after the pin's steps.
       // Presses made while the replay still ran used to be lost.
@@ -85618,6 +85683,26 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
         if (playingRef.current) {
           if (early && recorderRef.current === early) early.setSeed(steps.slice(0, res.done));
           else startRecording(steps.slice(0, res.done));
+          // A Shift+click: the pinned screen is rebuilt, now press the element
+          // for real. The recorder takes the press as a step, so the result
+          // is pinned like a screen reached in Play. The veil stays up.
+          const pending = pressRef.current;
+          if (pending && !pending.landing) {
+            const rec = recorderRef.current;
+            pending.landing = true;
+            if (rec) rec.add(pending.step);
+            WovenSteps.replay(win, [pending.step], { timeout: 1500 }).then((out) => {
+              if (pressRef.current !== pending) return;
+              if (out.failed) {            // the element is not on the running page: drop the step
+                pending.missed = true;
+                if (rec) { rec.reset(); rec.setSeed(steps.slice(0, res.done)); }
+              }
+              // A press that opened another page ends when that page arrives.
+              if (out.left || f.contentDocument !== doc) return;
+              finishPressRef.current();
+            });
+            return;
+          }
           unveilSoon();
           return;
         }
@@ -85683,6 +85768,11 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
     setPlaying(true);
     goPin();
   }, [goPin, frameDirty, onNotice]);
+  const leavePin = (pin) => {
+    const past = pinPastRef.current;
+    past.push(pin || null);
+    if (past.length > 30) past.shift();
+  };
   // Stop keeps the screen the user reached: it becomes the frame's pin, and the
   // pin-change effect loads it as the authoring copy, ready to edit. A frame
   // that never left its pin just goes back to it. A detached frame shows its
@@ -85690,6 +85780,7 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
   // copy (New frame is how to keep that other page).
   const stop = useCallback(() => {
     if (!playingRef.current) return;
+    if (pressRef.current) { clearTimeout(pressRef.current.timer); pressRef.current = null; }
     const reached = currentPinRef.current ? currentPinRef.current() : null;
     playingRef.current = false;
     setPlaying(false);
@@ -85724,6 +85815,7 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
         // The edit session is keyed by this view, read when the copy is taken.
         const view = protoPinView(reached);
         if (view) f.setAttribute("data-woven-view", view); else f.removeAttribute("data-woven-view");
+        leavePin(pinned);
         onChange({ lockedState: reached });
       }
       const freeze = () => {
@@ -85739,6 +85831,7 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
     }
     if (moved && onChange) {
       if (onIframeState) onIframeState({ pathname: reached.pathname, hash: reached.hash || "" });
+      leavePin(pinned);
       onChange({ lockedState: reached });
       return;
     }
@@ -85746,6 +85839,60 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
     if (pinned && onIframeState) onIframeState({ pathname: pinned.pathname, hash: pinned.hash || "" });
     goPin();
   }, [goPin, onIframeState, onChange, onNotice, branch]);
+
+  // ── Shortcuts ─────────────────────────────────────────────────────────
+  // Shift+click: one real press on the page, then back to Edit on the
+  // result. The frame at rest is a script-free copy, so the press runs on the
+  // live page: the pin is loaded and its steps replayed (as Play does), the
+  // element is pressed there, and the screen that follows is frozen and
+  // pinned (as Edit does). The strip does not flip to Play for it, and the
+  // veil holds the old screen until the result has drawn.
+  const press = useCallback((el) => {
+    const f = iframeRef.current;
+    if (!f || !el || playingRef.current || pressRef.current) return;
+    if (frameDirty()) { onNotice && onNotice("Save or revert your edits first. A real click runs the saved page."); return; }
+    let step = null;
+    try {
+      const win = el.ownerDocument.defaultView;
+      step = { t: "click", sel: WovenSteps.selectorFor(win, el), text: WovenSteps.textOf(el) };
+    } catch {}
+    if (!step) return;
+    const pending = { step, landing: false, missed: false, timer: 0 };
+    // A page that never settles must not leave the frame held.
+    pending.timer = setTimeout(() => { if (pressRef.current === pending) finishPressRef.current(); }, 9000);
+    pressRef.current = pending;
+    playingRef.current = true;
+    goPin();
+  }, [goPin, frameDirty, onNotice]);
+  finishPressRef.current = () => {
+    const pending = pressRef.current;
+    if (!pending) return;
+    if (pending.missed && onNotice) onNotice("Couldn't find that element on the running page, so nothing was pressed.");
+    stop();   // clears the press; freezes and pins what the page shows now
+  };
+  // Shift+Delete at rest: back to the screen this frame was pinned to before.
+  const pinBack = useCallback(() => {
+    if (!onChange) return;
+    if (!pinPastRef.current.length) { onNotice && onNotice("This frame has no earlier screen to go back to."); return; }
+    if (frameDirty()) { onNotice && onNotice("Save or revert your edits first. Going back loads the earlier screen."); return; }
+    const prev = pinPastRef.current.pop();
+    if (prev && onIframeState) onIframeState({ pathname: prev.pathname, hash: prev.hash || "" });
+    onChange({ lockedState: prev });
+  }, [onChange, onNotice, onIframeState, frameDirty]);
+  protoKeyRef.current = (action, el) => {
+    if (pressRef.current) return;                       // a press is on its way
+    if (action === "press") press(el);
+    else if (action === "toggle") { playingRef.current ? stop() : play(); }
+    else if (action === "back") { playingRef.current ? goBack() : pinBack(); }
+  };
+  useEffect(() => {
+    const onKey = (e) => {
+      const d = e.detail || {};
+      if (d.nodeId === node.id && protoKeyRef.current) protoKeyRef.current(d.action, d.el);
+    };
+    window.addEventListener("th:proto-key", onKey);
+    return () => window.removeEventListener("th:proto-key", onKey);
+  }, [node.id]);
 
   // The screen the frame is on right now, as a pin. Playing: where the
   // playing document loaded plus the steps taken since (or the live address

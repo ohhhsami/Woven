@@ -8,7 +8,7 @@
    is frozen for editing. The page's own code builds the state, so its data and
    logic are the real ones.
 
-   record(win, seed) -> { steps(), scroll(), lastAt(), reset(), setSeed(list), stop() }
+   record(win, seed) -> { steps(), scroll(), lastAt(), add(step), reset(), setSeed(list), stop() }
    replay(win, steps, opts) -> Promise<{ ok, done, total, failed }>
    settle(win) -> Promise, resolved when the page stops changing */
 (function (root) {
@@ -109,6 +109,9 @@
     return {
       steps: () => steps.map(s => Object.assign({}, s)),
       lastAt: () => lastAt,
+      // A press the editor made for the user (it is not a trusted event, so
+      // the listeners above do not see it).
+      add(step) { push(Object.assign({}, step)); },
       reset() { steps.length = 0; seeded = 0; },
       // Swap the steps the recording started from (a replay that stopped
       // early), keeping what the user did since.
@@ -234,6 +237,6 @@
     return { ok: true, done, total: list.length, failed: null };
   }
 
-  root.WovenSteps = { record, replay, settle, selectorFor };
+  root.WovenSteps = { record, replay, settle, selectorFor, textOf };
   if (typeof module !== "undefined") module.exports = root.WovenSteps;
 })(typeof window !== "undefined" ? window : globalThis);
