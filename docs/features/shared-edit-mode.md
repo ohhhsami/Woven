@@ -187,78 +187,16 @@ block. Replace page and a draft's Apply work the same way; a draft's held
 edits ride with its notes in one agent run. With no chat to start, the result
 message says how many edits still replay.
 
-### Frames an agent has in hand
+### Frames while the editor writes
 
-A page handed to an agent (Save + agent, Commit with agent, a draft's notes,
-Send notes) is held at once, and a page a live run has written is held while
-that run lasts (`wfAgentHoldOf`, fed by `wfAgentHand` and `wfAgentHoldSync`).
-Each frame of a held page is frozen: a cover takes the pointer, a bar runs
-along its top edge and a status line says "Sent to the agent" or "An agent is
-editing this page" with the count of elements written so far. Detach, Apply
-and Re-attach are off, a screen in a frames node offers no Draft or Send, and
-a save of that page is refused. Play is not frozen. A hand-off no run picks
-up lets go after 45 seconds. The rest of the canvas stays usable; whiteboard
-items show no file and are never held.
-
-Edits are recorded as commands against persistent `data-woven-id` identities.
-Existing pages keep their selector and fingerprint fallbacks. Save never
-replaces source with rendered DOM. It puts each command in one of two places.
-
-**Written into the markup.** A text, style, theme-attribute or delete command
-whose target is plain markup in the file is written into the file itself
-(`_bakePatchOps`). Such an edit is in the first paint and needs no script. A
-command is written only when all of these hold:
-
-- Its target is found in the source parsed with no script run, by the selector
-  and fingerprint the replay uses. Markup a script renders is not there.
-- For text, the source holds exactly the text the user saw before the edit
-  (`was` on the command). A command saved before `was` existed is written only
-  when the source text has no digits, which the fingerprint ignores.
-- Only that element's bytes change; the file is never re-serialized. The new
-  file must parse to the same tree as the old tree with the edit applied, or
-  the write is dropped.
-- The running page keeps it. After the save the page is loaded out of sight,
-  given 600 ms, and checked (`_editsLostOnLoad`). An edit a script undid on
-  load is marked `replay` and saved again as a replay command. A script that
-  undoes an edit later than that is not seen by this check.
-
-Order keeps the two places consistent. Once a kept command moves elements
-(insert, duplicate, reorder, replace, delete), every later command is kept,
-because its selector was recorded after that move. A delete is written only
-when every earlier command was. Insert, duplicate, reorder and replace are
-always kept. A copy of a page (a detached frame's copy, a draft: a file name
-that starts with a dot) saves the same way, and adds a record of what it wrote
-for Apply (see Detached frames).
-
-**Kept as replay commands.** The rest goes in a `<script data-th-patch="1">`
-block at the end of the body, under a `woven-held-edits` comment that tells an
-agent what the block is. The block runs when the parser reaches it, after the
-page's own scripts, so the old state can show first, and it replays after
-application rerenders, including text-node changes. The next save tries the
-commands already in the block again, so a page saved before the write-back
-existed moves its edits into the markup on its next save.
-
-The save message says how many edits were kept. In the preview's edit mode the
-agent button carries that count while nothing is unsaved, and hands the kept
-commands to an agent that implements them in real source (Save + agent does
-the same after a save, for the kept commands only). Every agent is told what
-the block is by the "hand edits" rule of the capabilities preamble.
-Reorders run once per live target/anchor pair, so replaying earlier movements
-cannot shuffle components inserted later. Remounted elements receive the
-command again. Runtime code that rearranges the same live nodes retains its
-own ordering until those nodes remount; the authoring view remains frozen.
-
-Undo and redo share the per-file session between the two surfaces. Undo after
-Save can be saved again to restore the previous source result. Closing the edit
-overlay keeps pending edits. Browser draft storage recovers pending edits after
-reopening; recovery groups the previous session into one undo entry. Save or
-Discard clears the browser draft. Browser storage limits are surfaced visibly.
-
-Saves include the source revision and use atomic replacement. An external edit
-causes a conflict rather than an overwrite. Pending work stays available, with
-Download pending edits and Reload latest source in the inspector. Edits arriving
-during a save remain dirty. Imported source documents have separate sessions
-and save results; a failed imported save stays pending.
+While the editor itself writes a page (a save or an Apply, from its first
+write to the end of the running-page check; `wfPageWrite`, `wfPageWriteOf`),
+each frame of that page is frozen: a cover takes the pointer, a bar runs along
+its top edge and a status line says "Saving edits" or "Applying edits".
+Detach, Apply and Re-attach are off, and a screen in a frames node offers no
+Draft or Send. Play is not frozen. An agent's run freezes no frame: its work
+shows as the agent avatar on the node. Whiteboard items show no file and are
+never frozen.
 
 ### Canvas frame drafts
 

@@ -391,15 +391,12 @@ const server = http.createServer(async (req, res) => {
     await page.locator('.workflow-detach-apply').waitFor({ state: 'detached' });
     assert.ok(files.get(from).includes('data-th-patch') && files.get(from).includes('Orders v2'), 'Apply writes the edit into the original');
     // This edit could not go into the markup (it carries no record of the
-    // element it was made on), so Apply hands it to an agent at once and the
-    // original's frame is frozen until that run ends.
+    // element it was made on), so Apply hands it to an agent at once. The
+    // agent's run freezes no frame.
     await page.waitForFunction(() => (window.__prompts || []).length === 1);
     const brief = await page.evaluate(() => window.__prompts[0]);
     assert.ok(brief.includes('`' + from + '`') && brief.includes('"Orders v2"'), 'the agent gets the edit Apply could not write');
-    await page.locator('.workflow-node[data-node-id="proto-one"] .wf-agent-hold').waitFor();
-    assert.equal(await twoNode.locator('.wf-agent-hold').count(), 0, 'the copy is not the page the agent has');
-    await page.evaluate((p) => { wfAgentHoldSync([p], true); wfAgentHoldSync([], false); }, from);
-    await page.locator('.workflow-node[data-node-id="proto-one"] .wf-agent-hold').waitFor({ state: 'detached' });
+    assert.equal(await page.locator('.wf-page-write').count(), 0, 'an agent at work freezes nothing');
     assert.equal(await twoNode.getAttribute('data-proto-detached'), 'true', 'the frame stays detached after Apply');
     await page.locator('.workflow-node-top-actions[data-node-id="' + spun.id + '"] button[aria-label="Apply to the original"]').click();
     await page.locator('.workflow-detach-apply .workflow-modal-tag').first().waitFor();
@@ -407,33 +404,30 @@ const server = http.createServer(async (req, res) => {
     if (shot) { await page.waitForTimeout(300); await page.screenshot({ path: path.join(shot, 'proto-frames-apply.png') }); }
     await page.getByRole('button', { name: 'Cancel' }).click();
 
-    // 9b. Apply is a worded button. A page handed to an agent freezes its
-    //     frame until the run ends: a cover with a status line, and the
-    //     buttons that change the page are off.
+    // 9b. Apply is a worded button. While the editor itself writes a page (a
+    //     save, an Apply), each frame of that page is frozen: a cover with a
+    //     status line, and the buttons that change the page are off.
     const applyBtn = page.locator('.workflow-node-top-actions[data-node-id="' + spun.id + '"] button[aria-label="Apply to the original"]');
     assert.equal((await applyBtn.innerText()).trim(), 'Apply', 'Apply shows its name');
-    const heldStrip = await page.locator(".workflow-node-top-actions[data-node-id=\"" + spun.id + "\"]").boundingBox();
+    const heldStrip = await page.locator('.workflow-node-top-actions[data-node-id="' + spun.id + '"]').boundingBox();
     const nodeBox = await twoNode.boundingBox();
     assert.ok(Math.abs(heldStrip.x + heldStrip.width - (nodeBox.x + nodeBox.width)) < 2, 'the strip still ends at the frame edge');
-    const cover = twoNode.locator('.wf-agent-hold');
+    const cover = twoNode.locator('.wf-page-write');
     assert.equal(await cover.count(), 0);
-    await page.evaluate((p) => wfAgentHand(p), copyPath);
+    await page.evaluate((p) => { window.__writeDone = wfPageWrite(p, 'Saving edits'); }, copyPath);
     await cover.waitFor();
-    assert.equal(await twoNode.getAttribute('data-agent-hold'), 'sent');
-    assert.equal((await cover.innerText()).trim(), 'Sent to the agent. It has not started yet.');
-    assert.equal(await applyBtn.isDisabled(), true, 'Apply is off while the agent has the page');
-    assert.equal(await page.locator('.workflow-node[data-node-id="proto-one"] .wf-agent-hold').count(), 0, 'a frame of another page is not frozen');
+    assert.equal(await twoNode.getAttribute('data-page-write'), 'true');
+    assert.equal((await cover.innerText()).trim(), 'Saving edits');
+    assert.equal(await applyBtn.isDisabled(), true, 'Apply is off while the page is written');
+    assert.equal(await page.locator('.workflow-node[data-node-id="proto-one"] .wf-page-write').count(), 0, 'a frame of another page is not frozen');
     // The cover takes the pointer: a click on the page selects nothing.
     const cb = await cover.boundingBox();
     await page.mouse.click(cb.x + 60, cb.y + 60);
     assert.equal(await page.locator('iframe[data-prototype-id="' + spun.id + '"]').evaluate(f => f.contentDocument.querySelectorAll('.th-pick-selected').length), 0);
-    await page.evaluate((p) => wfAgentHoldSync([p], true), copyPath);
-    await page.waitForFunction((id) => document.querySelector('.workflow-node[data-node-id="' + id + '"]').getAttribute('data-agent-hold') === 'working', spun.id);
-    assert.equal((await cover.innerText()).trim(), 'An agent is editing this page');
-    if (shot) { await page.waitForTimeout(300); await page.screenshot({ path: path.join(shot, 'proto-frames-agent-hold.png') }); }
-    await page.evaluate(() => wfAgentHoldSync([], false));
+    if (shot) { await page.waitForTimeout(300); await page.screenshot({ path: path.join(shot, 'proto-frames-page-write.png') }); }
+    await page.evaluate(() => window.__writeDone());
     await cover.waitFor({ state: 'detached' });
-    assert.equal(await applyBtn.isDisabled(), false, 'the frame is free again when the run ends');
+    assert.equal(await applyBtn.isDisabled(), false, 'the frame is free again when the write ends');
 
     // 9c. A save on the detached copy is the save of any page: the edit goes
     //     into the copy's markup. Apply still lists it, from the copy's record
@@ -444,8 +438,12 @@ const server = http.createServer(async (req, res) => {
       doc.getElementById('tab-a').style.padding = '9px';
       const op = { type: 'style', selector: '#tab-a', fp: { tag: 'button', text: 'List' }, styles: { padding: '9px' } };
       WovenEdit.stage(doc, op);
-      await _saveEditsChecked(f, doc, WovenEdit.sourcePath(f), [op], null);
+      const saving = _saveEditsChecked(f, doc, WovenEdit.sourcePath(f), [op], null);
+      window.__frozeOnSave = !!wfPageWriteOf(WovenEdit.sourcePath(f));
+      await saving;
+      window.__freeAfterSave = !wfPageWriteOf(WovenEdit.sourcePath(f));
     }, spun.id);
+    assert.deepEqual(await page.evaluate(() => [window.__frozeOnSave, window.__freeAfterSave]), [true, true], 'a real save freezes its page only while it runs');
     assert.ok(files.get(copyPath).includes('<button id="tab-a" style="padding: 9px;">'), 'the copy has the edit in its markup');
     assert.ok(files.get(copyPath).includes('data-th-written'), 'and a record of it for Apply');
     assert.ok(!files.get(from).includes('9px'));
@@ -459,7 +457,6 @@ const server = http.createServer(async (req, res) => {
     assert.ok(files.get(from).includes('<button id="tab-a" style="padding: 9px;">'), 'Apply writes it into the original markup');
     assert.ok(!files.get(from).includes('data-th-written'), 'the original keeps no record block');
     assert.ok(!/"selector":"#tab-a"/.test(files.get(from)), 'and no replay op for it');
-    await page.evaluate((p) => { wfAgentHoldSync([p], true); wfAgentHoldSync([], false); }, from);
 
     // 10. Re-attach goes back to the shared page.
     await page.locator('.workflow-node-top-actions[data-node-id="' + spun.id + '"] button[aria-label="Re-attach to the shared page"]').click();

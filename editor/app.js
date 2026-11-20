@@ -45844,10 +45844,43 @@ function _patchInjectorFor(path) {
   return inject;
 }
 
+/* Pages the editor itself is writing: a save or an Apply, from its first
+   write to the end of the running-page check. Each frame of such a page is
+   frozen for that moment, so an edit cannot land between the write and the
+   check. An agent's run never freezes a frame. Whiteboard items show no
+   file, so they are never frozen. */
+const _wfPageWrites = new Map();   // path -> [label, ...]
+function wfPageWrite(path, label) {
+  if (!path) return () => {};
+  const changed = () => { try { window.dispatchEvent(new Event("th:page-write")); } catch {} };
+  const list = _wfPageWrites.get(path) || [];
+  _wfPageWrites.set(path, [...list, label]);
+  changed();
+  let open = true;
+  return () => {
+    if (!open) return;
+    open = false;
+    const now = (_wfPageWrites.get(path) || []).slice();
+    now.splice(now.indexOf(label), 1);
+    if (now.length) _wfPageWrites.set(path, now); else _wfPageWrites.delete(path);
+    changed();
+  };
+}
+// null, or { label } while `path` is being written.
+function wfPageWriteOf(path) {
+  const list = path && _wfPageWrites.get(path);
+  return list && list.length ? { label: list[list.length - 1] } : null;
+}
+
 /* Saves through WovenEdit.save, then checks the running page: an edit that
    was written into the markup but a script undoes on load is saved again as
    a replay op. `frame` is the frame that shows the page. */
 async function _saveEditsChecked(frame, doc, path, ops, serialized, wholeSession) {
+  const done = wfPageWrite(path, "Saving edits");
+  try { return await _saveEditsCheckedBody(frame, doc, path, ops, serialized, wholeSession); }
+  finally { done(); }
+}
+async function _saveEditsCheckedBody(frame, doc, path, ops, serialized, wholeSession) {
   const inject = _patchInjectorFor(path);
   let result = await WovenEdit.save(doc, path, apiUrl, ops, inject, serialized, wholeSession);
   const url = frame && frame.getAttribute("src");
@@ -45867,6 +45900,11 @@ async function _saveEditsChecked(frame, doc, path, ops, serialized, wholeSession
    version. Returns the replay ops the page still holds, as Save + agent
    entries: Apply hands those to an agent, so none is left for good. */
 async function _applyEditsChecked(path, html, ops, version, write) {
+  const done = wfPageWrite(path, "Applying edits");
+  try { return await _applyEditsCheckedBody(path, html, ops, version, write); }
+  finally { done(); }
+}
+async function _applyEditsCheckedBody(path, html, ops, version, write) {
   const replay = new Set();
   let written = [];
   const build = () => _injectInspectorPatch(html, ops || [], _extractPatchOps(html), { replay, report: w => { written = w; } });
@@ -52562,9 +52600,6 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
   // are embedded and take none.
   const turnEndRef = useRef(null);
   const workingPaths = useWorkflowWorkingPaths(embedded ? null : (info) => { if (turnEndRef.current) turnEndRef.current(info); });
-  // Frames of a page an agent has in hand are frozen (wfAgentHoldOf). An
-  // embedded board runs no chat of its own and leaves the holds alone.
-  useEffect(() => { if (!embedded) wfAgentHoldSync(workingPaths, chatBusy); }, [embedded, workingPaths, chatBusy]);
   // Behind-nodes host for the agent worker's tether/trail canvases (portaled
   // in per badge) so the connecting line is occluded by the node it points at.
   const agentTetherRef = useRef(null);
@@ -59580,7 +59615,6 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
     for (const entry of snapshot) {
       try {
         if (!entry.ifr?.isConnected || entry.ifr.contentDocument !== entry.doc) throw new Error("The editing frame changed. Your edits remain pending.");
-        if (wfAgentHoldOf(entry.path)) throw new Error("An agent is editing this page. Save when it has finished.");
         const result = await _saveEditsChecked(entry.ifr, entry.doc, entry.path, entry.ops, pickSerializeClean(entry.doc));
         if (result.newerEdits) throw new Error("The draft changed while saving. Apply again to include the latest edits.");
         completed.set(entry.path, entry);
@@ -59646,7 +59680,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
       // edits that are still replay ops.
       const entries = _heldEditEntries(saved.map(entry => ({ path: entry.path, html: (WovenEdit.state(entry.doc) || {}).source })));
       if (!entries.length) { flashPickOp("done", "Edits saved in the page. Nothing is left for the agent."); return; }
-      try { wfAgentHand(entries.map(entry => entry.path)); await onStartChatWithPrompt(inspectorEditsAgentPrompt(entries)); }
+      try { await onStartChatWithPrompt(inspectorEditsAgentPrompt(entries)); }
       catch (error) { flashPickOp("error", "Saved, but the agent could not start: " + (error.message || error)); }
     };
     // Apply left edits it could not write into the markup: an agent writes
@@ -59655,7 +59689,6 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
       const entries = e && e.detail && e.detail.entries;
       if (!entries || !entries.length || !onStartChatWithPrompt) return;
       e.detail.taken = true;
-      wfAgentHand(entries.map(entry => entry.path));
       Promise.resolve(onStartChatWithPrompt(inspectorEditsAgentPrompt(entries)))
         .catch(error => flashPickOp("error", "Applied, but the agent could not start: " + (error.message || error)));
     };
@@ -59953,7 +59986,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
         // One agent for the page: the edits the write could not put into the
         // markup ride with the notes.
         if (held.length) lines.push(``, `Second task, same file. Some direct edits could not be written into the markup:`, ``, inspectorEditsAgentPrompt(held));
-        try { if (onStartChatWithPrompt) { wfAgentHand(from); onStartChatWithPrompt(lines.join("\n")); } }
+        try { onStartChatWithPrompt && onStartChatWithPrompt(lines.join("\n")); }
         catch (err) { console.error("[draft-apply]", err); }
       } else if (held.length) _commitHeldEdits(held);
       const heldCount = held.reduce((sum, entry) => sum + entry.ops.length, 0);
@@ -60079,7 +60112,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
         `Scope: edit ${from} only. Do not touch other screens, and do not restructure`,
         `the prototype. If a note is ambiguous, say what you assumed rather than guessing silently.`,
       ];
-      try { if (onStartChatWithPrompt) { wfAgentHand(from); onStartChatWithPrompt(lines.join("\n")); } }
+      try { onStartChatWithPrompt && onStartChatWithPrompt(lines.join("\n")); }
       catch (err) { console.error("[screen-notes]", err); }
       removeWbItems(new Set(items.map(it => it.id)));
       try { flashPickOp("done", `Sent ${items.length} note${items.length === 1 ? "" : "s"} on ${label || frameId}`); } catch {}
@@ -77267,7 +77300,6 @@ function ZoomOverlay({ filePath, branch, sourceNode, data, setData, onClose, onR
     const entries = _heldEditEntries(states.map(state => ({ path: state.path, html: state.source })));
     if (!entries.length) { showToast("Saved in the page. Nothing is left for the agent."); return; }
     try {
-      wfAgentHand(entries.map(entry => entry.path));
       await onStartChatWithPrompt(inspectorEditsAgentPrompt(entries), { prototype: branch });
       onClose && onClose();
     } catch (err) {
@@ -77289,7 +77321,6 @@ function ZoomOverlay({ filePath, branch, sourceNode, data, setData, onClose, onR
     try {
       const entries = _heldEditEntries([{ path: filePath, html: (await WovenEdit.readSource(filePath, apiUrl)).html }]);
       if (!entries.length) { setHeldCount(0); return; }
-      wfAgentHand(entries.map(entry => entry.path));
       await onStartChatWithPrompt(inspectorEditsAgentPrompt(entries), { prototype: branch });
       onClose && onClose();
     } catch (err) {
@@ -83814,7 +83845,7 @@ const VIEW_FIT_MAX = 20000;
 
    Geometry arrives pre-measured in embed px (= body-local px = world units). */
 function WorkflowFrameDraftChrome({ frameGeom, nodeId, zoom, selected, draftFrameId, noteCounts, onStartDraft, onApplyDraft, onDiscardDraft, onSendNotes, pathOf }) {
-  useWfAgentHolds();
+  useWfPageWrites();
   if (!frameGeom || !frameGeom.list || !frameGeom.list.length) return null;
   // Counter-scale so a pill keeps a constant on-screen size through canvas
   // zoom. Clamped: past these bounds the node is either LOD-veiled or the pill
@@ -83825,13 +83856,13 @@ function WorkflowFrameDraftChrome({ frameGeom, nodeId, zoom, selected, draftFram
     ${frameGeom.list.map(f => {
       const isDraft = draftFrameId === f.id;
       const notes = counts[nodeId + ":" + f.id] || 0;
-      // A screen an agent has in hand is frozen: its cover, and no Draft or
-      // Send until the run ends (wfAgentHoldOf).
-      const hold = !isDraft && pathOf ? wfAgentHoldOf(pathOf(f.id)) : null;
+      // A screen whose page is being written is frozen for that moment: its
+      // cover, and no Draft or Send (wfPageWriteOf).
+      const hold = !isDraft && pathOf ? wfPageWriteOf(pathOf(f.id)) : null;
       if (hold) return html`
-        <div key=${"draftbox-" + f.id} className="wf-frame-draft-box" data-agent-hold=${hold.phase}
+        <div key=${"draftbox-" + f.id} className="wf-frame-draft-box" data-page-write="true"
           style=${{ left: f.bx + "px", top: f.by + "px", width: f.bw + "px", height: f.bh + "px" }}>
-          <${WorkflowAgentHoldVeil} hold=${hold} k=${k}/>
+          <${WorkflowPageWriteVeil} write=${hold} k=${k}/>
         </div>`;
       // A screen carrying notes shows its chrome even when the node is not
       // selected - otherwise the only way to send them would be to remember
@@ -86720,12 +86751,13 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
   // of the page to experiment on; Apply then carries chosen edits (or the
   // whole copy) back to the original, and Re-attach returns to the shared page.
   const detached = node.detached && node.detached.path ? node.detached : null;
-  // An agent has this frame's page in hand: the frame is frozen until the run
-  // ends (wfAgentHoldOf). Play shows the live page and is left alone.
-  useWfAgentHolds();
-  const agentHold = wfAgentHoldOf(detached ? detached.path
+  // This frame's page is being written by a save or an Apply: the frame is
+  // frozen for that moment (wfPageWriteOf). Play shows the live page and is
+  // left alone.
+  useWfPageWrites();
+  const pageWrite = wfPageWriteOf(detached ? detached.path
     : updatedScreenOfPath((node.lockedState && node.lockedState.pathname) || "/source/" + branch + "/"));
-  const holdTip = (tip) => agentHold ? tip.split(" - ")[0] + " - an agent is editing this page" : tip;
+  const holdTip = (tip) => pageWrite ? tip.split(" - ")[0] + " - edits are being written" : tip;
   const [applyOpen, setApplyOpen] = useState(false);
   const [detaching, setDetaching] = useState(false);
   const detach = useCallback(async () => {
@@ -87055,7 +87087,7 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
       data-playing=${playing ? "true" : "false"}
       data-proto-detached=${detached ? "true" : "false"}
       data-proto-copy=${detached ? detached.path : undefined}
-      data-agent-hold=${agentHold && !playing ? agentHold.phase : undefined}
+      data-page-write=${pageWrite && !playing ? "true" : undefined}
       data-selected=${selected ? "true" : "false"}
       data-run-status=${node.runStatus || ""}
       onMouseDownCapture=${() => onSelect && onSelect()}
@@ -87242,7 +87274,7 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
           />`}
         `;
       })()}
-      ${agentHold && !playing && html`<${WorkflowAgentHoldVeil} hold=${agentHold} k=${Math.max(0.6, Math.min(6, 1 / (zoom || 1)))}/>`}
+      ${pageWrite && !playing && html`<${WorkflowPageWriteVeil} write=${pageWrite} k=${Math.max(0.6, Math.min(6, 1 / (zoom || 1)))}/>`}
       ${/* No orphan marking: a playing frame away from its pin is normal now
          that Stop keeps the screen it reached. */ null}
       ${manageOpen && html`<${WorkflowExposeDialog}
@@ -87375,7 +87407,7 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
             tip: holdTip("Detach - edit a copy of this page"),
             ariaLabel: "Detach this frame",
             keep: true,
-            disabled: detaching || !!agentHold,
+            disabled: detaching || !!pageWrite,
             onClick: () => detach(),
             className: "workflow-node-top-action-detach",
           },
@@ -87386,10 +87418,10 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
             icon: html`<${Icon.Check}/>`,
             label: "Apply",
             w: 78,
-            tip: agentHold ? holdTip("Apply") : undefined,
+            tip: pageWrite ? holdTip("Apply") : undefined,
             ariaLabel: "Apply to the original",
             keep: true,
-            disabled: !!agentHold,
+            disabled: !!pageWrite,
             onClick: () => openApply(),
             className: "workflow-node-top-action-apply",
           },
@@ -87398,7 +87430,7 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
             icon: html`<${Icon.Link}/>`,
             tip: holdTip("Re-attach - back to the shared page"),
             ariaLabel: "Re-attach to the shared page",
-            disabled: !!agentHold,
+            disabled: !!pageWrite,
             onClick: () => reattach(),
             className: "workflow-node-top-action-reattach",
           },
@@ -110113,75 +110145,26 @@ function WorkflowDSBrainstormNode({ node, zoom, selected, onSelect, onMove, onRe
   `;
 }
 
-/* Pages an agent has in hand. A page handed to an agent (Save + agent, Commit
-   with agent, a draft's notes, Send notes) is held at once, before the run
-   has written anything; a page a live run has written is held while that run
-   lasts. The frame of a held page is frozen: an edit made there would be
-   saved over the agent's write, or lost under it. A hand-off no run picks up
-   lets go after WF_HAND_WAIT_MS. Whiteboard items show no file, so they are
-   never held. */
-const WF_HAND_WAIT_MS = 45000;
-const _wfAgentHold = { handed: new Map(), live: new Set(), chatBusy: false };
-function wfAgentHoldChanged() { try { window.dispatchEvent(new Event("th:agent-hold")); } catch {} }
-function wfAgentHand(paths) {
-  let any = false;
-  for (const p of [].concat(paths || [])) {
-    if (typeof p !== "string" || !p) continue;
-    _wfAgentHold.handed.set(p, { at: Date.now(), started: false });
-    any = true;
-  }
-  if (!any) return;
-  wfAgentHoldChanged();
-  setTimeout(() => wfAgentHoldSync([..._wfAgentHold.live], _wfAgentHold.chatBusy), WF_HAND_WAIT_MS + 50);
-}
-// The board says what the live runs have written and whether its chat runs.
-function wfAgentHoldSync(livePaths, chatBusy) {
-  const h = _wfAgentHold;
-  const live = new Set((livePaths || []).filter(p => typeof p === "string" && p));
-  let changed = live.size !== h.live.size || [...live].some(p => !h.live.has(p));
-  h.live = live;
-  h.chatBusy = !!chatBusy;
-  for (const [p, st] of [...h.handed]) {
-    if (live.has(p) || h.chatBusy) { if (!st.started) { st.started = true; changed = true; } continue; }
-    if (st.started || Date.now() - st.at > WF_HAND_WAIT_MS) { h.handed.delete(p); changed = true; }
-  }
-  if (changed) wfAgentHoldChanged();
-}
-// null, or how the agent stands on this page: { phase: "sent" | "working", n }
-// where n counts the elements of its write so far (0 while it reads).
-function wfAgentHoldOf(path) {
-  if (!path) return null;
-  const st = _wfAgentHold.handed.get(path);
-  const live = _wfAgentHold.live.has(path);
-  if (!st && !live) return null;
-  const w = _wfWriting.find(x => x.path === path);
-  return { phase: live || st.started ? "working" : "sent", n: w ? w.n : 0 };
-}
-function wfAgentHoldLabel(hold) {
-  if (hold.phase === "sent") return "Sent to the agent. It has not started yet.";
-  return "An agent is editing this page" + (hold.n ? " - " + hold.n + (hold.n === 1 ? " element" : " elements") + " written" : "");
-}
-// Re-render when a hold starts, ends or its write grows.
-function useWfAgentHolds() {
+// Re-render when a page write starts or ends (wfPageWrite).
+function useWfPageWrites() {
   const [, setTick] = useState(0);
   useEffect(() => {
     const on = () => setTick(t => (t + 1) | 0);
-    window.addEventListener("th:agent-hold", on);
-    window.addEventListener("th:agent-writing", on);
-    return () => { window.removeEventListener("th:agent-hold", on); window.removeEventListener("th:agent-writing", on); };
+    window.addEventListener("th:page-write", on);
+    return () => window.removeEventListener("th:page-write", on);
   }, []);
 }
-/* The cover of a frozen frame: it takes the pointer, dims the page, runs a
-   bar along the top edge and says where the agent stands. `k` counter-scales
-   the status line so it reads at any canvas zoom. */
-function WorkflowAgentHoldVeil({ hold, k }) {
+/* The cover of a frame whose page is being written: it takes the pointer,
+   dims the page, runs a bar along the top edge and says what is happening.
+   `k` counter-scales the status line so it reads at any canvas zoom. */
+function WorkflowPageWriteVeil({ write, k }) {
   return html`
-    <div className="wf-agent-hold" data-phase=${hold.phase} role="status" aria-live="polite"
+    <div className="wf-page-write" role="status" aria-live="polite"
       onMouseDown=${(e) => e.preventDefault()}>
-      <div className="wf-agent-hold-bar"/>
-      <div className="wf-agent-hold-chip" style=${{ transform: "translate(-50%, -50%) scale(" + (k || 1) + ")" }}>
-        <span className="wf-agent-hold-spin"/>
-        <span>${wfAgentHoldLabel(hold)}</span>
+      <div className="wf-page-write-bar"/>
+      <div className="wf-page-write-chip" style=${{ transform: "translate(-50%, -50%) scale(" + (k || 1) + ")" }}>
+        <span className="wf-page-write-spin"/>
+        <span>${write.label}</span>
       </div>
     </div>`;
 }
