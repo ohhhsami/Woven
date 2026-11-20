@@ -171,10 +171,15 @@ original changed since the detach. Re-attach drops `detached`; the frame shows
 the shared page again and the copy is deleted with its edits.
 Detach and Apply are refused while the frame has unsaved edits.
 
-Apply is a worded button in the strip, the frame's next step, and runs no
-agent: it writes the page file. It carries hand edits only, so it never
-changes shared data or a design-system file; an edit that needs one of those
-stays a replay command on the page until an agent commits it.
+Apply is a worded button in the strip, the frame's next step. It leaves no
+replay command on the original for good (`_applyEditsChecked`): each edit goes
+into the markup where a save would put it there, with the same running-page
+check, and the ones that cannot (a script renders the target, the text comes
+from data, an insert or a move) are handed to an agent at once, which writes
+them into real source, data and design-system files included, and removes the
+block. Replace page and a draft's Apply work the same way; a draft's held
+edits ride with its notes in one agent run. With no chat to start, the result
+message says how many edits still replay.
 
 ### Frames an agent has in hand
 

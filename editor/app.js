@@ -45834,6 +45834,37 @@ async function _saveEditsChecked(frame, doc, path, ops, serialized, wholeSession
   return { ...again, newerEdits: result.newerEdits || again.newerEdits };
 }
 
+/* Apply, with no editing session: the edits in `html`'s own block, plus
+   `ops`, go into the real page `path` the way a save puts them there, then
+   the running page is checked and an edit a script undid is written again
+   as a replay op. `write(html, version)` stores the page and returns its new
+   version. Returns the replay ops the page still holds, as Save + agent
+   entries: Apply hands those to an agent, so none is left for good. */
+async function _applyEditsChecked(path, html, ops, version, write) {
+  const replay = new Set();
+  let written = [];
+  const build = () => _injectInspectorPatch(html, ops || [], _extractPatchOps(html), { replay, report: w => { written = w; } });
+  let out = build();
+  let next = await write(out, version);
+  if (written.length) {
+    const lost = await _editsLostOnLoad(apiUrl("/" + path), written);
+    if (lost.length) {
+      for (const key of lost) replay.add(key);
+      out = build();
+      await write(out, next || (await WovenEdit.readSource(path, apiUrl)).version);
+    }
+  }
+  return _heldEditEntries([{ path, html: out }]);
+}
+// Starts the agent that writes held edits into real source (the board owns
+// the chat). False when no board is listening.
+function _commitHeldEdits(entries) {
+  if (!entries || !entries.length) return false;
+  const detail = { entries, taken: false };
+  window.dispatchEvent(new CustomEvent("th:held-edits-commit", { detail }));
+  return detail.taken;
+}
+
 /* What a save tells the user about `held` replay ops left on real pages. */
 function _heldEditsHint(held) {
   return held > 0
@@ -59572,10 +59603,22 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
       try { wfAgentHand(entries.map(entry => entry.path)); await onStartChatWithPrompt(inspectorEditsAgentPrompt(entries)); }
       catch (error) { flashPickOp("error", "Saved, but the agent could not start: " + (error.message || error)); }
     };
+    // Apply left edits it could not write into the markup: an agent writes
+    // them into real source, so the page keeps no replay block.
+    const onCommitHeld = (e) => {
+      const entries = e && e.detail && e.detail.entries;
+      if (!entries || !entries.length || !onStartChatWithPrompt) return;
+      e.detail.taken = true;
+      wfAgentHand(entries.map(entry => entry.path));
+      Promise.resolve(onStartChatWithPrompt(inspectorEditsAgentPrompt(entries)))
+        .catch(error => flashPickOp("error", "Applied, but the agent could not start: " + (error.message || error)));
+    };
+    window.addEventListener("th:held-edits-commit", onCommitHeld);
     window.addEventListener("th:staged-inspector-save", onSave);
     window.addEventListener("th:staged-inspector-save-agent", onSaveAgent);
     window.addEventListener("th:staged-inspector-revert", onRevert);
     return () => {
+      window.removeEventListener("th:held-edits-commit", onCommitHeld);
       window.removeEventListener("th:staged-inspector-save", onSave);
       window.removeEventListener("th:staged-inspector-save-agent", onSaveAgent);
       window.removeEventListener("th:staged-inspector-revert", onRevert);
@@ -59809,18 +59852,23 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
         if (!window.__thInspectorSelfSavedPaths) window.__thInspectorSelfSavedPaths = new Set();
         window.__thInspectorSelfSavedPaths.add(from);
       } catch {}
+      // The draft keeps every edit as a replay op. The real page takes each
+      // one in its markup where that is safe; `held` is what is left, and an
+      // agent gets it below.
+      let held = [];
       try {
-        const apiU = apiUrl("/__html_save");
-        const u = apiU + (apiU.includes("?") ? "&" : "?") + "_t=" + Date.now();
-        const resp = await fetch(u, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ path: from, html: draftHtml, expectedVersion: realVersion, project }),
-        });
-        if (!resp.ok) {
+        held = await _applyEditsChecked(from, draftHtml, [], realVersion, async (html, expectedVersion) => {
+          const apiU = apiUrl("/__html_save");
+          const u = apiU + (apiU.includes("?") ? "&" : "?") + "_t=" + Date.now();
+          const resp = await fetch(u, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ path: from, html, expectedVersion, project }),
+          });
           const j = await resp.json().catch(() => ({}));
-          throw new Error(j.error || `HTTP ${resp.status}`);
-        }
+          if (!resp.ok) throw new Error(j.error || `HTTP ${resp.status}`);
+          return j.version;
+        });
       } catch (err) {
         uiAlert(`Couldn't write ${from}: ${(err && err.message) || err}\n\nThe draft is untouched - fix the problem and apply again.`);
         return;
@@ -59856,9 +59904,13 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
           `Scope: edit ${from} only. Do not touch other screens, and do not restructure`,
           `the prototype. If a note is ambiguous, say what you assumed rather than guessing silently.`,
         ];
+        // One agent for the page: the edits the write could not put into the
+        // markup ride with the notes.
+        if (held.length) lines.push(``, `Second task, same file. Some direct edits could not be written into the markup:`, ``, inspectorEditsAgentPrompt(held));
         try { if (onStartChatWithPrompt) { wfAgentHand(from); onStartChatWithPrompt(lines.join("\n")); } }
         catch (err) { console.error("[draft-apply]", err); }
-      }
+      } else if (held.length) _commitHeldEdits(held);
+      const heldCount = held.reduce((sum, entry) => sum + entry.ops.length, 0);
 
       // 6. Reset. The annotations were instructions and have been delivered, so
       //    they come off the canvas with the draft; the node flips its frame
@@ -59870,6 +59922,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
       try {
         flashPickOp("done", items.length
           ? `Applied to ${from} - agent is working the ${items.length} annotation${items.length === 1 ? "" : "s"}`
+          : heldCount ? `Applied to ${from} - an agent is writing ${heldCount} edit${heldCount === 1 ? "" : "s"} into the source`
           : `Applied to ${from}`);
       } catch {}
     };
@@ -87335,11 +87388,11 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
         frameDoc=${(() => { try { return iframeRef.current && iframeRef.current.contentDocument; } catch { return null; } })()}
         onClose=${() => setApplyOpen(false)}
         onNotice=${(msg) => onNotice && onNotice(msg)}
-        onApplied=${(n) => { setApplyOpen(false); onDone && onDone("Applied " + n + (n === 1 ? " edit" : " edits") + " to " + detached.from); }}
-        onReplaced=${() => {
+        onApplied=${(n, note) => { setApplyOpen(false); onDone && onDone("Applied " + n + (n === 1 ? " edit" : " edits") + " to " + detached.from + (note || "")); }}
+        onReplaced=${(note) => {
           setApplyOpen(false);
           if (onChange) onChange({ detached: null });
-          onDone && onDone("Replaced " + detached.from + " with the copy");
+          onDone && onDone("Replaced " + detached.from + " with the copy" + (note || ""));
         }}
       />`}
       ${selected && !hasPickedChild && html`<${WorkflowAssetActionBar} node=${node} selected=${selected} allNodes=${allNodes} allEdges=${allEdges}/>`}
@@ -87385,7 +87438,15 @@ function WorkflowDetachApplyDialog({ detached, frameDoc, onClose, onApplied, onR
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ path: from, html, expectedVersion, project: activeProjectId() }),
     });
-    await WovenEdit.readResponse(r, "Write " + from);
+    return (await WovenEdit.readResponse(r, "Write " + from)).version;
+  };
+  // What Apply could not write into the markup goes to an agent at once.
+  const heldNote = (held) => {
+    const n = held.reduce((sum, entry) => sum + entry.ops.length, 0);
+    if (!n) return "";
+    return _commitHeldEdits(held)
+      ? ". An agent is writing " + n + (n === 1 ? " edit" : " edits") + " into the source"
+      : "." + _heldEditsHint(n).replace(/\.$/, "");
   };
   const applyPicked = async () => {
     const ops = (state.items || []).filter(it => picked.has(it.i)).map(it => it.op);
@@ -87393,8 +87454,7 @@ function WorkflowDetachApplyDialog({ detached, frameDoc, onClose, onApplied, onR
     setBusy(true);
     try {
       const orig = await WovenEdit.readSource(from, apiUrl);
-      await write(_injectInspectorPatch(orig.html, ops, _extractPatchOps(orig.html)), orig.version);
-      onApplied(ops.length);
+      onApplied(ops.length, heldNote(await _applyEditsChecked(from, orig.html, ops, orig.version, write)));
     } catch (err) { onNotice("Couldn't apply: " + ((err && err.message) || err)); setBusy(false); }
   };
   const replacePage = async () => {
@@ -87403,8 +87463,8 @@ function WorkflowDetachApplyDialog({ detached, frameDoc, onClose, onApplied, onR
     setBusy(true);
     try {
       const [copy, orig] = await Promise.all([WovenEdit.readSource(path, apiUrl), WovenEdit.readSource(from, apiUrl)]);
-      await write(copy.html, orig.version);
-      onReplaced();
+      // The copy keeps every edit as a replay op; the original must not.
+      onReplaced(heldNote(await _applyEditsChecked(from, copy.html, [], orig.version, write)));
     } catch (err) { onNotice("Couldn't replace: " + ((err && err.message) || err)); setBusy(false); }
   };
   const items = state.items || [];

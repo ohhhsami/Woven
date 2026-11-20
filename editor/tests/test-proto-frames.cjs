@@ -41,7 +41,7 @@ function FramesFixture() {
   const [data,setData]=useState({pan:{x:40,y:120},zoom:1,nodes:[{id:'proto-one',kind:'prototype',prototype:'demo',x:0,y:0,w:720,h:450},{id:'asset-one',kind:'asset',assetKind:'html',path:'source/demo/widget.html',name:'Widget',x:0,y:470,w:320,h:200}],edges:[],wb:[]});
   const selected=useRef(null), deleted=useRef(new Set()), deletedWb=useRef(new Set());
   window.fixtureData=data; window.fixtureSetData=setData;
-  return html\`<\${WorkflowSurface} data=\${data} setData=\${setData} selectionRef=\${selected} deletedIdsRef=\${deleted} deletedWbIdsRef=\${deletedWb} history=\${[]} openKinds=\${[]} />\`;
+  return html\`<\${WorkflowSurface} data=\${data} setData=\${setData} selectionRef=\${selected} deletedIdsRef=\${deleted} deletedWbIdsRef=\${deletedWb} history=\${[]} openKinds=\${[]} onStartChatWithPrompt=\${(p) => { (window.__prompts = window.__prompts || []).push(p); }} />\`;
 }
 createRoot(document.getElementById('root')).render(html\`<\${React.Fragment}><\${FramesFixture}/><\${DialogHost}/><//>\`);
 `;
@@ -390,6 +390,16 @@ const server = http.createServer(async (req, res) => {
     await page.getByRole('button', { name: 'Apply (1)' }).click();
     await page.locator('.workflow-detach-apply').waitFor({ state: 'detached' });
     assert.ok(files.get(from).includes('data-th-patch') && files.get(from).includes('Orders v2'), 'Apply writes the edit into the original');
+    // This edit could not go into the markup (it carries no record of the
+    // element it was made on), so Apply hands it to an agent at once and the
+    // original's frame is frozen until that run ends.
+    await page.waitForFunction(() => (window.__prompts || []).length === 1);
+    const brief = await page.evaluate(() => window.__prompts[0]);
+    assert.ok(brief.includes('`' + from + '`') && brief.includes('"Orders v2"'), 'the agent gets the edit Apply could not write');
+    await page.locator('.workflow-node[data-node-id="proto-one"] .wf-agent-hold').waitFor();
+    assert.equal(await twoNode.locator('.wf-agent-hold').count(), 0, 'the copy is not the page the agent has');
+    await page.evaluate((p) => { wfAgentHoldSync([p], true); wfAgentHoldSync([], false); }, from);
+    await page.locator('.workflow-node[data-node-id="proto-one"] .wf-agent-hold').waitFor({ state: 'detached' });
     assert.equal(await twoNode.getAttribute('data-proto-detached'), 'true', 'the frame stays detached after Apply');
     await page.locator('.workflow-node-top-actions[data-node-id="' + spun.id + '"] button[aria-label="Apply to the original"]').click();
     await page.locator('.workflow-detach-apply .workflow-modal-tag').first().waitFor();
