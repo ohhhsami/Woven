@@ -27429,12 +27429,38 @@ function formatFormAnswerProse(form, picks) {
     : `My answers:\n${lines.join("\n")}`;
 }
 
+// "Sending" for a gate card, shared by every copy of that card on screen. A
+// reply opened wide renders its cards a second time (ChatAssistantText), and
+// with a busy flag per copy the copy in the thread stayed clickable while the
+// wide one was still sending: a plan gate's Execute takes seconds (one POST
+// per thread it opens), so a second click there opened the threads and sent
+// the answer again. held() reads the live value, for the guard at the top of
+// a submit, which a closure's `busy` is too late for.
+const __gateBusyKeys = new Set();
+const __gateBusySubs = new Set();
+function useGateBusy(runId, cardKey) {
+  const own = useRef(null);
+  if (!own.current) own.current = "own:" + Math.random().toString(36).slice(2);
+  const key = runId ? runId + "\n" + cardKey : own.current;
+  const [, bump] = useState(0);
+  useEffect(() => {
+    const f = () => bump(n => n + 1);
+    __gateBusySubs.add(f);
+    return () => { __gateBusySubs.delete(f); };
+  }, []);
+  const setBusy = (on) => {
+    if (on) __gateBusyKeys.add(key); else __gateBusyKeys.delete(key);
+    __gateBusySubs.forEach(f => f());
+  };
+  return [__gateBusyKeys.has(key), setBusy, () => __gateBusyKeys.has(key)];
+}
+
 function QuestionFormCard({ form, runId, answered, onAnswered, processEnded }) {
   const questions = Array.isArray(form?.questions) ? form.questions : [];
   const [picks, setPicks] = useState(() => questions.map(q => q.multiSelect ? [] : null));
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const formKey = form?.id || `form-${questions.length}`;
+  const [busy, setBusy, held] = useGateBusy(runId, "form:" + formKey);
   const isAnswered = !!answered;
 
   const toggle = (qi, label, multi) => {
@@ -27452,7 +27478,7 @@ function QuestionFormCard({ form, runId, answered, onAnswered, processEnded }) {
   };
 
   const submit = async () => {
-    if (!runId || isAnswered) return;
+    if (!runId || isAnswered || held()) return;
     setBusy(true); setError(null);
     const text = formatFormAnswerProse(form, picks);
     try {
@@ -27629,7 +27655,7 @@ const ChatOpenRunContext = React.createContext(null);
 
 function DecisionRequestCard({ decision, runId, answered, onAnswered, processEnded }) {
   const openRunInHost = React.useContext(ChatOpenRunContext);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy, held] = useGateBusy(runId, "decision:" + decision.id);
   const [error, setError] = useState(null);
   const [warning, setWarning] = useState(null);
   // Set when the plan gate's "split" answer opened the per-point threads, so
@@ -27641,7 +27667,7 @@ function DecisionRequestCard({ decision, runId, answered, onAnswered, processEnd
   // already disabled; without a retry that is a dead end the user cannot get
   // out of even once the manifest lands.
   const [splitRetry, setSplitRetry] = useState(false);
-  const [splitBusy, setSplitBusy] = useState(false);
+  const [splitBusy, setSplitBusy, splitHeld] = useGateBusy(runId, "split:" + decision.id);
   // The earlier split thread a refusal named when only a background command
   // it left running keeps it busy ({runId, title}). The retry then stops that
   // thread first: its turn is over, so the stop ends the command, not work.
@@ -27692,7 +27718,8 @@ function DecisionRequestCard({ decision, runId, answered, onAnswered, processEnd
   };
   // Never throws: {ok, titles} or {ok: false, message}, so the Execute click
   // can tell the planner what happened.
-  const runSplitFanOut = async () => {
+  const runSplitFanOut = async (claimed) => {
+    if (!claimed && splitHeld()) return { ok: false, message: "The split threads are already being started." };
     setSplitBusy(true); setWarning(null); setSplitBlocker(null);
     try {
       const opened = await spawnPlanSplitRuns(runId);
@@ -27717,6 +27744,7 @@ function DecisionRequestCard({ decision, runId, answered, onAnswered, processEnd
   const stopBlockerAndExecute = async () => {
     const b = splitBlocker;
     if (!b) return runSplitFanOut();
+    if (splitHeld()) return null;
     setSplitBusy(true); setWarning(null);
     try {
       const r = await fetch(apiUrl(`/__run/${encodeURIComponent(b.runId)}/stop`), { method: "POST" });
@@ -27729,7 +27757,7 @@ function DecisionRequestCard({ decision, runId, answered, onAnswered, processEnd
       setWarning(`Could not stop "${b.title}" (${e.message || e}). Nothing was built.`);
       return null;
     }
-    return runSplitFanOut();
+    return runSplitFanOut(true);
   };
   const key = `decision:${decision.id}`;
   // `answered` may be a string (legacy single-pick) or an array (multi).
@@ -27931,7 +27959,7 @@ async function spawnPlanSplitRuns(parentRunId) {
 
   const submit = async (overridePicks) => {
     const picks = overridePicks || localPicks;
-    if (!runId || isAnswered || busy || picks.length === 0) return;
+    if (!runId || isAnswered || held() || picks.length === 0) return;
     setBusy(true); setError(null); setWarning(null);
     // Build values + labels arrays in pick order.
     const optsByValue = new Map(decision.options.map(o => [o.value, o]));
@@ -27998,7 +28026,7 @@ async function spawnPlanSplitRuns(parentRunId) {
     if (isSinglePick) {
       // Single-pick: skip the localPicks dance, submit immediately so the
       // single-click UX is preserved.
-      if (!runId || isAnswered || busy) return;
+      if (!runId || isAnswered || held()) return;
       setLocalPicks([opt.value]);
       submit([opt.value]);
       return;
@@ -28106,7 +28134,7 @@ async function spawnPlanSplitRuns(parentRunId) {
    badge. Single-click submits - POSTs `[decision:<id>] <value> - <label>` to
    /__run/<runId>/user-message, same protocol as <decision-request>. */
 function DirectionOptionsCard({ direction, runId, answered, onAnswered, processEnded }) {
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy, held] = useGateBusy(runId, "decision:" + direction.id);
   const [error, setError] = useState(null);
   const key = `decision:${direction.id}`;
   const isAnswered = !!answered;
@@ -28133,7 +28161,7 @@ function DirectionOptionsCard({ direction, runId, answered, onAnswered, processE
     });
   }, [direction]);
   const submit = async (opt) => {
-    if (!runId || isAnswered || busy) return;
+    if (!runId || isAnswered || held()) return;
     setBusy(true); setError(null);
     const text = `[decision:${direction.id}] ${opt.value} - ${opt.label}`;
     try {
@@ -28323,9 +28351,9 @@ function DirectionFormCard({ form, runId, answered, onAnswered, processEnded }) 
   // over `questions` to stay defensive, but pick state collapses to one
   // selected direction id.
   const [pickedId, setPickedId] = useState(null);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const formKey = form?.id || "direction";
+  const [busy, setBusy, held] = useGateBusy(runId, "form:" + formKey);
   const isAnswered = !!answered;
   const lookup = window.TH_DIRECTIONS_LOOKUP || (() => null);
   const library = Array.isArray(window.TH_DIRECTIONS) ? window.TH_DIRECTIONS : [];
@@ -28356,7 +28384,7 @@ function DirectionFormCard({ form, runId, answered, onAnswered, processEnded }) 
   }
 
   const submit = async () => {
-    if (!runId || isAnswered || !pickedId) return;
+    if (!runId || isAnswered || !pickedId || held()) return;
     const picked = tiles.find(t => t.dir.id === pickedId);
     if (!picked) return;
     setBusy(true); setError(null);
