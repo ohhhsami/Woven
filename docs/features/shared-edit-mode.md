@@ -171,6 +171,24 @@ original changed since the detach. Re-attach drops `detached`; the frame shows
 the shared page again and the copy is deleted with its edits.
 Detach and Apply are refused while the frame has unsaved edits.
 
+Apply is a worded button in the strip, the frame's next step, and runs no
+agent: it writes the page file. It carries hand edits only, so it never
+changes shared data or a design-system file; an edit that needs one of those
+stays a replay command on the page until an agent commits it.
+
+### Frames an agent has in hand
+
+A page handed to an agent (Save + agent, Commit with agent, a draft's notes,
+Send notes) is held at once, and a page a live run has written is held while
+that run lasts (`wfAgentHoldOf`, fed by `wfAgentHand` and `wfAgentHoldSync`).
+Each frame of a held page is frozen: a cover takes the pointer, a bar runs
+along its top edge and a status line says "Sent to the agent" or "An agent is
+editing this page" with the count of elements written so far. Detach, Apply
+and Re-attach are off, a screen in a frames node offers no Draft or Send, and
+a save of that page is refused. Play is not frozen. A hand-off no run picks
+up lets go after 45 seconds. The rest of the canvas stays usable; whiteboard
+items show no file and are never held.
+
 Edits are recorded as commands against persistent `data-woven-id` identities.
 Existing pages keep their selector and fingerprint fallbacks. Save never
 replaces source with rendered DOM. It puts each command in one of two places.

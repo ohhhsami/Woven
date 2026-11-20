@@ -397,6 +397,34 @@ const server = http.createServer(async (req, res) => {
     if (shot) { await page.waitForTimeout(300); await page.screenshot({ path: path.join(shot, 'proto-frames-apply.png') }); }
     await page.getByRole('button', { name: 'Cancel' }).click();
 
+    // 9b. Apply is a worded button. A page handed to an agent freezes its
+    //     frame until the run ends: a cover with a status line, and the
+    //     buttons that change the page are off.
+    const applyBtn = page.locator('.workflow-node-top-actions[data-node-id="' + spun.id + '"] button[aria-label="Apply to the original"]');
+    assert.equal((await applyBtn.innerText()).trim(), 'Apply', 'Apply shows its name');
+    const heldStrip = await page.locator(".workflow-node-top-actions[data-node-id=\"" + spun.id + "\"]").boundingBox();
+    const nodeBox = await twoNode.boundingBox();
+    assert.ok(Math.abs(heldStrip.x + heldStrip.width - (nodeBox.x + nodeBox.width)) < 2, 'the strip still ends at the frame edge');
+    const cover = twoNode.locator('.wf-agent-hold');
+    assert.equal(await cover.count(), 0);
+    await page.evaluate((p) => wfAgentHand(p), copyPath);
+    await cover.waitFor();
+    assert.equal(await twoNode.getAttribute('data-agent-hold'), 'sent');
+    assert.equal((await cover.innerText()).trim(), 'Sent to the agent. It has not started yet.');
+    assert.equal(await applyBtn.isDisabled(), true, 'Apply is off while the agent has the page');
+    assert.equal(await page.locator('.workflow-node[data-node-id="proto-one"] .wf-agent-hold').count(), 0, 'a frame of another page is not frozen');
+    // The cover takes the pointer: a click on the page selects nothing.
+    const cb = await cover.boundingBox();
+    await page.mouse.click(cb.x + 60, cb.y + 60);
+    assert.equal(await page.locator('iframe[data-prototype-id="' + spun.id + '"]').evaluate(f => f.contentDocument.querySelectorAll('.th-pick-selected').length), 0);
+    await page.evaluate((p) => wfAgentHoldSync([p], true), copyPath);
+    await page.waitForFunction((id) => document.querySelector('.workflow-node[data-node-id="' + id + '"]').getAttribute('data-agent-hold') === 'working', spun.id);
+    assert.equal((await cover.innerText()).trim(), 'An agent is editing this page');
+    if (shot) { await page.waitForTimeout(300); await page.screenshot({ path: path.join(shot, 'proto-frames-agent-hold.png') }); }
+    await page.evaluate(() => wfAgentHoldSync([], false));
+    await cover.waitFor({ state: 'detached' });
+    assert.equal(await applyBtn.isDisabled(), false, 'the frame is free again when the run ends');
+
     // 10. Re-attach goes back to the shared page.
     await page.locator('.workflow-node-top-actions[data-node-id="' + spun.id + '"] button[aria-label="Re-attach to the shared page"]').click();
     await page.getByRole('button', { name: 'Re-attach', exact: true }).click();
