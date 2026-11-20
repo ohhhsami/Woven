@@ -6,6 +6,8 @@ const path = require('node:path');
 const { chromium } = require('../tools/node_modules/playwright');
 const app = fs.readFileSync(path.join(__dirname, '../app.js'), 'utf8');
 const patchCode = app.slice(app.indexOf('function _extractPatchOps('), app.indexOf('function pickSerializeClean('));
+// The copy record's hash helper lives elsewhere in app.js.
+const hashCode = app.slice(app.indexOf('function wfHashText('), app.indexOf('}', app.indexOf('return h.toString(16);')) + 1);
 
 const PAGE = [
   '<!doctype html>',
@@ -39,7 +41,7 @@ const PAGE = [
   try {
     const page = await browser.newPage();
     await page.setContent('<!doctype html><title>t</title>');
-    await page.addScriptTag({ content: patchCode + '\nwindow.T = { _injectInspectorPatch, _extractPatchOps, _mergePatchOps, _heldEditCount, _keepsEditsAsOps, _bakePatchOps, _editShows };' });
+    await page.addScriptTag({ content: hashCode + '\n' + patchCode + '\nwindow.T = { _injectInspectorPatch, _extractPatchOps, _mergePatchOps, _heldEditCount, _keepsEditsAsOps, _bakePatchOps, _editShows, _extractWrittenLog, _stripEditBlocks };' });
     const save = (html, ops, opts) => page.evaluate(([h, o, x]) => {
       const out = T._injectInspectorPatch(h, o, undefined, x);
       return { html: out, held: T._extractPatchOps(out) };
@@ -121,20 +123,41 @@ const PAGE = [
       assert.ok(cell.html.includes('<td class="cell" style="font-weight: 600;">Cell</td>'));
     }
 
-    // 7. A copy of a page keeps its edits as replay ops: Apply lists them.
+    // 7. A copy of a page (a detached frame's page, a draft) saves like any
+    //    page: the edit goes into its markup. It also keeps an inert record
+    //    of what it wrote, so Apply can still list the edit.
     {
       const flags = await page.evaluate(() => ['source/sample/.detached-n1-index.html', 'source/sample/index.html', '.draft.html'].map(T._keepsEditsAsOps));
       assert.deepEqual(flags, [true, false, true]);
-      const r = await save(PAGE, [{ type: 'text', selector: 'header.topbar > h1.title', fp: fp('h1', 'title', 'Orders'), was: 'Orders', text: 'Invoices' }], { keepOps: true });
-      assert.equal(r.held.length, 1);
-      assert.ok(r.html.includes('<h1 class="title">Orders</h1>'));
+      const op = { type: 'text', selector: 'header.topbar > h1.title', fp: fp('h1', 'title', 'Orders'), was: 'Orders', text: 'Invoices' };
+      const r = await save(PAGE, [op], { log: true });
+      assert.equal(r.held.length, 0, 'nothing is replayed');
+      assert.ok(r.html.includes('<h1 class="title">Invoices</h1>') && !r.html.includes('data-th-patch'));
+      const log = await page.evaluate(h => T._extractWrittenLog(h), r.html);
+      assert.deepEqual(log.ops, [op], 'the record lists the written edit');
+      assert.equal(log.hash, await page.evaluate(h => wfHashText(T._stripEditBlocks(h)), r.html), 'and the markup that save left');
+      assert.ok(/<script type="application\/json" data-th-written="1">/.test(r.html), 'the record is a block that runs nothing');
+      // A second save adds to the record; an edit that cannot be written is
+      // replayed and listed from its block only.
+      const late = { type: 'style', selector: 'main#app > p.late', fp: fp('p', 'late', 'Rendered late'), styles: { color: 'green' } };
+      const lead = { type: 'style', selector: 'main#app > p.lead', fp: fp('p', 'lead', 'Welcome back'), styles: { color: 'green' } };
+      const two = await save(r.html, [lead, late], { log: true });
+      assert.deepEqual(two.held.map(o => o.selector), ['main#app > p.late']);
+      assert.deepEqual((await page.evaluate(h => T._extractWrittenLog(h), two.html)).ops.map(o => o.type), ['text', 'style']);
+      assert.equal((two.html.match(/data-th-written/g) || []).length, 1, 'one record, not one per save');
+      // The original gets the edits and no record: Apply writes without one.
+      const applied = await save(PAGE, [op]);
+      assert.ok(applied.html.includes('Invoices') && !applied.html.includes('data-th-written'));
+      const fromCopy = await save(two.html, []);
+      assert.ok(!fromCopy.html.includes('data-th-written'), 'a copy written over the original drops its record');
     }
 
     // 8. A page saved before this existed holds its edits as replay ops. The
     //    next save writes them too, and the old block goes away.
     {
-      const old = await save(PAGE, [{ type: 'text', selector: 'header.topbar > h1.title', fp: fp('h1', 'title', 'Orders'), was: 'Orders', text: 'Invoices' }], { keepOps: true });
-      assert.ok(old.html.includes('data-th-patch'));
+      const held = await save(PAGE, [{ type: 'text', selector: 'header.topbar > h1.title', fp: fp('h1', 'title', 'Orders'), was: 'Orders', text: 'Invoices', replay: true }]);
+      const old = { html: held.html.replace(',"replay":true', '') };
+      assert.ok(old.html.includes('data-th-patch') && !old.html.includes('"replay"'));
       const again = await save(old.html, [{ type: 'style', selector: 'main#app > p.lead', fp: fp('p', 'lead', 'Welcome back'), styles: { color: 'green' } }]);
       assert.equal(again.held.length, 0);
       assert.ok(!again.html.includes('data-th-patch') && !again.html.includes('woven-held-edits'));

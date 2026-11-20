@@ -161,10 +161,16 @@ keeps the reached screen while it is still the copy, and returns to the copy
 if the user walked to another page (New frame keeps that page). The chat's
 selection context names the copy as what "this frame" means.
 
-Apply lists the copy's edits, read from its edit block, each named by its
-element. An edit already in the original is marked and cannot be picked. The
-picked ones merge into the original's own edit block with a revision check,
-and the frame stays detached for more experiments. Replace page writes the
+A save on the copy is the save of any page: each edit goes into the copy's
+markup where that is safe, and only the rest is replayed. The copy also keeps
+an inert record of the edits it wrote (`<script type="application/json"
+data-th-written="1">`, with the hash of the markup that save left), so Apply
+can still list them. Apply lists the copy's edits, the written ones from that
+record and the replayed ones from its edit block, each named by its element.
+An edit already in the original is marked and cannot be picked (`detached.applied`
+keeps what earlier Applies carried). The picked ones are written to the
+original with a revision check, and the frame stays detached for more
+experiments. The original never gets a record block. Replace page writes the
 whole copy over the original instead, for a copy changed beyond its edit list
 (a chat or hand edit, which Apply flags), and re-attaches. Apply warns when the
 original changed since the detach. Re-attach drops `detached`; the frame shows
@@ -221,7 +227,8 @@ Order keeps the two places consistent. Once a kept command moves elements
 because its selector was recorded after that move. A delete is written only
 when every earlier command was. Insert, duplicate, reorder and replace are
 always kept. A copy of a page (a detached frame's copy, a draft: a file name
-that starts with a dot) keeps all its commands, because Apply lists them.
+that starts with a dot) saves the same way, and adds a record of what it wrote
+for Apply (see Detached frames).
 
 **Kept as replay commands.** The rest goes in a `<script data-th-patch="1">`
 block at the end of the body, under a `woven-held-edits` comment that tells an

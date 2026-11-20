@@ -435,6 +435,32 @@ const server = http.createServer(async (req, res) => {
     await cover.waitFor({ state: 'detached' });
     assert.equal(await applyBtn.isDisabled(), false, 'the frame is free again when the run ends');
 
+    // 9c. A save on the detached copy is the save of any page: the edit goes
+    //     into the copy's markup. Apply still lists it, from the copy's record
+    //     of what it wrote, and writes it into the original's markup.
+    await page.evaluate(async (id) => {
+      const f = document.querySelector('iframe[data-prototype-id="' + id + '"]');
+      const doc = f.contentDocument;
+      doc.getElementById('tab-a').style.padding = '9px';
+      const op = { type: 'style', selector: '#tab-a', fp: { tag: 'button', text: 'List' }, styles: { padding: '9px' } };
+      WovenEdit.stage(doc, op);
+      await _saveEditsChecked(f, doc, WovenEdit.sourcePath(f), [op], null);
+    }, spun.id);
+    assert.ok(files.get(copyPath).includes('<button id="tab-a" style="padding: 9px;">'), 'the copy has the edit in its markup');
+    assert.ok(files.get(copyPath).includes('data-th-written'), 'and a record of it for Apply');
+    assert.ok(!files.get(from).includes('9px'));
+    await applyBtn.click();
+    await page.locator('.workflow-detach-apply .workflow-modal-row').nth(1).waitFor();
+    assert.equal(await page.locator('.workflow-detach-apply .workflow-modal-row').count(), 2, 'Apply lists the written edit and the replayed one');
+    assert.equal(await page.locator('.workflow-detach-apply .workflow-modal-row[data-applied="true"]').count(), 1, 'the edit applied before stays marked');
+    assert.ok(!(await page.locator('.workflow-detach-apply').innerText()).includes("this list can't carry"), 'a written edit is not an unlisted change');
+    await page.getByRole('button', { name: 'Apply (1)' }).click();
+    await page.locator('.workflow-detach-apply').waitFor({ state: 'detached' });
+    assert.ok(files.get(from).includes('<button id="tab-a" style="padding: 9px;">'), 'Apply writes it into the original markup');
+    assert.ok(!files.get(from).includes('data-th-written'), 'the original keeps no record block');
+    assert.ok(!/"selector":"#tab-a"/.test(files.get(from)), 'and no replay op for it');
+    await page.evaluate((p) => { wfAgentHoldSync([p], true); wfAgentHoldSync([], false); }, from);
+
     // 10. Re-attach goes back to the shared page.
     await page.locator('.workflow-node-top-actions[data-node-id="' + spun.id + '"] button[aria-label="Re-attach to the shared page"]').click();
     await page.getByRole('button', { name: 'Re-attach', exact: true }).click();

@@ -45771,7 +45771,7 @@ function _bakePatchOps(html, ops) {
   const parse = s => new DOMParser().parseFromString(s, "text/html");
   let doc;
   try { doc = parse(html); } catch { return kept; }
-  const held = [], written = [];
+  const held = [], written = [], writtenOps = [];
   let cur = html, blocked = false;
   for (const op of ops) {
     let done = null;
@@ -45779,11 +45779,11 @@ function _bakePatchOps(html, ops) {
       try { done = _bakeOne(cur, doc, op); } catch { done = null; }
       if (!done) { try { doc = parse(cur); } catch { return kept; } }
     }
-    if (done) { cur = done.html; doc = done.doc; written.push(done.expect); continue; }
+    if (done) { cur = done.html; doc = done.doc; written.push(done.expect); writtenOps.push(op); continue; }
     held.push(op);
     if (_BAKE_MOVES.test(op.type)) blocked = true;
   }
-  return { html: cur, held, written };
+  return { html: cur, held, written, writtenOps };
 }
 
 /* A note in the file, next to the replay block, for an agent that reads the
@@ -45807,13 +45807,39 @@ function _heldEditCount(html) {
 function _keepsEditsAsOps(path) {
   return /(^|\/)\.[^/]*$/.test(String(path || ""));
 }
+/* A copy (a detached frame's page, a draft) saves like any page: an edit goes
+   into its markup when that is safe. So that Apply can still list the edits
+   and carry chosen ones to the original, the copy also keeps a record of the
+   edits it wrote: an inert JSON block, which runs nothing and paints
+   nothing. `hash` is the copy's markup as that save left it, so a later
+   change from the chat or by hand shows as one the list cannot carry. */
+const _WRITTEN_LOG_RE = /<script type="application\/json" data-th-written="1">([\s\S]*?)<\/script>/i;
+function _extractWrittenLog(html) {
+  const m = String(html || "").match(_WRITTEN_LOG_RE);
+  if (!m) return null;
+  try {
+    const log = JSON.parse(m[1]);
+    return log && Array.isArray(log.ops) ? log : null;
+  } catch { return null; }
+}
+function _stripWrittenLog(html) {
+  return String(html || "").replace(new RegExp(_WRITTEN_LOG_RE.source, "gi"), "");
+}
+// A page without Woven's edit blocks: the replay block, its note, the
+// component runtime and a copy's record.
+function _stripEditBlocks(html) {
+  return _stripWrittenLog(html)
+    .replace(/<script\s+data-th-patch="1">[\s\S]*?<\/script>/gi, "")
+    .replace(/<script data-woven-component-runtime>[\s\S]*?<\/script>/gi, "")
+    .replace(_HELD_EDITS_NOTE_RE, "");
+}
 
 /* The save function for one page: a copy keeps its edits as replay ops. */
 function _patchInjectorFor(path) {
-  const keepOps = _keepsEditsAsOps(path);
+  const log = _keepsEditsAsOps(path);
   // `written`: what the last save put into the markup. `replay`: keys of
   // edits the running page did not keep, which the next save must replay.
-  const inject = (html, ops) => _injectInspectorPatch(html, ops, undefined, { keepOps, replay: inject.replay, report: w => { inject.written = w; } });
+  const inject = (html, ops) => _injectInspectorPatch(html, ops, undefined, { log, replay: inject.replay, report: w => { inject.written = w; } });
   inject.written = []; inject.replay = new Set();
   return inject;
 }
@@ -45880,6 +45906,25 @@ function _heldEditEntries(sources) {
 
 function _injectInspectorPatch(html, ops, priorOps, opts) {
   if (!html) return html;
+  if (!(opts && opts.log)) return _injectPatchBlock(_stripWrittenLog(html), ops, priorOps, opts);
+  // A copy: the same save, plus the record of what it wrote.
+  const prior = _extractWrittenLog(html);
+  let wrote = [], held = [];
+  const out = _injectPatchBlock(_stripWrittenLog(html), ops, priorOps, { ...opts, wrote: (w, h) => { wrote = w; held = h; } });
+  let logged = wrote;
+  try { logged = _mergePatchOps(prior ? prior.ops : [], wrote); } catch {}
+  // An edit that is a replay op now (a later change to the same thing that
+  // could not be written) is listed from the replay block, not twice.
+  const heldKeys = new Set(held.map(_patchOpKey));
+  logged = logged.filter(op => !heldKeys.has(_patchOpKey(op)));
+  if (!logged.length) return out;
+  let json;
+  try { json = JSON.stringify({ hash: wfHashText(_stripEditBlocks(out)), ops: logged }).replace(/</g, "\\u003c"); } catch { return out; }
+  const block = '<script type="application/json" data-th-written="1">' + json + "</script>";
+  const bodyClose = /<\/body\s*>/i;
+  return bodyClose.test(out) ? out.replace(bodyClose, block + "</body>") : out + block;
+}
+function _injectPatchBlock(html, ops, priorOps, opts) {
   // Always strip any prior patch block first - otherwise a save with no
   // pending ops leaves a stale (and possibly buggy, see commit history)
   // script in place. Strip is unconditional; re-inject is conditional.
@@ -45899,11 +45944,12 @@ function _injectInspectorPatch(html, ops, priorOps, opts) {
   // Every edit that can live in the markup is written there; only the rest
   // is replayed. `stripped` is the page those replay ops run on.
   let stripped = stripPrior(html);
-  if (ops && ops.length && !(opts && opts.keepOps)) {
+  if (ops && ops.length) {
     if (opts && opts.replay && opts.replay.size) for (const op of ops) { if (opts.replay.has(_patchOpKey(op))) op.replay = true; }
     const baked = _bakePatchOps(stripped, ops);
     stripped = baked.html; ops = baked.held;
     if (opts && opts.report) opts.report(baked.written);
+    if (opts && opts.wrote) opts.wrote(baked.writtenOps || [], baked.held);
   } else if (opts && opts.report) opts.report([]);
   if (!ops || !ops.length) return stripped;
   let opsJson;
@@ -85479,10 +85525,7 @@ async function protoDeleteDetachedCopy(path) {
 // A page's markup without Woven's edit blocks, to tell copy markup changes
 // (a chat or hand edit) from the edits Apply can list one by one.
 function protoStripPatch(html) {
-  return String(html || "")
-    .replace(/<script\s+data-th-patch="1">[\s\S]*?<\/script>/gi, "")
-    .replace(/<script data-woven-component-runtime>[\s\S]*?<\/script>/gi, "")
-    .replace(_HELD_EDITS_NOTE_RE, "");
+  return _stripEditBlocks(html);
 }
 // The address a frame reports for itself: on its copy it is on its pinned page.
 function protoReportPath(node, pathname) {
@@ -87388,7 +87431,12 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
         frameDoc=${(() => { try { return iframeRef.current && iframeRef.current.contentDocument; } catch { return null; } })()}
         onClose=${() => setApplyOpen(false)}
         onNotice=${(msg) => onNotice && onNotice(msg)}
-        onApplied=${(n, note) => { setApplyOpen(false); onDone && onDone("Applied " + n + (n === 1 ? " edit" : " edits") + " to " + detached.from + (note || "")); }}
+        onApplied=${(n, note, keys) => {
+          setApplyOpen(false);
+          // Which of the copy's edits the original has now: the dialog marks them.
+          if (onChange && keys && keys.length) onChange({ detached: { ...detached, applied: [...new Set([...(detached.applied || []), ...keys])] } });
+          onDone && onDone("Applied " + n + (n === 1 ? " edit" : " edits") + " to " + detached.from + (note || ""));
+        }}
         onReplaced=${(note) => {
           setApplyOpen(false);
           if (onChange) onChange({ detached: null });
@@ -87417,20 +87465,26 @@ function WorkflowDetachApplyDialog({ detached, frameDoc, onClose, onApplied, onR
       const flat = ops => (ops || []).flatMap(op => op && op.type === "batch" ? flat(op.ops) : [op]).filter(op => op && op.type);
       const origOps = _extractPatchOps(orig.html);
       const origKey = JSON.stringify(_mergePatchOps(origOps, []));
-      const items = flat(_extractPatchOps(copy.html)).map((op, i) => ({
+      // The copy's edits: the ones its saves wrote into its markup (its
+      // record of them), then the ones it still replays.
+      const log = _extractWrittenLog(copy.html);
+      const carried = new Set(detached.applied || []);
+      const items = [...flat(log ? log.ops : []), ...flat(_extractPatchOps(copy.html))].map((op, i) => ({
         i, op,
-        // Already in the original: merging it there changes nothing.
-        applied: JSON.stringify(_mergePatchOps(origOps, [op])) === origKey,
+        // Already in the original: an earlier Apply carried it, or merging
+        // it there changes nothing.
+        applied: carried.has(JSON.stringify(op)) || JSON.stringify(_mergePatchOps(origOps, [op])) === origKey,
         ...protoEditSummary(op, frameDoc),
       }));
       setState({
         loading: false, items,
         moved: !!detached.fromHash && wfHashText(orig.html) !== detached.fromHash,
-        markup: !!detached.baseHash && wfHashText(protoStripPatch(copy.html)) !== detached.baseHash,
+        markup: log ? wfHashText(protoStripPatch(copy.html)) !== log.hash
+          : !!detached.baseHash && wfHashText(protoStripPatch(copy.html)) !== detached.baseHash,
       });
       setPicked(new Set(items.filter(it => !it.applied).map(it => it.i)));
     } catch (err) { setState({ loading: false, error: (err && err.message) || String(err) }); }
-  }, [path, from, frameDoc, detached.fromHash, detached.baseHash]);
+  }, [path, from, frameDoc, detached.fromHash, detached.baseHash, detached.applied]);
   useEffect(() => { load(); }, [load]);
   const write = async (html, expectedVersion) => {
     const r = await fetch(apiUrl("/__html_save"), {
@@ -87454,7 +87508,7 @@ function WorkflowDetachApplyDialog({ detached, frameDoc, onClose, onApplied, onR
     setBusy(true);
     try {
       const orig = await WovenEdit.readSource(from, apiUrl);
-      onApplied(ops.length, heldNote(await _applyEditsChecked(from, orig.html, ops, orig.version, write)));
+      onApplied(ops.length, heldNote(await _applyEditsChecked(from, orig.html, ops, orig.version, write)), ops.map(op => JSON.stringify(op)));
     } catch (err) { onNotice("Couldn't apply: " + ((err && err.message) || err)); setBusy(false); }
   };
   const replacePage = async () => {
