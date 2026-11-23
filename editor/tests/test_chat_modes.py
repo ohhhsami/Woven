@@ -180,6 +180,22 @@ class ThreadModeTests(unittest.TestCase):
         send, _ = serve._mode_send(fake_state(modes=("triage",)), "what would this touch", "triage", None, True)
         self.assertNotIn("<canvas-notes>", send)
 
+    def test_annotate_from_the_open_canvas_reaches_a_send_with_no_flag(self):
+        # A card answer or a plan's split thread carries no flag: the canvas
+        # states the option on its /__runs poll and the send reads it.
+        st = fake_state(modes=("normal",))
+        st.project_root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, st.project_root, True)
+        serve._canvas_notes_mark(st.project_root, True)
+        self.addCleanup(serve._canvas_notes_mark, st.project_root, False)
+        send, _ = serve._mode_send(st, "seed one record", "normal")
+        self.assertIn("<canvas-notes>", send)
+        send, _ = serve._mode_send(st, "what would this touch", "triage")
+        self.assertNotIn("<canvas-notes>", send)
+        serve._canvas_notes_mark(st.project_root, False)
+        send, _ = serve._mode_send(st, "seed one record", "normal")
+        self.assertNotIn("<canvas-notes>", send)
+
     def test_switching_mid_thread(self):
         st = fake_state(modes=("triage",))
         send, mode = serve._mode_send(st, "now build it", "normal")

@@ -27,7 +27,7 @@ Two options decide what the canvas does, in the checks menu of the composer ("Af
 - **Canvas post-update** (on by default): a turn started on the canvas adds its changed screens to the canvas. Off: nothing is added.
 - **Annotate** (off by default, can only be on while Canvas post-update is on): each added frame gets a box on what changed, a post-it beside it and a line between them.
 
-Annotate needs the agent's words, so it rides each message: every send carries `canvasNotes` when it is on (`triggerRun`, the composer's send and enqueue), and the daemon folds `updated_screens.NOTES_MESSAGE` into what the agent receives (`_mode_send`, the spawn's first message, a queued message on delivery). A planning or triage turn is not asked. The agent then gives each entry of its block a `notes` array, at most six:
+Annotate needs the agent's words, so the agent is asked on each message: the daemon folds `updated_screens.NOTES_MESSAGE` into what the agent receives (`_mode_send`, the spawn's first message, a queued message on delivery). The daemon learns the option two ways. The canvas states it on its own `/__runs` poll (`canvasNotes=1` or `0`, kept per project for 20s by `_canvas_notes_mark`, read by `_canvas_notes_live`), which covers every turn no composer starts: a plan's split threads, a card answer, a daemon message. A composer send also carries `canvasNotes` itself (`triggerRun`, send and enqueue), so a message sent right after the option is switched on does not wait for the next poll. A planning or triage turn is not asked. The agent then gives each entry of its block a `notes` array, at most six:
 
 ```
 "notes": [{"sel": "#filter-toggle", "text": "The filter button now shows how many filters are on."}]
@@ -78,4 +78,4 @@ A note whose element is not found, is out of view, or has no `sel` keeps its pos
 
 - `editor/tests/test_updated_screens.py`: parse and fold, and the notes an entry carries.
 - `editor/tests/test-updated-screens.cjs`: the real workflow surface with a scripted `/__runs`: rules, the added section and frames, the replayed state, no second add, Preview, a turn started from Preview, Annotate (post-its, boxes on the elements, lines with no diagonal run), Canvas post-update off, and the two menu rows.
-- `editor/tests/test_chat_modes.py`: a building message asks for notes when Annotate is on, a triage message does not.
+- `editor/tests/test_chat_modes.py`: a building message asks for notes when Annotate is on, a triage message does not. The same for a message with no flag while the canvas states the option.

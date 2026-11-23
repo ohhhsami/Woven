@@ -110981,7 +110981,10 @@ function useWorkflowWorkingPaths(onTurnEnd, inPreview) {
     let first = true;
     const tick = async () => {
       try {
-        const r = await fetch(apiUrl("/__runs"));
+        // The poll also tells the daemon whether Annotate is on, so a turn
+        // no composer started (a plan's split thread, a card answer) is
+        // asked for notes too.
+        const r = await fetch(apiUrl("/__runs?canvasNotes=" + (canvasNotesWanted() ? "1" : "0")));
         if (!r.ok || cancelled) return;
         const j = await r.json();
         if (cancelled) return;
