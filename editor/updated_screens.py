@@ -55,13 +55,18 @@ _MAX_NOTES = 6
 # a post-it beside the frame and a line between them.
 NOTES_MESSAGE = (
     "\n\n<canvas-notes>\n"
-    "The user wants each changed screen annotated on the canvas. In your `<updated-screens>` block, "
-    "give every entry a `notes` array with one item per visible change on that screen, at most "
-    + str(_MAX_NOTES) + ": "
-    '`{"sel": "#filter-toggle", "text": "The filter button now shows how many filters are on."}`. '
-    "`sel` is a CSS selector that matches the ONE element that changed, in the state the entry names: "
-    "prefer an id, a `data-testid` or a `name`. `text` is one or two plain sentences on what changed there. "
-    "A change with no single element (a page-wide restyle) takes `sel` \"\".\n"
+    "The user wants each changed screen annotated on the canvas, and only with what the screen itself "
+    "does not show. In your `<updated-screens>` block, give an entry a `notes` array, at most "
+    + str(_MAX_NOTES) + " items: "
+    '`{"sel": "#order-submit", "text": "Blocked while the customer has an unpaid order: '
+    'only one open order per customer is allowed."}`. '
+    "A note says the logic behind an element: the rule or condition that shows, hides, enables or blocks it, "
+    "a check or calculation it runs, who may use it, what it saves, and what it starts on another screen or "
+    "for another role. Do not write a note for what a person sees by looking: a new label, a moved button, "
+    "a restyle, a renamed field. An entry with no such logic takes no `notes`. "
+    "`sel` is a CSS selector that matches the ONE element the logic belongs to, in the state the entry names: "
+    "prefer an id, a `data-testid` or a `name`. `text` is one or two plain sentences. "
+    "Logic with no single element (a page-wide rule) takes `sel` \"\".\n"
     "</canvas-notes>"
 )
 

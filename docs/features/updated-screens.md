@@ -27,13 +27,13 @@ Two options decide what the canvas does, in the checks menu of the composer ("Af
 - **Canvas post-update** (on by default): a turn started on the canvas adds its changed screens to the canvas. Off: nothing is added.
 - **Annotate** (off by default, can only be on while Canvas post-update is on): each added frame gets a box on what changed, a post-it beside it and a line between them.
 
-Annotate needs the agent's words, so the agent is asked on each message: the daemon folds `updated_screens.NOTES_MESSAGE` into what the agent receives (`_mode_send`, the spawn's first message, a queued message on delivery). The daemon learns the option two ways. The canvas states it on its own `/__runs` poll (`canvasNotes=1` or `0`, kept per project for 20s by `_canvas_notes_mark`, read by `_canvas_notes_live`), which covers every turn no composer starts: a plan's split threads, a card answer, a daemon message. A composer send also carries `canvasNotes` itself (`triggerRun`, send and enqueue), so a message sent right after the option is switched on does not wait for the next poll. A planning or triage turn is not asked. The agent then gives each entry of its block a `notes` array, at most six:
+Annotate needs the agent's words, so the agent is asked on each message: the daemon folds `updated_screens.NOTES_MESSAGE` into what the agent receives (`_mode_send`, the spawn's first message, a queued message on delivery). The daemon learns the option two ways. The canvas states it on its own `/__runs` poll (`canvasNotes=1` or `0`, kept per project for 20s by `_canvas_notes_mark`, read by `_canvas_notes_live`), which covers every turn no composer starts: a plan's split threads, a card answer, a daemon message. A composer send also carries `canvasNotes` itself (`triggerRun`, send and enqueue), so a message sent right after the option is switched on does not wait for the next poll. A planning or triage turn is not asked. The agent then gives an entry of its block a `notes` array, at most six. A note is for what the screen does not show: the rule that shows, hides or blocks an element, a check or calculation, who may use it, what it saves or starts elsewhere. A change a person sees by looking gets no note, and an entry with no such logic takes no `notes`:
 
 ```
-"notes": [{"sel": "#filter-toggle", "text": "The filter button now shows how many filters are on."}]
+"notes": [{"sel": "#filter-toggle", "text": "Disabled until the list has loaded. The count leaves out filters the role may not use."}]
 ```
 
-`sel` matches the one element that changed, in the state the entry names, and is empty for a change with no single element. The daemon keeps `notes` on the screen it reports.
+`sel` matches the one element the logic belongs to, in the state the entry names, and is empty for logic with no single element. The daemon keeps `notes` on the screen it reports.
 
 ## The daemon
 
