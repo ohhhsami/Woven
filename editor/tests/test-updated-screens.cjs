@@ -413,16 +413,27 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
     // 7c. Deleting the section takes everything in it: the frame, the
     // post-it, the box and the line (a line has no x / w of its own).
     await wait(900);
-    await page.evaluate((id) => {
+    const fading = await page.evaluate((id) => {
       const el = document.querySelector('.workflow-canvas [data-node-id="' + id + '"]');
       const key = Object.keys(el).find(k => k.startsWith('__reactFiber$'));
+      // The contents leave WITH the section, in the same beat: each one drawn
+      // on the canvas carries the exit class as soon as the section does.
+      const exiting = () => {
+        const d = window.fixtureData;
+        const inside = d.nodes.filter(n => n.sec && n.sec.sectionId === id).map(n => '.workflow-canvas [data-node-id="' + n.id + '"]')
+          .concat(d.wb.filter(it => it.sec && it.sec.sectionId === id).map(it => '.workflow-wb-layer [data-wb-id="' + it.id + '"]'));
+        const drawn = inside.map(sel => document.querySelector(sel)).filter(Boolean);
+        return { section: el.classList.contains('wf-exit'), drawn: drawn.length, exiting: drawn.filter(c => c.classList.contains('wf-exit')).length };
+      };
       for (let f = el[key]; f; f = f.return) {
         const p = f.memoizedProps;
-        if (p && typeof p.onRemove === 'function') { p.onRemove(id); return; }
-        if (p && typeof p.onDelete === 'function') { p.onDelete(id); return; }
+        if (p && typeof p.onRemove === 'function') { p.onRemove(id); return exiting(); }
+        if (p && typeof p.onDelete === 'function') { p.onDelete(id); return exiting(); }
       }
       throw new Error('no remove handler on the section');
     }, swapped.section);
+    assert.ok(fading.section && fading.drawn >= 4 && fading.exiting === fading.drawn,
+      'the section and everything in it fade out together: ' + JSON.stringify(fading));
     await page.waitForFunction((id) => !window.fixtureData.nodes.some(n => n.id === id), swapped.section, { timeout: 5000 });
     const left = await page.evaluate(() => window.fixtureData.wb.filter(it => /^wp[nbl]/.test(it.id)).map(it => it.type));
     assert.deepEqual(left, [], 'a deleted section takes its lines, boxes and post-its');

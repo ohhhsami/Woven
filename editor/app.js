@@ -44055,6 +44055,42 @@ function workflowFrameContents(frame, nodes, wb, _seen) {
   return { nodeIds, wbIds };
 }
 
+// Everything that goes with a node when the user deletes it, as ids (the node
+// itself not included). Shared by the commit (commitRemoveNode) and by the exit
+// animation (removeNode), so what fades out is exactly what is removed.
+function workflowRemoveCascade(target, allNodes, wbAll) {
+  const removedIds = new Set(), removedWbIds = new Set();
+  if (!target) return { nodeIds: removedIds, wbIds: removedWbIds };
+  const nid = target.id;
+  removedIds.add(nid);
+  // Deleting a table or section also deletes its CONTENT (the user's
+  // explicit ask). A TABLE owns its cells: wb text items + cell-hosted
+  // nodes bound via `.cell.tableId`. A SECTION owns everything whose
+  // CENTER sits inside its frame - the SAME membership rule its connector
+  // bundle and group-drag already use (workflowSectionContainedNodes) -
+  // plus the wb items it holds (workflowFrameContents). (Sections don't nest, so
+  // a contained section/table node is left alone, per that helper.)
+  if (target.kind === "table") {
+    for (const n of allNodes) if (n && n.cell && n.cell.tableId === nid) removedIds.add(n.id);
+    for (const it of wbAll) if (it && it.cell && it.cell.tableId === nid) removedWbIds.add(it.id);
+  } else if (target.kind === "section") {
+    for (const cn of workflowSectionContainedNodes(target, allNodes)) removedIds.add(cn.id);
+    // The whiteboard side uses the shared contents rule (binding first,
+    // else the center of the item's real box): a line has no x / w of its
+    // own, so a center worked out from those never fell inside the frame
+    // and every line was left behind.
+    for (const id of workflowFrameContents(target, allNodes, wbAll).wbIds) removedWbIds.add(id);
+  }
+
+  // Cascade: any removed node's bound assets go too (covers a contained
+  // prototype's exposed assets, not just a directly-deleted one).
+  for (const n of allNodes) {
+    if (n && n.kind === "asset" && n.boundTo?.node && removedIds.has(n.boundTo.node)) removedIds.add(n.id);
+  }
+  removedIds.delete(nid);
+  return { nodeIds: removedIds, wbIds: removedWbIds };
+}
+
 // The whiteboard items a section carries when it is saved as a block: its own
 // (bound or geometrically inside) plus the contents of every frame among its
 // contained nodes, which workflowFrameContents only recurses into when bound.
@@ -56899,30 +56935,10 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
       const extra = {};
       const wbAll = Array.isArray(d.wb) ? d.wb : [];
 
-      // Deleting a table or section also deletes its CONTENT (the user's
-      // explicit ask). A TABLE owns its cells: wb text items + cell-hosted
-      // nodes bound via `.cell.tableId`. A SECTION owns everything whose
-      // CENTER sits inside its frame - the SAME membership rule its connector
-      // bundle and group-drag already use (workflowSectionContainedNodes) -
-      // plus the wb items it holds (workflowFrameContents). (Sections don't nest, so
-      // a contained section/table node is left alone, per that helper.)
-      if (target.kind === "table") {
-        for (const n of allNodes) if (n && n.cell && n.cell.tableId === nid) removedIds.add(n.id);
-        for (const it of wbAll) if (it && it.cell && it.cell.tableId === nid) removedWbIds.add(it.id);
-      } else if (target.kind === "section") {
-        for (const cn of workflowSectionContainedNodes(target, allNodes)) removedIds.add(cn.id);
-        // The whiteboard side uses the shared contents rule (binding first,
-        // else the center of the item's real box): a line has no x / w of its
-        // own, so a center worked out from those never fell inside the frame
-        // and every line was left behind.
-        for (const id of workflowFrameContents(target, allNodes, wbAll).wbIds) removedWbIds.add(id);
-      }
-
-      // Cascade: any removed node's bound assets go too (covers a contained
-      // prototype's exposed assets, not just a directly-deleted one).
-      for (const n of allNodes) {
-        if (n && n.kind === "asset" && n.boundTo?.node && removedIds.has(n.boundTo.node)) removedIds.add(n.id);
-      }
+      // Table / section contents and bound assets go with it (workflowRemoveCascade).
+      const cascade = workflowRemoveCascade(target, allNodes, wbAll);
+      cascade.nodeIds.forEach(id => removedIds.add(id));
+      cascade.wbIds.forEach(id => removedWbIds.add(id));
       // Deleting a prototype must STICK. Unlike every other node kind, the
       // reconciler auto-mounts a Prototype node for any source/<slug>/ folder
       // that holds build artifacts (ORPHAN_PROTOTYPE_FOLDER) - so a plain
@@ -56972,18 +56988,35 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
       return { ...d, nodes, edges, wb, ...extra };
     });
   }, [setData]);
-  // UI-facing remove: play the exit micro-animation on the grabbed node, then
-  // commit. Every caller is a user gesture (close X, Delete key, context
-  // menu), so animating here covers them all; cascade members (table cells,
-  // section contents, bound assets) go with the commit itself.
+  // UI-facing remove: play the exit micro-animation, then commit. Every caller
+  // is a user gesture (close X, Delete key, context menu), so animating here
+  // covers them all. Cascade members (table cells, section contents, bound
+  // assets) of BOTH families fade with the node: left at full opacity they sat
+  // on a fading frame for the whole beat, then popped out.
   const removeNode = useCallback((nid) => {
     if (exitingIdsRef.current.has(nid)) return;
     if (!_wfxReduce.matches) {
       const el = document.querySelector('.workflow-canvas [data-node-id="' + nid + '"]');
       if (el) {
-        exitingIdsRef.current.add(nid);
+        const nodes = dataNodesRef.current || [];
+        const cascade = workflowRemoveCascade(nodes.find(n => n && n.id === nid), nodes, wbItemsRef.current || []);
+        const ids = [nid];
+        for (const id of cascade.nodeIds) {
+          if (exitingIdsRef.current.has(id)) continue;
+          const cel = document.querySelector('.workflow-canvas [data-node-id="' + id + '"]');
+          if (cel) { cel.classList.add("wf-exit"); ids.push(id); }
+        }
+        for (const id of cascade.wbIds) {
+          if (exitingIdsRef.current.has(id)) continue;
+          const cel = document.querySelector('.workflow-wb-layer [data-wb-id="' + id + '"]');
+          if (cel) { cel.classList.add("wf-exit"); ids.push(id); }
+        }
+        for (const id of ids) exitingIdsRef.current.add(id);
         el.classList.add("wf-exit");
-        setTimeout(() => { exitingIdsRef.current.delete(nid); commitRemoveNode(nid); }, 170);
+        setTimeout(() => {
+          for (const id of ids) exitingIdsRef.current.delete(id);
+          commitRemoveNode(nid);
+        }, 170);
         return;
       }
     }
