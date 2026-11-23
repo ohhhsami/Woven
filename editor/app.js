@@ -12856,7 +12856,7 @@ function CanvasPostSettingsRows() {
       <input type="checkbox" checked=${!!post[row.key]} disabled=${off}
              onChange=${(e) => setPost({ ...post, [row.key]: e.target.checked })}/>
       <span className="settings-guard-body">
-        <span className="settings-guard-label">${row.label}${row.key === "annotate" ? html` <span className="settings-guard-tag">off by default</span>` : ""}</span>
+        <span className="settings-guard-label">${row.label}</span>
         <span className="settings-guard-hint">${row.hint}</span>
       </span>
     </label>`;
