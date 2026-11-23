@@ -10353,7 +10353,10 @@ body[data-pick-op-pending="true"] iframe[data-asset-id] {
   z-index: 11;
 }
 .workflow-node[data-detached="true"] {
-  z-index: 12;
+  /* The panel tier (see --wf-panel-z). !important because every node carries
+     an inline z-index, its slot on the board's paint ladder, and a plain rule
+     loses to it: the panels then sat under any item stacked higher. */
+  z-index: var(--wf-panel-z) !important;
   overflow: visible;
 }
 /* Detached: the grown iframe (z-index 1 inside the node) covers the node's own
@@ -10595,6 +10598,14 @@ body[data-pick-op-pending="true"] iframe[data-asset-id] {
   inset: 0;
   overflow: visible;
 }
+/* The panel tier: every panel a node opens beside itself (code, inspector,
+   layers, comments, user testing, share, and the columns a selected app node
+   floats on its left, right, top and bottom) paints above every canvas item
+   of both families. Nodes and whiteboard items take their z-index from the
+   board's paint ladder, one step per item, so a small fixed number put a
+   panel under any item stacked higher. Also above the agent avatar layer
+   (50000); still below the selection overlays (99000 and up). */
+.workflow-canvas { --wf-panel-z: 60000; }
 .workflow-wb-item { position: absolute; }
 .workflow-wb-textbody {
   font-family: var(--font-sans);
@@ -29572,7 +29583,7 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
 
 .workflow-code-panel {
   position: absolute;
-  z-index: 6;                                 /* above edges, below pickers */
+  z-index: var(--wf-panel-z, 6);
   background: var(--surface);
   border: 1px solid var(--border-strong);
   border-radius: 0 8px 8px 0;                 /* flat on the docked edge */
@@ -29606,7 +29617,7 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
    the outer chrome (this block) is workflow-specific. */
 .workflow-inspector-panel {
   position: absolute;
-  z-index: 6;
+  z-index: var(--wf-panel-z, 6);
   background: var(--surface);
   border: 1px solid var(--border-strong);
   border-radius: 0 8px 8px 0;
@@ -35635,7 +35646,7 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
    (left) edge, flat against the node. */
 .workflow-comments-panel {
   position: absolute;
-  z-index: 6;
+  z-index: var(--wf-panel-z, 6);
   background: var(--surface);
   border: 1px solid var(--border-strong);
   border-radius: 8px 0 0 8px;
@@ -38515,7 +38526,7 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
 
 /* Layers and properties flank the canvas in both editing surfaces. */
 .woven-layers-panel { position: fixed; left: 12px; top: 80px; width: 240px; max-height: calc(100vh - 120px); z-index: 7; overflow: hidden; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow); }
-.woven-layers-workflow { position: absolute; z-index: 6; max-height: none; border-radius: 8px 0 0 8px; }
+.woven-layers-workflow { position: absolute; z-index: var(--wf-panel-z, 6); max-height: none; border-radius: 8px 0 0 8px; }
 .woven-layers { font: 11px/1.45 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: var(--text); display: flex; flex-direction: column; max-height: inherit; height: 100%; }
 .woven-layers * { box-sizing: border-box; }
 .woven-layers-header { display: flex; gap: 8px; align-items: center; min-height: 44px; padding: 0 12px; border-bottom: 1px solid var(--border); }
