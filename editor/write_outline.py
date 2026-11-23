@@ -24,7 +24,8 @@ be tens of kilobytes).
 outline(tool_name, tool_input) -> list of [tag, hint] (may be empty)
 preview(tool_name, tool_input) -> {head, body, bodyClass} or None
 stream_new() / stream_feed(tracker, frame, now) -> None, or
-    {toolUseId, name, path, tags, partial, html} when the outline changed
+    {toolUseId, name, path, tags, partial, html, done} when the outline
+    changed (`done`: the call is typed to its end)
 
 Stdlib only, Python 3.9-safe.
 """
@@ -293,4 +294,5 @@ def stream_feed(tracker: dict, frame, now: float):
     block["sig"] = sig
     if not tags and not partial:
         return None
-    return {"toolUseId": block["id"], "name": block["name"], "path": path, "tags": tags, "partial": partial, "html": html}
+    return {"toolUseId": block["id"], "name": block["name"], "path": path, "tags": tags, "partial": partial, "html": html,
+            "done": done}

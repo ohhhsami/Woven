@@ -3,7 +3,8 @@
    named), together in one section on free space; the chat draws the same list
    as buttons that open the screen in Preview in that state. A turn started
    from Preview adds nothing to the canvas. While the turn
-   runs, the working avatar shows the elements of the agent's last write.
+   runs, the working avatar shows the agent's last write; the frames of one
+   prototype share one avatar.
    Real workflow surface, no daemon: /__runs is scripted. */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -130,18 +131,15 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
     // 2. A turn runs, then ends. It wrote the page the frame shows, two other
     //    pages and a partial, and named one state of the orders page.
     const touched = ['source/sample/index.html', 'source/sample/orders.html', 'source/sample/settings.html', 'source/sample/partial.html', 'source/sample/styles.css'];
-    //    While it runs, the avatar on the frame shows what the last write
-    //    holds, element by element, with a shimmer row for what comes next.
-    //    The write grows while the model types it: first three elements and
-    //    a half-typed button, then the rest under the same id.
+    //    While it runs, the avatar on the frame shows the write being made.
+    //    A write that came without its markup (here: through the poll) shows
+    //    the file name alone. The write grows while the model types it.
     const all = [['nav', ''], ['h1', 'Orders'], ['input', 'text'], ['input', 'checkbox'], ['button', 'Save'], ['img', ''], ['p', '']];
     const card = '.workflow-agent-badge .aab-build';
     runs = [run({ touchedPaths: touched, writing: { path: 'source/sample/index.html', id: 1, n: 3, tags: all.slice(0, 3), partial: 'input' } })];
-    await page.waitForFunction((sel) => { const rows = document.querySelectorAll(sel + ' .aab-build-row:not(.aab-build-next)');
-      return rows.length === 1 && rows[0].getAttribute('data-kind') === 'field'
-        && document.querySelector(sel + ' .aab-build-next').getAttribute('data-shape') === 'field'; }, card, { timeout: 9000 })
-      .catch(() => assert.fail('the half-typed element shows as a placeholder of its kind'));
-    assert.equal(await page.locator(card + ' .aab-build-next .aab-build-tag').textContent(), 'input');
+    await page.waitForFunction((sel) => (document.querySelector(sel + ' .aab-build-file') || {}).textContent === 'index.html', card, { timeout: 9000 })
+      .catch(() => assert.fail('a write without markup shows its file name'));
+    assert.equal(await page.locator(card).evaluate(el => el.children.length), 1, 'the file name and nothing else');
     // A pushed update (the canvas event stream) lands without waiting for the poll.
     //    The push also carries the real markup: the card draws it with the
     //    page's own styles, on the element being written and the one before.
@@ -159,9 +157,9 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
     await page.waitForFunction((sel) => { const f = document.querySelector(sel + ' iframe.aab-live-frame'); return f && f.contentDocument.querySelector('[data-aab-cur]'); }, card, { timeout: 3000 })
       .catch(() => assert.fail('the real markup is drawn'));
     assert.deepEqual(await liveDoc(), { mode: 'CSS1Compat', bar: 'rgb(10, 20, 30)', cls: 'app', cur: 'LABEL.pick', scripts: 0, rows: 0 },
-      'the markup is drawn with its styles, the current element is marked, and the placeholder rows give way');
+      'the markup is drawn with its styles and the current element is marked');
     await wait(700);   // the view eases to its size
-    const viewBox = await page.locator(card + ' .aab-live').evaluate(el => { const r = el.getBoundingClientRect(); return { w: Math.round(r.width), h: r.height }; });
+    const viewBox = await page.locator(card + ' .aab-live').evaluate(el => ({ w: el.offsetWidth, h: el.offsetHeight }));   // canvas units: the card zooms with the board
     assert.ok(viewBox.h >= 24 && viewBox.h <= 210 && viewBox.w <= 322, 'the view is sized to the two elements: ' + JSON.stringify(viewBox));
     const cardW = await page.locator(card).evaluate(el => el.offsetWidth);
     assert.ok(cardW <= viewBox.w + 20, 'the card is no wider than the markup it shows: ' + cardW + ' vs ' + viewBox.w);
@@ -175,7 +173,7 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
       const b = await page.locator(card).evaluate(el => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });
       await page.screenshot({ path: process.env.WOVEN_QA_OUTPUT.replace(/\.png$/, '-live.png'), clip: { x: Math.max(0, b.x - 40), y: Math.max(0, b.y - 10), width: b.w + 80, height: b.h + 110 } });
     }
-    const writing = { path: 'source/sample/index.html', id: 1, n: 7, tags: all, partial: '' };
+    const writing = { path: 'source/sample/index.html', id: 1, n: 7, tags: all, partial: '', done: true };
     runs = [run({ touchedPaths: touched, writing })];
     // The poll brings the finished outline; the card keeps drawing the markup.
     await page.waitForFunction(() => _wfWriting[0] && _wfWriting[0].n === 7 && !_wfWriting[0].partial, null, { timeout: 9000 })
@@ -191,9 +189,20 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
       await page.screenshot({ path: process.env.WOVEN_QA_OUTPUT.replace(/\.png$/, '-avatar.png'), clip: { x: Math.max(0, b.x - 40), y: Math.max(0, b.y - 10), width: b.w + 80, height: b.h + 110 } });
     }
 
+    //    A file that is not a page has nothing to draw: the file name alone
+    //    while it is typed, and no card once the write is done.
+    runs = [run({ touchedPaths: touched, writing: { path: 'source/sample/styles.css', id: 2, n: 1, tags: [['css', '']], partial: '' } })];
+    await page.waitForFunction((sel) => (document.querySelector(sel + ' .aab-build-file') || {}).textContent === 'styles.css', card, { timeout: 6000 })
+      .catch(() => assert.fail('a text write shows its file name'));
+    assert.deepEqual(await page.locator(card).evaluate(el => [el.children.length, el.classList.contains('aab-build-name')]), [1, true], 'the file name and nothing else');
+    await page.evaluate(() => wfWritingPush('run-1', { path: 'source/sample/styles.css', id: 2, n: 1, tags: [['css', '']], partial: '', done: true }));
+    await page.waitForFunction((sel) => !document.querySelector(sel), card, { timeout: 1200 })
+      .catch(() => assert.fail('a finished write with nothing to draw leaves no card'));
+    assert.equal(await page.locator('.workflow-agent-badge .aab-floater').count(), 1, 'the avatar stays');
+
     //    A script write says little in its source. When it lands, the page is
     //    read after it ran: the card shows the elements the script now builds.
-    runs = [run({ touchedPaths: touched, writing: { path: 'source/sample/app.js', id: 2, n: 1, tags: [['js', '']], partial: '' } })];
+    runs = [run({ touchedPaths: touched, writing: { path: 'source/sample/app.js', id: 3, n: 1, tags: [['js', '']], partial: '' } })];
     await page.waitForFunction((sel) => (document.querySelector(sel + ' .aab-build-file') || {}).textContent === 'app.js', card, { timeout: 6000 })
       .catch(() => assert.fail('the script write shows on the frame of its prototype'));
     await wait(2500);   // the "before" reading of the page
@@ -294,8 +303,20 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
     assert.equal((await board()).nodes.length, 5, 'a turn started in Preview adds no frame and no section');
     await page.evaluate(() => setWorkflowMainView('canvas'));
     await wait(300);
-    runs = [base, fresh('run-4', {})];
+    runs = [base, fresh('run-4', { touchedPaths: ['source/sample/styles.css'] })];
     await wait(1800);
+    // The three frames of the prototype are one piece of work: one avatar,
+    // tethered to each of them (its line canvas covers them all), and no
+    // second avatar for the section that holds two of them.
+    await page.waitForFunction(() => document.querySelectorAll('.workflow-agent-badge .aab-floater').length === 1, null, { timeout: 6000 })
+      .catch(async () => assert.fail('the frames of one prototype share one avatar: ' + await page.locator('.workflow-agent-badge .aab-floater').count()));
+    const span = await page.evaluate(() => {
+      const fr = window.fixtureData.nodes.filter(n => n.kind === 'prototype');
+      const x0 = Math.min(...fr.map(n => n.x)), x1 = Math.max(...fr.map(n => n.x + n.w)), y0 = Math.min(...fr.map(n => n.y)), y1 = Math.max(...fr.map(n => n.y + n.h));
+      const t = document.querySelector('.workflow-agent-tether');
+      return { frames: fr.length, w: x1 - x0, h: y1 - y0, tw: parseFloat(t.style.width), th: parseFloat(t.style.height), tl: parseFloat(t.style.left), tt: parseFloat(t.style.top), x0, y0 };
+    });
+    assert.ok(span.frames === 3 && span.tw > span.w && span.th > span.h && span.tl < span.x0 && span.tt < span.y0, 'the tether lines reach every frame: ' + JSON.stringify(span));
     runs = [base, fresh('run-4', { turnDone: true, turnsCompleted: 1, updatedScreens: help })];
     await page.waitForFunction(() => window.fixtureData.nodes.length === 7, null, { timeout: 8000 })
       .catch(async () => assert.fail('a turn started on the canvas adds its own section and frame: ' + JSON.stringify((await board()).nodes.map(n => n.id))));

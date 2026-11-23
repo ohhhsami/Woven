@@ -169,10 +169,10 @@ class DaemonTest(unittest.TestCase):
         st = types.SimpleNamespace(writing=None, project_root="/p", project_id=None, run_id="r1")
         serve._run_writing_set(st, "toolu_1", "/p/source/sample/a.html", [["nav", ""]], "button")
         self.assertEqual(st.writing, {"path": "source/sample/a.html", "toolUseId": "toolu_1", "id": 1,
-                                      "tags": [["nav", ""]], "n": 1, "partial": "button"})
-        # The complete call of the same tool use keeps the id.
-        serve._run_writing_set(st, "toolu_1", "/p/source/sample/a.html", [["p", ""]] * 200, "")
-        self.assertEqual((st.writing["id"], st.writing["n"], len(st.writing["tags"])), (1, 200, wo.MAX_TAGS))
+                                      "tags": [["nav", ""]], "n": 1, "partial": "button", "done": False})
+        # The complete call of the same tool use keeps the id, and is done.
+        serve._run_writing_set(st, "toolu_1", "/p/source/sample/a.html", [["p", ""]] * 200, "", None, True)
+        self.assertEqual((st.writing["id"], st.writing["n"], len(st.writing["tags"]), st.writing["done"]), (1, 200, wo.MAX_TAGS, True))
         serve._run_writing_set(st, "toolu_2", "/p/source/sample/b.html", [["h1", "B"]], "")
         self.assertEqual(st.writing["id"], 2)
         # Outside the project, or nothing to draw: unchanged.

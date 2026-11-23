@@ -110561,8 +110561,8 @@ function workflowNodeIsWorking(n, chatBusy, activeProto, workingPaths) {
    reports each live run's file write as an outline (see
    editor/write_outline.py): `{ path, id, tags, n, partial }`, where one write
    keeps one `id` while it grows, `n` counts its elements so far, `tags` is
-   their tail as [tag, hint] pairs and `partial` names the element that is
-   half typed. It arrives two ways: pushed on the canvas event stream while
+   their tail as [tag, hint] pairs, `partial` names the element that is
+   half typed and `done` says the call is typed to its end. It arrives two ways: pushed on the canvas event stream while
    the model types (`agent-writing`, Claude runtime), and on every /__runs
    poll (all runtimes, and the catch-up after a reconnect). Both publish
    here; the avatar layer redraws on the event. */
@@ -110570,7 +110570,7 @@ let _wfWriting = [];
 function wfWritingEntry(runId, w) {
   if (!runId || !w || !w.path || !Array.isArray(w.tags) || (!w.tags.length && !w.partial)) return null;
   const n = typeof w.n === "number" ? w.n : w.tags.length;
-  return { runId, path: w.path, id: w.id || 0, seq: (w.id || 0) * 100000 + n, tags: w.tags, n, partial: w.partial || "" };
+  return { runId, path: w.path, id: w.id || 0, seq: (w.id || 0) * 100000 + n, tags: w.tags, n, partial: w.partial || "", done: !!w.done };
 }
 let _wfWritingRaw = [];   // what the daemon said, before rendered readings
 const _wfWritingHtml = new Map();   // runId -> { id, v, head, body, bodyClass }
@@ -110587,7 +110587,7 @@ function wfWritingPublish(raw) {
     const h = _wfWritingHtml.get(w.runId);
     return h && h.id === w.id ? { ...w, html: h } : w;
   });
-  const key = (l) => l.map(w => w.runId + ":" + w.seq + ":" + w.partial + (w.rendered ? "r" : "") + ":" + (w.html ? w.html.v : 0)).join(",");
+  const key = (l) => l.map(w => w.runId + ":" + w.seq + ":" + w.partial + (w.rendered ? "r" : "") + (w.done ? "d" : "") + ":" + (w.html ? w.html.v : 0)).join(",");
   if (key(list) === key(_wfWriting)) return;
   _wfWriting = list;
   try { window.dispatchEvent(new Event("th:agent-writing")); } catch {}
@@ -110766,7 +110766,7 @@ async function wfRenderOnAssets(paths) {
       if (!html && after && after.html) { html = after.html; page = updatedScreenOfPath(pin.pathname); }
     }
     if (!fresh.length) continue;
-    _wfRender.overlay.set(w.runId, { runId: w.runId, path, id: w.id, rendered: true, seq: w.id * 100000 + 99999,
+    _wfRender.overlay.set(w.runId, { runId: w.runId, path, id: w.id, rendered: true, done: true, seq: w.id * 100000 + 99999,
       tags: fresh.slice(-80), n: fresh.length, partial: "",
       html: html ? { ...html, id: w.id, v: ++_wfHtmlV, page } : null });
     wfWritingPublish(_wfWritingRaw);
@@ -110794,11 +110794,10 @@ function workflowNodeWriting(n, nodes, writing) {
   }
   return best;
 }
-// How one written element is drawn: a heading bar, a button block, a field
-// outline, a check box, a picture box, text lines, a container outline, or a
-// chip for a file that is not HTML.
-function aabBuildKind(tag, hint, alone) {
-  if (alone && !hint && /^(css|scss|less|js|jsx|ts|tsx|mjs|json|md|py|txt|yaml|yml|toml|glsl)$/.test(tag)) return "file";
+// The shape of the shimmer for the element being typed: a heading bar, a
+// button block, a field outline, a check box, a picture box, text lines, or
+// a container outline.
+function aabBuildKind(tag, hint) {
   if (/^h[1-6]$/.test(tag)) return "heading";
   if (tag === "button" || (tag === "input" && /^(submit|button|reset)$/.test(hint))) return "button";
   if (tag === "input" && /^(checkbox|radio)$/.test(hint)) return "check";
@@ -110807,14 +110806,12 @@ function aabBuildKind(tag, hint, alone) {
   if (/^(p|li|label|a|blockquote|td|th|dt|dd|summary|legend|figcaption|caption|pre)$/.test(tag)) return "text";
   return "box";
 }
-// The card holds the element before the current one, then the current one.
-const AAB_BUILD_ROWS = 1;
-/* The avatar's preview: the elements of the write the agent is making, added
-   one at a time as small placeholders in a card above the diamond. The last
-   row is the element being typed now, drawn as a shimmer in the shape of its
-   kind (so a button reads as a button before it is finished), or a plain
-   shimmer while nothing is known yet. One write keeps its id while it grows:
-   only the elements not yet queued are added. CSS only, no frame loop. */
+/* The avatar's preview: a card above the diamond for the write the agent is
+   making. With the real markup (a page, or a script read from the rendered
+   page) the card draws it, and names the element that is half typed under
+   it. A write with no markup to draw (a file that is not a page, a write
+   that reached the canvas only through the poll) shows the file name alone
+   while it is typed, and no card once it is done. CSS only, no frame loop. */
 const AAB_LIVE_W = 320, AAB_LIVE_H = 210, AAB_LIVE_PAGE_W = 1280, AAB_LIVE_MIN_SCALE = 0.5;
 const _aabHeadCache = new Map();   // page path -> its style tags and stylesheet links
 // The style tags and stylesheet links of a page on disk, for markup that
@@ -110944,57 +110941,17 @@ function AabLive({ live, path }) {
   </div>`;
 }
 function AabBuild({ writing, working }) {
-  const [rows, setRows] = useState([]);
-  const [pending, setPending] = useState(0);
-  const queueRef = useRef([]);
-  const writeRef = useRef({ key: "", queued: 0 });
-  const timerRef = useRef(0);
-  const nRef = useRef(0);
-  // The rendered reading of a write is a new list: it is queued from its start.
-  const key = writing ? writing.runId + ":" + writing.id + (writing.rendered ? ":r" : "") : "";
-  const n = writing ? writing.n : 0;
-  useEffect(() => {
-    if (!writing || !key) return;
-    if (writeRef.current.key !== key) writeRef.current = { key, queued: 0 };
-    const fresh = Math.min(n - writeRef.current.queued, writing.tags.length);
-    writeRef.current.queued = n;
-    if (fresh <= 0) return;
-    const alone = n === 1;
-    for (const [tag, hint] of writing.tags.slice(-fresh)) queueRef.current.push({ tag, hint: hint || "", kind: aabBuildKind(tag, hint || "", alone) });
-    setPending(queueRef.current.length);
-    const pump = () => {
-      const next = queueRef.current.shift();
-      if (!next) { timerRef.current = 0; return; }
-      next.n = ++nRef.current;
-      setRows(r => [...r, next].slice(-AAB_BUILD_ROWS));
-      setPending(queueRef.current.length);
-      // A long backlog is shown faster, so the card never runs far behind.
-      timerRef.current = queueRef.current.length
-        ? setTimeout(pump, Math.max(60, Math.min(240, Math.round(1400 / queueRef.current.length))))
-        : 0;
-    };
-    if (!timerRef.current) timerRef.current = setTimeout(pump, 40);
-  }, [key, n]);
-  useEffect(() => () => { clearTimeout(timerRef.current); timerRef.current = 0; }, []);
-  const partial = (writing && !pending && writing.partial) || "";
-  if (!working || (!rows.length && !pending && !partial && !(writing && writing.html))) return null;
-  const file = writing ? writing.path.split("/").pop() + (writing.rendered ? ", rendered" : "") : "";
-  // With the real markup the card draws it; the placeholder row is only for
-  // a write whose markup did not come (a file that is not a page, a poll).
-  const live = writing && writing.html && writing.html.body ? writing.html : null;
-  return html`<div className=${"aab-build" + (live ? " aab-build-live" : "")} aria-hidden="true">
-    ${file ? html`<div className="aab-build-file">${file}</div>` : null}
-    ${live ? html`<${AabLive} live=${live} path=${live.page || writing.path}/>` : rows.map(r => html`<div className="aab-build-row" key=${r.n} data-kind=${r.kind}>
-      <span className="aab-build-tag">${r.tag}</span>
-      <span className="aab-build-shape">${r.kind === "heading" || r.kind === "button" || r.kind === "text" ? r.hint : ""}</span>
-    </div>`)}
-    ${live ? (writing.partial ? html`<div className="aab-build-row aab-build-next" data-kind="next" data-shape=${aabBuildKind(writing.partial, "", false)}>
+  if (!working || !writing) return null;
+  const live = writing.html && writing.html.body ? writing.html : null;
+  if (!live && writing.done) return null;
+  const file = writing.path.split("/").pop() + (writing.rendered ? ", rendered" : "");
+  return html`<div className=${"aab-build" + (live ? " aab-build-live" : " aab-build-name")} aria-hidden="true">
+    <div className="aab-build-file">${file}</div>
+    ${live ? html`<${AabLive} live=${live} path=${live.page || writing.path}/>` : null}
+    ${live && writing.partial ? html`<div className="aab-build-row aab-build-next" data-kind="next" data-shape=${aabBuildKind(writing.partial, "")}>
       <span className="aab-build-tag">${writing.partial}</span>
       <span className="aab-build-shape"></span>
-    </div>` : null) : html`<div className="aab-build-row aab-build-next" data-kind="next" data-shape=${partial ? aabBuildKind(partial, "", false) : ""}>
-      <span className="aab-build-tag">${partial || (pending ? "+" + pending : "")}</span>
-      <span className="aab-build-shape"></span>
-    </div>`}
+    </div>` : null}
   </div>`;
 }
 
@@ -111434,7 +111391,7 @@ function aabTrackCursor() {
 }
 const AAB_BONK_PHRASES = ["excuse me", "sorry", "pardon me", "oops!", "'scuse me", "whoops"];
 
-function WorkflowAgentBadge({ keyId, nx, ny, w, h, invZoom, zoom, pan, wrapRef, working, count, title, onExited, tetherHost, writing }) {
+function WorkflowAgentBadge({ keyId, nx, ny, w, h, members, invZoom, zoom, pan, wrapRef, working, count, title, onExited, tetherHost, writing }) {
   const canvasRef = useRef(null);      // inner face / sequence (front)
   const trailRef = useRef(null);       // tether LINE canvas (portaled BEHIND the nodes)
   const tetherWrapRef = useRef(null);  // wrapper for the behind canvas (positioned per frame)
@@ -111443,8 +111400,16 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, invZoom, zoom, pan, wrapRef, 
   const speakRef = useRef(null);       // apology bubble shown on cursor collision
   // Geometry can change frame-to-frame (node move / resize / zoom) - keep the
   // latest in a ref so the single rAF loop reads fresh values without re-subscribing.
-  const geomRef = useRef({ w, h, invZoom, zoom, pan, nx, ny });
-  geomRef.current = { w, h, invZoom, zoom, pan, nx, ny };
+  // One avatar can hold several nodes (the frames of one prototype): `rects`
+  // are their boxes relative to the first one (the anchor, at nx,ny), `ub`
+  // the box around them all. The avatar roams one of them at a time, moves
+  // on to the next, and a tether line runs from it to each.
+  const rects = (members && members.length ? members : [{ nx, ny, w, h }]).map(m => ({
+    x: (m.nx || 0) - (nx || 0), y: (m.ny || 0) - (ny || 0), w: Math.max(40, m.w || 200), h: Math.max(40, m.h || 200) }));
+  const ub = { x0: 0, y0: 0, x1: 0, y1: 0 };
+  for (const r of rects) { ub.x0 = Math.min(ub.x0, r.x); ub.y0 = Math.min(ub.y0, r.y); ub.x1 = Math.max(ub.x1, r.x + r.w); ub.y1 = Math.max(ub.y1, r.y + r.h); }
+  const geomRef = useRef({ w, h, invZoom, zoom, pan, nx, ny, rects, ub });
+  geomRef.current = { w, h, invZoom, zoom, pan, nx, ny, rects, ub };
   // `working` flips false when the run ends - the loop reads it to start the
   // farewell (^_^ wave → scale out → particles), then calls onExited so the
   // layer drops the badge. Read via refs so the rAF loop never re-subscribes.
@@ -111560,7 +111525,7 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, invZoom, zoom, pan, wrapRef, 
     const ensureTether = (EW, EH, ox, oy) => {
       const tcv = trailRef.current, wrap = tetherWrapRef.current;
       if (!tcv) return;
-      const CAP = 1200;
+      const CAP = geomRef.current.rects.length > 1 ? 1800 : 1200;
       const nsc = Math.min(1, CAP / Math.max(EW, EH, 1));
       const bw = Math.max(1, Math.round(EW * nsc)), bh = Math.max(1, Math.round(EH * nsc));
       if (bw !== tcv.width || bh !== tcv.height) { tcv.width = bw; tcv.height = bh; }
@@ -111569,13 +111534,13 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, invZoom, zoom, pan, wrapRef, 
     };
     // Front canvas (comet trail + celebration particles) - lives in the FRONT
     // badge box so it paints OVER the nodes. Same expanded dims/scale as the
-    // behind canvas; positioned at (-MC,-MC) within the node-sized box.
-    const ensureFront = (MC) => {
+    // behind canvas; positioned at (-OX,-OY) within the node-sized box.
+    const ensureFront = (OX, OY) => {
       const fcv = frontRef.current;
       if (!fcv) return;
       const bw = Math.max(1, Math.round(eW * sc)), bh = Math.max(1, Math.round(eH * sc));
       if (bw !== fcv.width || bh !== fcv.height) { fcv.width = bw; fcv.height = bh; }
-      fcv.style.left = (-MC) + "px"; fcv.style.top = (-MC) + "px";
+      fcv.style.left = (-OX) + "px"; fcv.style.top = (-OY) + "px";
       fcv.style.width = eW + "px"; fcv.style.height = eH + "px";
     };
     // A point on the node's boundary EXPANDED outward by D - where the worker
@@ -111603,6 +111568,11 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, invZoom, zoom, pan, wrapRef, 
     // arcing perpendicular for float, the straight base path CROSSING the node.
     let mvInit = false, sFrom = 0, sTo = 0, pFrom = [0, 0], pTo = [0, 0];
     let legT = 0, legDur = 2.6, arcSign = 1, dwell = 0;
+    // The node the avatar roams now (an index into rects), and how many legs
+    // it has flown there: after two it moves on to the next node it holds.
+    let hostIdx = 0, legsOnHost = 0;
+    const hostRect = () => { const rs = geomRef.current.rects; if (hostIdx >= rs.length) hostIdx = 0; return rs[hostIdx]; };
+    const hostPoint = (s, D) => { const r = hostRect(), p = expPoint(s, r.w, r.h, D); return [p[0] + r.x, p[1] + r.y]; };
     let lastPx = 0, lastPy = 0, lastPxPrev = null, tilt = 0;   // tilt = lean into horizontal motion
     const trail = [];   // flat [x,y, …] of recent worker points, in node coords
     const MAX = 24;
@@ -111662,14 +111632,16 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, invZoom, zoom, pan, wrapRef, 
     };
     // Pick the next leg: a target on the EXPANDED boundary roughly opposite the
     // current spot, so the straight base path crosses the node surface.
-    const newLeg = (t, W, H, D) => {
-      const ep = ePeriOf(W, H, D);
+    const newLeg = (t, iz) => {
+      const rs = geomRef.current.rects;
+      if (rs.length > 1 && ++legsOnHost >= 2) { hostIdx = (hostIdx + 1) % rs.length; legsOnHost = 0; }
+      const r = hostRect(), D = DIST_S * iz, ep = ePeriOf(r.w, r.h, D);
       sFrom = sTo; pFrom = pTo;
       const tk = Math.floor(t * 1.7);
       const jump = (0.3 + rnd(20, tk) * 0.42) * ep;   // ~30-72% around → opposite-ish
       const dir = rnd(22, tk + 2) < 0.5 ? -1 : 1;
       sTo = (((sFrom + dir * jump) % ep) + ep) % ep;
-      pTo = expPoint(sTo, W, H, D);
+      pTo = hostPoint(sTo, D);
       legT = t; legDur = 2.3 + rnd(21, tk + 1) * 1.7;
       arcSign = rnd(23, tk + 3) < 0.5 ? -1 : 1;
       dwell = 0.12 + rnd(24, tk + 4) * 0.5;
@@ -111681,7 +111653,7 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, invZoom, zoom, pan, wrapRef, 
       if (!mvInit) {
         pFrom = [startX, startY]; sFrom = (seed * ep) % ep;
         const jump = (0.32 + rnd(20, 0) * 0.4) * ep;
-        sTo = ((sFrom + jump) % ep + ep) % ep; pTo = expPoint(sTo, W, H, D);
+        sTo = ((sFrom + jump) % ep + ep) % ep; pTo = hostPoint(sTo, D);
         legT = t; legDur = 2.4 + rnd(21, 0) * 1.6; arcSign = rnd(23, 0) < 0.5 ? -1 : 1; dwell = 0;
         mvInit = true;
       }
@@ -111692,7 +111664,7 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, invZoom, zoom, pan, wrapRef, 
       if (dwell > 0) { dwell -= dt; legT = t; bx = pFrom[0]; by = pFrom[1]; }
       else {
         const e = (t - legT) / legDur;
-        if (e >= 1) { newLeg(t, W, H, D); bx = pFrom[0]; by = pFrom[1]; }
+        if (e >= 1) { newLeg(t, iz); bx = pFrom[0]; by = pFrom[1]; }
         else {
           const ee = ease(e);   // easeInOut → no constant-speed linearity
           bx = lerp(pFrom[0], pTo[0], ee); by = lerp(pFrom[1], pTo[1], ee);
@@ -111712,13 +111684,15 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, invZoom, zoom, pan, wrapRef, 
       const t = (ts - t0) / 1000;
       const dt = Math.min(0.05, Math.max(0, (ts - prevTs) / 1000)); prevTs = ts;
       const g = geomRef.current;
-      const W = Math.max(40, g.w || 200), H = Math.max(40, g.h || 200), iz = g.invZoom || 1;
-      const cx = W / 2, cy = H / 2;
-      // Canvas margin: it must reach beyond the node to hold the outside worker,
-      // its arc, and trail. Position the wrap so node-local (0,0) sits at +MC.
+      const host = hostRect();
+      const W = host.w, H = host.h, iz = g.invZoom || 1;
+      // Canvas margin: it must reach beyond the nodes to hold the outside worker,
+      // its arc, and trail. The canvases cover the box around every node the
+      // avatar holds; anchor-local (0,0) sits at (+OX,+OY) in them.
       const MC = (DIST_S + ARC_S + PAD_S) * iz;
-      ensureTether(W + 2 * MC, H + 2 * MC, (g.nx || 0) - MC, (g.ny || 0) - MC);
-      ensureFront(MC);
+      const OX = MC - g.ub.x0, OY = MC - g.ub.y0;
+      ensureTether(g.ub.x1 - g.ub.x0 + 2 * MC, g.ub.y1 - g.ub.y0 + 2 * MC, (g.nx || 0) - OX, (g.ny || 0) - OY);
+      ensureFront(OX, OY);
       const tctx = getTctx(), fctx = getFctx();
       if (!phaseInit) { phaseStart = t; phaseInit = true; }
       // run ended → start the farewell from whatever phase we're in
@@ -111729,7 +111703,7 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, invZoom, zoom, pan, wrapRef, 
       if (phase === "enter") {
         if (!enterFrom) {
           const D = DIST_S * iz, ep = ePeriOf(W, H, D);
-          enterTo = expPoint((seed * ep) % ep, W, H, D);
+          enterTo = hostPoint((seed * ep) % ep, D);
           enterFrom = computeEnterFrom(W, H);
         }
         const e = Math.min(1, (t - phaseStart) / ENTER_DUR), ee = easeOut(e);
@@ -111815,12 +111789,14 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, invZoom, zoom, pan, wrapRef, 
       if (doTrail) { trail.push(lastPx, lastPy); if (trail.length > MAX * 2) trail.splice(0, trail.length - MAX * 2); }
       else if (trail.length) trail.length = 0;
 
-      const lw = Math.max(0.4, iz), mk = 2.6 * iz;
+      const lw = Math.max(0.4, iz, 0.5 / sc), mk = Math.max(2.6 * iz, 1.6 / sc);
       // BEHIND the nodes: the connecting line + the flow marks travelling it.
       if (tctx) {
-        tctx.setTransform(sc, 0, 0, sc, MC * sc, MC * sc);
-        tctx.clearRect(-MC, -MC, eW, eH);
-        if (tetherA > 0.01) {
+        tctx.setTransform(sc, 0, 0, sc, OX * sc, OY * sc);
+        tctx.clearRect(-OX, -OY, eW, eH);
+        // One line from the avatar to the centre of each node it holds.
+        if (tetherA > 0.01) for (const r of g.rects) {
+          const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
           tctx.save();
           tctx.globalAlpha = tetherA; tctx.strokeStyle = hot; tctx.lineWidth = lw;
           tctx.setLineDash([4 * iz, 4 * iz]);
@@ -111844,8 +111820,8 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, invZoom, zoom, pan, wrapRef, 
       // IN FRONT of the nodes: the comet trail + celebration particles (they
       // follow / burst from the worker, which is the focal point).
       if (fctx) {
-        fctx.setTransform(sc, 0, 0, sc, MC * sc, MC * sc);
-        fctx.clearRect(-MC, -MC, eW, eH);
+        fctx.setTransform(sc, 0, 0, sc, OX * sc, OY * sc);
+        fctx.clearRect(-OX, -OY, eW, eH);
         const pts = trail.length / 2;
         for (let k = 0; k < pts - 1; k++) {
           const f = k / pts, s2 = (3 + f * 6) * iz;
@@ -111869,8 +111845,8 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, invZoom, zoom, pan, wrapRef, 
       }
 
       if (exited && particles.every(p => p.life <= 0)) {
-        if (tctx) { tctx.setTransform(sc, 0, 0, sc, MC * sc, MC * sc); tctx.clearRect(-MC, -MC, eW, eH); }
-        if (fctx) { fctx.setTransform(sc, 0, 0, sc, MC * sc, MC * sc); fctx.clearRect(-MC, -MC, eW, eH); }
+        if (tctx) { tctx.setTransform(sc, 0, 0, sc, OX * sc, OY * sc); tctx.clearRect(-OX, -OY, eW, eH); }
+        if (fctx) { fctx.setTransform(sc, 0, 0, sc, OX * sc, OY * sc); fctx.clearRect(-OX, -OY, eW, eH); }
         if (onExitedRef.current) onExitedRef.current(keyId);
         return;   // stop the loop; layer unmounts us
       }
@@ -111886,18 +111862,21 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, invZoom, zoom, pan, wrapRef, 
       const g = geomRef.current;
       const W = Math.max(40, g.w || 200), H = Math.max(40, g.h || 200), iz = g.invZoom || 1;
       const MC = (DIST_S + ARC_S + PAD_S) * iz;
-      const px = W * 0.5, py = -DIST_S * iz, cx = W / 2, cy = H / 2;
+      const OX = MC - g.ub.x0, OY = MC - g.ub.y0;
+      const px = W * 0.5, py = -DIST_S * iz;
       floater.style.transform = `translate(${(px - SF).toFixed(2)}px, ${(py - SF).toFixed(2)}px) scale(${iz})`;
       // one-shot draw once the portaled canvas is mounted
       raf = requestAnimationFrame(() => {
-        ensureTether(W + 2 * MC, H + 2 * MC, (g.nx || 0) - MC, (g.ny || 0) - MC);
+        ensureTether(g.ub.x1 - g.ub.x0 + 2 * MC, g.ub.y1 - g.ub.y0 + 2 * MC, (g.nx || 0) - OX, (g.ny || 0) - OY);
         const tctx = getTctx();
         if (!tctx) return;
-        tctx.setTransform(sc, 0, 0, sc, MC * sc, MC * sc);
-        tctx.clearRect(-MC, -MC, eW, eH);
+        tctx.setTransform(sc, 0, 0, sc, OX * sc, OY * sc);
+        tctx.clearRect(-OX, -OY, eW, eH);
         tctx.save(); tctx.globalAlpha = 0.4; tctx.strokeStyle = hot;
-        tctx.lineWidth = Math.max(0.4, iz); tctx.setLineDash([4 * iz, 4 * iz]);
-        tctx.beginPath(); tctx.moveTo(px, py); tctx.lineTo(cx, cy); tctx.stroke(); tctx.restore();
+        tctx.lineWidth = Math.max(0.4, iz, 0.5 / sc); tctx.setLineDash([4 * iz, 4 * iz]);
+        tctx.beginPath();
+        for (const r of g.rects) { tctx.moveTo(px, py); tctx.lineTo(r.x + r.w / 2, r.y + r.h / 2); }
+        tctx.stroke(); tctx.restore();
       });
     } else { raf = requestAnimationFrame(frame); }
     return () => {
@@ -111933,11 +111912,12 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, invZoom, zoom, pan, wrapRef, 
 // Overlay layer rendered ONCE inside the transformed canvas container, after
 // every node map, so one edit covers every node kind (incl. sections) and the
 // badges stack above the cards. pointer-events:none - pure decoration.
-// Counter-scaled by 1/zoom so the badge stays a constant on-screen size.
+// The avatar, its card and its motion are sized in canvas units: they zoom
+// with the board, as the nodes do.
 function WorkflowAgentBadgeLayer({ nodes, zoom, pan, wrapRef, tetherHost, chatBusy, activeProto, workingPaths }) {
   const list = nodes || [];
   _wfBoardNodes = list;
-  const invZoom = Math.max(0.3, Math.min(3, 1 / (zoom || 1)));
+  const invZoom = 1;
   // What the agents are writing (wfWritingPublish): redraw when it changes.
   const [, setWritingTick] = useState(0);
   useEffect(() => {
@@ -111945,12 +111925,17 @@ function WorkflowAgentBadgeLayer({ nodes, zoom, pan, wrapRef, tetherHost, chatBu
     window.addEventListener("th:agent-writing", on);
     return () => window.removeEventListener("th:agent-writing", on);
   }, []);
-  // Currently-working entries.
+  // Currently-working entries. The frames of one prototype are one piece of
+  // work: they share ONE avatar (key "proto:<slug>"), which moves between
+  // them and is tethered to each. A section whose working nodes are all such
+  // frames adds no avatar of its own.
   const liveEntries = [];
+  const protoGroups = new Map();
   for (const n of list) {
     let working = false, count = 0, writing = null;
     if (n.kind === "section") {
       const inside = workflowSectionContainedNodes(n, list).filter(x => workflowNodeIsWorking(x, chatBusy, activeProto, workingPaths));
+      if (inside.length && inside.every(x => x.kind === "prototype" && prototypeSlugForNode(x))) continue;
       count = inside.length; working = count > 0;
       for (const x of inside) { const w = workflowNodeWriting(x, list, _wfWriting); if (w && (!writing || w.seq >= writing.seq)) writing = w; }
     } else {
@@ -111958,6 +111943,19 @@ function WorkflowAgentBadgeLayer({ nodes, zoom, pan, wrapRef, tetherHost, chatBu
       if (working) writing = workflowNodeWriting(n, list, _wfWriting);
     }
     if (!working) continue;
+    const slug = n.kind === "prototype" ? prototypeSlugForNode(n) : "";
+    if (slug) {
+      const rect = { nx: n.x || 0, ny: n.y || 0, w: n.w || 200, h: n.h || 200 };
+      let grp = protoGroups.get(slug);
+      if (!grp) {
+        grp = { id: "proto:" + slug, ...rect, count: 0, title: "", writing: null, members: [] };
+        protoGroups.set(slug, grp); liveEntries.push(grp);
+      }
+      grp.members.push(rect);
+      if (writing && (!grp.writing || writing.seq >= grp.writing.seq)) grp.writing = writing;
+      grp.title = grp.members.length > 1 ? `An agent is working on these ${grp.members.length} frames` : "An agent is working on this node";
+      continue;
+    }
     const isSection = n.kind === "section";
     const w = isSection ? Math.max(220, n.w || 560) : (n.w || 200);
     const h = isSection ? Math.max(180, n.h || 560) : (n.h || 200);
@@ -112021,7 +112019,7 @@ function WorkflowAgentBadgeLayer({ nodes, zoom, pan, wrapRef, tetherHost, chatBu
   return html`<div className="workflow-agent-badge-layer">
     ${entries.map(e => html`<${WorkflowAgentBadge}
       key=${e.id} keyId=${e.id}
-      nx=${e.nx} ny=${e.ny} w=${e.w} h=${e.h}
+      nx=${e.nx} ny=${e.ny} w=${e.w} h=${e.h} members=${e.members || null}
       invZoom=${invZoom} zoom=${zoom} pan=${pan} wrapRef=${wrapRef} tetherHost=${tetherHost}
       working=${e.working} count=${e.count} title=${e.title} onExited=${onExited} writing=${e.working ? e.writing : null} />`)}
   </div>`;

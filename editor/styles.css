@@ -14625,8 +14625,8 @@ body:not([data-wf-no-simplify]) .workflow-node-fmttext[data-quiet="bare"]:not(:h
   .aab-speak.is-on { animation-duration: 0.01ms; }
 }
 /* The avatar's preview of what the agent is writing: a small card above the
-   diamond (floater is 88px, centre 44,44), one placeholder row per element.
-   It rides the floater's scale, so it stays a constant on-screen size. */
+   diamond (floater is 88px, centre 44,44): the drawn markup, or the file name.
+   It is inside the floater, so it zooms with the board as the avatar does. */
 .aab-build {
   position: absolute; left: 44px; bottom: 74px;
   /* Level, whatever the avatar's lean (--aab-lean, set per frame). */
@@ -14647,14 +14647,11 @@ body:not([data-wf-no-simplify]) .workflow-node-fmttext[data-quiet="bare"]:not(:h
   color: var(--hot);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+/* A write with no markup to draw: the file name alone. */
+.aab-build-name { width: max-content; max-width: 220px; padding: 5px 8px; }
 .aab-build-row {
   display: flex; align-items: center; gap: 6px;
   min-height: 16px;
-  animation: aab-build-in 0.24s ease-out both;
-}
-@keyframes aab-build-in {
-  from { opacity: 0; transform: translateY(6px) scale(0.96); }
-  to   { opacity: 1; transform: none; }
 }
 .aab-build-tag {
   flex: 0 0 52px;
@@ -14670,36 +14667,7 @@ body:not([data-wf-no-simplify]) .workflow-node-fmttext[data-quiet="bare"]:not(:h
   color: var(--text);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-/* A container: a dashed outline. */
-.aab-build-row[data-kind="box"] .aab-build-shape { height: 12px; border: 1px dashed var(--aab-ink); border-radius: 2px; }
-/* Text: two thin lines, or the words when the write gave them. */
-.aab-build-row[data-kind="text"] .aab-build-shape:empty {
-  height: 9px;
-  background: linear-gradient(var(--aab-ink), var(--aab-ink)) 0 1px / 100% 2px no-repeat,
-              linear-gradient(var(--aab-ink), var(--aab-ink)) 0 6px / 62% 2px no-repeat;
-}
-.aab-build-row[data-kind="text"] .aab-build-shape:not(:empty) { height: auto; font-weight: 500; color: var(--text-muted); }
-/* A heading: a thick bar, or its words in bold. */
-.aab-build-row[data-kind="heading"] .aab-build-shape:empty { height: 6px; width: 70%; flex: 0 0 70%; background: var(--text); border-radius: 1px; }
-.aab-build-row[data-kind="heading"] .aab-build-shape:not(:empty) { height: auto; font-size: 10px; font-weight: 700; }
-/* A button: a filled block with its label. */
-.aab-build-row[data-kind="button"] .aab-build-shape {
-  flex: 0 1 auto; min-width: 34px; height: 14px; padding: 0 7px;
-  display: inline-flex; align-items: center; justify-content: center;
-  background: var(--hot); color: #fff; border-radius: 3px;
-}
-/* A field: an outlined box. A check box: a small square. */
-.aab-build-row[data-kind="field"] .aab-build-shape { height: 14px; border: 1px solid var(--aab-ink); border-radius: 3px; background: var(--surface-2); }
-.aab-build-row[data-kind="check"] .aab-build-shape { flex: 0 0 11px; height: 11px; border: 1.5px solid var(--aab-ink); border-radius: 2px; }
-/* A picture: a box with a diagonal. */
-.aab-build-row[data-kind="media"] .aab-build-shape {
-  height: 22px; border: 1px solid var(--aab-ink); border-radius: 2px;
-  background: linear-gradient(to top right, transparent calc(50% - 0.5px), var(--aab-ink) calc(50% - 0.5px), var(--aab-ink) calc(50% + 0.5px), transparent calc(50% + 0.5px));
-}
-/* A file that is not HTML: only its kind is known. */
-.aab-build-row[data-kind="file"] .aab-build-shape { height: 3px; background: var(--aab-ink); border-radius: 1px; }
-/* Still writing: the next element is not known yet. */
-.aab-build-next { animation: none; }
+/* The element that is half typed, under the drawn markup. */
 .aab-build-next .aab-build-tag { color: var(--hot); }
 .aab-build-next .aab-build-shape {
   height: 12px; border-radius: 3px;
@@ -14735,7 +14703,7 @@ body:not([data-wf-no-simplify]) .workflow-node-fmttext[data-quiet="bare"]:not(:h
 .aab-build-next[data-shape="text"] .aab-build-shape { height: 5px; border-radius: 1px; }
 .aab-build-next[data-shape="box"] .aab-build-shape { height: 12px; border-radius: 2px; }
 @media (prefers-reduced-motion: reduce) {
-  .aab-build-row, .aab-build-next .aab-build-shape { animation: none; }
+  .aab-build-next .aab-build-shape { animation: none; }
 }
 .workflow-agent-count {
   position: absolute; top: 22px; right: 22px;   /* near the diamond's upper-right, inside the 88px floater */

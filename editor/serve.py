@@ -9753,11 +9753,13 @@ def _sanitize_wb_items(items):
     return clean
 
 
-def _run_writing_set(state, tool_use_id, file_path, tags, partial, html=None) -> None:
+def _run_writing_set(state, tool_use_id, file_path, tags, partial, html=None, done=False) -> None:
     """Record what a run is writing (see write_outline.py) and tell the
     canvases of its project. One write keeps one `id` from its first typed
     piece to the complete call, so the canvas adds to the same card; `n` is
-    the count of elements so far and `tags` their tail. `html` (the real
+    the count of elements so far and `tags` their tail. `done` says the
+    call is typed to its end (the canvas hides a card that has no markup
+    to draw once its write is done). `html` (the real
     markup, for the card to draw) rides the push only: it is not stored, so
     /__runs stays small."""
     if not file_path or (not tags and not partial):
@@ -9774,6 +9776,7 @@ def _run_writing_set(state, tool_use_id, file_path, tags, partial, html=None) ->
         "path": rel, "toolUseId": tool_use_id,
         "id": (cur.get("id") or 0) + (0 if same else 1),
         "tags": list(tags[-write_outline.MAX_TAGS:]), "n": len(tags), "partial": partial or "",
+        "done": bool(done),
     }
     state.writing = writing
     project_id = getattr(state, "project_id", None)
@@ -15737,7 +15740,7 @@ def _drain_stdout_body(state: "RunState") -> None:
                 try:
                     _upd = write_outline.stream_feed(state.write_stream, frame, time.time())
                     if _upd:
-                        _run_writing_set(state, _upd["toolUseId"], _upd["path"], _upd["tags"], _upd["partial"], _upd.get("html"))
+                        _run_writing_set(state, _upd["toolUseId"], _upd["path"], _upd["tags"], _upd["partial"], _upd.get("html"), bool(_upd.get("done")))
                 except Exception:
                     pass
                 continue
@@ -15796,7 +15799,7 @@ def _drain_stdout_body(state: "RunState") -> None:
                         # What that write holds, for the avatar's preview.
                         try:
                             _run_writing_set(state, ev.get("id"), _fp, write_outline.outline(ev.get("name"), _inp), "",
-                                             write_outline.preview(ev.get("name"), _inp))
+                                             write_outline.preview(ev.get("name"), _inp), True)
                         except Exception:
                             pass
                 # Turn lifecycle tracking - distinct from process lifecycle.
