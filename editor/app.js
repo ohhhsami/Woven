@@ -10437,6 +10437,8 @@ async function triggerRun({ branch, agentId, kind, prompt, title, meta, model, t
     // the per-part model rows in Settings (model_policy.py) leave it alone.
     // surface: where the chat starts, for the preview / canvas rows.
     body: JSON.stringify({ branch, agentId: effAgentId, kind, prompt, title, meta, project, model: effModel, tier, prototype, guards, mode, critic,
+      // Annotate (Canvas post-update): ask for a note per change (loadCanvasPost).
+      canvasNotes: (kind === "freeform" && canvasNotesWanted()) || undefined,
       modelChosen: !!model, surface: (() => { try { return new URLSearchParams(location.search).get("view") === "workflow" ? "canvas" : "preview"; } catch { return undefined; } })() }),
   });
   let body = null;
@@ -12771,6 +12773,95 @@ function chatJudgeOn(g, key, defaults) {
   if (typeof v === "boolean") return v;
   return defaults ? !!defaults[key] : null;
 }
+/* CANVAS POST-UPDATE - what the canvas does when a turn that changed screens
+   ends (docs/features/updated-screens.md). Not a check: nothing is graded and
+   nothing is compiled into the spawn, so a change never hands a thread off.
+     - on        (default on) the changed screens are added to the canvas as
+                 frames in one section. Only for a turn started on the canvas.
+     - annotate  (default off, needs `on`) each frame gets a box on what
+                 changed, a post-it beside it and a line between them. The
+                 agent is asked for the notes per message (`canvasNotes` on
+                 each send, serve.py _mode_send), so it applies from the next
+                 message of a running thread.
+   A standing preference in the settings blob, edited from the checks menu
+   and from Settings > Preferences (th:canvas-post-changed keeps them in step). */
+function loadCanvasPost() {
+  const raw = loadSettings().canvasPost;
+  const on = !(raw && typeof raw === "object" && raw.on === false);
+  return { on, annotate: on && !!(raw && raw.annotate) };
+}
+function saveCanvasPost(next) {
+  const on = !!(next && next.on);
+  saveSettings({ canvasPost: { on, annotate: on && !!next.annotate } });
+  try { window.dispatchEvent(new CustomEvent("th:canvas-post-changed")); } catch {}
+}
+// True when the next message should ask the agent for notes.
+function canvasNotesWanted() {
+  try { return loadCanvasPost().annotate; } catch { return false; }
+}
+function useCanvasPost() {
+  const [post, setPost] = useState(loadCanvasPost);
+  useEffect(() => {
+    const on = () => setPost(loadCanvasPost());
+    window.addEventListener("th:canvas-post-changed", on);
+    return () => window.removeEventListener("th:canvas-post-changed", on);
+  }, []);
+  return [post, (next) => { saveCanvasPost(next); setPost(loadCanvasPost()); }];
+}
+const CANVAS_POST_ROWS = [
+  { key: "on", icon: "Section", label: "Canvas post-update",
+    hint: "Screens a turn changed are added to the canvas as frames in one section. Not for a turn started in Preview." },
+  { key: "annotate", icon: "Comment", label: "Annotate", needs: "on",
+    hint: "Each frame gets a box on what changed, with a note beside it." },
+];
+// The two rows, in the checks menu.
+function CanvasPostMenuRows() {
+  const [post, setPost] = useCanvasPost();
+  return html`
+    <div className="perm-menu-head">After a turn</div>
+    ${CANVAS_POST_ROWS.map(row => {
+      const off = !!row.needs && !post[row.needs];
+      return html`<button
+        key=${row.key}
+        className=${"perm-item" + (row.needs ? " guards-sub-item" : "")}
+        role="menuitemcheckbox"
+        aria-checked=${!!post[row.key]}
+        aria-disabled=${off}
+        disabled=${off}
+        title=${off ? "Turn on Canvas post-update first" : row.hint}
+        onClick=${() => setPost({ ...post, [row.key]: !post[row.key] })}
+      >
+        <span className="guard-check" data-on=${!!post[row.key]} aria-hidden="true">
+          ${post[row.key] ? html`<${Icon.Check}/>` : null}
+        </span>
+        <span className="perm-item-body">
+          <span className="perm-item-label">
+            <span className="guard-row-icon" aria-hidden="true"><${Icon[row.icon] || Icon.Section}/></span>
+            ${row.label}
+          </span>
+          <span className="perm-item-hint">${row.hint}</span>
+        </span>
+      </button>`;
+    })}
+  `;
+}
+// The same two rows, in Settings > Preferences.
+function CanvasPostSettingsRows() {
+  const [post, setPost] = useCanvasPost();
+  return CANVAS_POST_ROWS.map(row => {
+    const off = !!row.needs && !post[row.needs];
+    return html`<label key=${row.key}
+      className=${"chat-ctx-auto-toggle chat-ctx-auto-settings settings-guard-row" + (row.needs ? " settings-guard-sub" : "")}
+      data-off=${off}>
+      <input type="checkbox" checked=${!!post[row.key]} disabled=${off}
+             onChange=${(e) => setPost({ ...post, [row.key]: e.target.checked })}/>
+      <span className="settings-guard-body">
+        <span className="settings-guard-label">${row.label}${row.key === "annotate" ? html` <span className="settings-guard-tag">off by default</span>` : ""}</span>
+        <span className="settings-guard-hint">${row.hint}</span>
+      </span>
+    </label>`;
+  });
+}
 // The checks are a standing preference - how you want your work graded does
 // not change message to message - so they persist in the settings blob.
 function loadChatGuards() {
@@ -13004,6 +13095,7 @@ function ChatGuardsPicker({ value, onChange, openUp, locked, running, pending, m
               onPick=${v => onChange({ ...value, dsScope: v })}
             />`}
           </${React.Fragment}>`)}
+          <${CanvasPostMenuRows}/>
           <div className="perm-menu-foot">
             ${running
               ? "Checks are baked into a thread's system prompt, so they can't change under a running thread. Change one here and your next Send starts a new thread with it, carrying a summary of this one."
@@ -22749,6 +22841,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
           mode: chatMode || undefined,
           // Same for the persona critique armed when it was typed.
           critic: critic || undefined,
+          canvasNotes: canvasNotesWanted() || undefined,
           execution: followModelDefault ? chatExecutionChoice() : undefined,
           meta: {
             attachments: env.attachments || [], uploads: env.uploads || [],
@@ -22801,8 +22894,8 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
         // `mode` = the footer's chat mode; the daemon folds its rules into
         // what the agent receives and stamps it on the echo (_mode_send).
         body: JSON.stringify(steer
-          ? { text: body, steer: true, mode: chatMode || undefined, critic: critic || undefined, execution }
-          : { text: body, mode: chatMode || undefined, critic: critic || undefined, execution }),
+          ? { text: body, steer: true, mode: chatMode || undefined, critic: critic || undefined, canvasNotes: canvasNotesWanted() || undefined, execution }
+          : { text: body, mode: chatMode || undefined, critic: critic || undefined, canvasNotes: canvasNotesWanted() || undefined, execution }),
       });
       // Converge, don't one-shot. While a stopped subprocess is mid
       // shutdown the daemon's two guards flip on DIFFERENT requests: /resume
@@ -66403,19 +66496,92 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
   // own pinned frame, together in one section on free space
   // (updatedScreensPlan). A frame already on the page refreshes in place and
   // needs nothing here. A turn the user started while in Preview (or the
-  // zoom overlay) adds nothing: they are looking at the page itself.
-  // Nodes only: a whiteboard item cannot show a page, and the section and
-  // the frame bars carry the words.
+  // zoom overlay) adds nothing: they are looking at the page itself, and
+  // nothing is added while Canvas post-update is off (loadCanvasPost).
+  // Both families: the section and the frames are nodes, and with Annotate
+  // on the notes, boxes and lines are whiteboard items bound to the section.
   const updScreensRef = useRef(null);
   updScreensRef.current = { data, iframeStates, pan, zoom };
   previewNowRef.current = !!activePreviewSlug;
+  // Annotate, once a new frame has drawn: measure each changed element on
+  // the frame's page and add its box and line (updatedScreensAnnotate). One
+  // measurement per frame, never per animation frame. A frame that never
+  // draws (the canvas was left, the node is off screen) gets its lines from
+  // the frame's edge, with no box.
+  const annotateFrames = async (jobs) => {
+    const wait = (ms) => new Promise(r => setTimeout(r, ms));
+    // The element rects of one frame, in world units, or null while the
+    // frame is not drawn yet (still loading, replaying its steps, or held).
+    const measure = (job) => {
+      const f = document.querySelector('iframe[data-prototype-id="' + job.nodeId + '"]');
+      try {
+        if (!f || f.__wfHold || !f.contentDocument || f.contentDocument.readyState !== "complete" || !f.offsetWidth) return null;
+        const z = updScreensRef.current.zoom || 1;
+        const host = f.closest("[data-node-id]");
+        const node = (updScreensRef.current.data.nodes || []).find(n => n && n.id === job.nodeId);
+        if (!host || !node) return null;
+        const fr = f.getBoundingClientRect(), hr = host.getBoundingClientRect();
+        if (!fr.width) return null;
+        const k = fr.width / f.offsetWidth / z;   // world units per page px
+        const ox = (node.x || 0) + (fr.left - hr.left) / z, oy = (node.y || 0) + (fr.top - hr.top) / z;
+        const vw = f.clientWidth, vh = f.clientHeight;
+        const found = {};
+        for (const it of job.items) {
+          if (!it.sel) continue;
+          let el = null;
+          try { el = f.contentDocument.querySelector(it.sel); } catch {}
+          if (!el) continue;
+          const r = el.getBoundingClientRect();
+          const x0 = Math.max(0, r.left), y0 = Math.max(0, r.top), x1 = Math.min(vw, r.right), y1 = Math.min(vh, r.bottom);
+          if (x1 - x0 < 2 || y1 - y0 < 2) continue;   // out of the part the frame shows
+          found[it.noteId] = { x: Math.round(ox + x0 * k), y: Math.round(oy + y0 * k), w: Math.round((x1 - x0) * k), h: Math.round((y1 - y0) * k) };
+        }
+        return found;
+      } catch { return null; }
+    };
+    for (const job of jobs) {
+      // Read until two reads in a row agree: the page is swapped for its
+      // authoring copy after its steps replay, and it may still be laying out.
+      let found = null, last = "";
+      for (let i = 0, same = 0; i < 100 && same < 2; i++) {
+        await wait(300);
+        const now = measure(job);
+        const key = now ? JSON.stringify(now) : "";
+        same = now && key === last ? same + 1 : 0;
+        last = key;
+        if (now) found = now;
+      }
+      found = found || {};
+      setData(d => {
+        const node = (d.nodes || []).find(n => n && n.id === job.nodeId);
+        const sec = (d.nodes || []).find(n => n && n.id === job.sectionId);
+        if (!node || !sec) return d;
+        const list = d.wb || [];
+        const byId = new Map(list.map(it => [it && it.id, it]));
+        const todo = job.items.filter(it => !byId.has(it.lineId));   // another window drew them
+        if (!todo.length) return d;
+        const zTop = list.reduce((m, it) => (it && typeof it.z === "number" && it.z > m ? it.z : m), 0);
+        const out = updatedScreensAnnotate(node, sec, todo, byId, found, zTop);
+        const moved = new Map(out.move.map(m => [m.id, m]));
+        return { ...d, wb: [...list.map(it => (it && moved.has(it.id)) ? { ...it, y: moved.get(it.id).y, sec: moved.get(it.id).sec } : it), ...out.add] };
+      });
+    }
+  };
   turnEndRef.current = async (info) => {
-    if (info.preview) return;
+    // Canvas post-update is off, or the turn was started from Preview.
+    const post = loadCanvasPost();
+    if (!post.on || info.preview) return;
     const cur = updScreensRef.current;
     if (!((cur.data && cur.data.nodes) || []).some(n => n && n.kind === "prototype")) return;
-    const missing = updatedScreensMissing(
-      updatedScreensMerge(info.screens, info.touched, info.opened),
-      updatedScreensShown(cur.data.nodes, cur.iframeStates));
+    const merged = updatedScreensMerge(info.screens, info.touched, info.opened);
+    if (!post.annotate) for (const sc of merged) sc.notes = [];
+    // A screen with notes always gets its own frame: the notes need a home,
+    // and a frame elsewhere on the board has no room kept beside it.
+    const need = (list, nodes) => {
+      const missing = new Set(updatedScreensMissing(list, updatedScreensShown(nodes, updScreensRef.current.iframeStates)));
+      return list.filter(sc => sc.notes.length || missing.has(sc));
+    };
+    const missing = need(merged, cur.data.nodes);
     if (!missing.length) return;
     // A page the agent did not name must be a whole document, not a partial
     // that another page loads.
@@ -66438,14 +66604,14 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
     const first = updatedScreensPlan(updScreensRef.current.data, list, meta);
     if (!first) return;
     setData(d => {
-      const still = updatedScreensMissing(list, updatedScreensShown(d.nodes, updScreensRef.current.iframeStates));
-      const plan = updatedScreensPlan(d, still, meta);
+      const plan = updatedScreensPlan(d, need(list, d.nodes), meta);
       if (!plan) return d;
-      return { ...d, nodes: [...(d.nodes || []), ...plan.nodes] };
+      return { ...d, nodes: [...(d.nodes || []), ...plan.nodes], wb: [...(d.wb || []), ...plan.wb] };
     });
     const n = first.nodes.filter(x => x.kind === "prototype").length, more = whole.length - list.length;
     flashPickOp("done", n + (n === 1 ? " updated screen" : " updated screens") + " added to the canvas"
       + (more > 0 ? ", " + more + " more not added" : ""));
+    if (first.annotate.length) annotateFrames(first.annotate);
   };
   const exposePrototype = useCallback((protoId, lockedState, assetSpecs) => {
     setData(d => {
@@ -85324,6 +85490,8 @@ function protoFrameLabel(node, branch) {
    Preview in the same state. A turn started from Preview adds nothing to the
    canvas. docs/features/updated-screens.md. */
 const UPDATED_SCREENS_MAX = 12;
+// Annotate: the post-it column beside a frame, and the gutter its lines run in.
+const UPD_NOTE_W = 240, UPD_NOTE_MIN_H = 64, UPD_NOTE_GAP = 16, UPD_NOTE_GUTTER = 96;
 // A project-relative page path, or null. Dot files are Woven's own (detached
 // copies, drafts) and `runtime.html` is the inside of an embedded piece.
 function updatedScreenPage(p) {
@@ -85379,13 +85547,16 @@ function updatedScreensMerge(declared, touched, opened) {
     const page = d && updatedScreenPage(d.page);
     if (!page) continue;
     named.add(page);
-    push({ page, label: String(d.label || "").trim(), search: d.search || "", hash: d.hash || "", steps: Array.isArray(d.steps) ? d.steps : [], declared: true });
+    const notes = (Array.isArray(d.notes) ? d.notes : [])
+      .filter(n => n && String(n.text || "").trim())
+      .map(n => ({ sel: String(n.sel || "").trim(), text: String(n.text).trim() })).slice(0, 6);
+    push({ page, label: String(d.label || "").trim(), search: d.search || "", hash: d.hash || "", steps: Array.isArray(d.steps) ? d.steps : [], declared: true, notes });
   }
   for (const t of (Array.isArray(touched) ? touched : [])) {
     const page = updatedScreenPage(t);
     if (!page || named.has(page)) continue;
     named.add(page);
-    push({ page, label: "", search: "", hash: "", steps: [], declared: false });
+    push({ page, label: "", search: "", hash: "", steps: [], declared: false, notes: [] });
   }
   return out;
 }
@@ -85448,8 +85619,21 @@ function updatedScreensPlan(d, screens, meta) {
   // floating action strip. TAB: the section's title tab, drawn above its box.
   const GAP = 60, PAD = 24, IN = 44, TOP = 64, TAB = 44;
   const cols = Math.min(list.length, 4), rows = Math.ceil(list.length / cols);
-  const blockW = cols * w + (cols - 1) * GAP + IN * 2;
-  const blockH = rows * h + (rows - 1) * GAP + TOP + IN;
+  // Notes (Annotate): a column of post-its beside each frame, sized from the
+  // text before anything is placed, so a long note never runs into the next
+  // row. The boxes and lines come later, once the frame has drawn
+  // (updatedScreensAnnotate).
+  const noteH = (text) => Math.max(UPD_NOTE_MIN_H, _measureWrappedTextHeight(String(text || ""), UPD_NOTE_W - 24, WB_FONT_SIZES.sm) + 28);
+  const notesOf = (sc) => (Array.isArray(sc.notes) ? sc.notes : []);
+  const colH = (sc) => notesOf(sc).reduce((sum, n, i) => sum + (i ? UPD_NOTE_GAP : 0) + noteH(n.text), 0);
+  const cellW = w + (list.some(sc => notesOf(sc).length) ? UPD_NOTE_GUTTER + UPD_NOTE_W : 0);
+  const rowH = [], rowY = [];
+  for (let r = 0; r < rows; r++) {
+    rowH.push(list.slice(r * cols, r * cols + cols).reduce((m, sc) => Math.max(m, colH(sc)), h));
+    rowY.push(r ? rowY[r - 1] + rowH[r - 1] + GAP : TOP);
+  }
+  const blockW = cols * cellW + (cols - 1) * GAP + IN * 2;
+  const blockH = rowY[rows - 1] + rowH[rows - 1] + IN;
   const title = String((meta && meta.title) || "").replace(/\s+/g, " ").trim();
   const head = "Updated screens" + (title ? ": " + (title.length > 60 ? title.slice(0, 59) + "…" : title) : "");
   const rects = [];
@@ -85493,13 +85677,16 @@ function updatedScreensPlan(d, screens, meta) {
     at = { x: Math.round(origin.x || 0), y: Math.round(bottom + 120 + TAB) };
   }
   const sectionId = "nps" + wfHashText(key + "|section");
-  const addNodes = [];
+  const addNodes = [], addWb = [], annotate = [];
+  const haveWb = new Set(wb.map(it => it && it.id));
+  let z = 0;
+  for (const it of wb) if (it && typeof it.z === "number" && it.z > z) z = it.z;
   if (!have.has(sectionId)) {
     addNodes.push({ id: sectionId, ...WORKFLOW_NODE_FACTORY.section({ title: head }), x: at.x, y: at.y, w: blockW, h: blockH });
   }
   list.forEach((sc, i) => {
     const col = i % cols, row = Math.floor(i / cols);
-    const ox = IN + col * (w + GAP), oy = TOP + row * (h + GAP);
+    const ox = IN + col * (cellW + GAP), oy = rowY[row];
     const pin = updatedScreenPin(sc);
     const like = bySlug(sc.page);
     const node = {
@@ -85516,8 +85703,86 @@ function updatedScreensPlan(d, screens, meta) {
     if (style.dsRef) node.dsRef = style.dsRef;
     if (style.dsStrictness) node.dsStrictness = style.dsStrictness;
     addNodes.push(node);
+    const items = [];
+    let ny = oy;
+    notesOf(sc).forEach((note, k) => {
+      const tag = wfHashText(node.id + "|note|" + k);
+      const nh = noteH(note.text), nx = ox + w + UPD_NOTE_GUTTER;
+      if (!haveWb.has("wpn" + tag)) {
+        addWb.push({
+          id: "wpn" + tag, z: ++z,
+          ...WORKFLOW_WB_FACTORY.sticky({ x: at.x + nx, y: at.y + ny, w: UPD_NOTE_W, h: nh, text: note.text }),
+          sec: { sectionId, ox: nx, oy: ny },
+        });
+      }
+      items.push({ noteId: "wpn" + tag, boxId: "wpb" + tag, lineId: "wpl" + tag, sel: note.sel, h: nh });
+      ny += nh + UPD_NOTE_GAP;
+    });
+    if (items.length) annotate.push({ nodeId: node.id, sectionId, items });
   });
-  return { nodes: addNodes };
+  return { nodes: addNodes, wb: addWb, annotate };
+}
+/* Annotate, second half: the boxes and the lines for one frame, from what
+   was measured on its drawn page. `frame` is the frame node, `sec` its
+   section, `notes` the post-its already on the board (by id), `found` maps a
+   note id to the changed element's rect in world units, clipped to the part
+   of the page the frame shows (absent: no such element, or it is out of view).
+   The post-its are re-stacked in the order of their boxes, top to bottom, so
+   lines do not cross. A line leaves the box to the right, turns once in its
+   own lane of the gutter and enters its post-it from the left: never a
+   diagonal. Both ends are bound, so a post-it the user moves keeps its line,
+   which then steps to reach it. Pure. Returns { add, move }. */
+function updatedScreensAnnotate(frame, sec, items, notes, found, zTop) {
+  const fx = frame.x || 0, fy = frame.y || 0, fw = frame.w || 720, fh = frame.h || 480;
+  const rows = items.map((it, i) => ({ it, i, note: notes.get(it.noteId), box: found[it.noteId] || null }))
+    .filter(r => r.note);
+  // Order by where the change is; notes with no box keep their place after.
+  const keyY = (r) => r.box ? r.box.y + r.box.h / 2 : Infinity;
+  rows.sort((a, b) => (keyY(a) - keyY(b)) || (a.i - b.i));
+  const top = rows.reduce((m, r) => Math.min(m, r.note.y), Infinity);
+  let y = Number.isFinite(top) ? top : fy;
+  const move = [];
+  for (const r of rows) {
+    r.y = y;
+    if (r.note.y !== y) move.push({ id: r.note.id, y, sec: { ...(r.note.sec || { sectionId: sec.id, ox: r.note.x - sec.x }), oy: y - sec.y } });
+    y += r.note.h + UPD_NOTE_GAP;
+  }
+  // Where each line starts and ends.
+  for (const r of rows) {
+    r.ty = Math.round(r.y + Math.min(r.note.h / 2, 28));
+    r.sy = r.box ? Math.round(r.box.y + r.box.h / 2) : Math.max(fy + 8, Math.min(fy + fh - 8, r.ty));
+    r.sx = r.box ? Math.round(r.box.x + r.box.w) : fx + fw;
+  }
+  // Lanes: a line going down turns further right than the one below it, a
+  // line going up further right than the one above it, so no line crosses.
+  const bent = rows.filter(r => Math.abs(r.sy - r.ty) >= 1);
+  const down = bent.filter(r => r.ty > r.sy), up = bent.filter(r => r.ty < r.sy);
+  const lanes = Math.max(1, down.length + up.length);
+  const step = Math.min(12, (UPD_NOTE_GUTTER - 28) / lanes);
+  down.forEach((r, i) => { r.lane = down.length - 1 - i; });
+  up.forEach((r, i) => { r.lane = down.length + i; });
+  const add = [];
+  let z = zTop || 0;
+  const bind = (o) => ({ sectionId: sec.id, ox: Math.round(o.x - sec.x), oy: Math.round(o.y - sec.y) });
+  for (const r of rows) {
+    if (r.box) {
+      const b = { x: Math.round(r.box.x) - 3, y: Math.round(r.box.y) - 3, w: Math.round(r.box.w) + 6, h: Math.round(r.box.h) + 6 };
+      add.push({ id: r.it.boxId, z: ++z, ...WORKFLOW_WB_FACTORY.shape({ ...b, color: "orange", size: 2, radius: 4 }), sec: bind(b) });
+    }
+    const tx = r.note.x;
+    const laneX = Math.round(fx + fw + 14 + (r.lane || 0) * step);
+    add.push({
+      id: r.it.lineId, z: ++z,
+      ...WORKFLOW_WB_FACTORY.arrow({
+        x1: r.sx, y1: r.sy, x2: tx, y2: r.ty, color: "orange", size: 2, route: "elbow", arrowEnd: false,
+        mids: Math.abs(r.sy - r.ty) >= 1 ? [laneX, r.sy, laneX, r.ty] : [],
+        startBind: r.box ? { t: "w", id: r.it.boxId, ox: Math.round(r.box.w) + 6, oy: r.sy - (Math.round(r.box.y) - 3) } : null,
+        endBind: { t: "w", id: r.it.noteId, ox: 0, oy: r.ty - r.y },
+      }),
+      sec: bind({ x: Math.min(r.sx, tx), y: Math.min(r.sy, r.ty) }),
+    });
+  }
+  return { add, move };
 }
 /* A detached frame, `node.detached = { path, from, fromHash }`, shows its own
    copy of the pinned page instead of the page itself, so its edits save into
@@ -115101,6 +115366,13 @@ function WorkflowSendKeySection() {
             onPick=${pickScope}
           />`}
         </${React.Fragment}>`)}
+      </div>
+      <div className="workflow-settings-section">
+        <div className="onboarding-sendkey-head">
+          <span className="onboarding-sendkey-title">After a turn</span>
+          <span className="onboarding-sendkey-desc">What the canvas does when a turn that changed screens ends. Applies from the next message, in every chat.</span>
+        </div>
+        <${CanvasPostSettingsRows}/>
       </div>
 
       <div className="workflow-settings-section">

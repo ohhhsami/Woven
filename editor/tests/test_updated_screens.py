@@ -121,5 +121,25 @@ class OpenedTest(unittest.TestCase):
         self.assertEqual(len(us.opened(t)), 2)
 
 
+class NotesTest(unittest.TestCase):
+    def test_notes_are_kept_clean(self):
+        notes = [{"sel": "#a", "text": " One. "}, {"sel": "", "text": "Page wide."}, {"sel": "#b"}, "x",
+                 {"text": "t" * 900}] + [{"sel": "#n", "text": "more"}] * 9
+        block = "<updated-screens>" + __import__("json").dumps(
+            [{"page": "source/sample-portal/orders.html", "label": "Orders", "notes": notes},
+             {"page": "source/sample-portal/list.html", "label": "List", "notes": []}]) + "</updated-screens>"
+        first, second = us.parse(block)
+        self.assertEqual(first["notes"][:2], [{"sel": "#a", "text": "One."}, {"sel": "", "text": "Page wide."}])
+        # A note with no text is dropped, a long one is cut, and six is the most.
+        self.assertEqual(len(first["notes"]), 6)
+        self.assertEqual(len(first["notes"][2]["text"]), 400)
+        self.assertNotIn("notes", second)
+
+    def test_the_message_names_the_field(self):
+        self.assertIn("`notes`", us.NOTES_MESSAGE)
+        self.assertIn("<updated-screens>", us.NOTES_MESSAGE)
+        self.assertNotIn("\u2014", us.NOTES_MESSAGE)
+
+
 if __name__ == "__main__":
     unittest.main()

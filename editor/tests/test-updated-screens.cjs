@@ -119,7 +119,7 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
     }));
     assert.deepEqual(rules.pages, ['source/sample/a.html', 'source/sample/sub/b.html', null, null, null, null, null], 'only prototype pages count');
     assert.deepEqual(rules.opened, ['a.html+#x|A', 'c.html#tab', 'b.html?id=2', 'd.html?id=4+#tab-d|Details tab'], 'a stateless page takes the last address the turn opened it at, a named state keeps its own');
-    assert.ok(rules.tall.kinds.join() === 'section,prototype' && rules.tall.bound && rules.tall.inside && rules.tall.wb === undefined && /^Updated screens: A long thread title/.test(rules.tall.title),
+    assert.ok(rules.tall.kinds.join() === 'section,prototype' && rules.tall.bound && rules.tall.inside && rules.tall.wb.length === 0 && /^Updated screens: A long thread title/.test(rules.tall.title),
       'one section named after the turn holds the frame, and no whiteboard item is added: ' + JSON.stringify(rules.tall));
     assert.deepEqual(rules.merged.map(s => s.page + ':' + s.declared), ['source/sample/a.html:true', 'source/sample/b.html:false'], 'named screens first, then other written pages');
     assert.deepEqual(rules.missing, ['source/sample/index.html+steps', 'source/sample/b.html']);
@@ -299,6 +299,87 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
     runs = [base, fresh('run-4', { turnDone: true, turnsCompleted: 1, updatedScreens: help })];
     await page.waitForFunction(() => window.fixtureData.nodes.length === 7, null, { timeout: 8000 })
       .catch(async () => assert.fail('a turn started on the canvas adds its own section and frame: ' + JSON.stringify((await board()).nodes.map(n => n.id))));
+
+    // 7. Annotate: the notes are placed first, as post-its beside the frame;
+    // once the frame has drawn, each gets a box on its element and a line
+    // with no diagonal run. A screen with notes gets its own frame even when
+    // another frame shows it.
+    await page.evaluate(() => saveCanvasPost({ on: true, annotate: true }));
+    const long = 'The role is now read from the query and shown under the tabs, so a manager sees the manager view of the orders list as soon as the page opens, with no extra press.';
+    const noted = [Object.assign({}, ordersState, { notes: [{ sel: '#tab-b', text: 'The new order tab opens the form.' }, { sel: '#role', text: long }, { sel: '#gone', text: 'An element that is not on the page.' }] })];
+    runs = [base, fresh('run-5', {})];
+    await wait(1800);
+    runs = [base, fresh('run-5', { title: 'Show the role', turnDone: true, turnsCompleted: 1, updatedScreens: noted })];
+    await page.waitForFunction(() => (window.fixtureData.wb || []).filter(it => it.type === 'arrow').length === 3, null, { timeout: 20000 })
+      .catch(async () => assert.fail('three notes get three lines: ' + JSON.stringify((await board()).wb.map(it => it.type))));
+    await wait(900);   // the enter animation scales a new item while it runs
+    const drawn = await page.evaluate(() => {
+      const d = window.fixtureData, wb = d.wb;
+      const frame = d.nodes.filter(n => n.kind === 'prototype').pop();
+      const notes = wb.filter(it => it.type === 'sticky'), boxes = wb.filter(it => it.type === 'shape'), lines = wb.filter(it => it.type === 'arrow');
+      const f = document.querySelector('iframe[data-prototype-id="' + frame.id + '"]');
+      const fr = f.getBoundingClientRect(), k = fr.width / f.offsetWidth;
+      const off = (id, sel) => {
+        const b = document.querySelector('[data-wb-id="' + id + '"]').getBoundingClientRect(), e = f.contentDocument.querySelector(sel).getBoundingClientRect();
+        return Math.max(Math.abs(b.left - (fr.left + e.left * k)), Math.abs(b.top - (fr.top + e.top * k)), Math.abs(b.right - (fr.left + e.right * k)), Math.abs(b.bottom - (fr.top + e.bottom * k)));
+      };
+      const mid = (it) => it.y + it.h / 2;
+      const boxOf = (line) => boxes.find(b => line.startBind && line.startBind.id === b.id), noteOf = (line) => notes.find(n => n.id === line.endBind.id);
+      return {
+        frame, counts: [notes.length, boxes.length, lines.length],
+        bound: wb.every(it => it.sec && it.sec.sectionId === frame.sec.sectionId),
+        beside: notes.every(n => n.x >= frame.x + frame.w + 40),
+        apart: notes.slice().sort((a, b) => a.y - b.y).every((n, i, all) => !i || all[i - 1].y + all[i - 1].h <= n.y),
+        tall: notes.find(n => n.text.length > 100).h > notes.find(n => n.text.length < 40).h,
+        off: boxes.map(b => off(b.id, lines.find(l => l.startBind && l.startBind.id === b.id).endBind.id === notes.find(n => /role is now/.test(n.text)).id ? '#role' : '#tab-b')),
+        straight: lines.every(l => { const p = wbArrowPoly(l); for (let i = 0; i + 3 < p.length; i += 2) if (Math.abs(p[i] - p[i + 2]) > 0.5 && Math.abs(p[i + 1] - p[i + 3]) > 0.5) return false; return true; }),
+        ordered: lines.filter(boxOf).sort((a, b) => mid(boxOf(a)) - mid(boxOf(b))).every((l, i, all) => !i || noteOf(all[i - 1]).y < noteOf(l).y),
+        ends: lines.every(l => { const n = noteOf(l); return l.x2 === n.x && l.y2 > n.y && l.y2 < n.y + n.h; }),
+        noBox: lines.filter(l => !boxOf(l)).map(l => l.x1 === frame.x + frame.w),
+        drawn: document.querySelectorAll('.workflow-wb-layer [data-wb-id^="wpn"], .workflow-wb-layer [data-wb-id^="wpb"], .workflow-wb-layer [data-wb-id^="wpl"]').length,
+      };
+    });
+    if (process.env.WOVEN_QA_OUTPUT) { await page.setViewportSize({ width: 1900, height: 1700 }); await wait(500); await page.screenshot({ path: process.env.WOVEN_QA_OUTPUT.replace(/\.png$/, '-notes.png'), clip: { x: 600, y: 820, width: 700, height: 420 } }); }
+    assert.deepEqual(drawn.counts, [3, 2, 3], 'a post-it and a line per note, a box per element found');
+    assert.ok(drawn.frame.lockedState.pathname === '/source/sample/orders.html' && drawn.frame.pinLabel, 'a screen with notes gets its own frame');
+    assert.ok(drawn.bound, 'every item is bound to the section');
+    assert.ok(drawn.beside && drawn.apart && drawn.tall, 'post-its sit beside the frame, sized to their text, none on another: ' + JSON.stringify(drawn));
+    assert.ok(drawn.off.every(px => px < 8), 'each box is on its element: ' + JSON.stringify(drawn.off));
+    assert.ok(drawn.straight, 'no line has a diagonal run');
+    assert.ok(drawn.ordered && drawn.ends, 'post-its follow the order of their boxes and each line ends on its post-it');
+    assert.deepEqual(drawn.noBox, [true], 'a note whose element is not there keeps its post-it, with a line from the frame edge');
+    assert.equal(drawn.drawn, 8, 'the whiteboard items are drawn');
+
+    // 8. Canvas post-update off: nothing is added, and Annotate goes off with it.
+    await page.evaluate(() => saveCanvasPost({ on: false, annotate: true }));
+    assert.deepEqual(await page.evaluate(() => loadCanvasPost()), { on: false, annotate: false });
+    const before = (await board()).nodes.length;
+    files.set('source/sample/faq.html', doc('<h1>FAQ</h1>'));
+    runs = [base, fresh('run-6', {})];
+    await wait(1800);
+    runs = [base, fresh('run-6', { turnDone: true, turnsCompleted: 1, updatedScreens: [{ page: 'source/sample/faq.html', label: 'FAQ' }] })];
+    await wait(4000);
+    assert.equal((await board()).nodes.length, before, 'with Canvas post-update off a turn adds nothing');
+
+    // 9. The two rows of the checks menu: Annotate cannot be ticked while
+    // Canvas post-update is off, and ticking a row saves it.
+    const rows = await page.evaluate(async () => {
+      const host = document.body.appendChild(document.createElement('div'));
+      ReactDOM.createRoot(host).render(html`<${CanvasPostMenuRows}/>`);
+      const tick = () => new Promise(r => setTimeout(r, 80));
+      await tick();
+      const read = () => [...host.querySelectorAll('button')].map(b => b.textContent.trim().split('\n')[0].trim().slice(0, 18) + ':' + b.getAttribute('aria-checked') + ':' + b.disabled);
+      const off = read();
+      host.querySelectorAll('button')[0].click(); await tick();
+      host.querySelectorAll('button')[1].click(); await tick();
+      const out = { off, on: read(), saved: loadCanvasPost(), wanted: canvasNotesWanted() };
+      host.remove();
+      return out;
+    });
+    assert.deepEqual(rows.off.map(r => r.split(':').slice(1).join(':')), ['false:false', 'false:true'], 'Annotate is disabled while Canvas post-update is off: ' + JSON.stringify(rows.off));
+    assert.deepEqual(rows.on.map(r => r.split(':').slice(1).join(':')), ['true:false', 'true:false']);
+    assert.ok(/^Canvas post-update/.test(rows.off[0]) && /^Annotate/.test(rows.off[1]), JSON.stringify(rows.off));
+    assert.deepEqual([rows.saved, rows.wanted], [{ on: true, annotate: true }, true], 'the next message asks for notes');
 
     assert.deepEqual(errors, [], 'no page errors');
     console.log('updated screens: ok');

@@ -20,6 +20,21 @@ A reply that changed a page under `source/` ends with one block (preamble part "
 
 There is no separate data seed. The page builds the state with its own code and data, so records the state needs go into the prototype's own seed data file, and the steps reach them.
 
+## Canvas post-update
+
+Two options decide what the canvas does, in the checks menu of the composer ("After a turn") and in Settings > Preferences. They are a saved preference (`settings.canvasPost`, `loadCanvasPost` / `saveCanvasPost`, kept in step by `th:canvas-post-changed`), not checks: nothing is compiled into a spawn, so changing one never hands a thread off.
+
+- **Canvas post-update** (on by default): a turn started on the canvas adds its changed screens to the canvas. Off: nothing is added.
+- **Annotate** (off by default, can only be on while Canvas post-update is on): each added frame gets a box on what changed, a post-it beside it and a line between them.
+
+Annotate needs the agent's words, so it rides each message: every send carries `canvasNotes` when it is on (`triggerRun`, the composer's send and enqueue), and the daemon folds `updated_screens.NOTES_MESSAGE` into what the agent receives (`_mode_send`, the spawn's first message, a queued message on delivery). A planning or triage turn is not asked. The agent then gives each entry of its block a `notes` array, at most six:
+
+```
+"notes": [{"sel": "#filter-toggle", "text": "The filter button now shows how many filters are on."}]
+```
+
+`sel` matches the one element that changed, in the state the entry names, and is empty for a change with no single element. The daemon keeps `notes` on the screen it reports.
+
 ## The daemon
 
 `editor/updated_screens.py` folds the block out of a run's events one at a time (`feed`), the same way the gate tracker does: the tail of the main thread's text is kept, a subagent's text is not, and the turn's `done` parses the last block (`parse`). A user message starts a new turn and drops the list. Entries are cleaned: only `source/**.html` pages, no dot files, at most 24 screens and 40 steps each.
@@ -34,7 +49,7 @@ A page check also says which state the change shows in. `/__qa/run` hands its pa
 
 `useWorkflowWorkingPaths(onTurnEnd)` already polls `/__runs`. It reports each finished turn once, one poll after the run stops being live: `{ runId, turn, title, touched, screens, opened, preview }`. `preview` is true when the user was in Preview or the zoom overlay (`activePreviewSlug`) at the poll that first saw the turn running, so it is read per window, up to one poll (1.5s) after the message was sent. `touched` holds only the paths that turn added and wrote itself. The file watcher gives a changed file to every run mid-turn in the project, whoever wrote it: another thread, a file the user saved, a git operation. A run owns a path (`own_paths`) when it wrote it with a Write or Edit call, or when the watcher saw it change while that run was the only mid-turn run of the project whose turn had made a call that can write (a shell, a patch tool: `_tool_may_write`, `_file_watcher_attribute_to_runs` in `editor/serve.py`). `/__runs` names the paths a run holds and does not own as `watchedPaths`, and they are left out of `touched`. So a turn that only talked adds no frame, and neither thread gets frames for pages changed through a shell while both had shell calls in flight; the screens a reply names in its block are always shown. A run first seen already finished is history and reports nothing. Scratchpad boards take none.
 
-A turn with `preview` set stops here: the user is looking at the page itself, Preview shows the change, and the chat buttons open the other screens. Otherwise the surface (`turnEndRef` in `WorkflowSurface`):
+A turn stops here when Canvas post-update is off, or when `preview` is set: the user is looking at the page itself, Preview shows the change, and the chat buttons open the other screens. Otherwise the surface (`turnEndRef` in `WorkflowSurface`):
 
 1. Merges the named screens with any other page the turn wrote (`updatedScreensMerge`). A screen with no query, hash or steps of its own (a page the agent did not name, or named bare) takes the last address the turn opened that page at, with the steps and label of the state its check was scoped to, so a page that reads a record from its query shows the record, on the tab or in the dialog that changed. A written page counts when it is under `source/<slug>/`, is not a dot or underscore path or a `runtime.html`, and, if the agent did not name it, is a whole HTML document.
 2. Drops what the board shows (`updatedScreensShown`, `updatedScreensMissing`). A frame shows its live page while it plays, else its pin, else the index page. HTML asset nodes count too. A plain page needs any frame on it. A named state needs a frame pinned to that state (`protoPinView`), so a modal the agent built opens as its own frame even when the page is on the board.
@@ -44,7 +59,16 @@ A frame names its screen in its own bar, like every frame: `node.pinLabel = { te
 
 Ids come from the run, the turn and the screen (`nps…` for the section, `npf…` for a frame), so two windows on one board add the same items once. A board with no prototype frame gets nothing: the first-build Preview flow owns that case.
 
-Nodes only: the feature adds no whiteboard item. A whiteboard item cannot show a page, and the section title and the frame bars carry the words.
+Without Annotate the feature adds nodes only: a whiteboard item cannot show a page, and the section title and the frame bars carry the words.
+
+### Annotate
+
+With Annotate on, a screen that has notes always gets its own frame in the turn's section, also when another frame shows it: the notes need room beside the frame. The work is in two steps, and every item is a whiteboard item bound to the section (`sec`), so it moves with it.
+
+1. With the frames (`updatedScreensPlan`): one post-it per note in a column right of its frame, each as tall as its text. Rows of the section are as tall as their tallest column, so a long note never runs into the next row.
+2. Once the frame has drawn (`annotateFrames` in `WorkflowSurface`): each `sel` is measured on the frame's page, read until two reads agree, and clipped to the part of the page the frame shows. `updatedScreensAnnotate` then re-stacks the post-its in the order of their boxes, top to bottom, and adds an orange box on each element and an elbow line (`route: "elbow"`) from the box to its post-it. Each line turns once, in its own lane of the gutter, so no run is diagonal and lines do not cross. Both ends are bound (`startBind`, `endBind`), so a post-it the user moves keeps its line, which then steps to reach it.
+
+A note whose element is not found, is out of view, or has no `sel` keeps its post-it, with a line from the frame's edge and no box. So does every note of a frame that never draws (30s). Ids come from the frame and the note (`wpn…`, `wpb…`, `wpl…`), so two windows add each item once.
 
 ## The chat
 
@@ -52,5 +76,6 @@ Nodes only: the feature adds no whiteboard item. A whiteboard item cannot show a
 
 ## Tests
 
-- `editor/tests/test_updated_screens.py`: parse and fold.
-- `editor/tests/test-updated-screens.cjs`: the real workflow surface with a scripted `/__runs`: rules, the added section and frames, the replayed state, no second add, Preview, and a turn started from Preview.
+- `editor/tests/test_updated_screens.py`: parse and fold, and the notes an entry carries.
+- `editor/tests/test-updated-screens.cjs`: the real workflow surface with a scripted `/__runs`: rules, the added section and frames, the replayed state, no second add, Preview, a turn started from Preview, Annotate (post-its, boxes on the elements, lines with no diagonal run), Canvas post-update off, and the two menu rows.
+- `editor/tests/test_chat_modes.py`: a building message asks for notes when Annotate is on, a triage message does not.

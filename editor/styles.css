@@ -39699,3 +39699,10 @@ button.critique-row:hover .critique-row-go { color: var(--text-muted); }
 .bd-samples-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .bd-samples-bar .bd-muted { flex: 1 1 240px; min-width: 0; }
 .bd-card-count { position: absolute; top: 8px; right: 8px; padding: 2px 7px; border-radius: var(--radius-sm); font-size: 11px; font-weight: 600; background: rgba(0, 0, 0, 0.6); color: #fff; pointer-events: none; }
+
+/* Canvas post-update rows (checks menu and Settings): Annotate sits under
+   the option it depends on and cannot be ticked while that one is off. */
+.perm-item.guards-sub-item { padding-left: 30px; }
+.perm-item.guards-sub-item[disabled] { opacity: 0.5; cursor: not-allowed; }
+.settings-guard-row.settings-guard-sub { margin-left: 21px; }
+.settings-guard-row[data-off="true"] { opacity: 0.5; }

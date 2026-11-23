@@ -171,6 +171,15 @@ class ThreadModeTests(unittest.TestCase):
         self.assertEqual(mode, {"mode": "triage", "modeRules": "triage"})
         self.assertIn("TRIAGE - report only", send)
 
+    def test_annotate_asks_for_notes_on_a_building_turn_only(self):
+        # The composer's Annotate option (Canvas post-update) rides each message.
+        send, _ = serve._mode_send(fake_state(modes=("normal",)), "make the title bold", "normal", None, True)
+        self.assertIn("<canvas-notes>", send)
+        send, _ = serve._mode_send(fake_state(modes=("normal",)), "make the title bold", "normal")
+        self.assertNotIn("<canvas-notes>", send)
+        send, _ = serve._mode_send(fake_state(modes=("triage",)), "what would this touch", "triage", None, True)
+        self.assertNotIn("<canvas-notes>", send)
+
     def test_switching_mid_thread(self):
         st = fake_state(modes=("triage",))
         send, mode = serve._mode_send(st, "now build it", "normal")

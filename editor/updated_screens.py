@@ -8,6 +8,10 @@ A reply that changed what a page shows ends with one block:
       "steps": [{"t": "click", "sel": "#filter-toggle"}]}]
     </updated-screens>
 
+An entry may also carry `notes`, [{"sel", "text"}], what changed on that
+screen and where. The agent writes them only when a message asked for them
+(NOTES_MESSAGE).
+
 The chat draws it as a button per screen that opens the screen in Preview.
 The canvas adds a frame for each screen no frame shows. The canvas reads the
 list from /__runs, so the daemon folds it out of the run's own text here, one
@@ -44,6 +48,22 @@ _BUF_KEEP = 48000
 _MAX_SCREENS = 24
 _MAX_STEPS = 40
 _STEP_KINDS = ("click", "input", "select", "key")
+_MAX_NOTES = 6
+
+# Folded into a message when the user has "Annotate" on (Canvas post-update,
+# serve.py _mode_send). The canvas draws each note as a box on the element,
+# a post-it beside the frame and a line between them.
+NOTES_MESSAGE = (
+    "\n\n<canvas-notes>\n"
+    "The user wants each changed screen annotated on the canvas. In your `<updated-screens>` block, "
+    "give every entry a `notes` array with one item per visible change on that screen, at most "
+    + str(_MAX_NOTES) + ": "
+    '`{"sel": "#filter-toggle", "text": "The filter button now shows how many filters are on."}`. '
+    "`sel` is a CSS selector that matches the ONE element that changed, in the state the entry names: "
+    "prefer an id, a `data-testid` or a `name`. `text` is one or two plain sentences on what changed there. "
+    "A change with no single element (a page-wide restyle) takes `sel` \"\".\n"
+    "</canvas-notes>"
+)
 
 
 # A page address inside a tool call: the path, then a query and/or a hash.
@@ -215,6 +235,19 @@ def _clean_screen(item):
         cleaned = [s for s in (_clean_step(x) for x in steps[:_MAX_STEPS]) if s]
         if cleaned:
             out["steps"] = cleaned
+    notes = item.get("notes")
+    if isinstance(notes, list):
+        kept = []
+        for note in notes:
+            if not isinstance(note, dict):
+                continue
+            text = _clip(note.get("text"), 400)
+            if text:
+                kept.append({"sel": _clip(note.get("sel"), 400), "text": text})
+            if len(kept) >= _MAX_NOTES:
+                break
+        if kept:
+            out["notes"] = kept
     return out
 
 
