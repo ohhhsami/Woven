@@ -112772,12 +112772,32 @@ function WorkflowAgentBadgeLayer({ nodes, zoom, pan, wrapRef, camera, tetherHost
   const followGone = !!followKey && !liveIds.has(followKey);
   useEffect(() => { if (followGone) wfFollowSet(""); }, [followGone]);
 
-  // A selected node is taller than its box: its bar floats above it and its
-  // strip below it (the selection ring spans all three). The edit outline
-  // takes that whole box, read from the real elements: { id: [above, below] }
-  // in canvas units. Read after a render, never per frame.
+  // A selected or hovered node is taller than its box: its bar floats above
+  // it and its strip below it (the selection ring spans all three). The edit
+  // outline takes that whole box, read from the real elements:
+  // { id: [above, below] } in canvas units. Read after a render, never per
+  // frame.
   const [grown, setGrown] = useState({});
-  const selKey = editing.filter(r => selectedIds && selectedIds.has && selectedIds.has(r.id)).map(r => r.id).join("|");
+  const [hoverId, setHoverId] = useState("");
+  const editIdsRef = useRef(new Set());
+  editIdsRef.current = new Set(editing.map(r => r.id));
+  useEffect(() => {
+    const wrap = wrapRef && wrapRef.current;
+    if (!wrap) return;
+    // Only a node being edited is kept, so a pointer that crosses the other
+    // nodes renders nothing here.
+    const over = (e) => {
+      const el = e.target && e.target.closest ? e.target.closest("[data-node-id]") : null;
+      const id = el ? el.getAttribute("data-node-id") : "";
+      setHoverId(id && editIdsRef.current.has(id) ? id : "");
+    };
+    const leave = () => setHoverId("");
+    wrap.addEventListener("pointerover", over);
+    wrap.addEventListener("pointerleave", leave);
+    return () => { wrap.removeEventListener("pointerover", over); wrap.removeEventListener("pointerleave", leave); };
+  }, [wrapRef]);
+  const isGrown = (id) => id === hoverId || !!(selectedIds && selectedIds.has && selectedIds.has(id));
+  const selKey = editing.filter(r => isGrown(r.id)).map(r => r.id).join("|");
   useEffect(() => {
     const wrap = wrapRef && wrapRef.current, z = zoom || 1, next = {};
     if (wrap) for (const id of (selKey ? selKey.split("|") : [])) {
@@ -112797,7 +112817,7 @@ function WorkflowAgentBadgeLayer({ nodes, zoom, pan, wrapRef, camera, tetherHost
   });
   for (const r of editing) {
     const g = grown[r.id];
-    if (g && selectedIds && selectedIds.has && selectedIds.has(r.id)) { r.ny -= g[0]; r.h += g[0] + g[1]; }
+    if (g && isGrown(r.id)) { r.ny -= g[0]; r.h += g[0] + g[1]; }
   }
 
   // Keep a badge mounted for a beat AFTER its run ends so it can play the

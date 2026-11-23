@@ -17,7 +17,7 @@ The card stays level whatever the avatar's lean, and leaves when the turn ends. 
 
 A working node that no live run accounts for (a node run, the chat fallback before the first write) has its own avatar; the frames of one prototype share one (key `proto:<slug>`). A section adds no avatar: its working nodes already have one.
 
-Each node being edited also has a dashed outline that moves along its edge (`.workflow-agent-edit`, one per node however many threads work on it; still under reduced motion).
+Each node being edited also has a dashed outline that moves along its edge (`.workflow-agent-edit`, one per node however many threads work on it; still under reduced motion). A node that is hovered or selected shows its bar above it and its strip below it; the outline then takes that whole box.
 
 ## How it knows
 
