@@ -14541,6 +14541,15 @@ body:not([data-wf-no-simplify]) .workflow-node-fmttext[data-quiet="bare"]:not(:h
 /* The worker (.aab-floater) floats OUTSIDE the node in the FRONT layer; its
    badge box stays node-sized but overflow is visible so it can sit beyond it. */
 .workflow-agent-badge { position: absolute; pointer-events: none; overflow: visible; }
+/* A node being edited: a dashed outline that moves along its edge. */
+.workflow-agent-edit { position: absolute; pointer-events: none; overflow: visible; color: var(--hot); }
+.workflow-agent-edit rect {
+  fill: none; stroke: currentColor; stroke-width: 1.5; stroke-dasharray: 7 5;
+  vector-effect: non-scaling-stroke;
+  animation: workflow-agent-edit-march 0.7s linear infinite;
+}
+@keyframes workflow-agent-edit-march { to { stroke-dashoffset: -12; } }
+@media (prefers-reduced-motion: reduce) { .workflow-agent-edit rect { animation: none; } }
 .aab-trail {            /* tether LINE; fills the behind tether wrap */
   position: absolute; inset: 0; width: 100%; height: 100%;
 }

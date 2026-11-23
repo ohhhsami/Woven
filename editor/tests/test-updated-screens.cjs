@@ -305,9 +305,10 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
     await wait(300);
     runs = [base, fresh('run-4', { touchedPaths: ['source/sample/styles.css'] })];
     await wait(1800);
-    // The three frames of the prototype are one piece of work: one avatar,
-    // tethered to each of them (its line canvas covers them all), and no
-    // second avatar for the section that holds two of them.
+    // One thread works on the three frames of the prototype: one avatar,
+    // tethered to each of them (its line canvas covers them all), no second
+    // avatar for the section that holds two of them, and a moving dashed
+    // outline on each frame.
     await page.waitForFunction(() => document.querySelectorAll('.workflow-agent-badge .aab-floater').length === 1, null, { timeout: 6000 })
       .catch(async () => assert.fail('the frames of one prototype share one avatar: ' + await page.locator('.workflow-agent-badge .aab-floater').count()));
     const span = await page.evaluate(() => {
@@ -316,6 +317,15 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
       const t = document.querySelector('.workflow-agent-tether');
       return { frames: fr.length, w: x1 - x0, h: y1 - y0, tw: parseFloat(t.style.width), th: parseFloat(t.style.height), tl: parseFloat(t.style.left), tt: parseFloat(t.style.top), x0, y0 };
     });
+    assert.deepEqual(await page.locator('.workflow-agent-edit rect').evaluateAll(els => [els.length, new Set(els.map(e => getComputedStyle(e).animationName)).size, getComputedStyle(els[0]).strokeDasharray !== 'none']),
+      [3, 1, true], 'each frame being edited has the dashed outline');
+    // A second thread on the same prototype is a second avatar.
+    runs = [base, fresh('run-4', { touchedPaths: ['source/sample/styles.css'] }), fresh('run-5', { touchedPaths: ['source/sample/app.js'] })];
+    await page.waitForFunction(() => document.querySelectorAll('.workflow-agent-badge .aab-floater').length === 2, null, { timeout: 6000 })
+      .catch(async () => assert.fail('two threads are two avatars: ' + await page.locator('.workflow-agent-badge .aab-floater').count()));
+    assert.equal(await page.locator('.workflow-agent-edit').count(), 3, 'and still one outline per frame');
+    runs = [base, fresh('run-4', { touchedPaths: ['source/sample/styles.css'] })];
+    await wait(1800);
     assert.ok(span.frames === 3 && span.tw > span.w && span.th > span.h && span.tl < span.x0 && span.tt < span.y0, 'the tether lines reach every frame: ' + JSON.stringify(span));
     runs = [base, fresh('run-4', { turnDone: true, turnsCompleted: 1, updatedScreens: help })];
     await page.waitForFunction(() => window.fixtureData.nodes.length === 7, null, { timeout: 8000 })

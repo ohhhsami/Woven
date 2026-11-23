@@ -110567,6 +110567,7 @@ function workflowNodeIsWorking(n, chatBusy, activeProto, workingPaths) {
    poll (all runtimes, and the catch-up after a reconnect). Both publish
    here; the avatar layer redraws on the event. */
 let _wfWriting = [];
+let _wfRunPaths = [];   // per live run of this project: { runId, paths } it has written
 function wfWritingEntry(runId, w) {
   if (!runId || !w || !w.path || !Array.isArray(w.tags) || (!w.tags.length && !w.partial)) return null;
   const n = typeof w.n === "number" ? w.n : w.tags.length;
@@ -111017,15 +111018,17 @@ function useWorkflowWorkingPaths(onTurnEnd, inPreview) {
           }
         }
         first = false;
-        const writing = [];
+        const writing = [], runPaths = [];
         for (const run of (j.runs || [])) {
           if (run.done || run.turnDone) continue;
           if (proj && run.project && run.project !== proj) continue;
           for (const p of (run.touchedPaths || [])) if (p) set.add(p);
+          if (run.runId) runPaths.push({ runId: run.runId, paths: (run.touchedPaths || []).filter(Boolean) });
           const w = run.writing;
           const one = wfWritingEntry(run.runId, w);
           if (one) writing.push(one);
         }
+        _wfRunPaths = runPaths;
         wfWritingPublish(writing);
         setPaths(prev =>
           (prev.length === set.size && prev.every(p => set.has(p)))
@@ -111925,44 +111928,35 @@ function WorkflowAgentBadgeLayer({ nodes, zoom, pan, wrapRef, tetherHost, chatBu
     window.addEventListener("th:agent-writing", on);
     return () => window.removeEventListener("th:agent-writing", on);
   }, []);
-  // Currently-working entries. The frames of one prototype are one piece of
-  // work: they share ONE avatar (key "proto:<slug>"), which moves between
-  // them and is tethered to each. A section whose working nodes are all such
-  // frames adds no avatar of its own.
+  // Currently-working entries: ONE avatar per agent thread (key "run:<id>"),
+  // tethered to every node that thread works on; it moves between them. Two
+  // threads on the same node are two avatars. A node no live thread accounts
+  // for (a node run, the chat fallback) has its own avatar, the frames of one
+  // prototype sharing one (key "proto:<slug>"). Sections add none: their
+  // working nodes already have one.
   const liveEntries = [];
-  const protoGroups = new Map();
+  const groups = new Map();
+  const editing = [];   // the boxes of the nodes being edited, for the outline
   for (const n of list) {
-    let working = false, count = 0, writing = null;
-    if (n.kind === "section") {
-      const inside = workflowSectionContainedNodes(n, list).filter(x => workflowNodeIsWorking(x, chatBusy, activeProto, workingPaths));
-      if (inside.length && inside.every(x => x.kind === "prototype" && prototypeSlugForNode(x))) continue;
-      count = inside.length; working = count > 0;
-      for (const x of inside) { const w = workflowNodeWriting(x, list, _wfWriting); if (w && (!writing || w.seq >= writing.seq)) writing = w; }
-    } else {
-      working = workflowNodeIsWorking(n, chatBusy, activeProto, workingPaths);
-      if (working) writing = workflowNodeWriting(n, list, _wfWriting);
-    }
-    if (!working) continue;
+    if (n.kind === "section" || !workflowNodeIsWorking(n, chatBusy, activeProto, workingPaths)) continue;
+    const size = workflowNodeDrawnSize(n);
+    const rect = { nx: n.x || 0, ny: n.y || 0, w: size.w || 200, h: size.h || 200 };
+    editing.push({ id: n.id, ...rect });
+    const bare = _wfRunPaths.length ? { ...n, runStatus: null, lastBuildStatus: null } : null;
+    const runIds = bare ? _wfRunPaths.filter(r => workflowNodeIsWorking(bare, false, "", r.paths)).map(r => r.runId) : [];
     const slug = n.kind === "prototype" ? prototypeSlugForNode(n) : "";
-    if (slug) {
-      const rect = { nx: n.x || 0, ny: n.y || 0, w: n.w || 200, h: n.h || 200 };
-      let grp = protoGroups.get(slug);
+    const keys = runIds.length ? runIds.map(id => "run:" + id) : [slug ? "proto:" + slug : n.id];
+    keys.forEach((key, i) => {
+      let grp = groups.get(key);
       if (!grp) {
-        grp = { id: "proto:" + slug, ...rect, count: 0, title: "", writing: null, members: [] };
-        protoGroups.set(slug, grp); liveEntries.push(grp);
+        grp = { id: key, ...rect, count: 0, title: "", writing: null, members: [] };
+        groups.set(key, grp); liveEntries.push(grp);
       }
       grp.members.push(rect);
-      if (writing && (!grp.writing || writing.seq >= grp.writing.seq)) grp.writing = writing;
-      grp.title = grp.members.length > 1 ? `An agent is working on these ${grp.members.length} frames` : "An agent is working on this node";
-      continue;
-    }
-    const isSection = n.kind === "section";
-    const w = isSection ? Math.max(220, n.w || 560) : (n.w || 200);
-    const h = isSection ? Math.max(180, n.h || 560) : (n.h || 200);
-    const title = isSection
-      ? `An agent is working inside this section${count > 1 ? ` - ${count} nodes` : ""}`
-      : "An agent is working on this node";
-    liveEntries.push({ id: n.id, nx: n.x || 0, ny: n.y || 0, w, h, count: isSection ? count : 0, title, writing });
+      const w = workflowNodeWriting(n, list, runIds.length ? _wfWriting.filter(x => x.runId === runIds[i]) : _wfWriting);
+      if (w && (!grp.writing || w.seq >= grp.writing.seq)) grp.writing = w;
+      grp.title = grp.members.length > 1 ? `An agent is working on these ${grp.members.length} nodes` : "An agent is working on this node";
+    });
   }
   const liveIds = new Set(liveEntries.map(e => e.id));
 
@@ -112016,7 +112010,12 @@ function WorkflowAgentBadgeLayer({ nodes, zoom, pan, wrapRef, tetherHost, chatBu
     ...[...lingerRef.current.entries()].filter(([id]) => !liveIds.has(id)).map(([, geo]) => ({ ...geo, working: false })),
   ];
   if (!entries.length) return null;
+  // A moving dashed outline on each node being edited (3px outside its box).
   return html`<div className="workflow-agent-badge-layer">
+    ${editing.map(r => html`<svg key=${"edit:" + r.id} className="workflow-agent-edit" aria-hidden="true"
+      style=${{ left: (r.nx - 3) + "px", top: (r.ny - 3) + "px", width: (r.w + 6) + "px", height: (r.h + 6) + "px" }}>
+      <rect x="1" y="1" width=${r.w + 4} height=${r.h + 4} rx="10"/>
+    </svg>`)}
     ${entries.map(e => html`<${WorkflowAgentBadge}
       key=${e.id} keyId=${e.id}
       nx=${e.nx} ny=${e.ny} w=${e.w} h=${e.h} members=${e.members || null}

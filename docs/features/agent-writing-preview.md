@@ -11,9 +11,13 @@ While an agent works on a node, the yellow diamond avatar on that node shows a s
 
 The card stays level whatever the avatar's lean, and leaves when the turn ends. The avatar, its card and its motion are sized in canvas units: they zoom with the board, as the nodes do.
 
-## One avatar for one prototype
+## One avatar for one thread
 
-The frames of one prototype are one piece of work. However many of them are lit, they share one avatar (`WorkflowAgentBadgeLayer` groups them under the key `proto:<slug>`). It roams one frame, moves on to the next after two legs, and a tether line with its flow marks runs from it to the centre of each frame. Its card shows the newest write among them. A section whose working nodes are all such frames adds no avatar of its own. Any other node keeps its own avatar. The avatar and its card are in front of every node and whiteboard item (the avatar layer sits above the board's paint ladder); only the tether line is behind the nodes.
+`WorkflowAgentBadgeLayer` draws one avatar per agent thread, not one per node. The `/__runs` poll keeps the paths each live run has written (`_wfRunPaths`); every node a run accounts for joins that run's group (key `run:<runId>`). The avatar roams one node of its group, moves on to the next after two legs, and a tether line with its flow marks runs from it to the centre of each. Its card shows that thread's newest write among them. Two threads on the same node are two avatars.
+
+A working node that no live run accounts for (a node run, the chat fallback before the first write) has its own avatar; the frames of one prototype share one (key `proto:<slug>`). A section adds no avatar: its working nodes already have one.
+
+Each node being edited also has a dashed outline that moves along its edge (`.workflow-agent-edit`, one per node however many threads work on it; still under reduced motion).
 
 ## How it knows
 
@@ -48,9 +52,9 @@ The pushed event (`wfWritingPush`) and the `/__runs` poll in `useWorkflowWorking
 
 `AabBuild` draws the card inside the avatar's floater, so it follows the avatar; the avatar's frame loop writes its lean to `--aab-lean` and the card turns back by it. With markup it shows `AabLive`: a page-wide frame that runs no script (`sandbox` without scripts), filled once with a doctype and the page's styles, whose body is replaced in place on every update so the view does not blink. The view is moved and scaled onto the last drawn element and its previous sibling. A fragment without styles takes them from the page on disk (`aabPageHead`). Without markup it shows the file name while the write is not `done`, and nothing after.
 
-The avatar exists on workflow nodes only. Whiteboard items have no avatar, so they have no card.
+The avatar exists on workflow nodes only. Whiteboard items have no avatar, so they have no card and no outline.
 
 ## Tests
 
 - `editor/tests/test_write_outline.py`: the outline, the markup preview, the partial frames (growth, the half-typed element, cut escapes, throttle), and the daemon's write record.
-- `editor/tests/test-updated-screens.cjs`: the card on the real canvas during a scripted run, with a growing write, a pushed update whose markup is drawn with its styles, a text write that shows its name and then no card, a script write read from the rendered page, and three frames of one prototype under one avatar.
+- `editor/tests/test-updated-screens.cjs`: the card on the real canvas during a scripted run, with a growing write, a pushed update whose markup is drawn with its styles, a text write that shows its name and then no card, a script write read from the rendered page, three frames of one prototype under one avatar with an outline each, and a second thread as a second avatar.
