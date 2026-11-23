@@ -183,6 +183,50 @@ const SHOT = process.env.AVATAR_SHOT || '';
     const back = await outline();
     assert.ok(back.above <= 3, 'deselected: back to the node box: ' + JSON.stringify(back));
 
+    // 5c. Follow mode: a click on the diamond makes the view follow the avatar;
+    //     a second click, a wheel move, Escape and the turn's end stop it.
+    const mid = () => page.evaluate(() => {
+      const f = document.querySelector('.workflow-agent-badge .aab-floater').getBoundingClientRect();
+      const w = document.querySelector('.workflow-canvas-wrap').getBoundingClientRect();
+      return { x: f.left + f.width / 2, y: f.top + f.height / 2, dx: f.left + f.width / 2 - (w.left + w.width / 2), dy: f.top + f.height / 2 - (w.top + w.height / 2), ww: w.width, wh: w.height };
+    });
+    const following = () => page.evaluate(() => !!document.querySelector('.aab-floater.is-following'));
+    const clickAvatar = async (want) => {
+      for (let i = 0; i < 6 && await following() !== want; i++) { const m = await mid(); await page.mouse.click(m.x, m.y); await wait(120); }
+      assert.equal(await following(), want, 'a click on the diamond turns follow mode ' + (want ? 'on' : 'off'));
+    };
+    const view = () => page.evaluate(() => document.querySelector('.workflow-canvas').style.transform);
+    const far = await mid();
+    assert.ok(Math.hypot(far.dx, far.dy) > 150, 'the avatar starts away from the middle: ' + JSON.stringify(far));
+    const view0 = await view();
+    await clickAvatar(true);
+    assert.equal(await page.locator('.aab-hit').getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.locator('.workflow-node[data-selected="true"]').count(), 0, 'the click selects no node');
+    await wait(2500);
+    assert.notEqual(await view(), view0, 'the view moved');
+    for (let i = 0; i < 12; i++) {
+      const m = await mid();
+      assert.ok(Math.abs(m.dx) < m.ww * 0.18 + 40 && Math.abs(m.dy) < m.wh * 0.18 + 40, 'the avatar stays in the middle part of the view: ' + JSON.stringify(m));
+      await wait(400);
+    }
+    assert.ok(await following(), 'it still follows');
+    if (SHOT) await page.screenshot({ path: SHOT + '-follow.png' });
+    await clickAvatar(false);
+    await wait(900);
+    const settled = await page.evaluate(() => { const t = document.querySelector('.workflow-canvas').style.transform.match(/translate\(([-\d.]+)px, ([-\d.]+)px\)/); return { dom: [Math.round(+t[1]), Math.round(+t[2])], state: [Math.round(window.fixtureData.pan.x), Math.round(window.fixtureData.pan.y)] }; });
+    assert.deepEqual(settled.state, settled.dom, 'the board keeps the view it was left at');
+    await clickAvatar(true);
+    await page.mouse.move(60, 400);
+    await page.mouse.wheel(0, 40);
+    await page.waitForFunction(() => !document.querySelector('.aab-floater.is-following'), null, { timeout: 3000 });
+    await clickAvatar(true);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('.aab-floater.is-following'), null, { timeout: 3000 });
+    await clickAvatar(true);
+    runs = [run({ touchedPaths: touched, turnDone: true, turnsCompleted: 1 })];
+    await page.waitForFunction(() => !document.querySelector('.aab-floater.is-following'), null, { timeout: 8000 });
+    await wait(3600);   // the farewell ends before the next thread
+
     // 6. The turn ends: the small avatars leave with it.
     runs = [run({ touchedPaths: touched, activity: { kind: 'delegate', subs: [sub('a1', 'ds-guardian', 'ds')] } })];
     await page.waitForFunction(() => document.querySelectorAll('.aab-mini').length === 1, null, { timeout: 8000 });

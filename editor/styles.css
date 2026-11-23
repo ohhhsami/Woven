@@ -14630,6 +14630,23 @@ body:not([data-wf-no-simplify]) .workflow-node-fmttext[data-quiet="bare"]:not(:h
   transform: translate(-50%, -50%);
   color: var(--hot);       /* read by the canvas ctx for the glyph/square fill */
 }
+/* The diamond's click target: the one part of the avatar that takes the
+   pointer. A click turns follow mode on or off (the view follows the avatar). */
+.aab-hit {
+  position: absolute; left: 50%; top: 50%;
+  width: 34px; height: 34px;
+  transform: translate(-50%, -50%) rotate(45deg);
+  pointer-events: auto; cursor: pointer;
+}
+.aab-floater[data-phase="bye"] .aab-hit,
+.aab-floater[data-phase="vanish"] .aab-hit { pointer-events: none; }
+.aab-floater:has(.aab-hit:hover) .aab-square-out { border-color: color-mix(in oklab, var(--hot) 75%, transparent); }
+/* Followed: the outer diamond is a full line, with a second one around it. */
+.aab-floater.is-following .aab-square-out {
+  border: 2px solid var(--hot);
+  outline: 1.5px solid color-mix(in oklab, var(--hot) 45%, transparent);
+  outline-offset: 4px;
+}
 /* Apology bubble shown when the worker bumps the mouse cursor. Sits above the
    diamond (floater is 88px, centre 44,44); rides the floater's scale so it
    stays a constant on-screen size. */

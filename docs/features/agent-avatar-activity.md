@@ -64,7 +64,19 @@ Under reduced motion no frame loop runs: the small avatars are parked in a row b
 
 The avatar exists on workflow nodes only. Whiteboard items have no avatar, so they have no small avatars either.
 
+## Follow mode
+
+A click on the diamond makes the board's view follow that avatar (`wfFollowSet`, one avatar at a time, by its key). The diamond's `.aab-hit` is the only part of the avatar that takes the pointer; the press does not reach the board, so it selects nothing and starts no marquee.
+
+- **Camera.** The avatar's frame loop moves the view (`stepFollow`) through `camera.panTo` of `useEndlessCanvas`: the transform is written at once and state catches up when the motion settles, as a wheel pan does. It first brings the avatar to the middle of the view, then moves only when the avatar leaves a window around the middle (`CAM_WIN`), so the board does not sway with each of its steps but goes with it from node to node.
+- **Shown.** The outer diamond is a full line with a second one around it (`.is-following`), and the avatar says "Follow me" when it starts.
+- **Stops.** A second click, Escape, a wheel or drag move of the view, any other move of the view (zoom to a node, the minimap), and the end of the avatar's turn.
+
+Under reduced motion the view goes to the parked avatar in one step, and again when its node moves.
+
+Whiteboard items have no avatar, so there is nothing to follow there.
+
 ## Tests
 
 - `editor/tests/test_run_activity.py`: tool and agent kinds (every shipped agent type has a known kind, few fall to `other`), the fold, the partial frames, a backgrounded subagent.
-- `editor/tests/test-agent-avatar-activity.cjs`: on the real canvas, every drawing of every set draws inside the face, the face follows the kind, three subagents are three small avatars with their sets that trail the avatar, one leaves, an unknown kind falls back, the turn's end, reduced motion.
+- `editor/tests/test-agent-avatar-activity.cjs`: on the real canvas, every drawing of every set draws inside the face, the face follows the kind, three subagents are three small avatars with their sets that trail the avatar, one leaves, an unknown kind falls back, follow mode (a click follows, the avatar stays in the middle part of the view, each way to stop it), the turn's end, reduced motion.

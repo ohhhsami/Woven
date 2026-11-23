@@ -1331,6 +1331,32 @@ function useEndlessCanvas(initial = { x: 80, y: 80, z: 0.45 }, { letSelectedScro
   // (focus-node, history undo/redo) leave the flag false so the layout
   // effect DOES write - those are genuine state-driven moves.
   const ourCommitRef = useRef(false);
+  // A camera for a view that follows something frame by frame (the agent
+  // avatar's follow mode). `view` is the live view, `panTo` moves it the way
+  // a wheel pan does: the transform is written at once, the refs carry the
+  // value, and React state catches up once, when the motion settles.
+  const cameraCommit = useRef(0);
+  const camera = useMemo(() => ({
+    view: () => ({ x: panRef.current.x, y: panRef.current.y, z: zoomRef.current }),
+    panTo: (x, y) => {
+      const el = wrapRef.current; if (!el) return;
+      const canvasEl =
+           el.querySelector(":scope > .workflow-canvas")
+        || el.querySelector(":scope > .canvas")
+        || el.querySelector(".workflow-canvas")
+        || el.querySelector(".canvas");
+      if (canvasEl) canvasEl.style.transform = `translate(${x}px, ${y}px) scale(${zoomRef.current})`;
+      panRef.current = { x, y };
+      pulseInteractingFlag();
+      if (cameraCommit.current) clearTimeout(cameraCommit.current);
+      cameraCommit.current = setTimeout(() => {
+        cameraCommit.current = 0;
+        ourCommitRef.current = true;
+        setPan({ x: panRef.current.x, y: panRef.current.y });
+      }, 80);
+    },
+  }), []);
+  useEffect(() => () => { if (cameraCommit.current) clearTimeout(cameraCommit.current); }, []);
   useLayoutEffect(() => {
     if (ourCommitRef.current) {
       ourCommitRef.current = false;
@@ -1511,6 +1537,7 @@ function useEndlessCanvas(initial = { x: 80, y: 80, z: 0.45 }, { letSelectedScro
         }
       }
       e.preventDefault();
+      wfFollowSet("");   // the user moves the view: it stops following an avatar
       // If no commit is pending, this is the first event of a new burst -
       // re-seed `imp` from the latest React state in case an external
       // setPan ran in the gap.
@@ -1700,7 +1727,9 @@ function useEndlessCanvas(initial = { x: 80, y: 80, z: 0.45 }, { letSelectedScro
       try { window.__thCanvasInteracting = true; } catch {}
       try { document.body.setAttribute("data-canvas-interacting", "true"); } catch {}
       setPanning(true);
-      sx = e.clientX; sy = e.clientY; spx = pan.x; spy = pan.y;
+      wfFollowSet("");   // the user moves the view: it stops following an avatar
+      // The live pan: a camera move (follow mode) may not be in state yet.
+      sx = e.clientX; sy = e.clientY; spx = panRef.current.x; spy = panRef.current.y;
       canvasEl = findCanvas();
       e.preventDefault();
     };
@@ -1733,7 +1762,7 @@ function useEndlessCanvas(initial = { x: 80, y: 80, z: 0.45 }, { letSelectedScro
     return () => { el.removeEventListener("mousedown", onDown); window.removeEventListener("mousemove", onMove); window.removeEventListener("mouseup", onUp); };
   }, [pan, spaceHeld, disableEmptyDragPan, interactive]);
 
-  return { wrapRef, pan, zoom, setPan, setZoom, panning, spaceHeld };
+  return { wrapRef, pan, zoom, setPan, setZoom, panning, spaceHeld, camera };
 }
 
 /* Phase 7 - DS proposal index hook.
@@ -52752,7 +52781,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
     return () => wfReleaseSurface(id);
   }, [embedded]);
 
-  const { wrapRef, pan, zoom, setPan, setZoom, panning, spaceHeld } = useEndlessCanvas(
+  const { wrapRef, pan, zoom, setPan, setZoom, panning, spaceHeld, camera } = useEndlessCanvas(
     { x: data.pan?.x ?? 0, y: data.pan?.y ?? 0, z: data.zoom ?? 1 },
     { letSelectedScroll: true, disableEmptyDragPan: true },
   );
@@ -69772,7 +69801,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
                 projectId=${activeProjectId()}
               />
             `)}
-            <${WorkflowAgentBadgeLayer} nodes=${data.nodes || []} zoom=${zoom} pan=${pan} wrapRef=${wrapRef} tetherHost=${agentTetherRef} chatBusy=${chatBusy} activeProto=${data?.meta?.activePrototype || ""} workingPaths=${workingPaths} selectedIds=${selectedNodeIds} />
+            <${WorkflowAgentBadgeLayer} nodes=${data.nodes || []} zoom=${zoom} pan=${pan} wrapRef=${wrapRef} camera=${camera} tetherHost=${agentTetherRef} chatBusy=${chatBusy} activeProto=${data?.meta?.activePrototype || ""} workingPaths=${workingPaths} selectedIds=${selectedNodeIds} />
             ${/* Gated on the Layers panel being VISIBLE, not merely remembered.
                 This is a position:fixed body portal, so on leftPanel alone it
                 floated over the prototype viewer in Preview (same leak as the
@@ -111936,8 +111965,27 @@ function aabSubKind(sub) {
 }
 const AAB_MINI_MAX = 5;   // small avatars drawn behind one avatar
 
-function WorkflowAgentBadge({ keyId, nx, ny, w, h, members, invZoom, zoom, pan, wrapRef, working, count, title, onExited, tetherHost, writing, activity }) {
+/* Follow mode: a click on a working avatar makes the board's view follow it
+   (WorkflowAgentBadge moves the camera in its frame loop). One avatar at a
+   time, by its key. It stops on a second click, Escape, any move of the view
+   by the user or the app, and when the avatar leaves. */
+let _wfFollowKey = "";
+function wfFollowSet(key) {
+  key = key || "";
+  if (key === _wfFollowKey) return;
+  _wfFollowKey = key;
+  try { window.dispatchEvent(new Event("th:agent-follow")); } catch {}
+}
+
+function WorkflowAgentBadge({ keyId, nx, ny, w, h, members, invZoom, zoom, pan, wrapRef, working, count, title, onExited, tetherHost, writing, activity, camera, following }) {
   const canvasRef = useRef(null);      // inner face / sequence (front)
+  // Follow mode (wfFollowSet): the frame loop keeps this avatar in the middle
+  // part of the view. `hitRef` is the diamond's click target.
+  const followRef = useRef(!!following);
+  followRef.current = !!following;
+  const camRef = useRef(camera || null);
+  camRef.current = camera || null;
+  const hitRef = useRef(null);
   // What the thread does now and its subagents (run_activity.py), read by the
   // frame loop; `miniEls` are the small avatars' elements, by subagent id.
   const actRef = useRef(activity || null);
@@ -112088,7 +112136,7 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, members, invZoom, zoom, pan, 
     const ensureTether = (g, MC) => {
       const tcv = trailRef.current, wrap = tetherWrapRef.current;
       if (!tcv) return;
-      const z = g.zoom || 1, p = g.pan || { x: 0, y: 0 };
+      const z = g.zoom || 1, p = livePan || g.pan || { x: 0, y: 0 };
       let x0 = g.ub.x0 - MC, y0 = g.ub.y0 - MC, w = g.ub.x1 - g.ub.x0 + 2 * MC, h = g.ub.y1 - g.ub.y0 + 2 * MC;
       if (wrapRect && wrapRect.width > 0 && wrapRect.height > 0) {
         const vw = wrapRect.width / z, vh = wrapRect.height / z;
@@ -112231,6 +112279,42 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, members, invZoom, zoom, pan, 
       const ex = px - (ax + u * dx), ey = py - (ay + u * dy);
       return ex * ex + ey * ey;
     };
+    // ── Follow mode: the camera keeps the avatar inside a window around the
+    //    middle of the view. It first brings it to the middle, then moves only
+    //    when the avatar leaves the window, so the board does not sway with
+    //    each of its steps. camLast = the pan this loop wrote last: a view
+    //    that is somewhere else was moved by someone else, and that stops it. ──
+    const CAM_WIN = 0.18;   // half the window, as a part of the view's width and height
+    let camLast = null, camSettled = false, wasFollowing = false, livePan = null;
+    const say = (text) => {
+      const sp = speakRef.current;
+      if (!sp) return;
+      sp.textContent = text;
+      sp.classList.remove("is-on"); void sp.offsetWidth; sp.classList.add("is-on");
+      if (speakTimer) clearTimeout(speakTimer);
+      speakTimer = setTimeout(() => { if (speakRef.current) speakRef.current.classList.remove("is-on"); }, 1300);
+    };
+    const stepFollow = (g, dt) => {
+      const cam = camRef.current;
+      if (!followRef.current || !cam || !wrapRect) { camLast = null; wasFollowing = false; return; }
+      if (phase === "bye" || phase === "vanish") { wfFollowSet(""); return; }
+      const v = cam.view();
+      if (!wasFollowing) { wasFollowing = true; camSettled = false; camLast = null; say("Follow me"); }
+      if (camLast && (Math.abs(v.x - camLast.x) > 0.5 || Math.abs(v.y - camLast.y) > 0.5)) { wfFollowSet(""); return; }
+      // Where the avatar is in the view, from its middle.
+      let ex = (g.nx + lastPx) * v.z + v.x - wrapRect.width / 2;
+      let ey = (g.ny + lastPy) * v.z + v.y - wrapRect.height / 2;
+      if (!camSettled && Math.hypot(ex, ey) < 10) camSettled = true;
+      if (camSettled) {
+        const wx = wrapRect.width * CAM_WIN, wy = wrapRect.height * CAM_WIN;
+        ex = ex > wx ? ex - wx : ex < -wx ? ex + wx : 0;
+        ey = ey > wy ? ey - wy : ey < -wy ? ey + wy : 0;
+      }
+      const k = 1 - Math.exp(-dt * (camSettled ? 6 : 4));
+      const x = v.x - ex * k, y = v.y - ey * k;
+      if (Math.abs(x - v.x) > 0.02 || Math.abs(y - v.y) > 0.02) { cam.panTo(x, y); camLast = { x, y }; livePan = camLast; }
+      else camLast = { x: v.x, y: v.y };
+    };
     let wrapRect = null, ro = null;
     const refreshWrapRect = () => { const el = wrapRef && wrapRef.current; if (el) wrapRect = el.getBoundingClientRect(); };
     refreshWrapRect();
@@ -112321,6 +112405,8 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, members, invZoom, zoom, pan, 
       // Canvas margin: the tether canvas must reach beyond the nodes to hold
       // the outside worker and its arc.
       const MC = (DIST_S + ARC_S + PAD_S) * iz;
+      // While it follows, this loop moves the view: state's pan is a moment behind.
+      livePan = followRef.current && camRef.current ? camRef.current.view() : null;
       ensureTether(g, MC);
       ensureFront(g);
       const tctx = getTctx(), fctx = getFctx();
@@ -112359,8 +112445,9 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, members, invZoom, zoom, pan, 
       // wrap rect + the pan/zoom already in geomRef (NO getBoundingClientRect
       // here - that would thrash layout every frame). Test the cursor against the
       // worker's SWEPT segment this frame so a fast pass still counts.
+      stepFollow(g, dt);
       if ((phase === "work" || phase === "enter") && wrapRect) {
-        const z = g.zoom || 1, p = g.pan || { x: 0, y: 0 };
+        const z = g.zoom || 1, p = livePan || g.pan || { x: 0, y: 0 };
         const wsx = (g.nx + lastPx) * z + p.x + wrapRect.left;
         const wsy = (g.ny + lastPy) * z + p.y + wrapRect.top;
         if (__aabCursor.x >= 0 && (t - bonkT) > BONK_COOLDOWN) {
@@ -112502,6 +112589,18 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, members, invZoom, zoom, pan, 
       raf = requestAnimationFrame(frame);
     };
 
+    // The diamond's click target: a click turns follow mode on or off. Native
+    // listeners, so the press never reaches the board (no marquee, no pan, no
+    // selection of the node under it).
+    const hit = hitRef.current;
+    const hitStop = (e) => { e.stopPropagation(); };
+    const hitClick = (e) => { e.stopPropagation(); wfFollowSet(_wfFollowKey === keyId ? "" : keyId); };
+    if (hit) {
+      hit.addEventListener("pointerdown", hitStop);
+      hit.addEventListener("mousedown", hitStop);
+      hit.addEventListener("click", hitClick);
+    }
+
     if (reduce) {
       // Static: face squares + worker parked just outside the top edge + tether.
       if (!workingRef.current) { if (onExitedRef.current) onExitedRef.current(keyId); return () => {}; }
@@ -112533,8 +112632,24 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, members, invZoom, zoom, pan, 
       if (speakTimer) clearTimeout(speakTimer);
       if (ro) { try { ro.disconnect(); } catch {} }
       try { window.removeEventListener("resize", refreshWrapRect); } catch {}
+      if (hit) {
+        hit.removeEventListener("pointerdown", hitStop);
+        hit.removeEventListener("mousedown", hitStop);
+        hit.removeEventListener("click", hitClick);
+      }
     };
   }, [keyId]);
+
+  // Reduced motion: no frame loop, so follow mode puts the parked avatar in
+  // the middle of the view in one step, again when its node moves.
+  useEffect(() => {
+    if (!following || !camera) return;
+    if (!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches)) return;
+    const el = wrapRef && wrapRef.current;
+    if (!el) return;
+    const z = camera.view().z;
+    camera.panTo(el.clientWidth / 2 - ((nx || 0) + Math.max(40, w || 200) * 0.5) * z, el.clientHeight / 2 - ((ny || 0) - 64) * z);
+  }, [following, nx, ny, w]);
 
   // Reduced motion: no frame loop runs, so the small avatars are parked in a
   // row beside the parked avatar, each with one still drawing of its set.
@@ -112567,10 +112682,12 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, members, invZoom, zoom, pan, 
         <span className="aab-mini-sq"/>
         <canvas className="aab-mini-canvas" width="30" height="30"/>
       </div>`)}
-      <div ref=${floaterRef} className="aab-floater" title=${title}>
+      <div ref=${floaterRef} className=${"aab-floater" + (following ? " is-following" : "")} title=${title}>
         <span className="aab-square aab-square-out"/>
         <span className="aab-square aab-square-fill"/>
         <canvas ref=${canvasRef} className="aab-canvas" width="50" height="50"/>
+        <span ref=${hitRef} className="aab-hit" role="button" aria-pressed=${following ? "true" : "false"}
+              title=${following ? "Follow agent - on" : "Follow agent"}/>
         <span className="aab-wave" aria-hidden="true">👋</span>
         <span ref=${speakRef} className="aab-speak" aria-hidden="true"></span>
         <${AabBuild} writing=${writing || null} working=${working !== false}/>
@@ -112589,7 +112706,7 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, members, invZoom, zoom, pan, 
 // badges stack above the cards. pointer-events:none - pure decoration.
 // The avatar, its card and its motion are sized in canvas units: they zoom
 // with the board, as the nodes do.
-function WorkflowAgentBadgeLayer({ nodes, zoom, pan, wrapRef, tetherHost, chatBusy, activeProto, workingPaths, selectedIds }) {
+function WorkflowAgentBadgeLayer({ nodes, zoom, pan, wrapRef, camera, tetherHost, chatBusy, activeProto, workingPaths, selectedIds }) {
   const list = nodes || [];
   _wfBoardNodes = list;
   const invZoom = 1;
@@ -112598,8 +112715,23 @@ function WorkflowAgentBadgeLayer({ nodes, zoom, pan, wrapRef, tetherHost, chatBu
   useEffect(() => {
     const on = () => setWritingTick(t => (t + 1) | 0);
     window.addEventListener("th:agent-writing", on);
-    return () => window.removeEventListener("th:agent-writing", on);
+    window.addEventListener("th:agent-follow", on);
+    return () => { window.removeEventListener("th:agent-writing", on); window.removeEventListener("th:agent-follow", on); };
   }, []);
+  // Follow mode (wfFollowSet): Escape stops it, and so does leaving the board.
+  const followKey = _wfFollowKey;
+  useEffect(() => {
+    if (!followKey) return;
+    const onKey = (e) => {
+      if (e.key !== "Escape") return;
+      const t = e.target, tag = t && t.tagName ? t.tagName.toUpperCase() : "";
+      if (tag === "INPUT" || tag === "TEXTAREA" || (t && t.isContentEditable)) return;
+      wfFollowSet("");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [followKey]);
+  useEffect(() => () => wfFollowSet(""), []);
   // Currently-working entries: ONE avatar per agent thread (key "run:<id>"),
   // tethered to every node that thread works on; it moves between them. Two
   // threads on the same node are two avatars. A node no live thread accounts
@@ -112636,6 +112768,9 @@ function WorkflowAgentBadgeLayer({ nodes, zoom, pan, wrapRef, tetherHost, chatBu
   const soleAct = _wfRunActs.size === 1 && !liveEntries.some(e => String(e.id).startsWith("run:")) ? [..._wfRunActs.values()][0] : null;
   for (const e of liveEntries) e.activity = String(e.id).startsWith("run:") ? (_wfRunActs.get(String(e.id).slice(4)) || null) : soleAct;
   const liveIds = new Set(liveEntries.map(e => e.id));
+  // The followed avatar is gone (its thread is done, or its key changed).
+  const followGone = !!followKey && !liveIds.has(followKey);
+  useEffect(() => { if (followGone) wfFollowSet(""); }, [followGone]);
 
   // A selected node is taller than its box: its bar floats above it and its
   // strip below it (the selection ring spans all three). The edit outline
@@ -112725,7 +112860,8 @@ function WorkflowAgentBadgeLayer({ nodes, zoom, pan, wrapRef, tetherHost, chatBu
       key=${e.id} keyId=${e.id}
       nx=${e.nx} ny=${e.ny} w=${e.w} h=${e.h} members=${e.members || null}
       invZoom=${invZoom} zoom=${zoom} pan=${pan} wrapRef=${wrapRef} tetherHost=${tetherHost}
-      working=${e.working} count=${e.count} title=${e.title} onExited=${onExited} writing=${e.working ? e.writing : null} activity=${e.working ? e.activity : null} />`)}
+      working=${e.working} count=${e.count} title=${e.title} onExited=${onExited}
+      camera=${camera || null} following=${e.working && followKey === e.id} writing=${e.working ? e.writing : null} activity=${e.working ? e.activity : null} />`)}
   </div>`;
 }
 
