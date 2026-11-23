@@ -19527,6 +19527,12 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
     const el = e.currentTarget;
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
     stickRef.current = distance < 24;
+    // More than one chat height down: the replies show their "start of
+    // thread" action (CSS reads the attribute, so a scroll renders nothing).
+    const far = el.scrollTop > el.clientHeight;
+    if (far !== (el.dataset.scrolledFar === "true")) {
+      if (far) el.dataset.scrolledFar = "true"; else delete el.dataset.scrolledFar;
+    }
   }, []);
 
   // When a new run starts, snap back to sticky so its first events scroll in.
@@ -29162,7 +29168,8 @@ function CopyMsgButton({ text }) {
 }
 
 // The row an assistant reply renders in, with its hover-revealed actions in
-// the top-right: open the reply wide, and copy it. The actions sit in a
+// the top-right: back to the start of the thread (only once the chat is
+// scrolled more than its own height), open the reply wide, and copy it. The actions sit in a
 // zero-height sticky rail ahead of the content, so on a long reply they ride
 // down with the scroll instead of leaving with the reply's first line. The
 // wide view renders the same children a second time, so cards in it stay
@@ -29173,6 +29180,18 @@ function ChatAssistantText({ copyText, seq, children }) {
   return html`<div className="chat-row chat-assistant chat-text has-copy" data-chat-seq=${seq != null ? String(seq) : null} data-chat-role="assistant">
     <div className="chat-msg-rail">
       <span className="chat-msg-actions">
+        <button
+          type="button"
+          className="chat-copy-btn"
+          data-msg-act="top"
+          title="Start of thread"
+          aria-label="Scroll to the start of the thread"
+          onClick=${(e) => {
+            e.stopPropagation();
+            const body = e.currentTarget.closest(".chat-body");
+            if (body) body.scrollTo({ top: 0, behavior: "smooth" });
+          }}
+        ><${Icon.ArrowUp}/></button>
         <button
           type="button"
           className="chat-copy-btn"

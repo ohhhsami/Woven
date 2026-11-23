@@ -27848,6 +27848,10 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
   cursor: pointer;
   transition: color 0.12s ease, border-color 0.12s ease;
 }
+/* "Start of thread" shows only once the chat is scrolled more than its own
+   height (the scroll handler sets the attribute on .chat-body). */
+.chat-copy-btn[data-msg-act="top"] { display: none; }
+.chat-body[data-scrolled-far="true"] .chat-copy-btn[data-msg-act="top"] { display: inline-flex; }
 .chat-copy-btn:hover { color: var(--text); border-color: var(--border-strong); background: var(--surface-2); }
 .chat-copy-btn svg { width: 13px; height: 13px; }
 
