@@ -19527,12 +19527,6 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
     const el = e.currentTarget;
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
     stickRef.current = distance < 24;
-    // More than one chat height down: the replies show their "start of
-    // thread" action (CSS reads the attribute, so a scroll renders nothing).
-    const far = el.scrollTop > el.clientHeight;
-    if (far !== (el.dataset.scrolledFar === "true")) {
-      if (far) el.dataset.scrolledFar = "true"; else delete el.dataset.scrolledFar;
-    }
   }, []);
 
   // When a new run starts, snap back to sticky so its first events scroll in.
@@ -29168,8 +29162,8 @@ function CopyMsgButton({ text }) {
 }
 
 // The row an assistant reply renders in, with its hover-revealed actions in
-// the top-right: back to the start of the thread (only once the chat is
-// scrolled more than its own height), open the reply wide, and copy it. The actions sit in a
+// the top-right: back to the start of the reply (only while that start is
+// scrolled out of view), open the reply wide, and copy it. The actions sit in a
 // zero-height sticky rail ahead of the content, so on a long reply they ride
 // down with the scroll instead of leaving with the reply's first line. The
 // wide view renders the same children a second time, so cards in it stay
@@ -29177,21 +29171,43 @@ function CopyMsgButton({ text }) {
 // growing in both.
 function ChatAssistantText({ copyText, seq, children }) {
   const [wide, setWide] = useState(false);
-  return html`<div className="chat-row chat-assistant chat-text has-copy" data-chat-seq=${seq != null ? String(seq) : null} data-chat-role="assistant">
+  // "Start of reply": the user message this reply answers (the reply's own
+  // first line when there is none). Offered only while that start is
+  // scrolled out above the chat, measured as the pointer moves over the row.
+  const [startAbove, setStartAbove] = useState(false);
+  const replyStart = (row) => {
+    const body = row && row.closest(".chat-body");
+    if (!body) return null;
+    let start = row;
+    for (const u of body.querySelectorAll('[data-chat-role="user"]')) {
+      if (u.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING) start = u; else break;
+    }
+    return { body, start };
+  };
+  const measureStart = (e) => {
+    const t = replyStart(e.currentTarget);
+    const above = !!t && t.start.getBoundingClientRect().top < t.body.getBoundingClientRect().top - 1;
+    if (above !== startAbove) setStartAbove(above);
+  };
+  return html`<div className="chat-row chat-assistant chat-text has-copy" data-chat-seq=${seq != null ? String(seq) : null} data-chat-role="assistant"
+    onMouseEnter=${measureStart} onMouseMove=${measureStart}>
     <div className="chat-msg-rail">
       <span className="chat-msg-actions">
-        <button
+        ${startAbove ? html`<button
           type="button"
           className="chat-copy-btn"
           data-msg-act="top"
-          title="Start of thread"
-          aria-label="Scroll to the start of the thread"
+          title="Start of reply"
+          aria-label="Scroll to the start of this reply"
           onClick=${(e) => {
             e.stopPropagation();
-            const body = e.currentTarget.closest(".chat-body");
-            if (body) body.scrollTo({ top: 0, behavior: "smooth" });
+            const t = replyStart(e.currentTarget.closest(".chat-row"));
+            if (!t) return;
+            const top = t.body.scrollTop + t.start.getBoundingClientRect().top - t.body.getBoundingClientRect().top - 12;
+            t.body.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+            setStartAbove(false);
           }}
-        ><${Icon.ArrowUp}/></button>
+        ><${Icon.ArrowUp}/></button>` : null}
         <button
           type="button"
           className="chat-copy-btn"
