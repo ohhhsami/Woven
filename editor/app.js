@@ -44011,6 +44011,99 @@ function workflowSectionContainedNodes(section, nodes) {
   });
 }
 
+// What a frame takes with it, as ids - the ONE carry rule. A moved section
+// carries exactly this however it was grabbed (its title bar, the select
+// tool's press on it, a multi-selection that includes it), and a deleted
+// section or table takes exactly this with it, so "moves together" and
+// "goes together" never disagree. `frameIds` are the frames themselves; the
+// result never names them. Three steps:
+//   1) Explicit members (sec / cell bindings), walked recursively through
+//      bound inner sections and tables - so section-on-section,
+//      table-on-section and table-in-table all go as one.
+//   2) SECTIONS only, the LEGACY fallback for old projects: UNBOUND things by
+//      geometry, and only things the section paints UNDER (what the frame
+//      covers on screen is BEHIND it, not on it). Center-in-rect; an unbound
+//      inner section only when its rect sits FULLY inside. Where frames
+//      overlap, an unbound thing belongs to the TOPMOST frame under its
+//      center - the same owner the paint ladder gives it - so the frame
+//      underneath leaves it alone. A thing bound to a DIFFERENT container
+//      never rides: ownership is sticky until the user re-drops the thing.
+//   3) Cell-bound riders of any carried table (the reconcile would fix them
+//      next tick; naming them here avoids a one-frame lag on every mousemove).
+// `skipWb` = whiteboard ids the caller is already moving itself (the active
+// selection); they are left out so nothing is shifted twice.
+function workflowFrameCarry(frameIds, nodes, wb, order, skipWb) {
+  const movedNodes = new Set(), movedWb = new Set();
+  const all = nodes || [], items = Array.isArray(wb) ? wb : [];
+  const roots = all.filter(n => n && (n.kind === "section" || n.kind === "table") && frameIds.has(n.id));
+  if (!roots.length) return { nodeIds: movedNodes, wbIds: movedWb };
+  const skip = skipWb || new Set();
+  const taken = new Set(roots.map(n => n.id));
+  const queue = roots.map(n => n.id);
+  let guard = 0;
+  while (queue.length && guard++ < 400) {
+    const host = queue.shift();
+    for (const n of all) {
+      if (!n || taken.has(n.id)) continue;
+      if (workflowBoundTo(n) === host) {
+        taken.add(n.id); movedNodes.add(n.id);
+        if (n.kind === "section" || n.kind === "table") queue.push(n.id);
+      }
+    }
+    for (const it of items) {
+      if (!it || movedWb.has(it.id) || skip.has(it.id)) continue;
+      if (workflowBoundTo(it) === host) movedWb.add(it.id);
+    }
+  }
+  const frames = all.filter(n => n && (n.kind === "section" || n.kind === "table"));
+  const boxOf = (f) => ({ x0: f.x || 0, y0: f.y || 0,
+    x1: (f.x || 0) + (f.w || (f.kind === "table" ? wbTableTotalW(f) : 0)),
+    y1: (f.y || 0) + (f.h || (f.kind === "table" ? wbTableTotalH(f) : 0)) });
+  // True when a frame that is NOT going along sits on top of `sec` under this
+  // point and holds the thing: the thing is that frame's, not `sec`'s.
+  const heldByFrameAbove = (sec, o, cx, cy) => frames.some(f => {
+    if (f.id === sec.id || f.id === o.id || taken.has(f.id)) return false;
+    const fb = boxOf(f);
+    if (cx < fb.x0 || cx > fb.x1 || cy < fb.y0 || cy > fb.y1) return false;
+    return wfPaintsAbove(f, sec, order) && wfFrameCanHold(f, o, order);
+  });
+  for (const sec of roots) {
+    if (sec.kind !== "section") continue;
+    const { x0, y0, x1, y1 } = boxOf(sec);
+    for (const n of all) {
+      if (!n || taken.has(n.id) || workflowBoundTo(n)) continue;
+      if (!wfFrameCanHold(sec, n, order)) continue;
+      if (n.kind === "section") {
+        const sw = n.w || 880, sh = n.h || 560;
+        if ((n.x || 0) >= x0 && (n.y || 0) >= y0
+            && (n.x || 0) + sw <= x1 && (n.y || 0) + sh <= y1) { taken.add(n.id); movedNodes.add(n.id); }
+        continue;
+      }
+      const cx = (n.x || 0) + ((n.w || 0) / 2);
+      const cy = (n.y || 0) + ((n.h || 0) / 2);
+      if (cx < x0 || cx > x1 || cy < y0 || cy > y1) continue;
+      if (heldByFrameAbove(sec, n, cx, cy)) continue;
+      taken.add(n.id); movedNodes.add(n.id);
+    }
+    for (const it of items) {
+      if (!it || movedWb.has(it.id) || skip.has(it.id) || workflowBoundTo(it)) continue;
+      if (!wfFrameCanHold(sec, it, order)) continue;
+      const bb = wbItemBBox(it);
+      const cx = bb.x + (bb.w / 2), cy = bb.y + (bb.h / 2);
+      if (cx < x0 || cx > x1 || cy < y0 || cy > y1) continue;
+      if (heldByFrameAbove(sec, it, cx, cy)) continue;
+      movedWb.add(it.id);
+    }
+  }
+  for (const n of all) {
+    if (n && !taken.has(n.id) && n.cell && movedNodes.has(n.cell.tableId)) { taken.add(n.id); movedNodes.add(n.id); }
+  }
+  for (const it of items) {
+    if (it && !movedWb.has(it.id) && !skip.has(it.id) && it.cell && movedNodes.has(it.cell.tableId)) movedWb.add(it.id);
+  }
+  return { nodeIds: movedNodes, wbIds: movedWb };
+}
+
 // Snapshot the sub-graph spanned by a set of nodes: the picked nodes
 // (deep-cloned, order preserved), the edges INTERNAL to the set (shallow-
 // cloned), and the picked nodes' top-left origin (min numeric x/y; 0 when
@@ -44087,36 +44180,25 @@ function workflowFrameContents(frame, nodes, wb, _seen) {
 // Everything that goes with a node when the user deletes it, as ids (the node
 // itself not included). Shared by the commit (commitRemoveNode) and by the exit
 // animation (removeNode), so what fades out is exactly what is removed.
-function workflowRemoveCascade(target, allNodes, wbAll) {
+// Deleting a table or section also deletes its CONTENT (the user's explicit
+// ask), and its content is what it carries when it moves (workflowFrameCarry):
+// inner sections and tables go too, with everything THEY hold. Leaving an
+// inner frame behind while taking the items on it emptied it instead.
+function workflowRemoveCascade(target, allNodes, wbAll, order) {
   const removedIds = new Set(), removedWbIds = new Set();
   if (!target) return { nodeIds: removedIds, wbIds: removedWbIds };
-  const nid = target.id;
-  removedIds.add(nid);
-  // Deleting a table or section also deletes its CONTENT (the user's
-  // explicit ask). A TABLE owns its cells: wb text items + cell-hosted
-  // nodes bound via `.cell.tableId`. A SECTION owns everything whose
-  // CENTER sits inside its frame - the SAME membership rule its connector
-  // bundle and group-drag already use (workflowSectionContainedNodes) -
-  // plus the wb items it holds (workflowFrameContents). (Sections don't nest, so
-  // a contained section/table node is left alone, per that helper.)
-  if (target.kind === "table") {
-    for (const n of allNodes) if (n && n.cell && n.cell.tableId === nid) removedIds.add(n.id);
-    for (const it of wbAll) if (it && it.cell && it.cell.tableId === nid) removedWbIds.add(it.id);
-  } else if (target.kind === "section") {
-    for (const cn of workflowSectionContainedNodes(target, allNodes)) removedIds.add(cn.id);
-    // The whiteboard side uses the shared contents rule (binding first,
-    // else the center of the item's real box): a line has no x / w of its
-    // own, so a center worked out from those never fell inside the frame
-    // and every line was left behind.
-    for (const id of workflowFrameContents(target, allNodes, wbAll).wbIds) removedWbIds.add(id);
+  if (target.kind === "table" || target.kind === "section") {
+    const carry = workflowFrameCarry(new Set([target.id]), allNodes, wbAll, order, null);
+    carry.nodeIds.forEach(id => removedIds.add(id));
+    carry.wbIds.forEach(id => removedWbIds.add(id));
   }
-
-  // Cascade: any removed node's bound assets go too (covers a contained
-  // prototype's exposed assets, not just a directly-deleted one).
+  // Any removed node's bound assets go too (covers a contained prototype's
+  // exposed assets, not just a directly-deleted one).
+  const gone = new Set(removedIds); gone.add(target.id);
   for (const n of allNodes) {
-    if (n && n.kind === "asset" && n.boundTo?.node && removedIds.has(n.boundTo.node)) removedIds.add(n.id);
+    if (n && n.kind === "asset" && n.boundTo?.node && gone.has(n.boundTo.node)) removedIds.add(n.id);
   }
-  removedIds.delete(nid);
+  removedIds.delete(target.id);
   return { nodeIds: removedIds, wbIds: removedWbIds };
 }
 
@@ -53076,17 +53158,37 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
     setSelectedWbIds(nextWbSel);
     setSelectedNodeIds(nextNodeSel);
   }, [setData, deletedIdsRef, deletedWbIdsRef]);
-  // Node analog - parametrized (moveSelectedNodes reads the selection from
-  // its closure; the unified gestures need an explicit id set).
+  // Node analog - THE node move: every drag of nodes ends here (the select
+  // tool's press, a node component's own handle, a multi-selection), so a
+  // section carries what it holds however it was grabbed. Locked nodes named
+  // in `ids` stay put, and a locked section carries nothing.
   const shiftNodes = useCallback((ids, dx, dy) => {
     const set = ids instanceof Set ? ids : new Set(ids);
     if (set.size === 0) return;
-    setData(d => ({
-      ...d,
-      nodes: (d.nodes || []).map(n =>
-        (set.has(n.id) && !n.locked) ? { ...n, x: (n.x || 0) + dx, y: (n.y || 0) + dy } : n
-      ),
-    }));
+    setData(d => {
+      const nodes = d.nodes || [];
+      const wb = Array.isArray(d.wb) ? d.wb : [];
+      const moving = new Set();
+      const secs = new Set();
+      for (const n of nodes) {
+        if (!n || !set.has(n.id) || n.locked) continue;
+        moving.add(n.id);
+        if (n.kind === "section") secs.add(n.id);
+      }
+      if (!moving.size) return d;
+      // Selected whiteboard items ride the gesture's own shiftWbItems call.
+      const carry = workflowFrameCarry(secs, nodes, wb, paintOrderRef.current, selectedWbIdsRef.current);
+      for (const id of carry.nodeIds) moving.add(id);
+      const next = { ...d, nodes: nodes.map(n => (n && moving.has(n.id)) ? { ...n, x: (n.x || 0) + dx, y: (n.y || 0) + dy } : n) };
+      if (carry.wbIds.size) {
+        next.wb = wb.map(it => {
+          if (!it || !carry.wbIds.has(it.id)) return it;
+          if (it.type === "arrow") return wbShiftArrow(it, dx, dy);
+          return { ...it, x: (it.x || 0) + dx, y: (it.y || 0) + dy };
+        });
+      }
+      return next;
+    });
   }, [setData]);
   // Whiteboard resize/endpoint-handle drags - implemented with the rest of
   // the tool state machine below (declared early so the layer JSX can bind).
@@ -53787,15 +53889,8 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
   // one of them, shift the whole set by the same delta. Mirrors moveSection
   // but operates on the explicit selection rather than the bounding rect.
   const moveSelectedNodes = useCallback((dx, dy) => {
-    setData(d => ({
-      ...d,
-      nodes: (d.nodes || []).map(n =>
-        selectedNodeIds.has(n.id)
-          ? { ...n, x: (n.x || 0) + dx, y: (n.y || 0) + dy }
-          : n
-      ),
-    }));
-  }, [setData, selectedNodeIds]);
+    shiftNodes(selectedNodeIds, dx, dy);
+  }, [shiftNodes, selectedNodeIds]);
   // Return moveSelectedNodes when the dragged node is part of a multi-select;
   // otherwise the per-node single-move fallback the caller supplies. Used by
   // every node component's onMove prop below.
@@ -56752,101 +56847,13 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
       nodes: (d.nodes || []).map(n => n.id === nid ? { ...n, x: n.x + dx, y: n.y + dy } : n),
     }));
   }, [setData]);
-  // Canvas section behavior: when a section moves, every other node
-  // whose CENTER lies inside the section's rect moves with it. The contained
-  // set is recomputed at the start of every drag (in moveSection itself),
-  // so resizing or moving a child out of the section between drags is fine.
-  // Moving a section carries its GROUP: everything explicitly bound to it
-  // (sec / cell bindings), recursively through bound inner sections and
-  // tables - so section-on-section, table-on-section and table-in-table all
-  // move as one - plus, as a LEGACY fallback for old projects, unbound
-  // things by the old geometric rules (center-in-rect; unbound inner
-  // sections only when their rect sits FULLY inside). A thing bound to a
-  // DIFFERENT container never rides, even when it geometrically overlaps
-  // this frame - ownership is sticky until the user re-drops the thing.
-  // Dragging an INNER section by its own tab moves only ITS subtree (this
-  // same function, keyed on the inner id).
+  // Canvas section behavior: a moved section carries its GROUP - see
+  // workflowFrameCarry for the rule. The contained set is worked out on every
+  // move, so resizing or moving a child out between drags is fine. Dragging an
+  // INNER section by its own tab moves only ITS subtree.
   const moveSection = useCallback((sid, dx, dy) => {
-    setData(d => {
-      const nodes = d.nodes || [];
-      const sec = nodes.find(n => n.id === sid && n.kind === "section");
-      if (!sec) return d;
-      const wb = Array.isArray(d.wb) ? d.wb : [];
-      const wbSel = selectedWbIdsRef.current;
-
-      const movedNodes = new Set([sid]);
-      const movedWb = new Set();
-      // 1) Explicit members, walked recursively through bound containers.
-      const queue = [sid];
-      let guard = 0;
-      while (queue.length && guard++ < 400) {
-        const host = queue.shift();
-        for (const n of nodes) {
-          if (!n || movedNodes.has(n.id)) continue;
-          if (workflowBoundTo(n) === host) {
-            movedNodes.add(n.id);
-            if (n.kind === "section" || n.kind === "table") queue.push(n.id);
-          }
-        }
-        for (const it of wb) {
-          if (!it || movedWb.has(it.id)) continue;
-          if (workflowBoundTo(it) === host) movedWb.add(it.id);
-        }
-      }
-      // 2) Legacy geometric fallback - UNBOUND things only, and only things
-      // the section paints UNDER. Anything the frame covers on screen is
-      // BEHIND it, not on it, so dragging the section must leave it alone.
-      const x0 = sec.x, y0 = sec.y;
-      const x1 = sec.x + (sec.w || 0);
-      const y1 = sec.y + (sec.h || 0);
-      for (const n of nodes) {
-        if (!n || movedNodes.has(n.id) || workflowBoundTo(n)) continue;
-        if (!wfFrameCanHold(sec, n, paintOrderRef.current)) continue;
-        if (n.kind === "section") {
-          const sw = n.w || 880, sh = n.h || 560;
-          if ((n.x || 0) >= x0 && (n.y || 0) >= y0
-              && (n.x || 0) + sw <= x1 && (n.y || 0) + sh <= y1) movedNodes.add(n.id);
-          continue;
-        }
-        const cx = (n.x || 0) + ((n.w || 0) / 2);
-        const cy = (n.y || 0) + ((n.h || 0) / 2);
-        if (cx >= x0 && cx <= x1 && cy >= y0 && cy <= y1) movedNodes.add(n.id);
-      }
-      // Whiteboard items ride the same two rules. Skip items in the active
-      // whiteboard selection - those already ride via onMoveForNode's
-      // mixed-selection shiftWbItems call, so moving them here too would
-      // double-shift them.
-      for (const it of wb) {
-        if (!it || movedWb.has(it.id) || wbSel.has(it.id) || workflowBoundTo(it)) continue;
-        if (!wfFrameCanHold(sec, it, paintOrderRef.current)) continue;
-        const bb = wbItemBBox(it);
-        const cx = bb.x + (bb.w / 2);
-        const cy = bb.y + (bb.h / 2);
-        if (cx >= x0 && cx <= x1 && cy >= y0 && cy <= y1) movedWb.add(it.id);
-      }
-      // 3) Cell-bound riders of any CARRIED table shift immediately too (the
-      // reconcile would fix them next tick; shifting now avoids a one-frame
-      // lag on every mousemove).
-      for (const n of nodes) {
-        if (n && !movedNodes.has(n.id) && n.cell && movedNodes.has(n.cell.tableId)) movedNodes.add(n.id);
-      }
-      for (const it of wb) {
-        if (it && !movedWb.has(it.id) && !wbSel.has(it.id) && it.cell && movedNodes.has(it.cell.tableId)) movedWb.add(it.id);
-      }
-
-      const nextNodes = nodes.map(n => movedNodes.has(n.id) ? { ...n, x: n.x + dx, y: n.y + dy } : n);
-      if (movedWb.size === 0) return { ...d, nodes: nextNodes };
-      return {
-        ...d,
-        nodes: nextNodes,
-        wb: wb.map(it => {
-          if (!movedWb.has(it.id)) return it;
-          if (it.type === "arrow") return wbShiftArrow(it, dx, dy);
-          return { ...it, x: (it.x || 0) + dx, y: (it.y || 0) + dy };
-        }),
-      };
-    });
-  }, [setData]);
+    shiftNodes(new Set([sid]), dx, dy);
+  }, [shiftNodes]);
 
   // "Tidy" a section: pack its contained nodes into a left-to-right
   // grid (palette → typography → everything else, so a Materials section
@@ -56965,7 +56972,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
       const wbAll = Array.isArray(d.wb) ? d.wb : [];
 
       // Table / section contents and bound assets go with it (workflowRemoveCascade).
-      const cascade = workflowRemoveCascade(target, allNodes, wbAll);
+      const cascade = workflowRemoveCascade(target, allNodes, wbAll, paintOrderRef.current);
       cascade.nodeIds.forEach(id => removedIds.add(id));
       cascade.wbIds.forEach(id => removedWbIds.add(id));
       // Deleting a prototype must STICK. Unlike every other node kind, the
@@ -57028,7 +57035,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
       const el = document.querySelector('.workflow-canvas [data-node-id="' + nid + '"]');
       if (el) {
         const nodes = dataNodesRef.current || [];
-        const cascade = workflowRemoveCascade(nodes.find(n => n && n.id === nid), nodes, wbItemsRef.current || []);
+        const cascade = workflowRemoveCascade(nodes.find(n => n && n.id === nid), nodes, wbItemsRef.current || [], paintOrderRef.current);
         const ids = [nid];
         for (const id of cascade.nodeIds) {
           if (exitingIdsRef.current.has(id)) continue;
