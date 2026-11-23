@@ -13020,6 +13020,8 @@ class RunState:
                  # guard. Daemon-owned so the queue drains whether or not the
                  # chat drawer is open.
                  "msg_queue", "_queue_draining", "jobs", "execution_profile",
+                 # what the run does now (run_activity): the avatar's animation
+                 "activity",
                  # Plan-mode split group this thread belongs to (see
                  # plan_split.py): {id, parent, index, items[{title, owns}]}.
                  # None for every other run. NOT parent_run_id on purpose -
