@@ -1,6 +1,6 @@
 # Updated screens
 
-When a chat turn changes what a prototype page shows, the user sees the result where they are: the frame on that page refreshes in place, each changed screen that no frame shows gets its own frame on the canvas, and the chat has a button per screen that opens it in Preview. Frames and buttons open the screen in the state that shows the change.
+When a chat turn changes what a prototype page shows, the user sees the result where they are: the frame on that page refreshes in place, each changed screen that no frame shows gets its own frame on the canvas, in one section per turn, and the chat has a button per screen that opens it in Preview. Frames and buttons open the screen in the state that shows the change. A turn the user started from Preview adds nothing to the canvas.
 
 ## The block the agent writes
 
@@ -32,17 +32,19 @@ A page check also says which state the change shows in. `/__qa/run` hands its pa
 
 ## The canvas
 
-`useWorkflowWorkingPaths(onTurnEnd)` already polls `/__runs`. It reports each finished turn once, one poll after the run stops being live: `{ runId, turn, title, touched, screens }`. `touched` holds only the paths that turn added and wrote itself. The file watcher gives a changed file to every run mid-turn in the project, whoever wrote it: another thread, a file the user saved, a git operation. A run owns a path (`own_paths`) when it wrote it with a Write or Edit call, or when the watcher saw it change while that run was the only mid-turn run of the project whose turn had made a call that can write (a shell, a patch tool: `_tool_may_write`, `_file_watcher_attribute_to_runs` in `editor/serve.py`). `/__runs` names the paths a run holds and does not own as `watchedPaths`, and they are left out of `touched`. So a turn that only talked adds no frame, and neither thread gets frames for pages changed through a shell while both had shell calls in flight; the screens a reply names in its block are always shown. A run first seen already finished is history and reports nothing. Scratchpad boards take none.
+`useWorkflowWorkingPaths(onTurnEnd)` already polls `/__runs`. It reports each finished turn once, one poll after the run stops being live: `{ runId, turn, title, touched, screens, opened, preview }`. `preview` is true when the user was in Preview or the zoom overlay (`activePreviewSlug`) at the poll that first saw the turn running, so it is read per window, up to one poll (1.5s) after the message was sent. `touched` holds only the paths that turn added and wrote itself. The file watcher gives a changed file to every run mid-turn in the project, whoever wrote it: another thread, a file the user saved, a git operation. A run owns a path (`own_paths`) when it wrote it with a Write or Edit call, or when the watcher saw it change while that run was the only mid-turn run of the project whose turn had made a call that can write (a shell, a patch tool: `_tool_may_write`, `_file_watcher_attribute_to_runs` in `editor/serve.py`). `/__runs` names the paths a run holds and does not own as `watchedPaths`, and they are left out of `touched`. So a turn that only talked adds no frame, and neither thread gets frames for pages changed through a shell while both had shell calls in flight; the screens a reply names in its block are always shown. A run first seen already finished is history and reports nothing. Scratchpad boards take none.
 
-The surface (`turnEndRef` in `WorkflowSurface`) then:
+A turn with `preview` set stops here: the user is looking at the page itself, Preview shows the change, and the chat buttons open the other screens. Otherwise the surface (`turnEndRef` in `WorkflowSurface`):
 
 1. Merges the named screens with any other page the turn wrote (`updatedScreensMerge`). A screen with no query, hash or steps of its own (a page the agent did not name, or named bare) takes the last address the turn opened that page at, with the steps and label of the state its check was scoped to, so a page that reads a record from its query shows the record, on the tab or in the dialog that changed. A written page counts when it is under `source/<slug>/`, is not a dot or underscore path or a `runtime.html`, and, if the agent did not name it, is a whole HTML document.
 2. Drops what the board shows (`updatedScreensShown`, `updatedScreensMissing`). A frame shows its live page while it plays, else its pin, else the index page. HTML asset nodes count too. A plain page needs any frame on it. A named state needs a frame pinned to that state (`protoPinView`), so a modal the agent built opens as its own frame even when the page is on the board.
-3. Adds the rest (`updatedScreensPlan`), at most 12 per turn: a header text item, then rows of up to four frames, each under a text label (the header and the labels are as tall as their wrapped text), as one block on the free space nearest the middle of the part of the board the user is looking at. When the canvas is not on screen the block goes beside a frame of the same prototype, else below everything. Frames copy the size, viewport and design system of that frame and are pinned with `lockedState = { pathname, search, hash, steps }`, so they replay the steps like any pinned frame. Header and labels are whiteboard text items.
+3. Adds the rest (`updatedScreensPlan`), at most 12 per turn: one section node titled "Updated screens: <thread title>", holding rows of up to four frames, on the free space nearest the middle of the part of the board the user is looking at. When the canvas is not on screen the section goes beside a frame of the same prototype, else below everything. Each frame is bound to the section (`sec: { sectionId, ox, oy }`), so moving, tidying, locking or removing the section treats them as its contents. Frames copy the size, viewport and design system of that frame and are pinned with `lockedState = { pathname, search, hash, steps }`, so they replay the steps like any pinned frame.
 
-Ids come from the run, the turn and the screen (`npf…`, `wpf…`), so two windows on one board add the same items once. A board with no prototype frame gets nothing: the first-build Preview flow owns that case.
+A frame names its screen in its own bar, like every frame: `node.pinLabel = { text, at }` holds the agent's label and the pin it names (`protoPinAt`), and `protoFrameLabel` shows "label (file)" while the frame is still on that pin. After the user walks the frame to another screen the bar shows the plain pin again.
 
-Whiteboard items cannot show a page, so on this feature they only carry the labels. A label does not follow its frame when the frame is moved.
+Ids come from the run, the turn and the screen (`nps…` for the section, `npf…` for a frame), so two windows on one board add the same items once. A board with no prototype frame gets nothing: the first-build Preview flow owns that case.
+
+Nodes only: the feature adds no whiteboard item. A whiteboard item cannot show a page, and the section title and the frame bars carry the words.
 
 ## The chat
 
@@ -51,4 +53,4 @@ Whiteboard items cannot show a page, so on this feature they only carry the labe
 ## Tests
 
 - `editor/tests/test_updated_screens.py`: parse and fold.
-- `editor/tests/test-updated-screens.cjs`: the real workflow surface with a scripted `/__runs`: rules, the added frames and labels, the replayed state, no second add, and Preview.
+- `editor/tests/test-updated-screens.cjs`: the real workflow surface with a scripted `/__runs`: rules, the added section and frames, the replayed state, no second add, Preview, and a turn started from Preview.

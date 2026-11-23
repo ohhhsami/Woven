@@ -52599,7 +52599,11 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
   // set further down where the board's state is in scope). Scratchpad boards
   // are embedded and take none.
   const turnEndRef = useRef(null);
-  const workingPaths = useWorkflowWorkingPaths(embedded ? null : (info) => { if (turnEndRef.current) turnEndRef.current(info); });
+  // True while the user is in Preview or the zoom overlay (set where
+  // activePreviewSlug is in scope). Read when a turn starts.
+  const previewNowRef = useRef(false);
+  const workingPaths = useWorkflowWorkingPaths(embedded ? null : (info) => { if (turnEndRef.current) turnEndRef.current(info); },
+    () => previewNowRef.current);
   // Behind-nodes host for the agent worker's tether/trail canvases (portaled
   // in per badge) so the connecting line is occluded by the node it points at.
   const agentTetherRef = useRef(null);
@@ -66396,12 +66400,17 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
     });
   }, [setData]);
   // A chat turn ended: every screen it changed that no frame shows gets its
-  // own pinned frame, in a labelled block on free space (updatedScreensPlan).
-  // A frame already on the page refreshes in place and needs nothing here.
-  // Whiteboard items cannot show a page, so they only carry the labels.
+  // own pinned frame, together in one section on free space
+  // (updatedScreensPlan). A frame already on the page refreshes in place and
+  // needs nothing here. A turn the user started while in Preview (or the
+  // zoom overlay) adds nothing: they are looking at the page itself.
+  // Nodes only: a whiteboard item cannot show a page, and the section and
+  // the frame bars carry the words.
   const updScreensRef = useRef(null);
   updScreensRef.current = { data, iframeStates, pan, zoom };
+  previewNowRef.current = !!activePreviewSlug;
   turnEndRef.current = async (info) => {
+    if (info.preview) return;
     const cur = updScreensRef.current;
     if (!((cur.data && cur.data.nodes) || []).some(n => n && n.kind === "prototype")) return;
     const missing = updatedScreensMissing(
@@ -66432,10 +66441,9 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
       const still = updatedScreensMissing(list, updatedScreensShown(d.nodes, updScreensRef.current.iframeStates));
       const plan = updatedScreensPlan(d, still, meta);
       if (!plan) return d;
-      const haveWb = new Set((d.wb || []).map(it => it && it.id));
-      return { ...d, nodes: [...(d.nodes || []), ...plan.nodes], wb: [...(d.wb || []), ...plan.wb.filter(it => !haveWb.has(it.id))] };
+      return { ...d, nodes: [...(d.nodes || []), ...plan.nodes] };
     });
-    const n = first.nodes.length, more = whole.length - list.length;
+    const n = first.nodes.filter(x => x.kind === "prototype").length, more = whole.length - list.length;
     flashPickOp("done", n + (n === 1 ? " updated screen" : " updated screens") + " added to the canvas"
       + (more > 0 ? ", " + more + " more not added" : ""));
   };
@@ -85295,14 +85303,26 @@ function protoPinLabel(pin, branch) {
   const steps = Array.isArray(pin.steps) ? pin.steps.length : 0;
   return page + (pin.hash || "") + (steps ? " + " + steps + (steps === 1 ? " step" : " steps") : "");
 }
+// A frame added for an updated screen carries the agent's words for the state
+// it was pinned to: `node.pinLabel = { text, at }`. They name that pin only,
+// so a frame the user has since walked to another screen shows its plain pin.
+function protoPinAt(pin) {
+  return pin && pin.pathname ? pin.pathname + "|" + protoPinView(pin) : "";
+}
+function protoFrameLabel(node, branch) {
+  const pin = node && node.lockedState, own = node && node.pinLabel;
+  if (!own || !own.text || !pin || own.at !== protoPinAt(pin)) return protoPinLabel(pin, branch);
+  return own.text + " (" + (pin.pathname.replace(/^\/+source\/[^/]+\//, "") || "index.html") + ")";
+}
 /* Updated screens: what a chat turn changed, shown where the user can see it.
    The agent names the screens its reply changed in an <updated-screens> block
    (page, label, and the query, hash and steps that reach the state). The
    daemon reports that list with the run (/__runs updatedScreens), next to
    the files the turn wrote. When the turn ends the canvas adds one pinned
-   frame for each screen that no frame shows, in a labelled block on free
+   frame for each screen that no frame shows, together in one section on free
    space, and the chat draws the block as buttons that open the screen in
-   Preview in the same state. docs/features/updated-screens.md. */
+   Preview in the same state. A turn started from Preview adds nothing to the
+   canvas. docs/features/updated-screens.md. */
 const UPDATED_SCREENS_MAX = 12;
 // A project-relative page path, or null. Dot files are Woven's own (detached
 // copies, drafts) and `runtime.html` is the inside of an embedded piece.
@@ -85399,15 +85419,12 @@ function updatedScreensMissing(screens, shown) {
     return !(shown || []).some(f => f.page === sc.page && (!view || f.view === view));
   });
 }
-function updatedScreenLabel(screen) {
-  const file = screen.page.replace(/^source\/[^/]+\//, "");
-  return screen.label ? screen.label + " (" + file + ")" : file;
-}
-/* The frames and whiteboard labels to add for `screens`: a header, then rows
-   of up to four frames, each under its own label, placed as one block on the
+/* The section and frames to add for `screens`: one section named after the
+   turn, holding rows of up to four frames bound to it (`sec`), placed on the
    free space nearest the middle of the user's view (else beside a frame of
-   the same prototype). Pure: ids come from
-   `key` (run + turn), so two windows on one board add the same items once.
+   the same prototype). Each frame names its screen in its own bar 
+   (`pinLabel`), so nothing floats beside it. Pure: ids come from `key` (run +
+   turn), so two windows on one board add the same items once.
    Returns null when the board has no prototype frame to size the new ones by. */
 function updatedScreensPlan(d, screens, meta) {
   const nodes = (d && d.nodes) || [], wb = (d && d.wb) || [];
@@ -85427,18 +85444,14 @@ function updatedScreensPlan(d, screens, meta) {
   if (!list.length) return null;
   const origin = bySlug(list[0].page) || protos[0];
   const w = Math.round(origin.w || 720), h = Math.round(origin.h || 480);
-  const GAP = 60, LABEL_GAP = 8, HEAD_GAP = 20, PAD = 24;
+  // IN: the section's inner margin. TOP leaves room for a selected frame's
+  // floating action strip. TAB: the section's title tab, drawn above its box.
+  const GAP = 60, PAD = 24, IN = 44, TOP = 64, TAB = 44;
   const cols = Math.min(list.length, 4), rows = Math.ceil(list.length / cols);
-  const blockW = cols * w + (cols - 1) * GAP;
+  const blockW = cols * w + (cols - 1) * GAP + IN * 2;
+  const blockH = rows * h + (rows - 1) * GAP + TOP + IN;
   const title = String((meta && meta.title) || "").replace(/\s+/g, " ").trim();
   const head = "Updated screens" + (title ? ": " + (title.length > 60 ? title.slice(0, 59) + "…" : title) : "");
-  // The header and the labels wrap, so each gets the height its text takes
-  // (measured a little narrow: the header is bold). A fixed one-line height
-  // let a wrapped header run over the label under it.
-  const HEAD_H = Math.max(44, _measureWrappedTextHeight(head, blockW * 0.92, WB_FONT_SIZES.lg));
-  const LABEL_H = list.reduce((m, sc) => Math.max(m, _measureWrappedTextHeight(updatedScreenLabel(sc), w * 0.96, WB_FONT_SIZES.md)), 32);
-  const cellH = LABEL_H + LABEL_GAP + h;
-  const blockH = HEAD_H + HEAD_GAP + rows * cellH + (rows - 1) * GAP;
   const rects = [];
   for (const n of nodes) {
     if (!n) continue;
@@ -85448,17 +85461,17 @@ function updatedScreensPlan(d, screens, meta) {
   }
   for (const it of wb) { if (it) rects.push(wbItemBBox(it)); }
   const free = (x, y) => !rects.some(r =>
-    x - PAD < r.x + r.w && x + blockW + PAD > r.x && y - PAD < r.y + r.h && y + blockH + PAD > r.y);
+    x - PAD < r.x + r.w && x + blockW + PAD > r.x && y - TAB - PAD < r.y + r.h && y + blockH + PAD > r.y);
   const ow = Math.round(origin.w || 720);
   // First row of frames lines up with the frame they sit beside.
   const x0 = Math.round((origin.x || 0) + ow + GAP);
-  const y0 = Math.round((origin.y || 0) - (HEAD_H + HEAD_GAP + LABEL_H + LABEL_GAP));
+  const y0 = Math.round((origin.y || 0) - TOP);
   let at = null;
   // Where the user is looking wins: the free spot nearest the middle of the
   // view (`meta.view`, a world rect). Beside the origin frame is the fallback.
   const view = meta && meta.view;
   if (view && view.w > 0 && view.h > 0) {
-    const tx = Math.round(view.x + (view.w - blockW) / 2), ty = Math.round(view.y + (view.h - blockH) / 2);
+    const tx = Math.round(view.x + (view.w - blockW) / 2), ty = Math.round(view.y + (view.h - blockH + TAB) / 2);
     let best = Infinity;
     for (let i = -30; i <= 30; i++) {
       for (let j = -30; j <= 30; j++) {
@@ -85471,45 +85484,40 @@ function updatedScreensPlan(d, screens, meta) {
   }
   for (let r = 0; r < 6 && !at; r++) {
     for (let c = 0; c < 40 && !at; c++) {
-      const x = x0 + c * 120, y = y0 + r * (blockH + GAP);
+      const x = x0 + c * 120, y = y0 + r * (blockH + TAB + GAP);
       if (free(x, y)) at = { x, y };
     }
   }
   if (!at) {
     const bottom = rects.reduce((m, r) => Math.max(m, r.y + r.h), 0);
-    at = { x: Math.round(origin.x || 0), y: Math.round(bottom + 120) };
+    at = { x: Math.round(origin.x || 0), y: Math.round(bottom + 120 + TAB) };
   }
-  let z = 0;
-  for (const it of wb) if (it && typeof it.z === "number" && it.z > z) z = it.z;
-  const addWb = [{
-    id: "wpf" + wfHashText(key + "|head"), z: ++z,
-    ...WORKFLOW_WB_FACTORY.text({ x: at.x, y: at.y, w: blockW, h: HEAD_H, text: head, fontSize: "lg", bold: true }),
-  }];
+  const sectionId = "nps" + wfHashText(key + "|section");
   const addNodes = [];
+  if (!have.has(sectionId)) {
+    addNodes.push({ id: sectionId, ...WORKFLOW_NODE_FACTORY.section({ title: head }), x: at.x, y: at.y, w: blockW, h: blockH });
+  }
   list.forEach((sc, i) => {
     const col = i % cols, row = Math.floor(i / cols);
-    const x = at.x + col * (w + GAP);
-    const y = at.y + HEAD_H + HEAD_GAP + row * (cellH + GAP);
-    const view = protoPinView(updatedScreenPin(sc));
+    const ox = IN + col * (w + GAP), oy = TOP + row * (h + GAP);
+    const pin = updatedScreenPin(sc);
     const like = bySlug(sc.page);
     const node = {
-      id: "npf" + wfHashText(key + "|" + sc.page + "|" + view), kind: "prototype",
-      x, y: y + LABEL_H + LABEL_GAP, w, h,
+      id: "npf" + wfHashText(key + "|" + sc.page + "|" + protoPinView(pin)), kind: "prototype",
+      x: at.x + ox, y: at.y + oy, w, h,
       prototype: like ? nodePrototype(like) : sc.page.split("/")[1],
-      lockedState: updatedScreenPin(sc),
+      lockedState: pin,
+      sec: { sectionId, ox, oy },
     };
+    if (sc.label) node.pinLabel = { text: String(sc.label), at: protoPinAt(pin) };
     if (like && like.subpath) node.subpath = like.subpath;
     const style = like || origin;
     if (style.viewport) node.viewport = style.viewport;
     if (style.dsRef) node.dsRef = style.dsRef;
     if (style.dsStrictness) node.dsStrictness = style.dsStrictness;
     addNodes.push(node);
-    addWb.push({
-      id: "wpf" + wfHashText(key + "|" + sc.page + "|" + view), z: ++z,
-      ...WORKFLOW_WB_FACTORY.text({ x, y, w, h: LABEL_H, text: updatedScreenLabel(sc), fontSize: "md", color: "gray" }),
-    });
   });
-  return { nodes: addNodes, wb: addWb };
+  return { nodes: addNodes };
 }
 /* A detached frame, `node.detached = { path, from, fromHash }`, shows its own
    copy of the pinned page instead of the page itself, so its edits save into
@@ -87119,7 +87127,7 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
             `;
           })}
         </span>`}
-        ${!barHideLabel && html`<span className="workflow-node-label">${protoPinLabel(node.lockedState, branch)}${detached ? " · detached" : ""}</span>`}
+        ${!barHideLabel && html`<span className="workflow-node-label">${protoFrameLabel(node, branch)}${detached ? " · detached" : ""}</span>`}
         ${replayMiss && !barHideLabel && html`<span className="workflow-node-pin-miss">stopped at step ${replayMiss.done + 1} of ${replayMiss.total}</span>`}
         ${locked && !playing && html`
           <${HoverTip}
@@ -110696,15 +110704,19 @@ function AabBuild({ writing, working }) {
 // the badge layer doesn't churn every poll.
 //
 // `onTurnEnd`, when given, is called once per finished turn of a run that
-// wrote files or named screens: { runId, turn, title, touched, screens }.
+// wrote files or named screens: { runId, turn, title, touched, screens,
+// preview }. `preview` is what `inPreview()` answered when the turn was first
+// seen running: the user sent the message from Preview.
 // `touched` holds only the paths that turn added (the daemon's list grows for
 // the whole run). A run first seen already finished is history, not news. The
 // end is reported one poll late, so the screens the daemon reads out of the
 // turn's last event are in the same answer.
-function useWorkflowWorkingPaths(onTurnEnd) {
+function useWorkflowWorkingPaths(onTurnEnd, inPreview) {
   const [paths, setPaths] = useState([]);
   const onTurnEndRef = useRef(onTurnEnd);
   onTurnEndRef.current = onTurnEnd;
+  const inPreviewRef = useRef(inPreview);
+  inPreviewRef.current = inPreview;
   useEffect(() => {
     let cancelled = false;
     const seen = new Map();   // runId -> { live, ending, handled:Set }
@@ -110727,7 +110739,11 @@ function useWorkflowWorkingPaths(onTurnEnd) {
             st = { live: first ? live : true, ending: false, handled: new Set(first && !live ? touched : []) };
             seen.set(run.runId, st);
           }
-          if (live) { st.live = true; st.ending = false; continue; }
+          if (live) {
+            if (!st.running) { st.running = true; try { st.preview = !!(inPreviewRef.current && inPreviewRef.current()); } catch { st.preview = false; } }
+            st.live = true; st.ending = false; continue;
+          }
+          st.running = false;
           if (st.live) { st.live = false; st.ending = true; continue; }
           if (!st.ending) continue;
           st.ending = false;
@@ -110740,7 +110756,7 @@ function useWorkflowWorkingPaths(onTurnEnd) {
           const mine = fresh.filter(p => !shared.has(p));
           const screens = Array.isArray(run.updatedScreens) ? run.updatedScreens : [];
           if ((mine.length || screens.length) && onTurnEndRef.current) {
-            try { onTurnEndRef.current({ runId: run.runId, turn: run.turnsCompleted || 0, title: run.title || "", touched: mine, screens, opened: Array.isArray(run.openedScreens) ? run.openedScreens : [] }); } catch {}
+            try { onTurnEndRef.current({ runId: run.runId, turn: run.turnsCompleted || 0, title: run.title || "", touched: mine, screens, opened: Array.isArray(run.openedScreens) ? run.openedScreens : [], preview: !!st.preview }); } catch {}
           }
         }
         first = false;

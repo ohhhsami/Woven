@@ -1,7 +1,8 @@
 /* Updated screens: when a chat turn ends, each screen it changed that no
    frame on the canvas shows gets its own pinned frame (in the state the agent
-   named), in a labelled block on free space; the chat draws the same list as
-   buttons that open the screen in Preview in that state. While the turn
+   named), together in one section on free space; the chat draws the same list
+   as buttons that open the screen in Preview in that state. A turn started
+   from Preview adds nothing to the canvas. While the turn
    runs, the working avatar shows the elements of the agent's last write.
    Real workflow surface, no daemon: /__runs is scripted. */
 const fs = require('node:fs');
@@ -97,12 +98,14 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
         [{ path: 'sample/b.html', search: '?id=1', hash: '' }, { path: 'a.html', search: '?no=1', hash: '' }, { path: 'c.html', search: '', hash: '#tab' },
           { path: 'b.html', search: '?id=2', hash: '' }, { path: 'xb.html', search: '?id=3', hash: '' },
           { path: 'sample/d.html', search: '?id=4', hash: '', label: 'Details tab', steps: [{ t: 'click', sel: '#tab-d' }] }]).map(s => s.page.slice('source/sample/'.length) + s.search + s.hash + (s.steps.length ? '+' + s.steps[0].sel + '|' + s.label : '')),
-      // A long title wraps: the header takes the height it needs.
+      // One section holds the frames: each is bound to it and inside its box.
       tall: (() => {
         const plan = updatedScreensPlan({ nodes: [{ id: 'p', kind: 'prototype', prototype: 'sample', x: 0, y: 0, w: 720, h: 450 }], wb: [] },
           [{ page: 'source/sample/b.html', label: '', search: '', hash: '', steps: [] }],
           { key: 'k', title: 'A long thread title that cannot fit on one line of a single frame' });
-        return { headH: plan.wb[0].h, gap: plan.wb[1].y - (plan.wb[0].y + plan.wb[0].h), frame: plan.nodes[0].y - (plan.wb[1].y + plan.wb[1].h) };
+        const [sec, f] = plan.nodes;
+        return { kinds: plan.nodes.map(n => n.kind), title: sec.title, bound: f.sec.sectionId === sec.id && sec.x + f.sec.ox === f.x && sec.y + f.sec.oy === f.y,
+          inside: f.x > sec.x && f.y > sec.y && f.x + f.w < sec.x + sec.w && f.y + f.h < sec.y + sec.h, wb: plan.wb };
       })(),
       // A frame on the page covers a plain page, not a named state of it.
       missing: updatedScreensMissing(
@@ -116,7 +119,8 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
     }));
     assert.deepEqual(rules.pages, ['source/sample/a.html', 'source/sample/sub/b.html', null, null, null, null, null], 'only prototype pages count');
     assert.deepEqual(rules.opened, ['a.html+#x|A', 'c.html#tab', 'b.html?id=2', 'd.html?id=4+#tab-d|Details tab'], 'a stateless page takes the last address the turn opened it at, a named state keeps its own');
-    assert.ok(rules.tall.headH >= 60 && rules.tall.gap === 20 && rules.tall.frame === 8, 'a wrapped header pushes the label and frame down: ' + JSON.stringify(rules.tall));
+    assert.ok(rules.tall.kinds.join() === 'section,prototype' && rules.tall.bound && rules.tall.inside && rules.tall.wb === undefined && /^Updated screens: A long thread title/.test(rules.tall.title),
+      'one section named after the turn holds the frame, and no whiteboard item is added: ' + JSON.stringify(rules.tall));
     assert.deepEqual(rules.merged.map(s => s.page + ':' + s.declared), ['source/sample/a.html:true', 'source/sample/b.html:false'], 'named screens first, then other written pages');
     assert.deepEqual(rules.missing, ['source/sample/index.html+steps', 'source/sample/b.html']);
     assert.deepEqual(rules.walked, ['source/sample/index.html']);
@@ -205,7 +209,7 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
     assert.equal(await page.locator('iframe[data-wf-render]').count(), 0, 'the hidden reading frame is removed');
     assert.equal((await board()).nodes.length, 2, 'nothing is added while the turn runs');
     runs = [run({ touchedPaths: touched, turnDone: true, turnsCompleted: 1, updatedScreens: [ordersState], openedScreens: [{ path: 'sample/settings.html', search: '?tab=billing', hash: '', label: 'Billing, plan dialog', steps: [{ t: 'click', sel: '#open-plan' }] }] })];
-    await page.waitForFunction(() => window.fixtureData.nodes.length === 4, null, { timeout: 8000 })
+    await page.waitForFunction(() => window.fixtureData.nodes.length === 5, null, { timeout: 8000 })
       .catch(async () => assert.fail('two frames are added: ' + JSON.stringify((await board()).nodes.map(n => n.id))));
     const after = await board();
     const added = after.nodes.filter(n => n.id.startsWith('npf'));
@@ -215,29 +219,34 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
     assert.equal(added[1].lockedState.search, '?tab=billing', 'a page the agent did not name is pinned where the turn opened it');
     assert.deepEqual(added[1].lockedState.steps, [{ t: 'click', sel: '#open-plan' }], 'with the steps of the state its check was scoped to');
     assert.ok(added.every(n => /^n[0-9a-z]+$/.test(n.id) && n.kind === 'prototype' && n.prototype === 'sample' && n.w === 720 && n.h === 450), 'frames copy the size of the frame they sit beside');
-    assert.deepEqual(after.wb.map(it => it.type + ':' + it.text),
-      ['text:Updated screens: Tidy the orders flow', 'text:Orders, new order tab (orders.html)', 'text:Billing, plan dialog (settings.html)'], 'a header and one label per frame, as whiteboard items');
-    // Arranged: one row, labels above their frames, nothing on top of what was there.
+    const secs = after.nodes.filter(n => n.kind === 'section');
+    assert.deepEqual(secs.map(n => n.title), ['Updated screens: Tidy the orders flow'], 'one section, named after the turn');
+    assert.ok(/^n[0-9a-z]+$/.test(secs[0].id) && added.every(n => n.sec && n.sec.sectionId === secs[0].id), 'the frames are bound to the section');
+    assert.equal(after.wb.length, 0, 'no floating text is added');
+    assert.deepEqual(await page.evaluate((ids) => ids.map(id => document.querySelector('.workflow-node[data-node-id="' + id + '"] .workflow-node-label').textContent), added.map(n => n.id)),
+      ['Orders, new order tab (orders.html)', 'Billing, plan dialog (settings.html)'], 'each frame names its screen in its own bar');
+    // Arranged: one row inside the section, nothing on top of what was there.
     assert.equal(added[0].y, added[1].y, 'one row');
     assert.equal(added[1].x - added[0].x, 720 + 60, 'even spacing');
     // Placed where the user is looking: the whole block is inside the view.
     const seen = await page.evaluate(() => {
       const wrap = document.querySelector('.workflow-canvas-wrap').getBoundingClientRect();
-      return [...document.querySelectorAll('.workflow-node[data-node-id^="npf"], .workflow-wb-layer [data-wb-id^="wpf"]')].every(el => {
+      return [...document.querySelectorAll('.workflow-node[data-node-id^="npf"], .workflow-node-section[data-node-id^="nps"], .workflow-node-section[data-node-id^="nps"] > .workflow-node-section-bar')].every(el => {
         const r = el.getBoundingClientRect();
         return r.left >= wrap.left && r.right <= wrap.right && r.top >= wrap.top && r.bottom <= wrap.bottom;
       });
     });
-    assert.ok(seen, 'the new frames and labels are inside the view');
-    assert.ok(after.wb[1].x === added[0].x && after.wb[1].y + after.wb[1].h <= added[0].y, 'a label sits above its frame');
+    assert.ok(seen, 'the section, its title and the new frames are inside the view');
     const hit = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
-    const old = after.nodes.filter(n => !n.id.startsWith('npf'));
-    for (const item of [...added, ...after.wb]) for (const o of old) assert.ok(!hit(item, o), item.id + ' overlaps ' + o.id);
+    const old = after.nodes.filter(n => !n.id.startsWith('npf') && n.kind !== 'section');
+    for (const item of [...added, ...secs]) for (const o of old) assert.ok(!hit(item, o), item.id + ' overlaps ' + o.id);
     await page.locator('.workflow-pick-toast-msg', { hasText: '2 updated screens added to the canvas' }).waitFor({ timeout: 3000 });
     assert.equal(await page.locator(card).count(), 0, 'the card leaves when the turn ends');
-    // Both families are drawn.
+    // Nodes only: the section and its frames are drawn, and moving the
+    // section carries the frames.
     assert.equal(await page.locator('.workflow-node[data-node-id^="npf"]').count(), 2);
-    assert.equal(await page.locator('.workflow-wb-layer [data-wb-id^="wpf"]').count(), 3);
+    assert.equal(await page.locator('.workflow-node-section[data-node-id^="nps"]').count(), 1);
+    assert.equal(await page.locator('.workflow-wb-layer [data-wb-id^="wpf"]').count(), 0);
 
     // 3. The new frame opens in the named state: query read, steps replayed.
     const orders = page.frameLocator('iframe[data-prototype-id="' + added[0].id + '"]');
@@ -250,8 +259,7 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
     runs = [run({ touchedPaths: touched, turnDone: true, turnsCompleted: 2, updatedScreens: [ordersState] })];
     await wait(4000);
     const again = await board();
-    assert.equal(again.nodes.length, 4, 'a state already on the board is not added again');
-    assert.equal(again.wb.length, 3);
+    assert.equal(again.nodes.length, 5, 'a state already on the board is not added again');
 
     // 4b. The file watcher gives a thread mid-turn every page that changes,
     // whoever wrote it (a sibling thread here; a save or a git operation the
@@ -264,8 +272,7 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
     runs = [base, sibling({ touchedPaths: theirs, watchedPaths: ['source/sample/reports.html'], turnDone: true, turnsCompleted: 1 })];
     await wait(4000);
     const shared = await board();
-    assert.equal(shared.nodes.length, 4, 'a page the thread did not write adds no frame');
-    assert.equal(shared.wb.length, 3);
+    assert.equal(shared.nodes.length, 5, 'a page the thread did not write adds no frame');
 
     if (process.env.WOVEN_QA_OUTPUT) await page.screenshot({ path: process.env.WOVEN_QA_OUTPUT, clip: { x: 30, y: 40, width: 1340, height: 480 } });
 
@@ -274,6 +281,24 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
     const preview = page.frameLocator('iframe.workflow-proto-frame[data-active="true"]');
     await preview.locator('#panel-b.on').waitFor({ state: 'attached', timeout: 8000 }).catch(() => assert.fail('Preview replays the steps'));
     assert.equal(await preview.locator('#role').textContent(), 'manager');
+
+    // 6. A turn started from Preview adds nothing to the canvas: the user is
+    // looking at the page itself. The same turn started on the canvas does.
+    files.set('source/sample/help.html', doc('<h1>Help</h1>'));
+    const fresh = (id, over) => run(Object.assign({ runId: id, title: 'Add a help page' }, over));
+    const help = [{ page: 'source/sample/help.html', label: 'Help' }];
+    runs = [base, fresh('run-3', {})];
+    await wait(1800);
+    runs = [base, fresh('run-3', { turnDone: true, turnsCompleted: 1, updatedScreens: help })];
+    await wait(4000);
+    assert.equal((await board()).nodes.length, 5, 'a turn started in Preview adds no frame and no section');
+    await page.evaluate(() => setWorkflowMainView('canvas'));
+    await wait(300);
+    runs = [base, fresh('run-4', {})];
+    await wait(1800);
+    runs = [base, fresh('run-4', { turnDone: true, turnsCompleted: 1, updatedScreens: help })];
+    await page.waitForFunction(() => window.fixtureData.nodes.length === 7, null, { timeout: 8000 })
+      .catch(async () => assert.fail('a turn started on the canvas adds its own section and frame: ' + JSON.stringify((await board()).nodes.map(n => n.id))));
 
     assert.deepEqual(errors, [], 'no page errors');
     console.log('updated screens: ok');
