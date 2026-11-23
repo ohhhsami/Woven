@@ -381,6 +381,35 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
     assert.deepEqual(drawn.noBox, [true], 'a note whose element is not there keeps its post-it, with a line from the frame edge');
     assert.equal(drawn.drawn, 8, 'the whiteboard items are drawn');
 
+    // 7b. A later turn changes the same screen: its earlier frame leaves
+    // with its post-its, boxes and lines and its emptied section, and the
+    // screen comes back once, in the new turn's section, with the new notes.
+    const prior = await page.evaluate(() => {
+      const d = window.fixtureData, frame = d.nodes.filter(n => n.kind === 'prototype').pop();
+      return { frame: frame.id, section: frame.sec.sectionId, wb: d.wb.map(it => it.id), nodes: d.nodes.length };
+    });
+    const renoted = [Object.assign({}, ordersState, { notes: [{ sel: '#role', text: 'Only a manager may open this view.' }] })];
+    runs = [base, fresh('run-5b', {})];
+    await wait(1800);
+    runs = [base, fresh('run-5b', { title: 'Lock the role', turnDone: true, turnsCompleted: 1, updatedScreens: renoted })];
+    await page.waitForFunction((id) => !window.fixtureData.nodes.some(n => n.id === id)
+      && (window.fixtureData.wb || []).filter(it => it.type === 'arrow').length === 1, prior.frame, { timeout: 20000 })
+      .catch(async () => assert.fail('the older frame is replaced: ' + JSON.stringify((await board()).wb.map(it => it.type))));
+    const swapped = await page.evaluate((prior) => {
+      const d = window.fixtureData, frame = d.nodes.filter(n => n.kind === 'prototype').pop();
+      return {
+        gone: !d.nodes.some(n => n.id === prior.frame || n.id === prior.section) && !d.wb.some(it => prior.wb.includes(it.id)),
+        nodes: d.nodes.length, section: frame.sec.sectionId,
+        notes: d.wb.filter(it => it.type === 'sticky').map(it => it.text),
+        types: d.wb.map(it => it.type).sort(),
+      };
+    }, prior);
+    assert.ok(swapped.gone, 'the older frame, its section and its notes are gone');
+    assert.equal(swapped.nodes, prior.nodes, 'one section and one frame took their place');
+    assert.notEqual(swapped.section, prior.section);
+    assert.deepEqual(swapped.notes, ['Only a manager may open this view.']);
+    assert.deepEqual(swapped.types, ['arrow', 'shape', 'sticky']);
+
     // 8. Canvas post-update off: nothing is added, and Annotate goes off with it.
     await page.evaluate(() => saveCanvasPost({ on: false, annotate: true }));
     assert.deepEqual(await page.evaluate(() => loadCanvasPost()), { on: false, annotate: false });

@@ -68,6 +68,8 @@ With Annotate on, a screen that has notes always gets its own frame in the turn'
 1. With the frames (`updatedScreensPlan`): one post-it per note in a column right of its frame, each as tall as its text. Rows of the section are as tall as their tallest column, so a long note never runs into the next row.
 2. Once the frame has drawn (`annotateFrames` in `WorkflowSurface`): each `sel` is measured on the frame's page, read until two reads agree, and clipped to the part of the page the frame shows. `updatedScreensAnnotate` then re-stacks the post-its in the order of their boxes, top to bottom, and adds an orange box on each element and an elbow line (`route: "elbow"`) from the box to its post-it. Each line turns once, in its own lane of the gutter, so no run is diagonal and lines do not cross. Both ends are bound (`startBind`, `endBind`), so a post-it the user moves keeps its line, which then steps to reach it.
 
+One set of notes per screen: when a later turn changes a screen that an earlier turn's frame shows with notes, or brings notes for it, that older frame leaves with its post-its, boxes and lines, and the screen is added again in the new turn's section (`updatedScreensRetire`, applied in the same write as the add). Only frames this feature added are replaced (`npf` ids, still in their `nps` section, on the pin they were added with), never one the user has wired, locked or detached. A section left with nothing in it goes too; one that holds anything else stays. The removed ids are recorded like any deletion, so the daemon merge does not bring them back.
+
 A note whose element is not found, is out of view, or has no `sel` keeps its post-it, with a line from the frame's edge and no box. So does every note of a frame that never draws (30s). Ids come from the frame and the note (`wpn…`, `wpb…`, `wpl…`), so two windows add each item once.
 
 ## The chat
@@ -77,5 +79,5 @@ A note whose element is not found, is out of view, or has no `sel` keeps its pos
 ## Tests
 
 - `editor/tests/test_updated_screens.py`: parse and fold, and the notes an entry carries.
-- `editor/tests/test-updated-screens.cjs`: the real workflow surface with a scripted `/__runs`: rules, the added section and frames, the replayed state, no second add, Preview, a turn started from Preview, Annotate (post-its, boxes on the elements, lines with no diagonal run), Canvas post-update off, and the two menu rows.
+- `editor/tests/test-updated-screens.cjs`: the real workflow surface with a scripted `/__runs`: rules, the added section and frames, the replayed state, no second add, Preview, a turn started from Preview, Annotate (post-its, boxes on the elements, lines with no diagonal run), a later turn replacing a screen's frame and notes, Canvas post-update off, and the two menu rows.
 - `editor/tests/test_chat_modes.py`: a building message asks for notes when Annotate is on, a triage message does not. The same for a message with no flag while the canvas states the option.

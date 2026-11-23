@@ -66616,7 +66616,27 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
       const missing = new Set(updatedScreensMissing(list, updatedScreensShown(nodes, updScreensRef.current.iframeStates)));
       return list.filter(sc => sc.notes.length || missing.has(sc));
     };
-    const missing = need(merged, cur.data.nodes);
+    const meta = { key: info.runId + "|" + info.turn, title: info.title };
+    // Annotate keeps one set of notes per screen: an earlier turn's frame of
+    // a screen this turn changed leaves with its notes, and the screen is
+    // added again below (updatedScreensRetire).
+    const retire = (d) => {
+      const drop = post.annotate ? updatedScreensRetire(d, merged, meta.key) : null;
+      if (!drop || (!drop.nodes.size && !drop.wb.size)) return d;
+      if (deletedIdsRef && deletedIdsRef.current) for (const id of drop.nodes) deletedIdsRef.current.add(id);
+      if (deletedWbIdsRef && deletedWbIdsRef.current) for (const id of drop.wb) deletedWbIdsRef.current.add(id);
+      return {
+        ...d,
+        nodes: (d.nodes || []).filter(n => !n || !drop.nodes.has(n.id)),
+        wb: (d.wb || []).filter(it => !it || !drop.wb.has(it.id)),
+        edges: (d.edges || []).filter(e => {
+          const f = workflowParseEdgeRef(e.from), t = workflowParseEdgeRef(e.to);
+          return !(f && drop.nodes.has(f.node)) && !(t && drop.nodes.has(t.node));
+        }),
+      };
+    };
+    const kept = retire(cur.data);
+    const missing = need(merged, kept.nodes);
     if (!missing.length) return;
     // A page the agent did not name must be a whole document, not a partial
     // that another page loads.
@@ -66629,19 +66649,19 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
       } catch {}
     }
     const list = whole.slice(0, UPDATED_SCREENS_MAX);
-    const meta = { key: info.runId + "|" + info.turn, title: info.title };
     // The part of the board on screen now, in world units.
     try {
       const wrap = wrapRef && wrapRef.current, v = updScreensRef.current;
       const z = v.zoom || 1;
       if (wrap && wrap.clientWidth && v.pan) meta.view = { x: -v.pan.x / z, y: -v.pan.y / z, w: wrap.clientWidth / z, h: wrap.clientHeight / z };
     } catch {}
-    const first = updatedScreensPlan(updScreensRef.current.data, list, meta);
+    const first = updatedScreensPlan(retire(updScreensRef.current.data), list, meta);
     if (!first) return;
     setData(d => {
-      const plan = updatedScreensPlan(d, need(list, d.nodes), meta);
-      if (!plan) return d;
-      return { ...d, nodes: [...(d.nodes || []), ...plan.nodes], wb: [...(d.wb || []), ...plan.wb] };
+      const base = retire(d);
+      const plan = updatedScreensPlan(base, need(list, base.nodes), meta);
+      if (!plan) return base;
+      return { ...base, nodes: [...(base.nodes || []), ...plan.nodes], wb: [...(base.wb || []), ...plan.wb] };
     });
     const n = first.nodes.filter(x => x.kind === "prototype").length, more = whole.length - list.length;
     flashPickOp("done", n + (n === 1 ? " updated screen" : " updated screens") + " added to the canvas"
@@ -85756,6 +85776,60 @@ function updatedScreensPlan(d, screens, meta) {
     if (items.length) annotate.push({ nodeId: node.id, sectionId, items });
   });
   return { nodes: addNodes, wb: addWb, annotate };
+}
+/* Annotate keeps one set of notes per screen: when a later turn changes a
+   screen that an earlier turn's frame shows with notes (or brings notes for
+   it), that older frame and its post-its, boxes and lines leave, and the
+   screen is added again in the new turn's section. Returns the ids to drop,
+   `{ nodes:Set, wb:Set }`. Only frames this feature added are touched (`npf`
+   ids, still in their `nps` section, on the pin they were added with), and
+   never one the user has wired, locked or detached. A section left with
+   nothing in it goes too. `key` is the new turn's, so its own frames stay. */
+function updatedScreensRetire(d, screens, key) {
+  const nodes = (d && d.nodes) || [], wb = (d && d.wb) || [];
+  const out = { nodes: new Set(), wb: new Set() };
+  if (!screens || !screens.length) return out;
+  const viewOf = (sc) => protoPinView(updatedScreenPin(sc));
+  const wbIds = new Set(wb.map(it => it && it.id));
+  const secs = nodes.filter(n => n && n.kind === "section" && /^nps/.test(n.id));
+  const secIds = new Set(secs.map(n => n.id));
+  const wired = new Set();
+  for (const e of ((d && d.edges) || [])) {
+    for (const ref of [e && e.from, e && e.to]) { const at = ref && workflowParseEdgeRef(ref); if (at) wired.add(at.node); }
+  }
+  const mine = new Set(screens.map(sc => "npf" + wfHashText(key + "|" + sc.page + "|" + viewOf(sc))));
+  for (const n of nodes) {
+    if (!n || n.kind !== "prototype" || !/^npf/.test(n.id) || mine.has(n.id)) continue;
+    if (!n.sec || !secIds.has(n.sec.sectionId) || !n.lockedState || n.detached || n.locked || wired.has(n.id)) continue;
+    const page = updatedScreenOfPath(n.lockedState.pathname), view = protoPinView(n.lockedState);
+    const sc = screens.find(x => x.page === page && viewOf(x) === view);
+    if (!sc) continue;
+    const own = [];
+    for (let k = 0; k < 6; k++) {
+      const tag = wfHashText(n.id + "|note|" + k);
+      for (const pre of ["wpn", "wpb", "wpl"]) if (wbIds.has(pre + tag)) own.push(pre + tag);
+    }
+    if (!own.length && !(sc.notes && sc.notes.length)) continue;   // no notes on either side
+    out.nodes.add(n.id);
+    for (const id of own) out.wb.add(id);
+  }
+  if (!out.nodes.size) return out;
+  for (const n of nodes) if (n && n.kind === "asset" && n.boundTo && out.nodes.has(n.boundTo.node)) out.nodes.add(n.id);
+  const rest = nodes.filter(n => n && !out.nodes.has(n.id));
+  for (const sec of secs) {
+    if (!nodes.some(n => n && out.nodes.has(n.id) && n.sec && n.sec.sectionId === sec.id)) continue;
+    if (rest.some(n => n.sec && n.sec.sectionId === sec.id)) continue;
+    if (workflowSectionContainedNodes(sec, rest).length) continue;
+    const x1 = sec.x + (sec.w || 880), y1 = sec.y + (sec.h || 560);
+    if (wb.some(it => {
+      if (!it || out.wb.has(it.id)) return false;
+      if (it.sec && it.sec.sectionId === sec.id) return true;
+      const b = wbItemBBox(it), cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+      return cx >= sec.x && cx <= x1 && cy >= sec.y && cy <= y1;
+    })) continue;
+    out.nodes.add(sec.id);
+  }
+  return out;
 }
 /* Annotate, second half: the boxes and the lines for one frame, from what
    was measured on its drawn page. `frame` is the frame node, `sec` its
@@ -111527,27 +111601,43 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, members, invZoom, zoom, pan, 
     //    worker, its trail, and the tether). Backing capped for memory; drawn in
     //    "expanded-local" coords = node-local + MC (the canvas's top-left is at
     //    node (-MC,-MC)). ──
-    let sc = 1, eW = 0, eH = 0;
-    const ensureTether = (EW, EH, ox, oy) => {
+    // The tether canvas is redrawn every frame, so it is kept SMALL: it
+    // covers the box around the avatar's nodes, or only the part of the board
+    // on screen when that is the smaller one, at screen resolution (a canvas
+    // the size of a wide group, drawn at full size, halved the frame rate).
+    // tX0,tY0,tW,tH = the region it covers, anchor-local; tSc = buffer px per unit.
+    let tSc = 1, tX0 = 0, tY0 = 0, tW = 1, tH = 1;
+    const ensureTether = (g, MC) => {
       const tcv = trailRef.current, wrap = tetherWrapRef.current;
       if (!tcv) return;
-      const CAP = geomRef.current.rects.length > 1 ? 1800 : 1200;
-      const nsc = Math.min(1, CAP / Math.max(EW, EH, 1));
-      const bw = Math.max(1, Math.round(EW * nsc)), bh = Math.max(1, Math.round(EH * nsc));
+      const z = g.zoom || 1, p = g.pan || { x: 0, y: 0 };
+      let x0 = g.ub.x0 - MC, y0 = g.ub.y0 - MC, w = g.ub.x1 - g.ub.x0 + 2 * MC, h = g.ub.y1 - g.ub.y0 + 2 * MC;
+      if (wrapRect && wrapRect.width > 0 && wrapRect.height > 0) {
+        const vw = wrapRect.width / z, vh = wrapRect.height / z;
+        if (vw * vh < w * h) { x0 = -p.x / z - (g.nx || 0); y0 = -p.y / z - (g.ny || 0); w = vw; h = vh; }
+      }
+      const nsc = Math.min(z * dpr, 1600 / Math.max(w, h, 1));
+      const bw = Math.max(1, Math.round(w * nsc)), bh = Math.max(1, Math.round(h * nsc));
       if (bw !== tcv.width || bh !== tcv.height) { tcv.width = bw; tcv.height = bh; }
-      sc = nsc; eW = EW; eH = EH;
-      if (wrap) { wrap.style.left = ox + "px"; wrap.style.top = oy + "px"; wrap.style.width = EW + "px"; wrap.style.height = EH + "px"; }
+      tSc = nsc; tX0 = x0; tY0 = y0; tW = w; tH = h;
+      if (wrap) { wrap.style.left = ((g.nx || 0) + x0) + "px"; wrap.style.top = ((g.ny || 0) + y0) + "px"; wrap.style.width = w + "px"; wrap.style.height = h + "px"; }
     };
     // Front canvas (comet trail + celebration particles) - lives in the FRONT
-    // badge box so it paints OVER the nodes. Same expanded dims/scale as the
-    // behind canvas; positioned at (-OX,-OY) within the node-sized box.
-    const ensureFront = (OX, OY) => {
+    // badge box so it paints OVER the nodes. A small box that FOLLOWS the
+    // avatar (moved by transform), since the trail and the particles stay near it.
+    const FRONT_R = 190;   // half its side, in canvas units
+    let fSc = 1;
+    const ensureFront = (g) => {
       const fcv = frontRef.current;
       if (!fcv) return;
-      const bw = Math.max(1, Math.round(eW * sc)), bh = Math.max(1, Math.round(eH * sc));
-      if (bw !== fcv.width || bh !== fcv.height) { fcv.width = bw; fcv.height = bh; }
-      fcv.style.left = (-OX) + "px"; fcv.style.top = (-OY) + "px";
-      fcv.style.width = eW + "px"; fcv.style.height = eH + "px";
+      const k = (g.zoom || 1) * dpr;
+      fSc = k < 0.75 ? 0.5 : k < 1.5 ? 1 : 2;   // stepped: no new buffer on every zoom tick
+      const b = Math.round(2 * FRONT_R * fSc);
+      if (b !== fcv.width) {
+        fcv.width = b; fcv.height = b;
+        fcv.style.left = "0"; fcv.style.top = "0";
+        fcv.style.width = (2 * FRONT_R) + "px"; fcv.style.height = (2 * FRONT_R) + "px";
+      }
     };
     // A point on the node's boundary EXPANDED outward by D - where the worker
     // floats. Walks top L→R, right T→B, bottom R→L, left B→T. Returns node-local
@@ -111692,13 +111782,11 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, members, invZoom, zoom, pan, 
       const g = geomRef.current;
       const host = hostRect();
       const W = host.w, H = host.h, iz = g.invZoom || 1;
-      // Canvas margin: it must reach beyond the nodes to hold the outside worker,
-      // its arc, and trail. The canvases cover the box around every node the
-      // avatar holds; anchor-local (0,0) sits at (+OX,+OY) in them.
+      // Canvas margin: the tether canvas must reach beyond the nodes to hold
+      // the outside worker and its arc.
       const MC = (DIST_S + ARC_S + PAD_S) * iz;
-      const OX = MC - g.ub.x0, OY = MC - g.ub.y0;
-      ensureTether(g.ub.x1 - g.ub.x0 + 2 * MC, g.ub.y1 - g.ub.y0 + 2 * MC, (g.nx || 0) - OX, (g.ny || 0) - OY);
-      ensureFront(OX, OY);
+      ensureTether(g, MC);
+      ensureFront(g);
       const tctx = getTctx(), fctx = getFctx();
       if (!phaseInit) { phaseStart = t; phaseInit = true; }
       // run ended → start the farewell from whatever phase we're in
@@ -111795,17 +111883,19 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, members, invZoom, zoom, pan, 
       if (doTrail) { trail.push(lastPx, lastPy); if (trail.length > MAX * 2) trail.splice(0, trail.length - MAX * 2); }
       else if (trail.length) trail.length = 0;
 
-      const lw = Math.max(0.4, iz, 0.5 / sc), mk = Math.max(2.6 * iz, 1.6 / sc);
+      // Never thinner than one buffer pixel, so the lines hold when zoomed far out.
+      const lw = Math.max(iz, 1 / tSc), mk = Math.max(2.6 * iz, 2.4 / tSc), dash = Math.max(4 * iz, 4 / tSc);
+      const flw = Math.max(iz, 1 / fSc);
       // BEHIND the nodes: the connecting line + the flow marks travelling it.
       if (tctx) {
-        tctx.setTransform(sc, 0, 0, sc, OX * sc, OY * sc);
-        tctx.clearRect(-OX, -OY, eW, eH);
+        tctx.setTransform(tSc, 0, 0, tSc, -tX0 * tSc, -tY0 * tSc);
+        tctx.clearRect(tX0, tY0, tW, tH);
         // One line from the avatar to the centre of each node it holds.
         if (tetherA > 0.01) for (const r of g.rects) {
           const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
           tctx.save();
           tctx.globalAlpha = tetherA; tctx.strokeStyle = hot; tctx.lineWidth = lw;
-          tctx.setLineDash([4 * iz, 4 * iz]);
+          tctx.setLineDash([dash, dash]);
           tctx.beginPath(); tctx.moveTo(lastPx, lastPy); tctx.lineTo(cx, cy); tctx.stroke();
           tctx.restore();
           if (phase === "work" || phase === "enter") {
@@ -111826,15 +111916,17 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, members, invZoom, zoom, pan, 
       // IN FRONT of the nodes: the comet trail + celebration particles (they
       // follow / burst from the worker, which is the focal point).
       if (fctx) {
-        fctx.setTransform(sc, 0, 0, sc, OX * sc, OY * sc);
-        fctx.clearRect(-OX, -OY, eW, eH);
+        const fcv = frontRef.current, fx0 = lastPx - FRONT_R, fy0 = lastPy - FRONT_R;
+        if (fcv) fcv.style.transform = `translate(${fx0.toFixed(2)}px, ${fy0.toFixed(2)}px)`;
+        fctx.setTransform(fSc, 0, 0, fSc, -fx0 * fSc, -fy0 * fSc);
+        fctx.clearRect(fx0, fy0, 2 * FRONT_R, 2 * FRONT_R);
         const pts = trail.length / 2;
         for (let k = 0; k < pts - 1; k++) {
           const f = k / pts, s2 = (3 + f * 6) * iz;
           fctx.save();
           fctx.globalAlpha = f * f * 0.28;
           fctx.translate(trail[k * 2], trail[k * 2 + 1]); fctx.rotate(Math.PI / 4);
-          fctx.strokeStyle = hot; fctx.lineWidth = lw;
+          fctx.strokeStyle = hot; fctx.lineWidth = flw;
           fctx.strokeRect(-s2 / 2, -s2 / 2, s2, s2);
           fctx.restore();
         }
@@ -111851,8 +111943,8 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, members, invZoom, zoom, pan, 
       }
 
       if (exited && particles.every(p => p.life <= 0)) {
-        if (tctx) { tctx.setTransform(sc, 0, 0, sc, OX * sc, OY * sc); tctx.clearRect(-OX, -OY, eW, eH); }
-        if (fctx) { fctx.setTransform(sc, 0, 0, sc, OX * sc, OY * sc); fctx.clearRect(-OX, -OY, eW, eH); }
+        if (tctx) { tctx.setTransform(1, 0, 0, 1, 0, 0); tctx.clearRect(0, 0, tctx.canvas.width, tctx.canvas.height); }
+        if (fctx) { fctx.setTransform(1, 0, 0, 1, 0, 0); fctx.clearRect(0, 0, fctx.canvas.width, fctx.canvas.height); }
         if (onExitedRef.current) onExitedRef.current(keyId);
         return;   // stop the loop; layer unmounts us
       }
@@ -111868,18 +111960,18 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, members, invZoom, zoom, pan, 
       const g = geomRef.current;
       const W = Math.max(40, g.w || 200), H = Math.max(40, g.h || 200), iz = g.invZoom || 1;
       const MC = (DIST_S + ARC_S + PAD_S) * iz;
-      const OX = MC - g.ub.x0, OY = MC - g.ub.y0;
       const px = W * 0.5, py = -DIST_S * iz;
       floater.style.transform = `translate(${(px - SF).toFixed(2)}px, ${(py - SF).toFixed(2)}px) scale(${iz})`;
       // one-shot draw once the portaled canvas is mounted
       raf = requestAnimationFrame(() => {
-        ensureTether(g.ub.x1 - g.ub.x0 + 2 * MC, g.ub.y1 - g.ub.y0 + 2 * MC, (g.nx || 0) - OX, (g.ny || 0) - OY);
+        wrapRect = null;   // static: cover the whole group, the view may move later
+        ensureTether(g, MC);
         const tctx = getTctx();
         if (!tctx) return;
-        tctx.setTransform(sc, 0, 0, sc, OX * sc, OY * sc);
-        tctx.clearRect(-OX, -OY, eW, eH);
+        tctx.setTransform(tSc, 0, 0, tSc, -tX0 * tSc, -tY0 * tSc);
+        tctx.clearRect(tX0, tY0, tW, tH);
         tctx.save(); tctx.globalAlpha = 0.4; tctx.strokeStyle = hot;
-        tctx.lineWidth = Math.max(0.4, iz, 0.5 / sc); tctx.setLineDash([4 * iz, 4 * iz]);
+        tctx.lineWidth = Math.max(iz, 1 / tSc); tctx.setLineDash([Math.max(4 * iz, 4 / tSc), Math.max(4 * iz, 4 / tSc)]);
         tctx.beginPath();
         for (const r of g.rects) { tctx.moveTo(px, py); tctx.lineTo(r.x + r.w / 2, r.y + r.h / 2); }
         tctx.stroke(); tctx.restore();
