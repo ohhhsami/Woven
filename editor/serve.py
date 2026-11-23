@@ -49,6 +49,7 @@ import context_artifacts
 import contract_writer
 import model_routing
 import model_policy
+import run_activity
 import run_jobs
 import qa_verdicts
 import chat_images
@@ -9789,6 +9790,25 @@ def _run_writing_set(state, tool_use_id, file_path, tags, partial, html=None, do
         except Exception: pass
 
 
+def _run_activity_push(state) -> None:
+    """Tell the canvases of a run's project what the run does now (see
+    run_activity.py): the kind of work of the thread itself, and its live
+    subagents. /__runs reports the same, for a canvas that missed the push."""
+    project_id = getattr(state, "project_id", None)
+    if not project_id:
+        return
+    try:
+        with state.lock:
+            activity = run_activity.view(state.activity, state.jobs)
+    except Exception:
+        return
+    with WORKFLOW_WAITERS_LOCK:
+        waiters = list(WORKFLOW_WAITERS.get(project_id) or [])
+    for w in waiters:
+        try: w.push("agent-activity", {"runId": state.run_id, "activity": activity})
+        except Exception: pass
+
+
 def _broadcast_asset_change(project_id: str, paths) -> None:
     """v2.50 - notify SSE subscribers that source/<branch>/** or
     design-systems/** files changed on disk. Frontend dispatches
@@ -13083,6 +13103,7 @@ class RunState:
         self.updated_screens = updated_screens.new_tracker()
         self.writing = None
         self.write_stream = write_outline.stream_new()
+        self.activity = run_activity.new()   # what the run does now (the avatar's animation)
         self.activity_seq = -1
         self.exit_settled = threading.Event()
         self.exit_settled.set()     # no drain yet; _drain_stdout clears it
@@ -13206,6 +13227,7 @@ class RunState:
 
     def append(self, ev_type: str, data) -> None:
         derived = None
+        acted = False
         with self.lock:
             if (ev_type == "agent" and isinstance(data, dict)
                     and chat_images.applies_to(self.scope, self.section)):
@@ -13213,6 +13235,9 @@ class RunState:
             if ev_type == "agent" and isinstance(data, dict) and not data.get("stale"):
                 derived = run_jobs.observe(self.jobs, data, self.agent_id)
                 run_jobs.reduce_job(self.jobs, data)
+                # A job that ends takes its subagent off the avatar.
+                acted = run_activity.feed(self.activity, data) or (
+                    data.get("type") == "job" and data.get("status") in run_jobs.TERMINAL)
                 if data.get("type") == "job":
                     key = data.get("jobId") or data.get("taskId") or data.get("toolUseId")
                     data = dict(self.jobs.get(key, data))
@@ -13251,6 +13276,8 @@ class RunState:
                 pass
         for w in waiters:
             w.set()
+        if acted:
+            _run_activity_push(self)
         if derived:
             self.append("agent", derived)
         if ev_type == "agent" and isinstance(data, dict) and data.get("type") == "job" and data.get("status") in run_jobs.TERMINAL:
@@ -15741,6 +15768,14 @@ def _drain_stdout_body(state: "RunState") -> None:
                     _upd = write_outline.stream_feed(state.write_stream, frame, time.time())
                     if _upd:
                         _run_writing_set(state, _upd["toolUseId"], _upd["path"], _upd["tags"], _upd["partial"], _upd.get("html"), bool(_upd.get("done")))
+                except Exception:
+                    pass
+                # The start of a block says what the thread begins now.
+                try:
+                    with state.lock:
+                        _acted = run_activity.stream(state.activity, frame)
+                    if _acted:
+                        _run_activity_push(state)
                 except Exception:
                     pass
                 continue
@@ -38749,6 +38784,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                 last_seq = s.events[-1]["seq"] if s.events else -1
                 activity_seq = s.activity_seq
                 gate_pending = bool(s.gate_pending)
+                activity = run_activity.view(s.activity, s.jobs)
             live_ids.add(s.run_id)
             live.append({
                 "runId": s.run_id,
@@ -38776,6 +38812,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                 "updatedScreens": list((getattr(s, "updated_screens", None) or {}).get("screens") or []),
                 "openedScreens": updated_screens.opened(getattr(s, "updated_screens", None)),
                 "writing": (getattr(s, "writing", None) if not (s.done or s.turn_done) else None),
+                "activity": (activity if not (s.done or s.turn_done) else None),
                 "project": s.project_id,
                 "historical": False,
                 "planRole": plan_split.thread_role(getattr(s, "guards", None),

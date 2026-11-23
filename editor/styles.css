@@ -14574,6 +14574,30 @@ body:not([data-wf-no-simplify]) .workflow-node-fmttext[data-quiet="bare"]:not(:h
 }
 .aab-floater[data-phase="bye"] .aab-wave { display: block; animation: aab-wave 0.5s ease-in-out infinite; }
 @keyframes aab-wave { 0%, 100% { transform: rotate(-20deg); } 50% { transform: rotate(20deg); } }
+/* A subagent of the avatar's thread: a small diamond that trails it (the
+   frame loop moves it; hidden until its first frame). Its face plays the set
+   of its agent kind. Sized in canvas units, as the avatar. */
+.aab-mini {
+  position: absolute; left: 0; top: 0;
+  width: 44px; height: 44px;
+  transform-origin: 22px 22px;
+  will-change: transform;
+  opacity: 0;
+  pointer-events: none;
+}
+.aab-mini-sq {
+  position: absolute; left: 50%; top: 50%;
+  width: 18px; height: 18px;
+  transform: translate(-50%, -50%) rotate(45deg);
+  background: var(--hot);
+  border: 1px solid color-mix(in oklab, var(--surface) 34%, transparent);
+  box-shadow: 0 0 8px color-mix(in oklab, var(--hot) 30%, transparent);
+}
+.aab-mini-canvas {
+  position: absolute; left: 50%; top: 50%;
+  width: 30px; height: 30px;
+  transform: translate(-50%, -50%);
+}
 .aab-square {
   position: absolute; left: 50%; top: 50%;
   border-radius: 0;   /* sharp diamond corners */

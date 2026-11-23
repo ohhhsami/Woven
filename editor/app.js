@@ -38903,6 +38903,14 @@ function WorkflowCanvas() {
           wfWritingPush(d.runId, d.writing, d.html);
         } catch {}
       });
+      // What a thread does now, and its subagents (the avatar's animation).
+      es.addEventListener("agent-activity", (e) => {
+        refreshLiveness();
+        try {
+          const d = JSON.parse(e.data || "{}");
+          wfActivityPush(d.runId, d.activity);
+        } catch {}
+      });
       es.addEventListener("asset-changed", (e) => {
         refreshLiveness();
         let paths = [];
@@ -111095,18 +111103,20 @@ function useWorkflowWorkingPaths(onTurnEnd, inPreview) {
           }
         }
         first = false;
-        const writing = [], runPaths = [];
+        const writing = [], runPaths = [], acts = new Map();
         for (const run of (j.runs || [])) {
-          if (run.done || run.turnDone) continue;
+          if (run.historical || run.done || run.turnDone) continue;
           if (proj && run.project && run.project !== proj) continue;
           for (const p of (run.touchedPaths || [])) if (p) set.add(p);
           if (run.runId) runPaths.push({ runId: run.runId, paths: (run.touchedPaths || []).filter(Boolean) });
+          if (run.runId) acts.set(run.runId, { kind: (run.activity && run.activity.kind) || "", subs: (run.activity && Array.isArray(run.activity.subs)) ? run.activity.subs : [] });
           const w = run.writing;
           const one = wfWritingEntry(run.runId, w);
           if (one) writing.push(one);
         }
         _wfRunPaths = runPaths;
         wfWritingPublish(writing);
+        wfActivityPublish(acts);
         setPaths(prev =>
           (prev.length === set.size && prev.every(p => set.has(p)))
             ? prev
@@ -111471,8 +111481,356 @@ function aabTrackCursor() {
 }
 const AAB_BONK_PHRASES = ["excuse me", "sorry", "pardon me", "oops!", "'scuse me", "whoops"];
 
-function WorkflowAgentBadge({ keyId, nx, ny, w, h, members, invZoom, zoom, pan, wrapRef, working, count, title, onExited, tetherHost, writing }) {
+/* What each live run does now, for the avatar's animation (the daemon's
+   run_activity.py): runId -> { kind, subs: [{ id, type, kind, act }] }. `kind`
+   is the kind of work of the thread itself; each sub is a subagent it has
+   dispatched. Filled by the /__runs poll and by the pushed `agent-activity`
+   event; the avatar layer redraws on th:agent-writing. */
+let _wfRunActs = new Map();
+function wfActivityPublish(map) {
+  const key = (m) => JSON.stringify([...m.entries()]);
+  if (key(map) === key(_wfRunActs)) return;
+  _wfRunActs = map;
+  try { window.dispatchEvent(new Event("th:agent-writing")); } catch {}
+}
+function wfActivityPush(runId, activity) {
+  if (!runId || !activity || typeof activity !== "object") return;
+  const next = new Map(_wfRunActs);
+  next.set(runId, { kind: activity.kind || "", subs: Array.isArray(activity.subs) ? activity.subs : [] });
+  wfActivityPublish(next);
+}
+
+/* The avatar's animations: one set per kind of work, each set a rotation of
+   two or three drawings that take turns (AAB_ANIM_TURN seconds each), so one
+   kind never loops a single picture. The kinds are the daemon's
+   (run_activity.py KINDS and AGENT_KINDS). A drawing is (ctx, t): the origin
+   is the centre of the face, the face is a circle of radius 14, ink is set.
+   The main avatar and the small subagent avatars draw from the same sets, the
+   small ones scaled down. A kind with no set here plays the default: the
+   avatar's own cycle, or AAB_ANIMS.other on a small avatar. */
+const AAB_ANIM_TURN = 3.2;
+const AAB_ANIMS = (() => {
+  const TAU = Math.PI * 2;
+  const fr = (x) => x - Math.floor(x);
+  const N = (a, b) => fr(Math.sin(a * 97.13 + b * 41.7) * 43758.5453);
+  const R = (c, x, y, w, h) => c.fillRect(x - w / 2, y - h / 2, w, h);
+  const S = (c, x, y, w, h) => c.strokeRect(x - w / 2, y - h / 2, w, h);
+  const L = (c, p, close) => {
+    c.beginPath(); c.moveTo(p[0], p[1]);
+    for (let i = 2; i < p.length; i += 2) c.lineTo(p[i], p[i + 1]);
+    if (close) c.closePath();
+    c.stroke();
+  };
+  const O = (c, x, y, r, hollow) => { c.beginPath(); c.arc(x, y, r, 0, TAU); if (hollow) c.stroke(); else c.fill(); };
+  const D = (c, x, y, s, hollow) => { c.save(); c.translate(x, y); c.rotate(Math.PI / 4); (hollow ? S : R)(c, 0, 0, s, s); c.restore(); };
+  const lens = (c, x, y, r, hl) => { c.lineWidth = 1.8; O(c, x, y, r, true); L(c, [x + r * 0.7, y + r * 0.7, x + r * 0.7 + hl, y + r * 0.7 + hl]); };
+  const almond = (c, x, y, w, h) => {
+    c.beginPath(); c.moveTo(x - w, y);
+    c.quadraticCurveTo(x, y - h * 2, x + w, y); c.quadraticCurveTo(x, y + h * 2, x - w, y);
+    c.closePath(); c.stroke();
+  };
+
+  // think
+  const dots = (c, t) => { for (let i = 0; i < 3; i++) O(c, (i - 1) * 6, 1 - Math.max(0, Math.sin(t * 5 - i * 0.9)) * 5, 1.9); };
+  const ponder = (c, t) => {
+    const lx = Math.sin(t * 1.3) * 1.4;
+    O(c, -5 + lx, 4, 2.4); O(c, 5 + lx, 4, 2.4);
+    for (let k = 0; k < 3; k++) { const p = fr(t * 0.55 + k / 3); c.globalAlpha = 1 - p; O(c, 3 + p * 4, -1 - p * 8, 0.8 + p * 1.4); }
+  };
+  const orbit = (c, t) => {
+    const a = t * 3.2;
+    O(c, 0, 0, 2.4); O(c, Math.cos(a) * 7.5, Math.sin(a) * 7.5, 1.7);
+    c.globalAlpha = 0.45; O(c, -Math.cos(a) * 7.5, -Math.sin(a) * 7.5, 1.3);
+  };
+  // talk
+  const typing = (c, t) => {
+    const W = [16, 11, 14], p = fr(t / 2.6) * 3.6;
+    for (let k = 0; k < 3; k++) {
+      const f = Math.max(0, Math.min(1, p - k)), y = (k - 1) * 5.5;
+      if (f > 0) c.fillRect(-8, y - 1, W[k] * f, 2);
+      if (f > 0 && f < 1 && fr(t * 3) < 0.6) c.fillRect(-8 + W[k] * f + 1, y - 2.2, 1.6, 4.4);
+    }
+  };
+  const chat = (c, t) => {
+    O(c, -5, -3, 2.3); O(c, 5, -3, 2.3);
+    c.beginPath(); c.ellipse(0, 4.5, 4, 0.9 + Math.abs(Math.sin(t * 8)) * 2.6, 0, 0, TAU); c.fill();
+  };
+  // read
+  const page = (c, t) => {
+    const W = [16, 12, 16, 9], on = Math.floor(t * 2.4) % 4;
+    for (let k = 0; k < 4; k++) { c.globalAlpha = k === on ? 1 : 0.4; c.fillRect(-8, (k - 1.5) * 5 - (k === on ? 1.3 : 0.9), W[k], k === on ? 2.6 : 1.8); }
+  };
+  const scanEyes = (c, t) => {
+    const p = fr(t / 1.3), x = p < 0.85 ? -1.7 + (p / 0.85) * 3.4 : 1.7 - ((p - 0.85) / 0.15) * 3.4;
+    c.lineWidth = 1.6; O(c, -5.2, 0, 3.6, true); O(c, 5.2, 0, 3.6, true);
+    O(c, -5.2 + x, 0.4, 1.6); O(c, 5.2 + x, 0.4, 1.6);
+  };
+  // search
+  const magnify = (c, t) => {
+    c.globalAlpha = 0.45;
+    for (let i = 0; i < 9; i++) O(c, (i % 3 - 1) * 6, (Math.floor(i / 3) - 1) * 6, 1);
+    c.globalAlpha = 1; lens(c, Math.cos(t * 1.7) * 4 - 1, Math.sin(t * 1.7) * 3.5 - 1, 4.4, 3.2);
+  };
+  const sift = (c, t) => {
+    const pass = Math.floor(t / 1.6), cur = Math.min(4, Math.floor(fr(t / 1.6) * 6)), hit = Math.floor(N(pass, 3) * 5);
+    c.lineWidth = 1.2;
+    for (let i = 0; i < 5; i++) {
+      const x = (i - 2) * 4.6;
+      if (i === hit && cur >= hit) R(c, x, 0, 4.6, 4.6 + Math.sin(t * 10));
+      else if (i === cur) S(c, x, 0, 3.6, 3.6);
+      else R(c, x, 0, 3, 3);
+    }
+  };
+  // write
+  const brackets = (c, t) => {
+    const d = Math.sin(t * 4) * 1.2;
+    L(c, [-4.5 - d, -5.5, -9.5 - d, 0, -4.5 - d, 5.5]); L(c, [4.5 + d, -5.5, 9.5 + d, 0, 4.5 + d, 5.5]); L(c, [2, -6.5, -2, 6.5]);
+  };
+  const pencil = (c, t) => {
+    const x = -8 + Math.min(1, fr(t / 1.5) / 0.8) * 13;
+    c.fillRect(-8, 6, x + 8, 2); c.lineWidth = 3.2; L(c, [x + 1.2, 3.4, x + 5, -6]);
+  };
+  // shell
+  const prompt = (c, t) => { L(c, [-8.5, -4.5, -3.5, 0, -8.5, 4.5]); if (fr(t * 1.8) < 0.58) c.fillRect(0, 3, 7.5, 2.2); };
+  const logs = (c, t) => {
+    const s = t * 2.2, k0 = Math.floor(s), f = s - k0;
+    for (let k = 0; k < 5; k++) {
+      const y = (k - f) * 5 - 9;
+      c.globalAlpha = Math.max(0, Math.min(1, (y + 11) / 5, (11 - y) / 3));
+      c.fillRect(-8, y - 0.9, 5 + N(k0 + k, 5) * 11, 1.8);
+    }
+  };
+  const spinner = (c, t) => {
+    const head = Math.floor(t * 10) % 8;
+    for (let i = 0; i < 8; i++) {
+      const a = i / 8 * TAU;
+      c.globalAlpha = 0.2 + 0.8 * (((i - head + 8) % 8) / 7);
+      L(c, [Math.cos(a) * 3.5, Math.sin(a) * 3.5, Math.cos(a) * 8, Math.sin(a) * 8]);
+    }
+  };
+  // web
+  const globe = (c, t) => {
+    c.lineWidth = 1.6; O(c, 0, 0, 8.5, true); L(c, [-8.5, 0, 8.5, 0]);
+    for (const ph of [0, 1.05]) { c.beginPath(); c.ellipse(0, 0, Math.max(0.4, Math.abs(Math.cos(t * 1.4 + ph)) * 8.5), 8.5, 0, 0, TAU); c.stroke(); }
+  };
+  const signal = (c, t) => {
+    O(c, 0, 6.5, 1.9);
+    for (let k = 0; k < 3; k++) {
+      const p = fr(t * 0.9 - k / 3);
+      c.globalAlpha = Math.sin(p * Math.PI);
+      c.beginPath(); c.arc(0, 6.5, 4 + p * 10, -Math.PI * 0.78, -Math.PI * 0.22); c.stroke();
+    }
+  };
+  // look: an eye that follows a magnifier, a viewfinder that takes a shot, an eye that blinks
+  const inspect = (c, t) => {
+    const mx = 4.6 + Math.cos(t * 1.5) * 2.2, my = -3.6 + Math.sin(t * 1.5) * 4.4;
+    const dx = mx + 3.5, dy = my - 1.5, dl = Math.hypot(dx, dy) || 1;
+    c.lineWidth = 1.7; almond(c, -3.5, 1.5, 6.6, 3.6);
+    O(c, -3.5 + dx / dl * 2.3, 1.5 + dy / dl * 1.4, 2);
+    lens(c, mx, my, 3, 2.4);
+  };
+  const viewfinder = (c, t) => {
+    const p = fr(t / 1.5), k = 8, a = 3.6;
+    c.lineWidth = 1.8;
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) L(c, [sx * k, sy * (k - a), sx * k, sy * k, sx * (k - a), sy * k]);
+    O(c, 0, 0, 1.6);
+    if (p < 0.3) { c.globalAlpha = 1 - p / 0.3; O(c, 0, 0, 2 + p / 0.3 * 9); }
+  };
+  const eye = (c, t) => {
+    const b = fr(t / 2.7), open = b > 0.92 ? Math.min(1, Math.abs(1 - (b - 0.92) / 0.04)) : 1;
+    c.lineWidth = 1.8; almond(c, 0, 0, 9.5, 5 * Math.max(0.12, open));
+    if (open > 0.4) O(c, Math.sin(t * 1.7) * 3.6, 0, 2.7);
+  };
+  // delegate
+  const satellites = (c, t) => { D(c, 0, 0, 5.4); for (let k = 0; k < 3; k++) { const a = t * 2 + k * TAU / 3; D(c, Math.cos(a) * 8, Math.sin(a) * 8, 2.6); } };
+  const emit = (c, t) => {
+    D(c, 0, 0, 5);
+    for (let k = 0; k < 3; k++) {
+      const a = -Math.PI / 2 + k * TAU / 3, p = fr(t * 0.9 + k / 3);
+      c.globalAlpha = 1 - p * p; O(c, Math.cos(a) * (4 + p * 7), Math.sin(a) * (4 + p * 7), 1.6);
+    }
+  };
+  // plan
+  const checklist = (c, t) => {
+    const n = Math.floor(t * 1.5) % 5;
+    c.lineWidth = 1.3;
+    for (let k = 0; k < 3; k++) {
+      const y = (k - 1) * 6;
+      c.globalAlpha = 1; if (k < n) R(c, -7, y, 3.8, 3.8); else S(c, -7, y, 3, 3);
+      c.globalAlpha = k < n ? 0.5 : 1; c.fillRect(-3, y - 0.9, 11, 1.8);
+    }
+  };
+  const graph = (c, t) => {
+    const P = [[-7, 5], [0, -6], [7, 5]], p = fr(t / 2.4) * 3.4;
+    c.lineWidth = 1.5;
+    for (let k = 0; k < 3; k++) {
+      const f = Math.max(0, Math.min(1, p - k)), A = P[k], B = P[(k + 1) % 3];
+      if (f > 0) L(c, [A[0], A[1], A[0] + (B[0] - A[0]) * f, A[1] + (B[1] - A[1]) * f]);
+    }
+    for (const q of P) O(c, q[0], q[1], 2.3);
+  };
+  // ds: a shield that gets its check, two swatches compared
+  const shield = (c, t) => {
+    c.lineWidth = 1.8; L(c, [0, -9, 7, -6.2, 7, 0.5, 0, 9, -7, 0.5, -7, -6.2], true);
+    const p = Math.min(1, fr(t / 1.8) * 2), a = Math.min(1, p * 2.5), b = Math.max(0, (p - 0.4) / 0.6);
+    c.lineWidth = 2;
+    if (a > 0) L(c, [-3.2, -0.4, -3.2 + 2.4 * a, -0.4 + 2.6 * a].concat(b > 0 ? [-0.8 + 4.2 * b, 2.2 - 5.4 * b] : []));
+  };
+  const swatches = (c, t) => {
+    const k = Math.floor(t * 1.7) % 4;
+    c.lineWidth = 1.6;
+    (k % 2 ? R : S)(c, -5, -1.5, 6.4, 6.4); (k % 2 ? S : R)(c, 5, -1.5, 6.4, 6.4);
+    if (k >= 2) { R(c, 0, 6.6, 6, 1.4); R(c, 0, 9.2, 6, 1.4); } else R(c, 0, 7.9, 6, 1.4);
+  };
+  // judge
+  const scale = (c, t) => {
+    const a = Math.sin(t * 2.1) * 0.28, ex = Math.cos(a) * 8, ey = Math.sin(a) * 8;
+    c.lineWidth = 1.8; L(c, [0, -6, 0, 7.5]); L(c, [-4, 7.5, 4, 7.5]); L(c, [-ex, -6 - ey, ex, -6 + ey]);
+    R(c, -ex, -1 - ey, 5.4, 2); R(c, ex, -1 + ey, 5.4, 2);
+    c.lineWidth = 1; L(c, [-ex, -6 - ey, -ex, -2 - ey]); L(c, [ex, -6 + ey, ex, -2 + ey]);
+  };
+  const rating = (c, t) => {
+    const n = Math.floor(t * 2.2) % 7;
+    c.lineWidth = 1.3;
+    for (let i = 0; i < 5; i++) D(c, (i - 2) * 4.4, i === n - 1 ? -1.5 : 0, i < n ? 3.2 : 2.6, i >= n);
+  };
+  // research
+  const radar = (c, t) => {
+    const a = t * 2.4;
+    c.lineWidth = 1.4; c.globalAlpha = 0.5; O(c, 0, 0, 9, true); O(c, 0, 0, 4.5, true);
+    c.globalAlpha = 1; c.lineWidth = 2; L(c, [0, 0, Math.cos(a) * 9, Math.sin(a) * 9]);
+    for (const b of [[4.5, -3.5], [-3, 5.5], [-5.5, -4]]) { c.globalAlpha = Math.max(0, 1 - fr((a - Math.atan2(b[1], b[0])) / TAU) * 1.6); O(c, b[0], b[1], 1.5); }
+  };
+  // orchestrate
+  const tree = (c, t) => {
+    const on = Math.floor(t * 2.2) % 3;
+    c.lineWidth = 1.4;
+    for (let k = 0; k < 3; k++) L(c, [0, -5.5, (k - 1) * 5.6, 1.6]);
+    O(c, 0, -5.5, 2.5);
+    for (let k = 0; k < 3; k++) D(c, (k - 1) * 7, 5, k === on ? 4.4 : 3, k !== on);
+  };
+  // image
+  const picture = (c, t) => {
+    c.lineWidth = 1.6; S(c, 0, 0, 17, 13.5); L(c, [-7, 5, -2.5, -0.5, 0.5, 3, 3.5, 0.2, 7, 5]);
+    O(c, 4, -3 + Math.cos(t * 1.6) * 1.3, 1.7);
+  };
+  const develop = (c, t) => {
+    const pass = Math.floor(t / 2.2), p = fr(t / 2.2) * 1.25;
+    for (let i = 0; i < 16; i++) {
+      const v = N(i, pass);
+      if (v < p) { c.globalAlpha = Math.min(1, (p - v) * 6); R(c, (i % 4 - 1.5) * 4.2, (Math.floor(i / 4) - 1.5) * 4.2, 3.4, 3.4); }
+    }
+  };
+  // vector
+  const bezier = (c, t) => {
+    const h1 = -3 + Math.sin(t * 2) * 5, h2 = 3 - Math.sin(t * 2 + 0.9) * 5;
+    c.lineWidth = 1; c.globalAlpha = 0.6; L(c, [-8, 5, -2, h1]); L(c, [8, -5, 2, h2]);
+    c.globalAlpha = 1; O(c, -2, h1, 1.3); O(c, 2, h2, 1.3);
+    c.lineWidth = 2; c.beginPath(); c.moveTo(-8, 5); c.bezierCurveTo(-2, h1, 2, h2, 8, -5); c.stroke();
+    R(c, -8, 5, 3, 3); R(c, 8, -5, 3, 3);
+  };
+  const trace = (c, t) => {
+    const P = [0, -8, 8, 0, 0, 8, -8, 0], p = fr(t / 2.2) * 4, n = Math.floor(p), f = p - n;
+    const at = (k) => [P[(k % 4) * 2], P[(k % 4) * 2 + 1]];
+    c.lineWidth = 1.2; c.globalAlpha = 0.35; L(c, P, true);
+    const pts = [];
+    for (let k = 0; k <= n; k++) pts.push(...at(k));
+    const A = at(n), B = at(n + 1), x = A[0] + (B[0] - A[0]) * f, y = A[1] + (B[1] - A[1]) * f;
+    pts.push(x, y);
+    c.globalAlpha = 1; c.lineWidth = 2; L(c, pts); O(c, x, y, 2);
+  };
+  // motion
+  const play = (c, t) => {
+    const s = 1 + Math.sin(t * 5) * 0.09;
+    c.beginPath(); c.moveTo(-3.2 * s, -5.5 * s); c.lineTo(5.6 * s, 0); c.lineTo(-3.2 * s, 5.5 * s); c.closePath(); c.fill();
+    for (let k = 0; k < 3; k++) { const x = fr((k * 4.6 - t * 6) / 13.8) * 13.8 - 6.9; R(c, x, -9.4, 2.4, 1.6); R(c, x, 9.4, 2.4, 1.6); }
+  };
+  const bounce = (c, t) => {
+    const at = (q) => { const p = fr(q * 0.8); return [-8 + p * 16, 6 - Math.abs(Math.sin(p * TAU)) * 11]; };
+    c.fillRect(-9, 9, 18, 1.4);
+    for (let k = 3; k >= 0; k--) { const q = at(t - k * 0.07); c.globalAlpha = k ? 0.35 - k * 0.08 : 1; O(c, q[0], q[1], 2.5 - k * 0.3); }
+  };
+  // three-d
+  const cube = (c, t) => {
+    const a = t * 1.3, ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(0.55), sb = Math.sin(0.55), V = [];
+    for (let i = 0; i < 8; i++) {
+      const x = (i & 1 ? 1 : -1) * 5.2, y = (i & 2 ? 1 : -1) * 5.2, z = (i & 4 ? 1 : -1) * 5.2;
+      V.push([x * ca + z * sa, y * cb - (z * ca - x * sa) * sb]);
+    }
+    c.lineWidth = 1.5;
+    for (let i = 0; i < 8; i++) for (const b of [1, 2, 4]) if (!(i & b)) L(c, [V[i][0], V[i][1], V[i | b][0], V[i | b][1]]);
+  };
+  const swarm = (c, t) => {
+    for (let i = 0; i < 11; i++) {
+      const r = 3 + N(i, 1) * 7, s = 1.2 + N(i, 2) * 2.2, ph = N(i, 3) * TAU;
+      O(c, Math.cos(t * s + ph) * r, Math.sin(t * s * 0.8 + ph) * r * 0.7, 0.9 + N(i, 4) * 0.8);
+    }
+  };
+  // sound
+  const bars = (c, t) => { for (let i = 0; i < 5; i++) R(c, (i - 2) * 4.2, 0, 2.5, 4 + (Math.sin(t * 6.5 + i * 1.3) * 0.5 + 0.5) * (i % 2 ? 12 : 8)); };
+  const speaker = (c, t) => {
+    c.beginPath(); c.moveTo(-9, -2.6); c.lineTo(-6, -2.6); c.lineTo(-2, -6.2); c.lineTo(-2, 6.2); c.lineTo(-6, 2.6); c.lineTo(-9, 2.6); c.closePath(); c.fill();
+    c.lineWidth = 1.8;
+    for (let k = 0; k < 2; k++) { c.globalAlpha = 0.25 + 0.75 * Math.max(0, Math.sin(t * 5 - k * 1.4)); c.beginPath(); c.arc(-2, 0, 4.5 + k * 3.8, -0.85, 0.85); c.stroke(); }
+  };
+  // build
+  const bricks = (c, t) => {
+    const B = [[-4, 6.5], [4, 6.5], [0, 2], [0, -2.5]], p = fr(t / 2.8) * 2.8;
+    for (let k = 0; k < 4; k++) {
+      const f = Math.max(0, Math.min(1, (p - k * 0.45) / 0.3));
+      if (f <= 0) continue;
+      c.globalAlpha = f; R(c, B[k][0], B[k][1] - Math.pow(1 - f, 3) * 9, 7, 3.6);
+    }
+  };
+  // other (a small avatar of a kind with no set)
+  const row = (c, t) => {
+    const cur = Math.floor(t * 4) % 5;
+    c.lineWidth = 1.2;
+    for (let i = 0; i < 5; i++) { if (i === cur) S(c, (i - 2) * 4.4, 0, 3.6, 3.6); else R(c, (i - 2) * 4.4, 0, 3.2, 3.2); }
+  };
+  return {
+    // what a thread does itself
+    think: [dots, ponder, orbit], talk: [typing, chat], read: [page, scanEyes], search: [magnify, sift],
+    write: [brackets, pencil], shell: [prompt, logs, spinner], web: [globe, signal],
+    look: [inspect, viewfinder, eye], delegate: [satellites, emit], plan: [checklist, graph],
+    // what a subagent is for
+    ds: [shield, swatches], judge: [scale, rating], research: [radar, globe, magnify],
+    orchestrate: [tree, checklist, emit], image: [picture, develop], vector: [bezier, trace],
+    motion: [play, bounce], "three-d": [cube, swarm], sound: [bars, speaker], build: [brackets, bricks, pencil],
+    other: [row, bars],
+  };
+})();
+// Draw the drawing whose turn it is for `kind`. Each turn, and a change of
+// kind (`since`), opens with a short pop so the swap reads as a beat.
+function aabDrawAnim(c, kind, t, since, seed) {
+  const list = AAB_ANIMS[kind] || AAB_ANIMS.other;
+  const tt = t + seed * 9, turn = Math.floor(tt / AAB_ANIM_TURN);
+  const age = Math.min(tt - turn * AAB_ANIM_TURN, t - since);
+  const e = age < 0.22 ? age / 0.22 : 1, s = 0.5 + 0.5 * (1 - Math.pow(1 - e, 3));
+  c.save();
+  c.scale(s, s);
+  c.fillStyle = "#ffffff"; c.strokeStyle = "#ffffff";
+  c.lineWidth = 2; c.lineCap = "round"; c.lineJoin = "round";
+  try { list[turn % list.length](c, t); } catch {}
+  c.restore();
+}
+// The set a subagent's small avatar plays: its agent kind, else the kind of
+// the tool it is running now, else the default.
+function aabSubKind(sub) {
+  if (sub && sub.kind !== "other" && AAB_ANIMS[sub.kind]) return sub.kind;
+  if (sub && sub.act && sub.act !== "other" && AAB_ANIMS[sub.act]) return sub.act;
+  return "other";
+}
+const AAB_MINI_MAX = 5;   // small avatars drawn behind one avatar
+
+function WorkflowAgentBadge({ keyId, nx, ny, w, h, members, invZoom, zoom, pan, wrapRef, working, count, title, onExited, tetherHost, writing, activity }) {
   const canvasRef = useRef(null);      // inner face / sequence (front)
+  // What the thread does now and its subagents (run_activity.py), read by the
+  // frame loop; `miniEls` are the small avatars' elements, by subagent id.
+  const actRef = useRef(activity || null);
+  actRef.current = activity || null;
+  const miniEls = useRef(new Map());
+  const subs = working !== false && activity && Array.isArray(activity.subs) ? activity.subs.slice(0, AAB_MINI_MAX) : [];
   const trailRef = useRef(null);       // tether LINE canvas (portaled BEHIND the nodes)
   const tetherWrapRef = useRef(null);  // wrapper for the behind canvas (positioned per frame)
   const frontRef = useRef(null);       // comet trail + celebration particles (FRONT of nodes)
@@ -111553,6 +111911,13 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, members, invZoom, zoom, pan, 
       ctx.clearRect(0, 0, FW, FH);
       ctx.save();
       ctx.beginPath(); ctx.arc(CX, CY, CLIP, 0, Math.PI * 2); ctx.clip();
+      // A kind of work with its own set plays it; any other plays the cycle below.
+      if (!forced && shownKind !== "other" && AAB_ANIMS[shownKind]) {
+        ctx.translate(CX, CY);
+        aabDrawAnim(ctx, shownKind, t, kindSince, seed);
+        ctx.restore();
+        return;
+      }
       let phase = "FACE", pp = 0;
       if (!forced) {
         const lt = (t + seed * CYCLE) % CYCLE;
@@ -111674,6 +112039,64 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, members, invZoom, zoom, pan, 
     const MAX = 24;
     const particles = [];   // {x,y,vx,vy,life}
     let raf = 0, t0 = 0, prevTs = 0, scrambleTick = 0, lastScramble = 0, exited = false;
+    // The kind of work the face shows. A new kind waits until the shown one
+    // has had a moment, so a burst of short tool calls does not flicker.
+    let shownKind = "", kindSince = -9;
+    const KIND_HOLD = 0.9;
+    // ── Subagents: one small avatar each, in a chain behind the avatar ──
+    // The first keeps MINI_GAP0 from the avatar, each next one MINI_GAP from
+    // the one before, so they trail it like a tail. Positions are node-local,
+    // as lastPx/lastPy. `miniSegs` are the chain's links, drawn on the front canvas.
+    const MINI_GAP0 = 46, MINI_GAP = 30, MINI_BOX = 44, MINI_CV = 30, MINI_R = 9;
+    const minis = new Map();   // subagent id -> { x, y, born, seed, el, ctx }
+    const miniSegs = [];
+    const stepMinis = (t, dt, iz) => {
+      miniSegs.length = 0;
+      const act = actRef.current;
+      const live = (phase === "work" || phase === "enter") && act && Array.isArray(act.subs) ? act.subs.slice(0, AAB_MINI_MAX) : [];
+      for (const [id, m] of minis) {
+        if (live.some(s => s.id === id)) continue;
+        spawnParticles(m.x, m.y, iz * 0.6);   // it is done: a small burst where it was
+        minis.delete(id);
+      }
+      let lx = lastPx, ly = lastPy;
+      live.forEach((sub, i) => {
+        const el = miniEls.current.get(sub.id);
+        if (!el) return;
+        let m = minis.get(sub.id);
+        if (!m) { m = { x: lx, y: ly, born: t, seed: rnd(i + 31, minis.size + 7), el: null, ctx: null }; minis.set(sub.id, m); }
+        if (m.el !== el) {
+          const mcv = el.querySelector("canvas");
+          mcv.width = MINI_CV * dpr; mcv.height = MINI_CV * dpr;
+          m.el = el; m.ctx = mcv.getContext("2d");
+        }
+        const gap = (i ? MINI_GAP : MINI_GAP0) * iz;
+        let dx = m.x - lx, dy = m.y - ly, d = Math.hypot(dx, dy);
+        if (d < 0.01) { const a = 2.2 + i * 0.8 + m.seed * 6.28; dx = Math.cos(a); dy = Math.sin(a); d = 1; }
+        const want = Math.max(gap * 0.85, Math.min(gap, d)), k = Math.min(1, dt * 14);
+        m.x += (lx + dx / d * want - m.x) * k; m.y += (ly + dy / d * want - m.y) * k;
+        // Eased, so it lags a fast avatar; never by more than a little of its gap.
+        const far = Math.hypot(m.x - lx, m.y - ly);
+        if (far > gap * 1.15) { m.x = lx + (m.x - lx) / far * gap * 1.15; m.y = ly + (m.y - ly) / far * gap * 1.15; }
+        const bob = Math.sin(t * 2.6 + i * 1.7) * 2.2 * iz;
+        const pop = easeOut(Math.min(1, (t - m.born) / 0.35));
+        el.style.transform = `translate(${(m.x - MINI_BOX / 2).toFixed(2)}px, ${(m.y + bob - MINI_BOX / 2).toFixed(2)}px) scale(${(iz * pop).toFixed(3)})`;
+        el.style.opacity = "1";
+        const mc = m.ctx;
+        if (mc) {
+          mc.setTransform(dpr, 0, 0, dpr, 0, 0);
+          mc.clearRect(0, 0, MINI_CV, MINI_CV);
+          mc.save();
+          mc.translate(MINI_CV / 2, MINI_CV / 2);
+          mc.beginPath(); mc.arc(0, 0, MINI_R, 0, Math.PI * 2); mc.clip();
+          mc.scale(MINI_R / CLIP, MINI_R / CLIP);
+          aabDrawAnim(mc, aabSubKind(sub), t, m.born, m.seed);
+          mc.restore();
+        }
+        miniSegs.push(lx, ly, m.x, m.y + bob);
+        lx = m.x; ly = m.y;
+      });
+    };
     // ── Cursor-collision ("excuse me") state ──
     // bonkT = when the last wobble began; bonkDir = recoil direction (node-local,
     // away from the cursor). wrapRect is CACHED - refreshed only on resize, so
@@ -111849,8 +112272,11 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, members, invZoom, zoom, pan, 
         bonkPrevSx = wsx; bonkPrevSy = wsy;
       } else { bonkPrevSx = null; bonkPrevSy = null; }
 
+      const wantKind = (actRef.current && actRef.current.kind) || "";
+      if (wantKind !== shownKind && t - kindSince > KIND_HOLD) { shownKind = wantKind; kindSince = t; }
       drawFace(faceT, forced);
       floater.dataset.phase = phase;
+      floater.dataset.kind = shownKind;
       // Lean the diamond into its horizontal motion - tilt toward the side it's
       // moving, eased so it's not jittery. Frozen phases (bye/vanish) ease to 0.
       if (lastPxPrev === null) lastPxPrev = lastPx;
@@ -111879,6 +112305,8 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, members, invZoom, zoom, pan, 
       // The writing card stays level: it turns back by the avatar's lean.
       floater.style.setProperty("--aab-lean", (tilt + wob).toFixed(3) + "rad");
       floater.style.opacity = (phase === "vanish") ? String(Math.max(0, scale)) : "1";
+
+      stepMinis(t, dt, iz);
 
       if (doTrail) { trail.push(lastPx, lastPy); if (trail.length > MAX * 2) trail.splice(0, trail.length - MAX * 2); }
       else if (trail.length) trail.length = 0;
@@ -111920,6 +112348,16 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, members, invZoom, zoom, pan, 
         if (fcv) fcv.style.transform = `translate(${fx0.toFixed(2)}px, ${fy0.toFixed(2)}px)`;
         fctx.setTransform(fSc, 0, 0, fSc, -fx0 * fSc, -fy0 * fSc);
         fctx.clearRect(fx0, fy0, 2 * FRONT_R, 2 * FRONT_R);
+        // The chain: a dashed link from the avatar to each small avatar in turn.
+        if (miniSegs.length) {
+          fctx.save();
+          fctx.globalAlpha = 0.5; fctx.strokeStyle = hot; fctx.lineWidth = flw;
+          fctx.setLineDash([3 * iz, 3 * iz]);
+          fctx.beginPath();
+          for (let k = 0; k < miniSegs.length; k += 4) { fctx.moveTo(miniSegs[k], miniSegs[k + 1]); fctx.lineTo(miniSegs[k + 2], miniSegs[k + 3]); }
+          fctx.stroke();
+          fctx.restore();
+        }
         const pts = trail.length / 2;
         for (let k = 0; k < pts - 1; k++) {
           const f = k / pts, s2 = (3 + f * 6) * iz;
@@ -111985,11 +112423,37 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, members, invZoom, zoom, pan, 
     };
   }, [keyId]);
 
+  // Reduced motion: no frame loop runs, so the small avatars are parked in a
+  // row beside the parked avatar, each with one still drawing of its set.
+  const subsKey = subs.map(s => s.id + ":" + aabSubKind(s)).join(",");
+  useEffect(() => {
+    if (!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches)) return;
+    const g = geomRef.current, px = Math.max(40, g.w || 200) * 0.5, py = -64;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    subs.forEach((sub, i) => {
+      const el = miniEls.current.get(sub.id);
+      const mcv = el && el.querySelector("canvas");
+      if (!mcv) return;
+      el.style.transform = `translate(${px + 46 + i * 30 - 22}px, ${py - 22}px)`;
+      el.style.opacity = "1";
+      mcv.width = 30 * dpr; mcv.height = 30 * dpr;
+      const mc = mcv.getContext("2d");
+      mc.setTransform(dpr, 0, 0, dpr, 0, 0);
+      mc.translate(15, 15); mc.scale(9 / 14, 9 / 14);
+      aabDrawAnim(mc, aabSubKind(sub), 0.5, -9, 0);
+    });
+  }, [subsKey]);
+
   const host = tetherHost && tetherHost.current;
   return html`
     <div className="workflow-agent-badge"
          style=${{ left: nx + "px", top: ny + "px", width: (w || 200) + "px", height: (h || 200) + "px" }}>
       <canvas ref=${frontRef} className="aab-front"/>
+      ${subs.map(sub => html`<div key=${sub.id} className="aab-mini" data-kind=${aabSubKind(sub)} data-agent=${sub.type || ""}
+          ref=${(el) => { if (el) miniEls.current.set(sub.id, el); else miniEls.current.delete(sub.id); }}>
+        <span className="aab-mini-sq"/>
+        <canvas className="aab-mini-canvas" width="30" height="30"/>
+      </div>`)}
       <div ref=${floaterRef} className="aab-floater" title=${title}>
         <span className="aab-square aab-square-out"/>
         <span className="aab-square aab-square-fill"/>
@@ -112053,6 +112517,11 @@ function WorkflowAgentBadgeLayer({ nodes, zoom, pan, wrapRef, tetherHost, chatBu
       grp.title = grp.members.length > 1 ? `An agent is working on these ${grp.members.length} nodes` : "An agent is working on this node";
     });
   }
+  // What each avatar's thread does now (its animation, its subagents). An
+  // avatar no thread accounts for takes the one live thread's, when the
+  // project has exactly one and no avatar is that thread's own.
+  const soleAct = _wfRunActs.size === 1 && !liveEntries.some(e => String(e.id).startsWith("run:")) ? [..._wfRunActs.values()][0] : null;
+  for (const e of liveEntries) e.activity = String(e.id).startsWith("run:") ? (_wfRunActs.get(String(e.id).slice(4)) || null) : soleAct;
   const liveIds = new Set(liveEntries.map(e => e.id));
 
   // Keep a badge mounted for a beat AFTER its run ends so it can play the
@@ -112115,7 +112584,7 @@ function WorkflowAgentBadgeLayer({ nodes, zoom, pan, wrapRef, tetherHost, chatBu
       key=${e.id} keyId=${e.id}
       nx=${e.nx} ny=${e.ny} w=${e.w} h=${e.h} members=${e.members || null}
       invZoom=${invZoom} zoom=${zoom} pan=${pan} wrapRef=${wrapRef} tetherHost=${tetherHost}
-      working=${e.working} count=${e.count} title=${e.title} onExited=${onExited} writing=${e.working ? e.writing : null} />`)}
+      working=${e.working} count=${e.count} title=${e.title} onExited=${onExited} writing=${e.working ? e.writing : null} activity=${e.working ? e.activity : null} />`)}
   </div>`;
 }
 
