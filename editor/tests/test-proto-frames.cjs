@@ -46,7 +46,7 @@ function FramesFixture() {
 createRoot(document.getElementById('root')).render(html\`<\${React.Fragment}><\${FramesFixture}/><\${DialogHost}/><//>\`);
 `;
 const app = fs.readFileSync(process.env.APP_JS || path.join(root, 'app.js'), 'utf8').replace('createRoot(document.getElementById("root")).render(html`<${React.Fragment}><${Root}/><${DialogHost}/><//>`);', bootstrap);
-const scripts = ['points.js', 'context-policy.js', 'edit-engine.js', 'proto-steps.js', 'edit-components.js', 'edit-controls.js'];
+const scripts = ['points.js', 'context-policy.js', 'edit-engine.js', 'proto-steps.js', 'proto-cache.js', 'edit-components.js', 'edit-controls.js'];
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://fixture');
   res.setHeader('cache-control', 'no-store');
@@ -56,6 +56,13 @@ const server = http.createServer(async (req, res) => {
       const html = files.get(url.searchParams.get('path'));
       if (html == null) { res.statusCode = 404; return res.end('{"error":"Missing fixture source"}'); }
       return res.end(JSON.stringify({ html, version: revision(html) }));
+    }
+    // The frame cache is on for this whole flow: a stamp per file.
+    if (url.pathname === '/__fs_stamps') {
+      const body = JSON.parse(await new Promise(r => { let b = ''; req.on('data', c => b += c); req.on('end', () => r(b)); }));
+      const out = {};
+      for (const p of body.paths) { let f = p.replace(/^\//, ''); if (f.endsWith('/')) f += 'index.html'; out[p] = files.has(f) ? revision(files.get(f)) : null; }
+      return res.end(JSON.stringify({ ok: true, stamps: out }));
     }
     if (url.pathname === '/__edit_components') return res.end('{"definitions":[],"version":"v1"}');
     // The two writes a detached frame makes: the copy, and saves / Apply.

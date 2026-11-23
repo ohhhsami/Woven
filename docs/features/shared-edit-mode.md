@@ -143,6 +143,34 @@ Frames in the same state of one file share an edit session. A frame whose pin
 has a query, hash or steps has its own, so an edit in one state never repaints
 a frame that shows another. Saving one reloads the others from the new source.
 
+### Kept copies
+
+Building a frame's authoring copy means loading the live page, replaying the
+pin's steps and waiting for the page to settle. The copy is kept in the
+browser (IndexedDB `woven-frame-cache`, `editor/proto-cache.js`), so a canvas
+that opens again shows each frame at once and loads no live page.
+
+- Key: the project, the frame's page with its pin (query, hash, steps, scroll)
+  and the viewport. Frames in the same state share one kept copy.
+- With the copy goes a stamp (modified time and size) of every project file
+  the live page loaded: the page, its same-origin resources, and the
+  project's component library. `POST /__fs_stamps` returns the stamps of all
+  frames on the canvas in one request.
+- On mount the frame has no `src` until the look ends. A kept copy whose
+  stamps all match is set as `srcdoc` and finished with `WovenEdit.revive`;
+  otherwise the live page loads and its copy is kept when
+  `WovenEdit.isolate` makes it.
+- A copy is not kept when the replay missed a step, when edits did not match
+  the page, when it comes from a draft, when the page loaded more files than
+  the browser lists, or when it is over 8 MB. A frame with unsaved edits in
+  browser storage always loads live.
+- A file change reloads only the frames whose copy was built from that file
+  (`iframe.__wfCache.deps`). Frames of other pages are left alone. A playing
+  frame reloads on any change inside its prototype, as before.
+- Play, Stop, a new pin and Detach load the live page as before. The store
+  holds 120 copies; the oldest go first.
+- A daemon without `/__fs_stamps` keeps nothing: every frame loads live.
+
 ### Detached frames
 
 Frames of one page share its edits. Detach (at rest) gives one frame its own
@@ -334,16 +362,20 @@ The new component registry is separate from generated prototype markup.
 - `editor/edit-engine.js`: identities, clipboard, layout, sessions, recovery, save,
   state capture for the authoring copy.
 - `editor/proto-steps.js`: records and replays the steps of a pinned frame.
+- `editor/proto-cache.js`: kept authoring copies of prototype frames, with
+  the stamps of the files they were built from.
 - `editor/edit-components.js`: definitions, instances, overrides, runtime updates.
 - `editor/edit-controls.js`: shared inspector controls.
 - `editor/edit_store.py` and `editor/component_store.py`: revision-aware storage.
 - `GET /__edit_source`, `GET/POST /__edit_components`, `POST /__html_save`:
   project-scoped read and save endpoints.
+- `POST /__fs_stamps`: stamps of the files a page loaded, for kept copies.
 
 Run the focused regression checks from the repository root:
 
 ```sh
 node editor/tests/test-edit-engine.cjs
+node editor/tests/test-proto-frame-cache.cjs
 node editor/tests/test-edit-session.cjs
 node editor/tests/test-edit-components.cjs
 node editor/tests/test-edit-movement.cjs

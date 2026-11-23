@@ -883,7 +883,7 @@ def release_agent_lease(project_id, node_id):
 # app.js load, so a guest that 404s it gets a white page.
 _EDITOR_STATIC_FILES = {
     "app.js", "styles.css", "landing-shaders.js", "index.html",
-    "figma-bridge.js", "compress.js", "context-policy.js", "edit-engine.js", "proto-steps.js",
+    "figma-bridge.js", "compress.js", "context-policy.js", "edit-engine.js", "proto-steps.js", "proto-cache.js",
     "edit-components.js", "edit-controls.js", "kinds/logic_nodes.js",
     "points.js", "caretaker.js", "board.js",
 }

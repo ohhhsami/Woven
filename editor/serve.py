@@ -18979,6 +18979,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                 return self._edit_components(qs, True)
             if parsed.path == "/__html_save":
                 return self._html_save(qs)
+            if parsed.path == "/__fs_stamps":
+                return self._fs_stamps(qs)
             if parsed.path == "/__starred_prototypes/toggle":
                 return self._starred_prototypes_toggle(qs)
             if parsed.path == "/__thumbnail_prototype/set":
@@ -34722,6 +34724,43 @@ class H(http.server.SimpleHTTPRequestHandler):
         if not project_root:
             raise ValueError("relative path needs a project")
         return _safe_join(project_root, raw), project_root
+
+    def _fs_stamps(self, qs):
+        """POST /__fs_stamps {paths: [<url path>, ...]} - a stamp (modified
+        time and size) per path, null for a path that is not a file. Paths
+        resolve the way a GET of them would, so the frame cache can tell
+        whether any file a page loaded has changed, in one request. The
+        token "@components" names the project's component library, which is
+        written into every served page."""
+        try:
+            project_root = resolve_project_root(qs, require_explicit=True)
+            body = self._read_json_body(max_bytes=1024 * 1024)
+        except ValueError as e:
+            return self._reply(400, {"error": str(e)})
+        paths = body.get("paths") if isinstance(body, dict) else None
+        if not isinstance(paths, list) or len(paths) > 5000:
+            return self._reply(400, {"error": "paths must be a list of at most 5000 entries"})
+        project = _qs_get(qs, "project") or ""
+        suffix = "?project=" + urllib.parse.quote(project) if project else ""
+        stamps = {}
+        for raw in paths:
+            if not isinstance(raw, str) or not raw:
+                continue
+            stamp = None
+            try:
+                if raw == "@components":
+                    full = os.path.join(project_root, "editor", "components.json")
+                else:
+                    full = self.translate_path(urllib.parse.quote(raw) + suffix)
+                    if os.path.isdir(full):
+                        full = os.path.join(full, "index.html")
+                st = os.stat(full)
+                if not os.path.isdir(full):
+                    stamp = "%d-%d" % (st.st_mtime_ns, st.st_size)
+            except (OSError, ValueError):
+                stamp = None
+            stamps[raw] = stamp
+        return self._reply(200, {"ok": True, "stamps": stamps})
 
     def _fs_list(self, qs):
         """GET /__fs_list?root=<rel-or-abs> - immediate children (files + dirs).

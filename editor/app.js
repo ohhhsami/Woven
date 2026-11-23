@@ -59024,7 +59024,8 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
           // The authoring copy is on its way in: a second isolate before it
           // lands would restart the load.
           if (ifr.__thIsolateAt && Date.now() - ifr.__thIsolateAt < 4000) return;
-          if (WovenEdit.isolate(ifr, sourcePath, apiUrl)) { ifr.__thIsolateAt = Date.now(); return; }
+          const loaded = wfFrameCacheBefore(ifr);
+          if (WovenEdit.isolate(ifr, sourcePath, apiUrl)) { ifr.__thIsolateAt = Date.now(); wfFrameCacheKeep(ifr, loaded); return; }
           const teardown = installPickOverlay(ifr, (el) => {
             // Re-point refs to the iframe the user JUST clicked into.
             // This is what makes paste route to the right destination
@@ -86009,6 +86010,36 @@ const wfIsBackKey = (e) => e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey &
 // still landing left the second reload bare.
 // A veil never outlives this: a page that never finishes must not stay covered.
 const VEIL_CAP_MS = 10000;
+
+/* Frame cache (editor/proto-cache.js). A prototype frame's authoring copy is
+   kept with a stamp of every file its live page loaded. The next mount shows
+   the kept copy at once when those files are unchanged, so opening a canvas
+   does not load, replay and settle every frame again. The frame's node hangs
+   `__wfCache` on its iframe: { key(), ok, deps }. `deps` is the set of project
+   paths the shown copy was built from; a change to any other file leaves the
+   frame alone. */
+function wfFrameCachePaths(deps) {
+  return new Set((deps || []).filter(p => p[0] === "/").map(p => p.replace(/^\/+/, "")).map(p => p.endsWith("/") ? p + "index.html" : p));
+}
+// Before the live page is swapped for its copy: the files it loaded, or null
+// when this copy must not be kept (a frame with no cache, a replay that
+// missed, edits that did not match the page).
+function wfFrameCacheBefore(ifr) {
+  const c = ifr && ifr.__wfCache;
+  if (!c || !c.ok || !window.WovenFrameCache) return null;
+  try {
+    const win = ifr.contentWindow;
+    if (ifr.hasAttribute("srcdoc") || (win.__wovenEditConflicts || []).length) return null;
+    return WovenFrameCache.deps(win);
+  } catch { return null; }
+}
+// After isolate() made the copy: remember what it was built from, and keep it.
+function wfFrameCacheKeep(ifr, deps) {
+  const c = ifr && ifr.__wfCache;
+  if (!c || !deps || !ifr.__wovenCopy) return;
+  c.deps = wfFrameCachePaths(deps);
+  try { WovenFrameCache.put(c.key(), ifr.getAttribute("srcdoc") || "", ifr.__wovenCopy.anims, deps, apiUrl); } catch {}
+}
 function useFrameVeil(frameRef, blockRef) {
   const ghostRef = useRef(null);      // { el, ready, timer, gone }
   const genRef = useRef(0);
@@ -86131,6 +86162,12 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
   const iframeSrc = useMemo(
     () => nonce === 0 ? initialSrc : protoUrlWithNonce(protoPinUrl(protoFramePin(nodeRef.current), branch), nonce),
     [nonce, initialSrc, branch]);
+  // Frame cache: each mount first looks for a kept copy of the pin. Until the
+  // look ends the frame has no `src`; a hit sets `srcdoc` by hand and `src`
+  // stays unset (goPin sets it when the live page is wanted), a miss lets
+  // React set `src` and the live page loads as before.
+  const [cacheLook, setCacheLook] = useState({ nonce: -1, miss: false });
+  const cacheMiss = cacheLook.nonce === nonce && cacheLook.miss;
 
   // Bump the nonce when a Phase-4 Run writes new bytes to one of this
   // prototype's exposed assets. The iframe's React `key` derives from the
@@ -86242,6 +86279,13 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
         return false;
       });
       if (!hit) return;
+      // A frame at rest shows a copy built from a known set of files. A
+      // change to any other file cannot change that screen, so the frame is
+      // left alone (its kept copy stays good too).
+      try {
+        const built = !playingRef.current && ifr && ifr.__wfCache && ifr.__wfCache.deps;
+        if (built && ifr.hasAttribute("srcdoc") && !paths.some(p => typeof p === "string" && built.has(p.replace(/^\/+/, "")))) return;
+      } catch {}
       // Never yank the document out from under an ACTIVE editing
       // session. If pick-mode is on for this node, or the user has staged
       // inspector edits pending on it, a reload would wipe their in-memory
@@ -86797,8 +86841,45 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
   const [replayMiss, setReplayMiss] = useState(null);
   const setIframeEl = useCallback((el) => {
     iframeRef.current = el;
-    if (el && el.__wfHold === undefined) { el.__wfHold = true; pinLoadRef.current = true; }
+    if (el && el.__wfHold === undefined) {
+      el.__wfHold = true; pinLoadRef.current = true;
+      el.__wfCache = { key: () => cacheKeyRef.current(), ok: true, deps: null };
+    }
   }, []);
+  const cacheKeyRef = useRef(null);
+  cacheKeyRef.current = () => {
+    const n = nodeRef.current, vp = n.viewport || {};
+    return WovenFrameCache.key(activeProjectId(), [branch, protoFramePin(n) || null], [vp.w || 1440, vp.h || 900]);
+  };
+  useEffect(() => {
+    if (!lodLive) return;
+    const f = iframeRef.current;
+    let cancelled = false;
+    const miss = () => { if (!cancelled) setCacheLook({ nonce, miss: true }); };
+    const cache = window.WovenFrameCache;
+    if (!f || !cache || !cache.available() || !window.WovenSteps || playingRef.current) { miss(); return; }
+    // Unsaved edits of this screen wait in browser storage: the live load
+    // brings them back, a kept copy would not.
+    const pin = protoFramePin(nodeRef.current);
+    let page = pin && pin.pathname ? pin.pathname.replace(/^\/+/, "") : "source/" + branch + "/";
+    if (page.endsWith("/")) page += "index.html";
+    if (WovenEdit.hasDraft(page, apiUrl, protoPinView(nodeRef.current.lockedState))) { miss(); return; }
+    cache.get(cacheKeyRef.current(), apiUrl).then((kept) => {
+      if (cancelled || iframeRef.current !== f) return;
+      if (!kept || playingRef.current || f.hasAttribute("srcdoc") || f.getAttribute("src")) { miss(); return; }
+      f.addEventListener("load", () => {
+        let copy = false;
+        try { copy = !!f.contentDocument.querySelector('meta[name="woven-authoring"]'); } catch {}
+        if (!copy || iframeRef.current !== f || playingRef.current) return;
+        WovenEdit.revive(f, kept.anims);
+        f.__wfCache.deps = wfFrameCachePaths(kept.deps);
+        f.__wfHold = false;
+        window.dispatchEvent(new Event("th:pick-hosts-changed"));
+      }, { once: true });
+      f.setAttribute("srcdoc", kept.html);
+    }, miss);
+    return () => { cancelled = true; };
+  }, [nonce, lodLive]);
   useEffect(() => {
     const f = iframeRef.current;
     if (!f || !window.WovenSteps) { if (f) f.__wfHold = false; return; }
@@ -86831,6 +86912,7 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
       }
       if (doc.__wfArrived) return;
       doc.__wfArrived = true;
+      if (f.__wfCache) { f.__wfCache.ok = true; f.__wfCache.deps = null; }   // a live page: its copy is taken again
       const my = ++token;
       dropRecorder();
       const pinned = nodeRef.current.lockedState || null;
@@ -86876,6 +86958,7 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
         if (replayingRef.current === doc) replayingRef.current = null;
         if (my !== token || f.contentDocument !== doc) return;
         setReplayMiss(res.ok || res.left ? null : { done: res.done, total: res.total });
+        if (f.__wfCache && !(res.ok || res.left)) f.__wfCache.ok = false;   // not the pinned screen: never kept
         if (playingRef.current) {
           if (early && recorderRef.current === early) early.setSeed(steps.slice(0, res.done));
           else startRecording(steps.slice(0, res.done));
@@ -87642,7 +87725,7 @@ function WorkflowPrototypeNode({ node, zoom, orphaned, selected, onSelect, onMov
               className="workflow-node-iframe"
               data-prototype-id=${node.id}
               data-woven-view=${protoPinView(node.lockedState) || undefined}
-              src=${lodLive ? iframeSrc : undefined}
+              src=${lodLive && cacheMiss ? iframeSrc : undefined}
               title=${"Prototype: " + branch}
               style=${{
                 width:  vw + "px",

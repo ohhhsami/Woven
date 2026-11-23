@@ -226,8 +226,23 @@
       const loaded = frame.contentDocument;
       if (loaded?.querySelector('meta[name="woven-authoring"]')) hydrate(loaded, taken && taken.anims, true);
     }, { once: true });
+    // For the frame cache: a copy taken from the live page (not a draft, not
+    // a seed) can be kept and shown again without loading the page.
+    frame.__wovenCopy = taken ? { anims: taken.anims } : null;
     frame.setAttribute('srcdoc', '<!doctype html>' + parsed.documentElement.outerHTML);
     return true;
+  }
+  // An authoring copy put into a frame from the frame cache: finish it the
+  // way isolate() finishes a fresh one.
+  function revive(frame, anims) {
+    try {
+      const doc = frame.contentDocument;
+      if (doc?.querySelector('meta[name="woven-authoring"]')) hydrate(doc, anims || null, true);
+    } catch {}
+  }
+  // Unsaved edits of this page and view wait in browser storage.
+  function hasDraft(path, apiUrl, view) {
+    try { return !!root.localStorage?.getItem(draftKey(apiUrl('/' + path) + (view ? '#view=' + view : ''))); } catch { return false; }
   }
   function release(frame) {
     if (!frame.hasAttribute('srcdoc') || !frame.contentDocument?.querySelector('meta[name="woven-authoring"]')) return;
@@ -787,6 +802,6 @@
   root.WovenEdit = { ID, uid, identify, selector, cleanClone, isTextInput, copy, setClipboard, readResponse,
     retry: doc => !docs.get(doc)?.baselineReady ? docs.get(doc)?.retry?.() : Promise.resolve(),
     getClipboard: () => clipboard, paste, applyStyles, styleErrors, sizing, sizeMode, dimension, sizingNote, OVERFLOW, overflowMode, overflowNote, move, variables, modes, bind, stage, save, digest,
-    state: doc => docs.get(doc), serialize, capture, liveUrl, restore, sourcePath, isolate, ghost, release, history, discard, forget, readSource, download, reload };
+    state: doc => docs.get(doc), serialize, capture, liveUrl, restore, sourcePath, isolate, revive, hasDraft, ghost, release, history, discard, forget, readSource, download, reload };
   if (typeof module !== "undefined") module.exports = root.WovenEdit;
 })(typeof window !== "undefined" ? window : globalThis);
