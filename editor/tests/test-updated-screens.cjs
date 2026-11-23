@@ -410,6 +410,23 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
     assert.deepEqual(swapped.notes, ['Only a manager may open this view.']);
     assert.deepEqual(swapped.types, ['arrow', 'shape', 'sticky']);
 
+    // 7c. Deleting the section takes everything in it: the frame, the
+    // post-it, the box and the line (a line has no x / w of its own).
+    await wait(900);
+    await page.evaluate((id) => {
+      const el = document.querySelector('.workflow-canvas [data-node-id="' + id + '"]');
+      const key = Object.keys(el).find(k => k.startsWith('__reactFiber$'));
+      for (let f = el[key]; f; f = f.return) {
+        const p = f.memoizedProps;
+        if (p && typeof p.onRemove === 'function') { p.onRemove(id); return; }
+        if (p && typeof p.onDelete === 'function') { p.onDelete(id); return; }
+      }
+      throw new Error('no remove handler on the section');
+    }, swapped.section);
+    await page.waitForFunction((id) => !window.fixtureData.nodes.some(n => n.id === id), swapped.section, { timeout: 5000 });
+    const left = await page.evaluate(() => window.fixtureData.wb.filter(it => /^wp[nbl]/.test(it.id)).map(it => it.type));
+    assert.deepEqual(left, [], 'a deleted section takes its lines, boxes and post-its');
+
     // 8. Canvas post-update off: nothing is added, and Annotate goes off with it.
     await page.evaluate(() => saveCanvasPost({ on: false, annotate: true }));
     assert.deepEqual(await page.evaluate(() => loadCanvasPost()), { on: false, annotate: false });

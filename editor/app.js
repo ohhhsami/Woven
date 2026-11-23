@@ -56904,21 +56904,18 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
       // nodes bound via `.cell.tableId`. A SECTION owns everything whose
       // CENTER sits inside its frame - the SAME membership rule its connector
       // bundle and group-drag already use (workflowSectionContainedNodes) -
-      // plus the wb annotation items inside the rect. (Sections don't nest, so
+      // plus the wb items it holds (workflowFrameContents). (Sections don't nest, so
       // a contained section/table node is left alone, per that helper.)
       if (target.kind === "table") {
         for (const n of allNodes) if (n && n.cell && n.cell.tableId === nid) removedIds.add(n.id);
         for (const it of wbAll) if (it && it.cell && it.cell.tableId === nid) removedWbIds.add(it.id);
       } else if (target.kind === "section") {
         for (const cn of workflowSectionContainedNodes(target, allNodes)) removedIds.add(cn.id);
-        const x0 = target.x, y0 = target.y;
-        const x1 = x0 + (target.w || 880), y1 = y0 + (target.h || 560);
-        for (const it of wbAll) {
-          if (!it) continue;
-          const cx = (it.x || 0) + (it.w || 0) / 2;
-          const cy = (it.y || 0) + (it.h || 0) / 2;
-          if (cx >= x0 && cx <= x1 && cy >= y0 && cy <= y1) removedWbIds.add(it.id);
-        }
+        // The whiteboard side uses the shared contents rule (binding first,
+        // else the center of the item's real box): a line has no x / w of its
+        // own, so a center worked out from those never fell inside the frame
+        // and every line was left behind.
+        for (const id of workflowFrameContents(target, allNodes, wbAll).wbIds) removedWbIds.add(id);
       }
 
       // Cascade: any removed node's bound assets go too (covers a contained
