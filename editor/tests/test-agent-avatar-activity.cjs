@@ -162,6 +162,27 @@ const SHOT = process.env.AVATAR_SHOT || '';
     await page.waitForFunction((s) => document.querySelector(s).dataset.kind === '', floater, { timeout: 8000 });
     assert.equal(await page.locator('.aab-mini').count(), 0);
 
+    // 5b. A selected node is taller (its bar above, its strip below): the
+    //     edit outline takes that whole box, and goes back when deselected.
+    const outline = () => page.evaluate(() => {
+      const o = document.querySelector('.workflow-agent-edit').getBoundingClientRect();
+      const n = document.querySelector('.workflow-node[data-node-id="proto-one"]').getBoundingClientRect();
+      const bar = document.querySelector('.workflow-node[data-node-id="proto-one"] > .workflow-node-bar').getBoundingClientRect();
+      return { above: Math.round(n.top - o.top), below: Math.round(o.bottom - n.bottom), bar: Math.round(bar.height), barTop: Math.round(n.top - bar.top) };
+    });
+    const rest = await outline();
+    assert.ok(rest.above <= 3 && rest.below <= 3, 'at rest the outline is the node box: ' + JSON.stringify(rest));
+    await page.locator('.workflow-node[data-node-id="proto-one"]').click({ position: { x: 200, y: 120 } });
+    await page.waitForFunction(() => document.querySelector('.workflow-node[data-node-id="proto-one"]').dataset.selected === 'true');
+    await wait(400);
+    const picked = await outline();
+    assert.ok(picked.barTop > 10 && Math.abs(picked.above - picked.barTop) <= 3, 'selected: the outline covers the bar above the node: ' + JSON.stringify(picked));
+    if (SHOT) await page.screenshot({ path: SHOT + '-selected.png', clip: { x: 200, y: 250, width: 700, height: 500 } });
+    await page.keyboard.press('Escape');
+    await wait(400);
+    const back = await outline();
+    assert.ok(back.above <= 3, 'deselected: back to the node box: ' + JSON.stringify(back));
+
     // 6. The turn ends: the small avatars leave with it.
     runs = [run({ touchedPaths: touched, activity: { kind: 'delegate', subs: [sub('a1', 'ds-guardian', 'ds')] } })];
     await page.waitForFunction(() => document.querySelectorAll('.aab-mini').length === 1, null, { timeout: 8000 });

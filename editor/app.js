@@ -69739,7 +69739,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
                 projectId=${activeProjectId()}
               />
             `)}
-            <${WorkflowAgentBadgeLayer} nodes=${data.nodes || []} zoom=${zoom} pan=${pan} wrapRef=${wrapRef} tetherHost=${agentTetherRef} chatBusy=${chatBusy} activeProto=${data?.meta?.activePrototype || ""} workingPaths=${workingPaths} />
+            <${WorkflowAgentBadgeLayer} nodes=${data.nodes || []} zoom=${zoom} pan=${pan} wrapRef=${wrapRef} tetherHost=${agentTetherRef} chatBusy=${chatBusy} activeProto=${data?.meta?.activePrototype || ""} workingPaths=${workingPaths} selectedIds=${selectedNodeIds} />
             ${/* Gated on the Layers panel being VISIBLE, not merely remembered.
                 This is a position:fixed body portal, so on leftPanel alone it
                 floated over the prototype viewer in Preview (same leak as the
@@ -112556,7 +112556,7 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, members, invZoom, zoom, pan, 
 // badges stack above the cards. pointer-events:none - pure decoration.
 // The avatar, its card and its motion are sized in canvas units: they zoom
 // with the board, as the nodes do.
-function WorkflowAgentBadgeLayer({ nodes, zoom, pan, wrapRef, tetherHost, chatBusy, activeProto, workingPaths }) {
+function WorkflowAgentBadgeLayer({ nodes, zoom, pan, wrapRef, tetherHost, chatBusy, activeProto, workingPaths, selectedIds }) {
   const list = nodes || [];
   _wfBoardNodes = list;
   const invZoom = 1;
@@ -112603,6 +112603,34 @@ function WorkflowAgentBadgeLayer({ nodes, zoom, pan, wrapRef, tetherHost, chatBu
   const soleAct = _wfRunActs.size === 1 && !liveEntries.some(e => String(e.id).startsWith("run:")) ? [..._wfRunActs.values()][0] : null;
   for (const e of liveEntries) e.activity = String(e.id).startsWith("run:") ? (_wfRunActs.get(String(e.id).slice(4)) || null) : soleAct;
   const liveIds = new Set(liveEntries.map(e => e.id));
+
+  // A selected node is taller than its box: its bar floats above it and its
+  // strip below it (the selection ring spans all three). The edit outline
+  // takes that whole box, read from the real elements: { id: [above, below] }
+  // in canvas units. Read after a render, never per frame.
+  const [grown, setGrown] = useState({});
+  const selKey = editing.filter(r => selectedIds && selectedIds.has && selectedIds.has(r.id)).map(r => r.id).join("|");
+  useEffect(() => {
+    const wrap = wrapRef && wrapRef.current, z = zoom || 1, next = {};
+    if (wrap) for (const id of (selKey ? selKey.split("|") : [])) {
+      const el = wrap.querySelector(`[data-node-id="${CSS.escape(id)}"]`);
+      if (!el) continue;
+      const box = el.getBoundingClientRect();
+      let top = box.top, bottom = box.bottom;
+      for (const part of el.querySelectorAll(":scope > .workflow-node-bar, .workflow-node-asset-versions, .workflow-node-asset-chrome-bottom")) {
+        const r = part.getBoundingClientRect();
+        if (!r.height || getComputedStyle(part).visibility === "hidden") continue;
+        top = Math.min(top, r.top); bottom = Math.max(bottom, r.bottom);
+      }
+      const up = Math.round((box.top - top) / z), down = Math.round((bottom - box.bottom) / z);
+      if (up > 0 || down > 0) next[id] = [up, down];
+    }
+    setGrown(prev => JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
+  });
+  for (const r of editing) {
+    const g = grown[r.id];
+    if (g && selectedIds && selectedIds.has && selectedIds.has(r.id)) { r.ny -= g[0]; r.h += g[0] + g[1]; }
+  }
 
   // Keep a badge mounted for a beat AFTER its run ends so it can play the
   // farewell (^_^ wave → vanish → particles). The badge calls onExited when
