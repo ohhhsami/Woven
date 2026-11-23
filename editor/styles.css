@@ -14553,8 +14553,9 @@ body:not([data-wf-no-simplify]) .workflow-node-fmttext[data-quiet="bare"]:not(:h
 .aab-trail {            /* tether LINE; fills the behind tether wrap */
   position: absolute; inset: 0; width: 100%; height: 100%;
 }
-.aab-front {            /* comet trail + particles; in the FRONT badge box, sized per frame */
+.aab-front {            /* comet trail + particles; a small box that follows the avatar */
   position: absolute; pointer-events: none;
+  will-change: transform;
 }
 .aab-floater {          /* diamonds + face; rAF translates it around the edge */
   position: absolute; left: 0; top: 0;
