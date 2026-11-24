@@ -37856,6 +37856,13 @@ const _DEPRECATED_MODEL_MIGRATIONS = {
   "dall-e-2":                                              "gpt-image-2",
   "dall-e-3":                                              "gpt-image-2",
   "gpt-image-1":                                           "gpt-image-2",
+  // OpenAI text - o4-mini is shut down; o3 and the gpt-5 trio shut down
+  // Dec 11, 2026. Replacements are the ones OpenAI names for each.
+  "o4-mini":                                               "gpt-5.6-terra",
+  "o3":                                                    "gpt-6.1-sol",
+  "gpt-5":                                                 "gpt-6.1-sol",
+  "gpt-5-mini":                                            "gpt-6.1-terra",
+  "gpt-5-nano":                                            "gpt-6-luna",
   // Anthropic - dated aliases → undated current (the dated ones still
   // respond for now but the un-dated ID is what the catalog ships)
   "claude-sonnet-4-5-20250929":                            "claude-sonnet-4-6",
@@ -114907,8 +114914,9 @@ const RUNTIME_NAMES = { claude: "Claude", codex: "Codex", opencode: "OpenCode", 
 // The current Claude models, so the dropdowns offer them before the media
 // catalog lists them.
 const RUNTIME_KNOWN_MODELS = { claude: [
-  { id: "claude-opus-5-5", label: "Claude Opus 5.5" }, { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
-  { id: "claude-haiku-5-5", label: "Claude Haiku 5.5" }, { id: "claude-haiku-4-5", label: "Claude Haiku 4.5" },
+  { id: "claude-fable-5-2", label: "Claude Fable 5.2" }, { id: "claude-opus-5-5", label: "Claude Opus 5.5" },
+  { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" }, { id: "claude-haiku-5-5", label: "Claude Haiku 5.5" },
+  { id: "claude-haiku-4-5", label: "Claude Haiku 4.5" },
 ] };
 // A model by name: a known label, else "claude-sonnet-5-5" read as "Claude Sonnet 5.5", else the ID.
 function modelName(id, label) {

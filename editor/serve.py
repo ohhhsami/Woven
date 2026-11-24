@@ -28339,9 +28339,9 @@ class H(http.server.SimpleHTTPRequestHandler):
         # an API key. Without this, picking "Codex CLI default" + having an
         # OpenAI key would forward "codex-default" to the API and fail.
         _CLI_DEFAULT_MODELS = {
-            ("openai", "codex-default"):  "gpt-5",
-            ("openai", "cli-default"):    "gpt-5",
-            ("openai", "default"):        "gpt-5",
+            ("openai", "codex-default"):  "gpt-6.1-sol",
+            ("openai", "cli-default"):    "gpt-6.1-sol",
+            ("openai", "default"):        "gpt-6.1-sol",
             ("anthropic", "claude-default"): "claude-opus-4-8",
             ("anthropic", "cli-default"):    "claude-opus-4-8",
             ("anthropic", "default"):        "claude-opus-4-8",

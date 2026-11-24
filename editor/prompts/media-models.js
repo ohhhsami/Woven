@@ -275,36 +275,42 @@
   ];
 
   // Text models for the LLM / describe skills. Both OpenAI + Anthropic share
-  // /__llm_run dispatch; daemon picks renderer by `provider`. Refreshed June
-  // 2026 with current Anthropic flagship IDs (Opus 4.8 · Sonnet 5 · Haiku 4.5).
-  // Sonnet 4.5 + Haiku 4.5 (2025-09 / 2025-10 dated) still respond via the
-  // dated alias but show up as legacy.
+  // /__llm_run dispatch; daemon picks renderer by `provider`. Current rows
+  // first per provider, then prior generations that still respond. IDs the
+  // provider has shut down (or is about to) leave this list and get a row in
+  // _DEPRECATED_MODEL_MIGRATIONS (app.js) so saved nodes resolve to a live ID.
   const TEXT_MODELS = [
     // v3.5 - CLI default sentinels. When picked, the daemon doesn't pass
     // --model and the CLI uses whatever it's configured for (matches the
     // user's `codex login` / `claude login` settings). Both rows show up
     // at the top of their provider's filter so they're easy to find.
     { id: "codex-default",   provider: "openai",    label: "Codex CLI default", hint: "OpenAI · uses Codex CLI's own default model", caps: ["text"],           integrated: true, cliOnly: true },
-    { id: "gpt-5.6-sol",     provider: "openai",    label: "gpt-5.6-sol",       hint: "OpenAI · current flagship (alias: gpt-5.6)", caps: ["text", "vision"], integrated: true, default: true },
-    { id: "gpt-5.6-terra",   provider: "openai",    label: "gpt-5.6-terra",     hint: "OpenAI · balanced mid-tier",  caps: ["text", "vision"], integrated: true },
-    { id: "gpt-5.6-luna",    provider: "openai",    label: "gpt-5.6-luna",      hint: "OpenAI · fast + cheap",       caps: ["text", "vision"], integrated: true },
-    { id: "gpt-5",           provider: "openai",    label: "gpt-5",             hint: "OpenAI · prior flagship",     caps: ["text", "vision"], integrated: true },
-    { id: "gpt-5-mini",      provider: "openai",    label: "gpt-5-mini",        hint: "OpenAI · prior gen · fast",   caps: ["text", "vision"], integrated: true },
-    { id: "gpt-5-nano",      provider: "openai",    label: "gpt-5-nano",        hint: "OpenAI · ultra-light",        caps: ["text"],           integrated: true },
-    { id: "o3",              provider: "openai",    label: "o3",                hint: "OpenAI · reasoning flagship", caps: ["text"],           integrated: true },
-    { id: "o4-mini",         provider: "openai",    label: "o4-mini",           hint: "OpenAI · reasoning · fast",   caps: ["text"],           integrated: true },
-    { id: "gpt-4.1",         provider: "openai",    label: "gpt-4.1",           hint: "OpenAI · prior flagship",     caps: ["text"],           integrated: true },
-    { id: "gpt-4.1-mini",    provider: "openai",    label: "gpt-4.1-mini",      hint: "OpenAI · prior generation",   caps: ["text"],           integrated: true },
-    { id: "gpt-4o",          provider: "openai",    label: "gpt-4o",            hint: "OpenAI · vision-capable",     caps: ["text", "vision"], integrated: true },
-    { id: "gpt-4o-mini",     provider: "openai",    label: "gpt-4o-mini",       hint: "OpenAI · legacy fast + cheap",caps: ["text", "vision"], integrated: true },
+    { id: "gpt-6.2-astra",   provider: "openai",    label: "gpt-6.2-astra",     hint: "OpenAI · frontier",           caps: ["text", "vision"], integrated: true },
+    { id: "gpt-6.2-sol",     provider: "openai",    label: "gpt-6.2-sol",       hint: "OpenAI · current flagship",   caps: ["text", "vision"], integrated: true },
+    { id: "gpt-6.1-sol",     provider: "openai",    label: "gpt-6.1-sol",       hint: "OpenAI · prior flagship",     caps: ["text", "vision"], integrated: true },
+    { id: "gpt-6.1-terra",   provider: "openai",    label: "gpt-6.1-terra",     hint: "OpenAI · balanced mid-tier",  caps: ["text", "vision"], integrated: true },
+    { id: "gpt-6-luna",      provider: "openai",    label: "gpt-6-luna",        hint: "OpenAI · fast + cheap",       caps: ["text", "vision"], integrated: true },
+    { id: "gpt-5.6-sol",     provider: "openai",    label: "gpt-5.6-sol",       hint: "OpenAI · prior gen flagship (alias: gpt-5.6)", caps: ["text", "vision"], integrated: true, default: true },
+    { id: "gpt-5.6-terra",   provider: "openai",    label: "gpt-5.6-terra",     hint: "OpenAI · prior gen mid-tier", caps: ["text", "vision"], integrated: true },
+    { id: "gpt-5.6-luna",    provider: "openai",    label: "gpt-5.6-luna",      hint: "OpenAI · prior gen · fast",   caps: ["text", "vision"], integrated: true },
+    { id: "gpt-4.1",         provider: "openai",    label: "gpt-4.1",           hint: "OpenAI · legacy · retires Jan 2027", caps: ["text"],           integrated: true },
+    { id: "gpt-4.1-mini",    provider: "openai",    label: "gpt-4.1-mini",      hint: "OpenAI · legacy · retires Jan 2027", caps: ["text"],           integrated: true },
+    { id: "gpt-4o",          provider: "openai",    label: "gpt-4o",            hint: "OpenAI · legacy · retires Jan 2027", caps: ["text", "vision"], integrated: true },
+    { id: "gpt-4o-mini",     provider: "openai",    label: "gpt-4o-mini",       hint: "OpenAI · legacy · retires Jan 2027", caps: ["text", "vision"], integrated: true },
     { id: "claude-default",        provider: "anthropic", label: "Claude CLI default", hint: "Anthropic · uses Claude CLI's own default model", caps: ["text"], integrated: true, cliOnly: true },
-    { id: "claude-fable-5",        provider: "anthropic", label: "claude-fable-5",     hint: "Anthropic · Mythos-class frontier", caps: ["text", "vision"], integrated: true },
-    { id: "claude-opus-4-8",       provider: "anthropic", label: "claude-opus-4.8",    hint: "Anthropic · top reasoning",   caps: ["text", "vision"], integrated: true },
+    { id: "claude-fable-5-2",      provider: "anthropic", label: "claude-fable-5.2",   hint: "Anthropic · most capable",    caps: ["text", "vision"], integrated: true },
+    { id: "claude-opus-5-5",       provider: "anthropic", label: "claude-opus-5.5",    hint: "Anthropic · current opus",    caps: ["text", "vision"], integrated: true },
+    { id: "claude-sonnet-5-5",     provider: "anthropic", label: "claude-sonnet-5.5",  hint: "Anthropic · current sonnet",  caps: ["text", "vision"], integrated: true },
+    { id: "claude-haiku-5-5",      provider: "anthropic", label: "claude-haiku-5.5",   hint: "Anthropic · fast + cheap",    caps: ["text", "vision"], integrated: true },
+    { id: "claude-fable-5-1",      provider: "anthropic", label: "claude-fable-5.1",   hint: "Anthropic · prior fable",     caps: ["text", "vision"], integrated: true },
+    { id: "claude-fable-5",        provider: "anthropic", label: "claude-fable-5",     hint: "Anthropic · prior fable",     caps: ["text", "vision"], integrated: true },
+    { id: "claude-opus-5",         provider: "anthropic", label: "claude-opus-5",      hint: "Anthropic · prior opus",      caps: ["text", "vision"], integrated: true },
+    { id: "claude-opus-4-8",       provider: "anthropic", label: "claude-opus-4.8",    hint: "Anthropic · prior opus",      caps: ["text", "vision"], integrated: true },
     { id: "claude-opus-4-7",       provider: "anthropic", label: "claude-opus-4.7",    hint: "Anthropic · prior opus",      caps: ["text", "vision"], integrated: true },
-    { id: "claude-opus-4-6",       provider: "anthropic", label: "claude-opus-4.6",    hint: "Anthropic · 1M context",      caps: ["text", "vision"], integrated: true },
-    { id: "claude-sonnet-5",       provider: "anthropic", label: "claude-sonnet-5",    hint: "Anthropic · current sonnet",  caps: ["text", "vision"], integrated: true },
+    { id: "claude-opus-4-6",       provider: "anthropic", label: "claude-opus-4.6",    hint: "Anthropic · prior opus",      caps: ["text", "vision"], integrated: true },
+    { id: "claude-sonnet-5",       provider: "anthropic", label: "claude-sonnet-5",    hint: "Anthropic · prior sonnet",    caps: ["text", "vision"], integrated: true },
     { id: "claude-sonnet-4-6",     provider: "anthropic", label: "claude-sonnet-4.6",  hint: "Anthropic · prior sonnet",    caps: ["text", "vision"], integrated: true },
-    { id: "claude-haiku-4-5",      provider: "anthropic", label: "claude-haiku-4.5",   hint: "Anthropic · fast + cheap",    caps: ["text", "vision"], integrated: true },
+    { id: "claude-haiku-4-5",      provider: "anthropic", label: "claude-haiku-4.5",   hint: "Anthropic · prior haiku",     caps: ["text", "vision"], integrated: true },
     // opencode (sst/opencode) is a third agent CLI. It's multi-provider and
     // manages its own auth + default model, so it's a cliOnly sentinel like the
     // codex/claude defaults: when picked, the daemon spawns `opencode run` and
