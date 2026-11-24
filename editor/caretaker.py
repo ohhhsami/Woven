@@ -198,6 +198,9 @@ SOURCES_PER_RUN = 6
 SAMPLES_FIRST = 6
 SAMPLES_MAX = 9
 MORE_TAKES = 3
+# Families whose point is movement: a draft there needs at least one sample
+# that moves (a video, or a YouTube, Vimeo or X post), not only stills.
+MOVING_FAMILIES = ("motion", "shader")
 SLUG_OK = re.compile(r"^[a-z0-9][a-z0-9-]{2,90}$")
 BRIEF_MAX = 4000
 IMAGE_WAIT_S = 100
@@ -1463,7 +1466,9 @@ def create_proposal(run_key: str, body: dict) -> dict:
     _bump_run(run_key, "proposals")
     return {"ok": True, "id": pid, "status": "draft", "images": prop["images"],
             "next": "add real captures with POST /__caretaker/media, draw each image in `images` with POST "
-                    "/__caretaker/image, and add takes (src \"new\") until it has 4 to %d samples" % SAMPLES_FIRST}
+                    "/__caretaker/image, and add takes (src \"new\") until it has 4 to %d samples%s" % (
+                        SAMPLES_FIRST, (". " + NEEDS_MOVING[0].upper() + NEEDS_MOVING[1:])
+                        if family in MOVING_FAMILIES else "")}
 
 
 def revise_proposal(pid: str, body: dict) -> dict:
@@ -1868,6 +1873,20 @@ def _sample_key(img: dict) -> str:
     return img.get("src") or img.get("embed") or ""
 
 
+def _moves(img: dict) -> bool:
+    """A sample that plays on the board: a video, or an embedded post."""
+    return img.get("type") in ("video", "embed")
+
+
+def _needs_moving(prop: dict) -> bool:
+    """A draft in a family about movement that has only stills so far."""
+    return prop.get("family") in MOVING_FAMILIES and not any(_moves(i) for i in prop.get("images") or [])
+
+
+NEEDS_MOVING = ("this draft is about movement and has only stills: add a video of it (`url` of the video file, "
+                "or of a YouTube, Vimeo or X post)")
+
+
 def _sample_room(prop: dict, run: dict, run_key: str) -> None:
     """A run may add samples to its own drafts (up to SAMPLES_FIRST), or, as
     a "more" run, up to MORE_TAKES to the one find it was started for."""
@@ -1911,10 +1930,30 @@ def add_media(run_key: str, body: dict) -> dict:
     n = next(k for k in range(1, 100) if not any(t and t.startswith("cap-%d." % k) for t in taken))
     item = {"reason": caption, "source": source[:500], "kind": "capture"}
 
-    def still(data):
+    def same_bytes(img, data):
+        path = os.path.join(folder, img.get("src") or "")
+        try:
+            if not img.get("src") or os.path.getsize(path) != len(data):
+                return False
+            with open(path, "rb") as f:
+                return f.read() == data
+        except OSError:
+            return False
+
+    doubles = []   # stills of the piece a moving sample now shows
+
+    def still(data, moving=False):
         ext = _media.sniff(data)
         if ext not in _media.IMAGE_TYPES or len(data) > SAMPLE_MAX_BYTES:
             raise ValueError("a still must be a picture under %d MB" % (SAMPLE_MAX_BYTES // (1024 * 1024)))
+        for i in prop.get("images") or []:
+            if i.get("kind") != "capture" or not same_bytes(i, data):
+                continue
+            if moving and not _moves(i):
+                doubles.append(i.get("src"))
+            elif not moving and _moves(i):
+                raise ValueError("that picture is the still of a post already on this draft: the post shows it "
+                                 "moving, so no still is needed. Capture a different piece")
         name = "cap-%d%s" % (n, ext)
         with open(os.path.join(folder, name), "wb") as f:
             f.write(data)
@@ -1925,10 +1964,10 @@ def add_media(run_key: str, body: dict) -> dict:
         item.update(type="embed", embed=emb["embed"], src="")
         if body.get("posterPath"):
             with open(_scratch_path(body["posterPath"]), "rb") as f:
-                item["src"] = still(f.read(SAMPLE_MAX_BYTES + 1))
+                item["src"] = still(f.read(SAMPLE_MAX_BYTES + 1), moving=True)
         elif emb["thumb"]:
             try:
-                item["src"] = still(S._taste._fetch(emb["thumb"])[0])
+                item["src"] = still(S._taste._fetch(emb["thumb"])[0], moving=True)
             except Exception:
                 pass
     else:
@@ -1962,10 +2001,19 @@ def add_media(run_key: str, body: dict) -> dict:
         item["new"] = True
     with _LOCK:
         fresh = _load_prop(pid) or prop
-        fresh["images"] = (fresh.get("images") or []) + [item]
+        kept = [i for i in fresh.get("images") or [] if i.get("src") not in doubles]
+        fresh["images"] = kept + [item]
         _save_prop(fresh)
+    for name in doubles:
+        if os.path.isfile(os.path.join(folder, name)):
+            os.remove(os.path.join(folder, name))
     _bump_run(run_key, "captures")
-    return {"ok": True, "proposal": pid, "sample": item}
+    out = {"ok": True, "proposal": pid, "sample": item}
+    if doubles:
+        out["replaced"] = doubles   # the still of the same piece: the post shows it moving
+    if _needs_moving(fresh):
+        out["next"] = NEEDS_MOVING
+    return out
 
 
 def set_sample(pid: str, body: dict) -> dict:
@@ -2793,7 +2841,11 @@ DELIVERABLES = {
         "the same format as its PROTOTYPE.md neighbours. Its samples: each capture names the page it came "
         "from and shows real work that fits the entry; drop a broken, off-brief or duplicate sample with POST "
         "`{\"sample\": \"<its src, or embed link>\", \"drop\": true}` to `<URL>/__caretaker/proposals/<id>/samples` "
-        "rather than sending the whole draft back, and keep at least 3.")},
+        "rather than sending the whole draft back, and keep at least 3. A sample the packet marks MOVES plays "
+        "on the user's board (a video, or a post); the file listed is only its still. The user wants to see "
+        "work move, so when a moving sample and a picture show the same piece, drop the picture, never the "
+        "moving one. A draft the packet marks NO MOVING SAMPLE gets `revise` once, asking for a video or a "
+        "post of the work, unless the worker's report says its sources have none.")},
     "image": {"label": "sample images", "button": "Add image", "done": "Image added", "check": (
         "Images: dispatch the image checker ONCE with every sample path from the packet (a video's is its "
         "poster) and, per image, "
@@ -3091,7 +3143,15 @@ def worker_text(run_key: str) -> str:
         "YouTube, Vimeo or X post), then POST `{\"proposal\": \"<id>\", \"path\": \"%s/<file>\" or \"url\": "
         "\"<picture, video or post link>\", \"source\": \"<the page it came from>\", \"caption\": \"what it "
         "shows and who made it\"}` to `%s/__caretaker/media?run=%s`. For an X post, add `\"posterPath\"` "
-        "(a screenshot of the post) so its card has a still. Motion work: capture the video, not a still.\n"
+        "(a screenshot of the post) so its card has a still.\n"
+        "   Moving pictures: the user wants to see work move, not only stills. When a piece moves (an "
+        "animation, a transition, a shader, a scroll or pointer effect, a film, a motion identity), capture "
+        "it as a video: give `url` the page's own video file (in the browser, read each `video` element's "
+        "`currentSrc` and its `source` children; else look for an .mp4 or .webm link in the page), or the "
+        "YouTube, Vimeo or X post that shows it. A file up to %d MB is fine: the daemon cuts it to a short "
+        "silent clip. A screenshot of a moving piece is the last choice, and never post both the still and "
+        "the video of one piece. Give every draft at least one moving sample when a source has one; a "
+        "draft in %s must have one. In your report, name each draft that has no moving sample and why.\n"
         "4. Generated takes fill the rest: draw each image the reply named, then, while a draft has fewer "
         "than 4 samples, add takes (`\"src\": \"new\"`) in clearly different directions (palette, "
         "composition, medium). Per image write a detailed prompt (palette, materials, light, composition, "
@@ -3104,6 +3164,7 @@ def worker_text(run_key: str) -> str:
         "it adds, its samples and the sources they came from, anything you are unsure about), and what you "
         "considered but skipped.\n" % (
             per, scratch, scratch, scratch, URL, run_key, scratch, SAMPLES_FIRST, scratch, URL, run_key,
+            _media.MAX_VIDEO // (1024 * 1024), " or ".join(FAMILIES[f]["label"] for f in MOVING_FAMILIES),
             scratch, scratch, URL, run_key, URL))
     return "\n".join(out)
 
@@ -3152,7 +3213,8 @@ def more_text(run_key: str, run: dict) -> str:
            "composition, medium, motion, type.\n"
            "2. Real work first: find pieces like the keepers in the find's sources or close to them, and POST "
            "`{\"proposal\": \"%s\", \"path\" or \"url\", \"source\", \"caption\"}` to `%s/__caretaker/media?run=%s` "
-           "(a picture, a video, or a YouTube, Vimeo or X post; for an X post add `\"posterPath\"`).\n"
+           "(a picture, a video, or a YouTube, Vimeo or X post; for an X post add `\"posterPath\"`). A piece "
+           "that moves goes in as its video or post, not as a still of it.\n"
            "3. Or a generated take that mixes what was kept (name in the prompt which quality comes from which "
            "kept sample): write the prompt to `%s/<n>.txt` and POST `{\"proposal\": \"%s\", \"src\": \"new\", "
            "\"promptFile\": \"%s/<n>.txt\"}` to `%s/__caretaker/image?run=%s`, then wait on the job as it says.\n"
@@ -3231,9 +3293,15 @@ def drafts_text(run_key: str = "", ids=None, status: str = "draft", limit: int =
             look = _media.poster_name(path) if _media.is_video(src) else path
             kind = ("%s capture from %s" % (img.get("type") or "image", img.get("source"))
                     if img.get("kind") == "capture" else "generated take")
+            if _moves(img):
+                kind += "; MOVES: plays %s, this file is only its still" % (
+                    img.get("embed") or "as a video on the board")
             lines.append("Sample %s: %s (%s; %s; %s)" % (
                 src or img.get("embed"), look or img.get("embed"), img.get("reason") or "sample", kind,
                 "ready" if img.get("embed") or (path and os.path.isfile(path)) else "NOT DRAWN"))
+        if p.get("kind") == "entry" and p.get("status") == "draft" and _needs_moving(p):
+            lines.append("NO MOVING SAMPLE: %s entries are about movement and this draft has only stills."
+                         % fam.get("label", p.get("family")))
         if p.get("revisionNote"):
             lines.append("Sent back once: %s (%s)" % (p["revisionNote"],
                          "revised" if (p.get("revisedAt") or 0) > (p.get("revisionAt") or 0) else "not revised yet"))

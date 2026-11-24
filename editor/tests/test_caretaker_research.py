@@ -127,6 +127,15 @@ class SourcesTests(ResearchWorkspace):
         self.assertLess(text.index("## Sources this run"), text.index("## Procedure"))
         self.assertIn("starting from the sources above", text)
 
+    def test_the_muse_brief_asks_for_moving_samples(self):
+        text = caretaker.worker_text(self._run("muse-4"))
+        steps = text.split("## Procedure")[1]
+        self.assertIn("capture it as a video", steps)
+        self.assertIn("never post both the still and the video of one piece", steps)
+        self.assertIn("a draft in Motion scenes or Shaders must have one", " ".join(steps.split()))
+        self.assertIn("up to 40 MB", steps)
+        self.assertNotIn("%", steps.replace("100%", ""), "every placeholder of the brief is filled")
+
 
 if __name__ == "__main__":
     unittest.main()

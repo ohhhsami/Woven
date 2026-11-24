@@ -1129,6 +1129,9 @@ def _image(src: str, reason: str) -> dict:
             if path else ""}
 
 
+_MOVING_RANK = {"video": 0, "embed": 1}   # a find's card leads with what moves
+
+
 def _media_item(src: str, reason: str = "", source: str = "", embed: str = "") -> dict:
     """A card's picture, video or embed. A video's still is its poster beside
     it; an embed's is `src` (a picture), when it has one."""
@@ -1270,7 +1273,8 @@ def board(taste: str = MINE) -> dict:
             m.update(key=i.get("src") or i.get("embed") or "", pick=i.get("pick") or 0,
                      kind=i.get("kind") or "take", new=bool(i.get("new")))
             imgs.append(m)
-        imgs.sort(key=lambda m: -m["pick"])
+        # among samples picked alike, one that moves leads: the card plays it
+        imgs.sort(key=lambda m: (-m["pick"], _MOVING_RANK.get(m.get("type"), 2)))
         items.append({"id": "p:" + p["id"], "source": "proposal", "family": fam,
                       "kind": _catalog.kind_of(fam) if fam else "vibe",
                       "title": ("New image: " if p.get("kind") == "image" else "")

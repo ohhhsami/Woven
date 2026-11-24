@@ -238,7 +238,7 @@ class SamplesTests(Workspace):
         with self.assertRaises(ValueError):
             self.ck.add_media(self.ck._run_record("muse", "other"), {"proposal": self.pid, "path": self.shot(),
                               "source": "https://a.example", "caption": "someone else's draft"})
-        with patch.object(serve._taste, "_fetch", return_value=(PNG_1x1, "image/png")):
+        with patch.object(serve._taste, "_fetch", return_value=(PNG_1x1 + b"thumb", "image/png")):
             e = add(path=None, url="https://youtu.be/dQw4w9WgXcQ")["sample"]
         self.assertEqual((e["type"], e["src"]), ("embed", "cap-2.png"))
         self.assertTrue(e["embed"].startswith("https://www.youtube-nocookie.com/"))
@@ -251,6 +251,54 @@ class SamplesTests(Workspace):
         packet = self.ck.drafts_text(ids=[self.pid])
         self.assertIn("image capture from https://studio.example/work", packet)
         self.assertIn("generated take", packet)
+
+    def test_a_post_replaces_the_still_of_the_same_piece(self):
+        base = {"proposal": self.pid, "source": "https://studio.example/work"}
+        self.ck.add_media(self.key, dict(base, path=self.shot(), caption="A still of the glow transition"))
+        r = self.ck.add_media(self.key, dict(base, url="https://x.com/sample/status/1234567890123",
+                                             posterPath=self.shot("post.png"),
+                                             caption="The glow transition, playing, in the studio's post"))
+        self.assertEqual(r.get("replaced"), ["cap-1.png"], "the post shows the piece moving: its still goes")
+        self.assertFalse((self.dir / "cap-1.png").exists())
+        kept = [(i.get("type") or "take", i["src"]) for i in self.ck._load_prop(self.pid)["images"]]
+        self.assertEqual(kept, [("take", "material-sample-glow.png"), ("embed", "cap-2.png")])
+        with self.assertRaises(ValueError, msg="the still of a post already on the draft is refused"):
+            self.ck.add_media(self.key, dict(base, path=self.shot(), caption="The same still once more"))
+        other = self.ck.add_media(self.key, dict(base, path=self.shot("other.png", PNG_1x1 + b"another piece"),
+                                                 caption="A different glowing panel"))
+        self.assertEqual(other["sample"]["type"], "image")
+
+    def test_a_draft_about_movement_asks_for_a_moving_sample(self):
+        base = {"proposal": self.pid, "source": "https://studio.example/work"}
+        still = dict(base, path=self.shot(), caption="A still of the glow transition")
+        self.assertNotIn("next", self.ck.add_media(self.key, still), "a material draft may be stills only")
+        self.assertNotIn("NO MOVING SAMPLE", self.ck.drafts_text(ids=[self.pid]))
+        prop = self.ck._load_prop(self.pid)
+        prop.update(family="motion", images=prop["images"][:1])
+        self.ck._save_prop(prop)
+        (self.dir / "cap-1.png").unlink()
+        self.assertIn("only stills", self.ck.add_media(self.key, still)["next"])
+        self.assertIn("NO MOVING SAMPLE", self.ck.drafts_text(ids=[self.pid]))
+        r = self.ck.add_media(self.key, dict(base, url="https://x.com/sample/status/1234567890123",
+                                             caption="The glow transition, playing, in the studio's post"))
+        self.assertNotIn("next", r)
+        packet = self.ck.drafts_text(ids=[self.pid])
+        self.assertNotIn("NO MOVING SAMPLE", packet)
+        self.assertIn("MOVES: plays https://platform.twitter.com/embed/", packet)
+        check = self.ck.DELIVERABLES["entry"]["check"]
+        self.assertIn("drop the picture, never the moving one", check)
+        self.assertIn("NO MOVING SAMPLE gets `revise` once", check)
+
+    def test_the_card_of_a_find_leads_with_what_moves(self):
+        self._pending_with([
+            {"src": "material-sample-glow.png", "reason": "the material", "kind": "take", "pick": 0},
+            {"src": "", "reason": "the reel", "kind": "capture", "type": "embed", "pick": 0,
+             "source": "https://studio.example/reel", "embed": "https://player.vimeo.com/video/123456?autoplay=1"}])
+        card = {i["id"]: i for i in serve._taste.board()["items"]}["p:" + self.pid]
+        self.assertEqual([m["type"] for m in card["images"]], ["embed", "image"])
+        self.ck.set_sample(self.pid, {"sample": "material-sample-glow.png", "pick": 1})
+        card = {i["id"]: i for i in serve._taste.board()["items"]}["p:" + self.pid]
+        self.assertEqual([m["type"] for m in card["images"]], ["image", "embed"], "a keeper still leads")
 
     @unittest.skipUnless(FFMPEG, "ffmpeg not installed")
     def test_a_captured_video_gets_its_poster(self):

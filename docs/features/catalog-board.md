@@ -41,6 +41,11 @@ and why. Agents read that taste when they pick a direction, imagery or type.
   boxes. "More like my keepers" asks Muse for up to 3 new samples that mix
   what you kept; they land on the find marked New. Adding the find keeps
   only your keepers (or everything not dropped when none was kept).
+- **Moving samples**: work that moves comes as a video or a post (YouTube,
+  Vimeo, X), not as a still of it, and a find's card leads with its moving
+  sample (after your keepers), so it plays on the board. A Motion scenes or
+  Shaders find always has one; other families get one when a source has it.
+  Generated takes are still pictures.
 - **Video**: a video card plays silently while it is on screen and pauses
   off it or while the tab is hidden; an embed card shows its still (or the
   player's name) with a play mark. The detail plays the video with controls,
@@ -224,6 +229,16 @@ opens on Projects instead.
   to `catalog/captured/<slug>/` (gitignored, backed up and restored after
   an update); the entry's `images:` lines carry `type`, `poster`, `source`
   and `embed`.
+- **Moving samples** (`MOVING_FAMILIES` in `caretaker.py`: motion, shader):
+  Muse's brief asks for the video file or the post of any piece that moves.
+  `/__caretaker/media` drops a still capture whose bytes are the still of a
+  post just added (`replaced` in the reply) and refuses a still that doubles
+  a post already there; while a draft in a moving family has only stills,
+  the draft's and each capture's reply say so in `next`. The review packet
+  marks each video or post `MOVES` (the file listed is only its still) and
+  such a draft `NO MOVING SAMPLE`: the Caretaker never drops a moving sample
+  as a duplicate of a picture, and sends that draft back once for one.
+  `taste.board` sorts a find's samples by pick, then video, post, picture.
 - **Research in the Woven browser** (`agent_browser.py`, Capabilities >
   Browser; References has one line and a Browser settings window with the
   same panel): in the `woven` mode, Caretaker workers get a config holding
