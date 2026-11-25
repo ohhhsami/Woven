@@ -116433,6 +116433,16 @@ const LOCAL_PACKAGES = [
     required: true,
     requiredReason: "Headless Playwright + Chromium render check - catches shaders that compile but render blank, and JS-assembled shaders glslang can't see.",
   },
+  {
+    id: "blender",
+    label: "Blender",
+    installKind: "direct",   // pinned official build unpacked into tools/bin - no Homebrew needed
+    hint: "Headless 3D modelling for the 3D editor node · direct download, ~350 MB (about 1 GB on disk) · an existing Blender 4.2+ install is used as-is",
+    skills: "Blender-built models · mesh shrink · renders · .blend export",
+    docsUrl: "https://www.blender.org",
+    // Optional: nothing fails without it. With it, an agent wired to a 3D
+    // editor node can model real geometry by script and shrink heavy meshes.
+  },
 ];
 
 /* Per-project export folder picker - single row for the active project.

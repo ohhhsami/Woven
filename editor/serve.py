@@ -19098,6 +19098,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                 return self._asset_param_set(qs)
             if parsed.path == "/__render_3d":
                 return self._render_3d(qs)
+            if parsed.path == "/__blender/run":
+                return self._blender_run(qs)
             if parsed.path == "/__write_binary":
                 return self._write_binary(qs)
             if parsed.path == "/__edit_components":
@@ -29134,6 +29136,58 @@ class H(http.server.SimpleHTTPRequestHandler):
         except Exception as error:
             return self._reply(500, {"error": str(error)})
 
+    # POST /__blender/run?project=<id>
+    # Body: JSON { op: "inspect"|"optimize"|"render"|"convert",
+    #              input: "source/<prototype>/<file>", output?: "source/<prototype>/<file>",
+    #              options?: {...} }
+    # Runs one FIXED headless-Blender operation (blender_lane.py) on a model in
+    # the project and publishes what it wrote. `render` writes one PNG per view
+    # next to `output` as <stem>-<view>.png. Agent-authored bpy scripts (`build`)
+    # are code and never run from here; an agent runs those from its own shell.
+    def _blender_run(self, qs):
+        import blender_lane
+        try:
+            project_root = resolve_project_root(qs, require_explicit=True)
+            body = self._read_json_body(max_bytes=64 * 1024)
+            op = body.get("op")
+            if op not in blender_lane.OPS or op == "build":
+                raise ValueError("op must be one of: inspect, optimize, render, convert")
+            source_root = os.path.join(os.path.realpath(project_root), "source")
+
+            def inside(rel, label):
+                if not isinstance(rel, str) or not rel.startswith("source/"):
+                    raise ValueError(label + " must be a path under source/")
+                full = os.path.realpath(_safe_join(project_root, rel))
+                if os.path.commonpath([full, source_root]) != source_root:
+                    raise ValueError(label + " must stay inside this project's source folder")
+                return full
+
+            src = inside(body.get("input"), "input")
+            options = body.get("options") if isinstance(body.get("options"), dict) else {}
+            if not blender_lane.OPS[op]["output"]:
+                return self._reply(200, blender_lane.run(op, input=src, options=options))
+            out = inside(body.get("output"), "output")
+            out_dir = os.path.dirname(out)
+            os.makedirs(out_dir, exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix=".blender-", dir=out_dir) as staging:
+                result = blender_lane.run(op, input=src, options=options,
+                                          output=os.path.join(staging, os.path.basename(out)))
+                names = [os.path.basename(p) for p in result["outputs"]]
+                rels = [os.path.relpath(os.path.join(out_dir, n), os.path.realpath(project_root)).replace(os.sep, "/")
+                        for n in names]
+                with _history_bracket(project_root, rels, kind="ui-edit",
+                                      label="Blender " + op, source="editor"):
+                    for n in names:
+                        os.replace(os.path.join(staging, n), os.path.join(out_dir, n))
+            result["outputs"] = rels
+            return self._reply(200, result)
+        except ValueError as error:
+            return self._reply(400, {"error": str(error)})
+        except blender_lane.BlenderError as error:
+            return self._reply(422, {"error": str(error)})
+        except Exception as error:
+            return self._reply(500, {"error": str(error)})
+
     # POST /__write_binary?project=<id>
     # Body: JSON { path: "source/<branch>/<sub>/<file>", dataUrl: "data:<mime>;base64,..." }
     # The binary sibling of /__write_text - lets a driven-view iframe tool bake
@@ -29590,6 +29644,9 @@ class H(http.server.SimpleHTTPRequestHandler):
         # small GGML model downloaded from the official mirror. Custom branch in
         # _local_install handles the model step (whisper.cpp ships no model).
         "whisper-cpp": {"kind": "whisper", "bin": "whisper-cli", "brew": "whisper-cpp"},
+        # Headless Blender (optional). A whole program, not one binary, so it
+        # has its own finder + pinned installer in blender_lane.py.
+        "blender":     {"kind": "blender"},
     }
 
     # Pinned direct-download release manifest for the "binary" packages that
@@ -35161,6 +35218,12 @@ class H(http.server.SimpleHTTPRequestHandler):
             if cached:
                 return self._reply(200, {**cached, "package": pkg, "cached": True})
         spec = self._LOCAL_PACKAGES[pkg]
+        if spec.get("kind") == "blender":
+            import blender_lane
+            result = {"package": pkg, **blender_lane.status()}
+            if result["installed"]:
+                type(self)._LOCAL_STATUS_CACHE[pkg] = result
+            return self._reply(200, result)
         # Binary packages (cloudflared): installed = executable findable;
         # version from `<bin> --version`. No python subprocess involved.
         if spec.get("kind") == "binary":
@@ -35229,6 +35292,24 @@ class H(http.server.SimpleHTTPRequestHandler):
         # User Testing whisper.cpp: brew binary + a model file download.
         if spec.get("kind") == "whisper":
             return self._install_whisper(spec)
+        # Blender: pinned official build, checksum-verified, into tools/bin/.
+        if spec.get("kind") == "blender":
+            import blender_lane
+            current = blender_lane.status()
+            if current["installed"]:
+                return self._reply(200, {"ok": True, "package": pkg, **current,
+                                         "stdout": "already installed", "stderr": ""})
+            lines = []
+            try:
+                blender_lane.install(log=lines.append)
+            except blender_lane.BlenderError as e:
+                return self._reply(500, {"ok": False, "package": pkg, "error": str(e),
+                                         "stdout": "\n".join(lines), "stderr": str(e)})
+            result = {"package": pkg, **blender_lane.status()}
+            if result["installed"]:
+                type(self)._LOCAL_STATUS_CACHE[pkg] = result
+            return self._reply(200, {"ok": bool(result["installed"]), "method": "direct", **result,
+                                     "stdout": "\n".join(lines), "stderr": ""})
         # Binary packages: prefer a DIRECT DOWNLOAD of the pinned official
         # release into tools/bin/ (checksum-verified, no package manager). Fall
         # back to Homebrew only when this platform has no direct build. This is

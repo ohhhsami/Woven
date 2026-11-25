@@ -85,6 +85,14 @@ returns a textured PBR `.glb`.
   `InstancedMesh` when the brief wants a field of them.
 - If Meshy is NOT wired: build the hero from three.js primitives/CSG +
   §2 textures. Do not block the whole piece on a missing provider.
+- When headless Blender is installed (`python3 "$TH_PROTOCOL_ROOT/editor/blender_lane.py" status`
+  reports `"installed": true`; reference: `docs/features/blender-lane.md`):
+  a mesh over the 30k budget shrinks with
+  `blender_lane.py optimize <in.glb> --out <out.glb> --opt targetTriangles=30000`,
+  and a hero mesh no provider can supply can be modelled by a bpy script with
+  `blender_lane.py build <script.py> --out <out.glb> --preview <stem>` (check the
+  five preview views through a visual-verifier before loading it). Leave `draco`
+  off unless the scene wires a `DRACOLoader`.
 
 ### 1.4 `three.js-webgpu` - WebGPURenderer + TSL (the high-fidelity escalation)
 
