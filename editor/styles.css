@@ -27924,10 +27924,57 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
 .modal.chat-reader:focus { outline: none; }
 .chat-reader .modal-head { align-items: center; padding: 10px 14px 10px 18px; }
 .chat-reader .modal-title { margin: 0; font-size: 14px; }
+.chat-reader-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 0;
+}
+.chat-reader-main[data-nav="true"] { grid-template-columns: 220px minmax(0, 1fr); }
 .chat-reader-body {
   overflow-y: auto;
+  min-height: 0;
   padding: 16px 22px 22px;
   background: var(--bg);
+}
+/* Titles of the reply, down the left of the reader. */
+.chat-reader-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 8px 18px 10px;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+}
+.chat-reader-nav-item {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  flex: none;
+  padding: 4px 8px;
+  border: 0;
+  border-left: 2px solid transparent;
+  border-radius: 0 5px 5px 0;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+.chat-reader-nav-item[data-level="0"] { color: var(--text); font-weight: 600; }
+.chat-reader-nav-item[data-level="1"] { padding-left: 8px; }
+.chat-reader-nav-item[data-level="2"] { padding-left: 20px; }
+.chat-reader-nav-item[data-level="3"] { padding-left: 32px; }
+.chat-reader-nav-item:hover { background: var(--surface-2); color: var(--text); }
+.chat-reader-nav-item[aria-current="true"] { border-left-color: var(--text); background: var(--surface-2); color: var(--text); }
+.chat-reader-nav-item:focus-visible { outline: 2px solid var(--border-strong); outline-offset: -2px; }
+@media (max-width: 760px) {
+  .chat-reader-main[data-nav="true"] { grid-template-columns: minmax(0, 1fr); }
+  .chat-reader-nav { display: none; }
 }
 .chat-reader-text,
 .chat-reader-text .md { font-size: 14px; line-height: 1.6; }

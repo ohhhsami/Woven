@@ -29260,13 +29260,93 @@ function ChatAssistantText({ copyText, seq, children }) {
 // ancestors, where a canvas node would start a drag. Esc or a click on the
 // backdrop closes; a window listener covers Esc after focus has left it.
 // Opening something in Preview from it (a code chip) closes it too, since
-// it covers Preview.
+// it covers Preview. A reply with two or more titles gets a list of them down
+// the left: a click scrolls the reply to that title, and the list marks the
+// title the reader is at.
+// The titles of a reply, read from what the reader drew: every markdown
+// heading, and every line that is one bold run on its own (the part titles of
+// a Triage or Plan section). A bold line sits one level under the heading
+// above it. Levels are 0-based from the shallowest one found.
+function chatReaderTitles(root) {
+  if (!root) return [];
+  const out = [];
+  let last = 0;
+  for (const el of root.querySelectorAll(".md > .md-h, .md > .md-p")) {
+    const text = (el.textContent || "").trim();
+    if (!text) continue;
+    if (el.classList.contains("md-h")) {
+      last = Number((el.tagName || "H1").slice(1)) || 1;
+      out.push({ el, text, level: last });
+    } else if (el.children.length === 1 && el.firstElementChild.tagName === "STRONG"
+        && (el.firstElementChild.textContent || "").trim().length >= text.replace(/[:.]$/, "").length) {
+      out.push({ el, text: text.replace(/:$/, ""), level: last + 1 });
+    }
+  }
+  const min = out.reduce((m, t) => Math.min(m, t.level), 99);
+  return out.map((t) => ({ ...t, level: Math.min(3, t.level - min) }));
+}
+
 function ChatMessageReader({ copyText, onClose, children }) {
   const panelRef = useRef(null);
+  const bodyRef = useRef(null);
+  const textRef = useRef(null);
+  const navRef = useRef(null);
+  // The title a click asked for stays the current one until the user scrolls
+  // by hand: a title near the end cannot reach the top of the body.
+  const pinRef = useRef(-1);
+  const [titles, setTitles] = useState([]);
+  const [active, setActive] = useState(0);
+  const titlesRef = useRef(titles);
+  titlesRef.current = titles;
+  const pickActive = () => {
+    const body = bodyRef.current, list = titlesRef.current;
+    if (!body || !list.length) return;
+    if (pinRef.current >= 0) { setActive(Math.min(pinRef.current, list.length - 1)); return; }
+    const line = body.getBoundingClientRect().top + 28;
+    let idx = 0;
+    list.forEach((t, i) => { if (t.el.getBoundingClientRect().top <= line) idx = i; });
+    setActive(idx);
+  };
+  // A streaming reply keeps growing, and charts draw late: re-read the titles
+  // whenever the reply's DOM changes, at most once a frame.
+  useEffect(() => {
+    const root = textRef.current;
+    if (!root) return;
+    let raf = 0;
+    const read = () => {
+      raf = 0;
+      const next = chatReaderTitles(root);
+      const prev = titlesRef.current;
+      const same = next.length === prev.length && next.every((t, i) => t.el === prev[i].el && t.text === prev[i].text && t.level === prev[i].level);
+      if (!same) { titlesRef.current = next; setTitles(next); }
+      pickActive();
+    };
+    read();
+    const mo = new MutationObserver(() => { if (!raf) raf = requestAnimationFrame(read); });
+    mo.observe(root, { childList: true, subtree: true, characterData: true });
+    return () => { mo.disconnect(); if (raf) cancelAnimationFrame(raf); };
+  }, []);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const nav = navRef.current, item = nav && nav.querySelector('[aria-current="true"]');
+    if (!item) return;
+    const n = nav.getBoundingClientRect(), r = item.getBoundingClientRect();
+    if (r.top < n.top) nav.scrollTop -= n.top - r.top + 8;
+    else if (r.bottom > n.bottom) nav.scrollTop += r.bottom - n.bottom + 8;
+  }, [active]);
+  const unpin = () => { pinRef.current = -1; };
+  const goTitle = (i) => {
+    const body = bodyRef.current, t = titlesRef.current[i];
+    if (!body || !t) return;
+    pinRef.current = i;
+    setActive(i);
+    const top = body.scrollTop + t.el.getBoundingClientRect().top - body.getBoundingClientRect().top - 14;
+    body.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+  };
+  const hasNav = titles.length >= 2;
   useEffect(() => {
     const prev = document.activeElement;
     panelRef.current?.focus({ preventScroll: true });
-    const onKey = (e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); onClose(); } };
+    const onKey = (e) => { unpin(); if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); onClose(); } };
     window.addEventListener("keydown", onKey);
     window.addEventListener("th:preview-open", onClose);
     return () => {
@@ -29298,8 +29378,20 @@ function ChatMessageReader({ copyText, onClose, children }) {
             <button type="button" title="Close (Esc)" className="modal-x" onClick=${onClose} aria-label="Close"><${Icon.Close}/></button>
           </div>
         </div>
-        <div className="chat-reader-body">
-          <div className="chat-row chat-assistant chat-text chat-reader-text">${children}</div>
+        <div className="chat-reader-main" data-nav=${hasNav ? "true" : "false"}>
+          ${hasNav && html`<nav className="chat-reader-nav" aria-label="Titles in this reply" ref=${navRef}>
+            ${titles.map((t, i) => html`<button
+              key=${i}
+              type="button"
+              className="chat-reader-nav-item"
+              data-level=${t.level}
+              aria-current=${i === active ? "true" : undefined}
+              onClick=${() => goTitle(i)}
+            >${t.text}</button>`)}
+          </nav>`}
+          <div className="chat-reader-body" ref=${bodyRef} onScroll=${pickActive} onWheel=${unpin} onPointerDown=${unpin}>
+            <div className="chat-row chat-assistant chat-text chat-reader-text" ref=${textRef}>${children}</div>
+          </div>
         </div>
       </div>
     </div>

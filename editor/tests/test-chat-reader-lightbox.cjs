@@ -148,6 +148,41 @@ function ChatTestHarness() {
     await page.mouse.click(8, 8);
     await reader.waitFor({ state: 'detached' });
 
+    // 9. A reply with titles gets a list of them down the left of the reader:
+    //    headings and bold-only lines, a click scrolls to the title, and the
+    //    list marks the title the reader is at. A reply without titles has none.
+    await row.hover();
+    await actions.locator('button[aria-label="Expand message"]').click();
+    await reader.waitFor();
+    assert.equal(await reader.locator('.chat-reader-nav').count(), 0, 'no title list for a reply without titles');
+    const filler = n => Array.from({ length: n }, (_, i) => `- Filler line ${i + 1} with **bold words** inside it.`).join('\n');
+    await page.evaluate(t => window.__setReply(t), `## Report title\n\n${filler(3)}\n\n### 1. First item\n\n**Where it stands**\n\n${filler(30)}\n\n**Knock-on effects**\n\n${filler(30)}\n\n### 2. Second item\n\n**Where it stands**\n\n${filler(40)}`);
+    const navItems = reader.locator('.chat-reader-nav-item');
+    await navItems.first().waitFor();
+    assert.deepEqual(await navItems.evaluateAll(bs => bs.map(b => b.dataset.level + ' ' + b.textContent)),
+      ['0 Report title', '1 1. First item', '2 Where it stands', '2 Knock-on effects', '1 2. Second item', '2 Where it stands'], 'title list: headings and bold-only lines');
+    assert.equal(await navItems.first().getAttribute('aria-current'), 'true', 'first title is current at the top');
+    const titleOffset = text => page.evaluate(text => {
+      const body = document.querySelector('.chat-reader-body');
+      const el = [...body.querySelectorAll('.md > .md-h, .md > .md-p')].find(e => e.textContent.trim() === text);
+      return Math.round(el.getBoundingClientRect().top - body.getBoundingClientRect().top);
+    }, text);
+    await navItems.nth(3).click();
+    await page.waitForFunction(() => document.querySelector('.chat-reader-body').scrollTop > 200);
+    await page.waitForTimeout(700);
+    const off = await titleOffset('Knock-on effects');
+    assert.ok(off >= 0 && off <= 40, `clicked title sits at the top of the body (${off}px)`);
+    assert.equal(await navItems.nth(3).getAttribute('aria-current'), 'true', 'clicked title is current');
+    await shot('4-reader-title-nav');
+    await reader.locator('.chat-reader-body').hover();
+    await page.mouse.wheel(0, -100000);
+    await page.waitForFunction(() => document.querySelector('.chat-reader-nav-item')?.getAttribute('aria-current') === 'true');
+    await navItems.nth(5).click();
+    await page.waitForTimeout(700);
+    assert.equal(await navItems.nth(5).getAttribute('aria-current'), 'true', 'a title near the end stays current after its click');
+    await page.keyboard.press('Escape');
+    await reader.waitFor({ state: 'detached' });
+
     assert.deepEqual(errors, [], 'no page errors');
     console.log('ok - chat reader + lightbox');
   } finally {
