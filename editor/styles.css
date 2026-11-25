@@ -6970,15 +6970,26 @@ body:has(.workflow-body[data-view="proto"]) .canvas-ctxmenu {
   position: relative;
   z-index: 55;
 }
-/* Hover peek of a left panel: the hovered rail icon's panel, floating beside
-   the rail over the pinned column and the canvas (which keeps its width).
-   A child of the rail, so it shares the rail's stacking tier. Widths mirror
-   the pinned column's per-panel widths, so pinning does not resize it. */
+/* Left panel slots. Each left panel sits in one slot of the library column
+   and keeps it across states, so its loaded content survives warm -> peek ->
+   pinned:
+     pinned  the slot dissolves (display: contents) and the panel is a plain
+             flex child of the column, as it always was
+     warm    mounted but hidden, loading ahead of the hover
+     peek    .workflow-peek-col: the panel floats beside the rail over the
+             pinned column and the canvas (which keeps its width). Fixed, so
+             it escapes the column's clip and shows even while the column is
+             collapsed (hence visibility: visible). Widths mirror the pinned
+             column's per-panel widths, so pinning does not resize it. */
+.workflow-left-slot[data-slot="pinned"] { display: contents; }
+.workflow-left-slot[data-slot="warm"] { display: none; }
 .workflow-peek-col {
-  position: absolute;
-  left: 100%;
-  top: 0;
+  position: fixed;
+  left: 48px;
+  top: var(--toolbar-h, 44px);
   bottom: 0;
+  z-index: 3;
+  visibility: visible;
   width: var(--workflow-lib-width, 240px);
   max-width: calc(100vw - 48px - var(--th-right-rail-w, 44px));
   display: flex;
@@ -6986,10 +6997,8 @@ body:has(.workflow-body[data-view="proto"]) .canvas-ctxmenu {
   min-height: 0;
   overflow: hidden;
   background: var(--surface);
-  border-left: 1px solid var(--border);
   border-right: 1px solid var(--border-strong);
   box-shadow: 8px 0 24px rgba(0, 0, 0, 0.06);
-  cursor: default;
 }
 .workflow-peek-col[data-panel="personas"] {
   width: min(max(var(--workflow-lib-width, 240px), 340px), 44vw);

@@ -13273,7 +13273,9 @@ function dockSlot(i, count) {
 
    One timer per side ("left" | "right"), shared by the rail and its panel, so
    moving from the icon into the panel cancels the pending close. */
-const RAIL_PEEK_IN = 140, RAIL_PEEK_OUT = 260;
+// A peek opens at once (no hover-intent wait); it leaves a beat after the
+// pointer does, so crossing from the icon into the panel keeps it.
+const RAIL_PEEK_IN = 0, RAIL_PEEK_OUT = 260;
 const _railPeekTimers = {};
 function railPeekSoon(side, fn, ms) {
   clearTimeout(_railPeekTimers[side]);
@@ -13294,12 +13296,70 @@ function railPeekBusy(panel) {
   return false;
 }
 
+/* useRailPeekWatch - the pointer-position backstop for a peek. The enter and
+   leave handlers on the icon and the panel do the normal work, but the
+   browser drops them when the element under the pointer is replaced (a panel
+   swapping its loading line for its list), which left a peek stuck open or
+   let it close under the pointer. While a peek is up, every pointer move
+   settles it: inside the panel holds it, outside both the panel and the rail
+   starts the same leave timer. A move over something portaled to <body> (a
+   menu or dialog the panel opened) counts as neither. */
+function useRailPeekWatch(side, active, panelSel, railSel, onOut) {
+  const live = useRef(onOut); live.current = onOut;
+  useEffect(() => {
+    if (!active) return;
+    let leaving = false;
+    const onMove = (e) => {
+      const t = e.target;
+      if (!(t instanceof Element)) return;
+      if (t.closest(panelSel)) { if (leaving) { leaving = false; railPeekHold(side); } return; }
+      if (t.closest(railSel) || !t.closest("#root")) { leaving = false; return; }
+      if (leaving) return;
+      leaving = true;
+      railPeekSoon(side, () => { leaving = false; if (!railPeekBusy(panelSel)) live.current(); }, RAIL_PEEK_OUT);
+    };
+    document.addEventListener("mousemove", onMove, { passive: true });
+    return () => document.removeEventListener("mousemove", onMove);
+  }, [side, active, panelSel, railSel]);
+}
+
+/* Rail warm-up. A panel loads its own data when it mounts, so a cold peek
+   opened on its loading state. The moment the pointer reaches a rail, that
+   side goes "warm": its other panels mount hidden and load in parallel, so
+   the one pointed at next is already there. Hidden panels keep their polling,
+   so the warmth lapses RAIL_WARM_MS after the last time the pointer was on
+   the rail or in a panel of that side, and they unmount again. */
+const RAIL_WARM_MS = 60000;
+const _railWarm = { left: false, right: false }, _railWarmTimers = {};
+function railWarmOn(side) {
+  clearTimeout(_railWarmTimers[side]);
+  _railWarmTimers[side] = setTimeout(() => {
+    _railWarm[side] = false;
+    try { window.dispatchEvent(new CustomEvent("th:rail-warm")); } catch {}
+  }, RAIL_WARM_MS);
+  if (_railWarm[side]) return;
+  _railWarm[side] = true;
+  try { window.dispatchEvent(new CustomEvent("th:rail-warm")); } catch {}
+}
+function useRailWarm(side) {
+  const [warm, setWarm] = useState(() => _railWarm[side]);
+  useEffect(() => {
+    const on = () => setWarm(_railWarm[side]);
+    window.addEventListener("th:rail-warm", on);
+    return () => window.removeEventListener("th:rail-warm", on);
+  }, [side]);
+  return warm;
+}
+/* Dock panels worth warming: the ones that only fetch. A scratchpad mounts a
+   whole canvas, so it loads when asked for. */
+const DOCK_WARM_KINDS = ["tasks", "comments", "git"];
+
 /* The chat icon's hover, for every host: peek the runs list (LeftRunsPopover
    closes itself when the pointer leaves it). `can` says whether a peek makes
    sense right now (not when the open chat column already IS the runs list). */
 function runsPeekHandlers(setRunsOverlay, can) {
   return {
-    onHover: () => railPeekSoon("left", () => { if (!can || can()) setRunsOverlay(true); }, RAIL_PEEK_IN),
+    onHover: () => { railWarmOn("left"); railPeekSoon("left", () => { if (!can || can()) setRunsOverlay(true); }, RAIL_PEEK_IN); },
     onUnhover: () => railPeekSoon("left", () => { if (!railPeekBusy(".left-runs-pop")) setRunsOverlay(false); }, RAIL_PEEK_OUT),
   };
 }
@@ -13387,7 +13447,15 @@ function RightDock({ windows, renderThread, onOpenRun, onOpenSubagent, onOpenTas
   const [dragId, setDragId] = useState(null);
   const [overId, setOverId] = useState(null);
   const swapRectsRef = useRef([]);
-  const needRuns = windows.some(w => w.kind === "tasks");
+  // Warm side: the fetch-only panels not open yet mount as hidden tiles (same
+  // key and parent as their open tile, so opening one keeps its loaded state).
+  const warm = useRailWarm("right");
+  const warmKinds = warm ? DOCK_WARM_KINDS.filter(k => !windows.some(w => w.kind === k)) : [];
+  // Tiles render in first-seen order and are PLACED by grid slot, so a tile
+  // changing slot (a peek joining, a swap, a warm tile opening) never moves in
+  // the DOM. A moved tile would reload every iframe inside it.
+  const orderRef = useRef([]);
+  const needRuns = warm || windows.some(w => w.kind === "tasks");
   useEffect(() => {
     if (!needRuns) return;
     let cancelled = false;
@@ -13412,6 +13480,7 @@ function RightDock({ windows, renderThread, onOpenRun, onOpenSubagent, onOpenTas
   const livePeek = useRef(closePeeks); livePeek.current = closePeeks;
   const markInside = useDockDismiss(peeked.map(w => w.id), (ids) => closePeeks(ids), hidden);
   const rootRef = useRef(null);
+  useRailPeekWatch("right", peeked.length > 0 && !hidden, ".right-dock", ".th-right-rail", () => livePeek.current());
 
   // Grip mousedown → begin a swap drag. Snapshot every tile's rect once, then
   // hit-test the pointer against them on move; on drop, swap the two windows.
@@ -13444,8 +13513,15 @@ function RightDock({ windows, renderThread, onOpenRun, onOpenSubagent, onOpenTas
     window.addEventListener("mouseup", onUp);
   };
 
-  if (!windows.length) return null;
+  if (!windows.length && !warmKinds.length) return null;
   const count = windows.length;
+  const tiles = [
+    ...windows.map((w, i) => ({ w, slot: dockSlot(i, count) })),
+    ...warmKinds.map(k => ({ w: { id: "w_" + k, kind: k }, slot: null })),
+  ];
+  for (const t of tiles) if (!orderRef.current.includes(t.w.id)) orderRef.current.push(t.w.id);
+  orderRef.current = orderRef.current.filter(id => tiles.some(t => t.w.id === id));
+  tiles.sort((a, b) => orderRef.current.indexOf(a.w.id) - orderRef.current.indexOf(b.w.id));
 
   const tileBody = (w) => {
     if (w.kind === "thread")   return renderThread(w);
@@ -13465,20 +13541,19 @@ function RightDock({ windows, renderThread, onOpenRun, onOpenSubagent, onOpenTas
 
   return html`
     <div ref=${rootRef} className=${"right-dock" + (floating ? " right-dock-floating" : "") + (peeked.length ? " right-dock-overlay" : "")}
-      style=${hidden ? { display: "none" } : null} aria-hidden=${hidden ? "true" : null}
+      style=${hidden || !count ? { display: "none" } : null} aria-hidden=${hidden || !count ? "true" : null}
       onPointerDownCapture=${markInside}
-      onMouseEnter=${() => railPeekHold("right")}
+      onMouseEnter=${() => { railWarmOn("right"); railPeekHold("right"); }}
       onMouseLeave=${() => railPeekSoon("right", () => { if (!railPeekBusy(rootRef.current)) livePeek.current(); }, RAIL_PEEK_OUT)}>
       <div className="dock-resize-edge" onMouseDown=${onResizeStart} title="Drag to resize the dock"/>
       <div className="dock-grid" data-count=${count}>
-        ${windows.map((w, i) => {
-          const slot = dockSlot(i, count);
+        ${tiles.map(({ w, slot }) => {
           return html`
-            <div className="dock-tile" data-kind=${w.kind} data-win-id=${w.id} key=${w.id}
+            <div className=${slot ? "dock-tile" : "dock-tile-warm"} data-kind=${w.kind} data-win-id=${w.id} key=${w.id}
               data-dragging=${dragId === w.id ? "true" : null}
               data-drop=${dragId && overId === w.id && overId !== dragId ? "true" : null}
-              style=${{ gridColumn: slot.gridColumn, gridRow: slot.gridRow }}>
-              ${count >= 2 && html`
+              style=${slot ? { gridColumn: slot.gridColumn, gridRow: slot.gridRow } : { display: "none" }}>
+              ${slot && count >= 2 && html`
                 <button className="dock-tile-grip" title="Drag to swap position" aria-label="Drag to rearrange"
                   onMouseDown=${startSwap(w.id)}><${Icon.Grip}/></button>
               `}
@@ -14126,10 +14201,13 @@ function LeftChatRunsList({ onOpenRun, onStartNewChat, onAfterPick }) {
    close it (clicks on the [data-left-runs-toggle] icon don't count - the
    toggle owns those). It is a PEEK of the chat icon: the pointer leaving it
    (and the icon) closes it, see "Rail peek". */
-function LeftRunsPopover({ onOpenRun, onStartNewChat, onClose }) {
+function LeftRunsPopover({ onOpenRun, onStartNewChat, onClose, hidden }) {
   const ref = useRef(null);
   const liveClose = useRef(onClose); liveClose.current = onClose;
+  // `hidden`: mounted ahead of the hover (rail warm-up) so the list is loaded
+  // when the chat icon is pointed at.
   useEffect(() => {
+    if (hidden) return;
     const off = (e) => {
       if (ref.current && ref.current.contains(e.target)) return;
       if (e.target.closest && e.target.closest(".left-runs-toggle")) return;
@@ -14142,10 +14220,11 @@ function LeftRunsPopover({ onOpenRun, onStartNewChat, onClose }) {
     document.addEventListener("mousedown", off);
     window.addEventListener("keydown", key);
     return () => { document.removeEventListener("mousedown", off); window.removeEventListener("keydown", key); };
-  }, [onClose]);
+  }, [onClose, hidden]);
+  useRailPeekWatch("left", !hidden, ".left-runs-pop", ".left-runs-toggle", () => liveClose.current && liveClose.current());
   return html`
-    <div className="left-runs-pop" ref=${ref}
-      onMouseEnter=${() => railPeekHold("left")}
+    <div className="left-runs-pop" ref=${ref} style=${hidden ? { display: "none" } : null}
+      onMouseEnter=${() => { railWarmOn("left"); railPeekHold("left"); }}
       onMouseLeave=${() => railPeekSoon("left", () => { if (!railPeekBusy(ref.current)) liveClose.current && liveClose.current(); }, RAIL_PEEK_OUT)}>
       <div className="runs-panel-head"><span>Agent runs</span></div>
       <${LeftChatRunsList} onOpenRun=${onOpenRun} onStartNewChat=${onStartNewChat}/>
@@ -14882,7 +14961,7 @@ function RightNavRail({ onOpenRun, onStartNewChat, onStartChatWithPrompt, onOpen
     <//>`;
 
   return html`<${React.Fragment}>
-    <nav className="th-right-rail" aria-label="Panels">
+    <nav className="th-right-rail" aria-label="Panels" onMouseEnter=${() => railWarmOn("right")}>
       ${extra || null}
       ${item("tasks", Icon.Bot, "Tasks & subagents")}
       ${item("comments", Icon.CommentDots, "Comments")}
@@ -15023,6 +15102,7 @@ function RightRailDock({ mode }) {
   }, []);
   const runsPeekOk = useRef(true); runsPeekOk.current = !(leftChatOpen && !chatRun);
   const runsPeek = useMemo(() => runsPeekHandlers(setRunsOverlay, () => runsPeekOk.current), []);
+  const leftWarm = useRailWarm("left");
   useEffect(() => {
     const root = document.documentElement;
     root.style.setProperty("--dock-col-split", dockColSplit + "%");
@@ -15267,14 +15347,15 @@ function RightRailDock({ mode }) {
         </div>
       </div>
     `}
-    ${runsOverlay && html`
+    ${(runsOverlay || leftWarm) && html`
       <${LeftRunsPopover}
+        hidden=${!runsOverlay}
         onOpenRun=${(r) => { setRunsOverlay(false); reopenRun(r); }}
         onStartNewChat=${() => { setRunsOverlay(false); openChat(); }}
         onClose=${() => setRunsOverlay(false)}
       />
     `}
-    <nav className="th-left-rail" aria-label="Chat">
+    <nav className="th-left-rail" aria-label="Chat" onMouseEnter=${() => railWarmOn("left")}>
       <${HoverTip}
         placement="right"
         className=${"th-right-rail-btn left-runs-toggle" + (leftChatOpen ? " is-active" : "")}
@@ -54406,11 +54487,13 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
   // icon pins it into the column. The chat is the exception: it is always
   // pinned, and hovering its icon peeks the runs list (runsOverlay).
   const [leftPeek, setLeftPeek] = useState(null);
+  const leftWarm = useRailWarm("left");
   const endLeftPeek = useCallback(() => { setLeftPeek(null); setRunsOverlay(false); }, []);
   const leftPeekOut = useCallback(() => {
     railPeekSoon("left", () => { if (!railPeekBusy(".workflow-peek-col, .left-runs-pop")) endLeftPeek(); }, RAIL_PEEK_OUT);
   }, [endLeftPeek]);
   const markPeekInside = useDockDismiss(leftPeek ? [leftPeek] : [], endLeftPeek, false, ".workflow-peek-col, .workflow-nav-rail");
+  useRailPeekWatch("left", !!leftPeek, ".workflow-peek-col", ".workflow-nav-rail", endLeftPeek);
   // Chat icon: a click opens or closes the chat column. The previous thread
   // stays mounted beneath a tool panel, so opening brings it straight back.
   const onChatIconClick = useCallback(() => {
@@ -68029,10 +68112,10 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
   // showing has nothing to peek; a canvas panel does not peek over the
   // Preview (its click switches the view), nor a Preview panel over the canvas.
   const canPeek = (which) => {
-    if (fullscreen) return false;
-    if (which === "runs") return !embedded && !(leftPanel === "chat" && !chatExists);
-    if (which === leftPanel && !(embedded && wbMode)) return false;
-    if (which === "personas") return !embedded;
+    if (fullscreen || embedded) return false;
+    if (which === "runs") return !(leftPanel === "chat" && !chatExists);
+    if (which === leftPanel) return false;
+    if (which === "personas") return true;
     if (which.startsWith("pv-")) return mainView === "proto";
     return mainView === "canvas";
   };
@@ -68045,6 +68128,25 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
     onUnhover: leftPeekOut,
   } : {};
   const peekShown = leftPeek && canPeek(leftPeek) ? leftPeek : null;
+  // The left panels each live in ONE slot of the column, whatever their state,
+  // so a panel keeps its loaded content from warm to peek to pinned:
+  //   pinned  laid out in the column (the slot itself is display: contents)
+  //   peek    the same panel floating beside the rail (.workflow-peek-col)
+  //   warm    mounted and hidden, loading ahead of the hover
+  // Layers has nothing to load (and redraws on every canvas change), so it
+  // is never warmed.
+  const LIB_TABS = ["library", "protos", "visual"];
+  const leftSlot = (panel, state, el) => !state ? null : html`
+    <div className=${"workflow-left-slot" + (state === "peek" ? " workflow-peek-col" : "")}
+      data-slot=${state} data-panel=${state === "peek" ? peekShown : panel}
+      onPointerDownCapture=${state === "peek" ? markPeekInside : null}
+      onMouseEnter=${state === "peek" ? (() => { railWarmOn("left"); railPeekHold("left"); }) : null}
+      onMouseLeave=${state === "peek" ? leftPeekOut : null}>${el()}</div>`;
+  const slotState = (panel, pinned, warmOk) => peekShown === panel ? "peek" : pinned ? "pinned" : (leftWarm && warmOk) ? "warm" : null;
+  const closeLeft = (panel) => () => { endLeftPeek(); setLeftPanel(p => (p === panel ? null : p)); };
+  const libPeek = LIB_TABS.includes(peekShown);
+  const libPinned = leftPanel !== "layers" && leftPanel !== "chat" && leftPanel !== "personas" && !(leftPanel || "").startsWith("pv-");
+  const libState = libPeek ? "peek" : libPinned ? "pinned" : (leftWarm && mainView === "canvas") ? "warm" : null;
 
   return html`
     <div className="workflow-root" data-fullscreen=${fullscreen ? "true" : "false"}
@@ -68114,14 +68216,15 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
                           : mainView === "proto" && (leftPanel === "pv-files" || leftPanel === "pv-assets" || leftPanel === "personas") ? leftPanel
                           : mainView === "canvas" && leftPanel && !leftPanel.startsWith("pv-") ? leftPanel : "none"}
       >
-        ${runsOverlay && html`
+        ${(runsOverlay || (leftWarm && !embedded)) && html`
           <${LeftRunsPopover}
+            hidden=${!runsOverlay}
             onOpenRun=${(r) => { setRunsOverlay(false); onReopenRun && onReopenRun(r); }}
             onStartNewChat=${() => { setRunsOverlay(false); onOpenNewChat && onOpenNewChat(); }}
             onClose=${() => setRunsOverlay(false)}
           />
         `}
-        <nav className="workflow-nav-rail" aria-label="Workflow panels">
+        <nav className="workflow-nav-rail" aria-label="Workflow panels" onMouseEnter=${() => railWarmOn("left")}>
           <${HoverTip}
             placement="right"
             ...${peekProps("runs")}
@@ -68194,29 +68297,13 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
             tip="Visual assets - image / SVG / video / scenes"
             onClick=${() => onRailPanel("visual")}
           ><${Icon.Image}/><//>
-          ${/* The hover peek: the hovered icon's panel, floating beside the
-              rail over the pinned column and the canvas. */ ""}
-          ${peekShown && html`
-            <div className="workflow-peek-col" data-panel=${peekShown}
-              onPointerDownCapture=${markPeekInside}
-              onMouseEnter=${() => railPeekHold("left")}
-              onMouseLeave=${leftPeekOut}>
-              ${peekShown === "layers" ? layersPanelEl()
-                : peekShown === "pv-files" ? html`<${PreviewFilesPanel} activePath=${protoViewerPath} onClose=${endLeftPeek} tab=${pvFilesTab} onTab=${setPvFilesTab}/>`
-                : peekShown === "pv-assets" ? html`<${PreviewAssetsPanel} activePath=${protoViewerPath} onClose=${endLeftPeek}/>`
-                : peekShown === "personas" ? html`<${PersonasPanel} onClose=${endLeftPeek}/>`
-                : html`<${WorkflowLibrary} tab=${peekShown}/>`}
-            </div>
-          `}
         </nav>
         <div className="workflow-library-col">
           ${/* On the main canvas the tools live in the bottom bar
               (WorkflowCanvasDock), so this column follows leftPanel in both
               modes. Only an EMBEDDED board (a dock tile, no room for a bottom
               bar) still swaps in the tool strip while whiteboarding. */ ""}
-          ${!(embedded && wbMode) && leftPanel === "layers" ? html`
-            ${layersPanelEl()}
-          ` : (embedded && wbMode) ? html`
+          ${(embedded && wbMode) ? html`
             <${WorkflowWhiteboardTools}
               tool=${wbTool}
               onTool=${setWbTool}
@@ -68233,23 +68320,24 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
               onEyedrop=${runEyedropper}
               lastEyedrop=${lastEyedrop}
             />
-          ` : embedded ? null : html`
-            <div className=${"workflow-left-chat" + (leftPanel === "chat" ? "" : " is-hidden")}>
+          ` : embedded ? (leftPanel === "layers" ? layersPanelEl() : null) : html`
+            ${leftPanel !== "layers" && html`<div className=${"workflow-left-chat" + (leftPanel === "chat" ? "" : " is-hidden")}>
               <div className="left-chat-thread">
                 ${chatExists
                   ? chatPanel
                   : html`<${LeftChatRunsList} onOpenRun=${onReopenRun} onStartNewChat=${onOpenNewChat}/>`}
               </div>
-            </div>
-            ${mainView === "proto" && leftPanel === "pv-files" && html`
-              <${PreviewFilesPanel} activePath=${protoViewerPath} onClose=${() => setLeftPanel(null)}
-                tab=${pvFilesTab} onTab=${setPvFilesTab}/>
-            `}
-            ${mainView === "proto" && leftPanel === "pv-assets" && html`
-              <${PreviewAssetsPanel} activePath=${protoViewerPath} onClose=${() => setLeftPanel(null)}/>
-            `}
-            ${leftPanel === "personas" && html`<${PersonasPanel} onClose=${() => setLeftPanel(null)}/>`}
-            ${leftPanel !== "chat" && leftPanel !== "personas" && !(leftPanel || "").startsWith("pv-") && html`<${WorkflowLibrary} tab=${leftPanel || "nodes"}/>`}
+            </div>`}
+            ${leftSlot("layers", slotState("layers", leftPanel === "layers", false), layersPanelEl)}
+            ${leftSlot("pv-files", slotState("pv-files", mainView === "proto" && leftPanel === "pv-files", mainView === "proto"), () => html`
+              <${PreviewFilesPanel} activePath=${protoViewerPath} onClose=${closeLeft("pv-files")}
+                tab=${pvFilesTab} onTab=${setPvFilesTab}/>`)}
+            ${leftSlot("pv-assets", slotState("pv-assets", mainView === "proto" && leftPanel === "pv-assets", mainView === "proto"), () => html`
+              <${PreviewAssetsPanel} activePath=${protoViewerPath} onClose=${closeLeft("pv-assets")}/>`)}
+            ${leftSlot("personas", slotState("personas", leftPanel === "personas", true), () => html`
+              <${PersonasPanel} onClose=${closeLeft("personas")}/>`)}
+            ${leftSlot("library", libState, () => html`
+              <${WorkflowLibrary} tab=${libPeek ? peekShown : (libPinned && leftPanel) || "nodes"}/>`)}
           `}
           ${((embedded && wbMode) || (leftPanel !== "chat" && leftPanel !== "personas")) && html`
             <${WorkflowSectionsBar}
@@ -120232,7 +120320,7 @@ function EditorLeftRail({ view, setView, chatOpen, chatHasThread, onToggleChat, 
   // shows when there is no list to peek.
   const peeks = !!runsPeek && !(chatOpen && !chatHasThread);
   return html`
-    <div className="editor-left-rail">
+    <div className="editor-left-rail" onMouseEnter=${runsPeek ? (() => railWarmOn("left")) : null}>
       ${onToggleChat && html`
         <div className="elr-group">
           <button
@@ -126144,6 +126232,7 @@ function App() {
   }, []);
   const runsPeekOk = useRef(true); runsPeekOk.current = !(leftChatOpen && !chatRun);
   const runsPeek = useMemo(() => runsPeekHandlers(setRunsOverlay, () => runsPeekOk.current), []);
+  const leftWarm = useRailWarm("left");
 
   // Publish dock geometry as CSS custom properties for the .app grid + dock.
   // Embed mode pins the dock track to 0: RightDock never renders there, so a
@@ -126865,8 +126954,9 @@ function App() {
           </div>
         </div>
       `}
-      ${!embedMode && runsOverlay && html`
+      ${!embedMode && (runsOverlay || leftWarm) && html`
         <${LeftRunsPopover}
+          hidden=${!runsOverlay}
           onOpenRun=${(run) => {
             setRunsOverlay(false);
             setChatRun(run);
