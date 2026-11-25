@@ -124,5 +124,53 @@ class WatcherCreditsTheWriter(unittest.TestCase):
             self.assertFalse(serve._tool_may_write(name), name)
 
 
+class EditorWritesLightNoNode(unittest.TestCase):
+    """A node syncing its canonical sidecar (the editor's own write) while an
+    agent is mid-turn used to land in that run's touched_paths, and the node
+    showed the worker badge until the run ended. An editor write goes to no
+    run; an agent's later write to the same file still does."""
+
+    def setUp(self):
+        self.root = os.path.join(tempfile.mkdtemp(), "sample-portal")
+        self.rel = "source/sample/palette-n1.json"
+        os.makedirs(os.path.join(self.root, "source", "sample"))
+        self.abs = os.path.join(self.root, self.rel)
+
+    def _write(self, text):
+        with open(self.abs, "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def _attribute(self, r):
+        with patch.dict(serve.RUNS, {"a": r}, clear=True):
+            serve._file_watcher_attribute_to_runs(self.root, [self.rel])
+
+    def test_editor_write_goes_to_no_run(self):
+        with serve._history_bracket(self.root, [self.rel], kind="ui-edit",
+                                    label="t", source="editor"):
+            self._write('{"swatches": []}')
+        r = _run(self.root)
+        self._attribute(r)
+        self.assertEqual(r.touched_paths, [])
+
+    def test_agent_write_after_editor_write_counts(self):
+        with serve._history_bracket(self.root, [self.rel], kind="ui-edit",
+                                    label="t", source="editor"):
+            self._write('{"swatches": []}')
+        st = os.stat(self.abs)
+        self._write('{"swatches": [{"name": "--a", "value": "#fff"}]}')
+        os.utime(self.abs, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+        r = _run(self.root)
+        self._attribute(r)
+        self.assertEqual(r.touched_paths, [self.rel])
+
+    def test_non_editor_bracket_still_counts(self):
+        with serve._history_bracket(self.root, [self.rel], kind="ui-edit",
+                                    label="t", source="agent"):
+            self._write('{"swatches": []}')
+        r = _run(self.root)
+        self._attribute(r)
+        self.assertEqual(r.touched_paths, [self.rel])
+
+
 if __name__ == "__main__":
     unittest.main()

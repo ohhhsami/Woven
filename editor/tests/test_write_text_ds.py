@@ -135,6 +135,23 @@ class WriteDesignSystemText(unittest.TestCase):
             self.assertIn(status, (400, 404), rel)
         self.assertFalse(os.path.exists(os.path.join(self.root, "x.css")))
 
+    def test_same_source_text_leaves_the_file_alone(self):
+        # A node re-syncs its canonical file on every mount; the same text
+        # must not move the file's mtime (the file watcher would see a change).
+        rel = "source/sample/palette-n1.json"
+        status, body = self.write(rel, '{"swatches": []}')
+        self.assertEqual(status, 200, body)
+        p = os.path.join(self.root, rel)
+        os.utime(p, ns=(1_000_000_000, 1_000_000_000))
+        status, body = self.write(rel, '{"swatches": []}')
+        self.assertEqual(status, 200, body)
+        self.assertTrue(body.get("unchanged"), body)
+        self.assertEqual(os.stat(p).st_mtime_ns, 1_000_000_000)
+        status, body = self.write(rel, '{"swatches": [1]}')
+        self.assertEqual(status, 200, body)
+        self.assertFalse(body.get("unchanged"), body)
+        self.assertEqual(self.read(rel), '{"swatches": [1]}')
+
 
 if __name__ == "__main__":
     unittest.main()

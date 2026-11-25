@@ -7732,6 +7732,9 @@ def _history_bracket(project_root: str, rel_paths, *, kind: str, label: str,
                     # Caller's write failed; nothing to record. Clean up staging.
                     shutil.rmtree(self_inner.before_dir, ignore_errors=True)
                     return False
+                # An editor write is no agent's work (see _note_editor_write).
+                if source == "editor":
+                    _note_editor_write(project_root, self_inner.paths)
                 # Capture AFTER, then commit the entry.
                 with HISTORY_LOCK:
                     idx = _history_load_index(project_root)
@@ -10741,6 +10744,52 @@ def _file_watcher_known_projects():
 # burst cannot grow every /__runs poll without bound.
 _FILE_WATCHER_TOUCHED_CAP = 400
 
+# Files the editor itself just wrote (a node syncing its canonical sidecar,
+# a code panel save): {(real project root, rel): mtime_ns after the write}.
+# The watcher sees those change like any other file, and crediting them to
+# a mid-turn run lit that node with the worker badge for the rest of the run
+# although no agent went near it. A file is skipped only while its mtime is
+# still the one the editor left, so an agent's later write to it counts.
+_EDITOR_WRITES: dict = {}
+_EDITOR_WRITES_LOCK = threading.Lock()
+_EDITOR_WRITES_CAP = 4000
+
+def _note_editor_write(project_root: str, rels) -> None:
+    try:
+        root = os.path.realpath(project_root)
+    except Exception:
+        return
+    stamps = {}
+    for rel in rels or ():
+        rel = str(rel).replace("\\", "/").lstrip("/")
+        try:
+            stamps[(root, rel)] = os.stat(os.path.join(root, rel)).st_mtime_ns
+        except OSError:
+            continue
+    if not stamps:
+        return
+    with _EDITOR_WRITES_LOCK:
+        _EDITOR_WRITES.update(stamps)
+        while len(_EDITOR_WRITES) > _EDITOR_WRITES_CAP:
+            _EDITOR_WRITES.pop(next(iter(_EDITOR_WRITES)))
+
+def _editor_wrote(root: str, rel: str) -> bool:
+    """True when `rel` is still exactly as the editor last wrote it."""
+    key = (root, rel)
+    with _EDITOR_WRITES_LOCK:
+        stamp = _EDITOR_WRITES.get(key)
+    if stamp is None:
+        return False
+    try:
+        if os.stat(os.path.join(root, rel)).st_mtime_ns == stamp:
+            return True
+    except OSError:
+        pass
+    with _EDITOR_WRITES_LOCK:
+        if _EDITOR_WRITES.get(key) == stamp:
+            _EDITOR_WRITES.pop(key, None)
+    return False
+
 def _file_watcher_attribute_to_runs(project_root: str, rels) -> None:
     """Add files the watcher saw change to every run that is mid-turn in this
     project. The stream only records Write/Edit/MultiEdit/NotebookEdit calls
@@ -10753,10 +10802,14 @@ def _file_watcher_attribute_to_runs(project_root: str, rels) -> None:
     changed). A changed file is credited to a run only when that run is the
     one mid-turn run of the project whose turn made a call that can write
     (_tool_may_write). A turn that only talked, a file the user saved, a git
-    operation, or two threads writing through their shells credit nobody."""
+    operation, or two threads writing through their shells credit nobody.
+    A file the editor itself wrote (_note_editor_write) goes to no run."""
     try:
         root = os.path.realpath(project_root)
     except Exception:
+        return
+    rels = [r for r in rels if not _editor_wrote(root, r)]
+    if not rels:
         return
     with RUNS_LOCK:
         states = list(RUNS.values())
@@ -29032,6 +29085,15 @@ class H(http.server.SimpleHTTPRequestHandler):
         except Exception as e:
             return self._reply(400, {"error": f"path resolution failed: {e}"})
         os.makedirs(os.path.dirname(abs_path), exist_ok=True)
+        # A node re-syncs its canonical file every time it mounts. Same text:
+        # leave the file alone, so its mtime does not move and the file
+        # watcher sees no change.
+        try:
+            with open(abs_path, "r", encoding="utf-8", newline="") as f:
+                if f.read() == text:
+                    return self._reply(200, {"ok": True, "path": rel, "size": len(text.encode("utf-8")), "unchanged": True})
+        except (OSError, UnicodeDecodeError):
+            pass
         try:
             with _history_bracket(project_root, [rel],
                                    kind="ui-edit", label=f"Write {rel}",
