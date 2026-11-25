@@ -124,9 +124,18 @@ APP = HEAD % ("App screen", """<style>
   </ds-topbar>
 
   <ds-page-head title="Portfolios" sub="12 active portfolios">
-    <ds-button slot="actions" variant="outline" icon="download" label="Export"></ds-button>
-    <ds-button slot="actions" icon="plus" label="New portfolio"></ds-button>
+    <ds-button slot="actions" variant="outline" icon="download" label="Export" aria-haspopup="menu" aria-controls="export-menu"></ds-button>
+    <ds-button slot="actions" icon="plus" label="New portfolio" aria-haspopup="dialog" aria-controls="new-portfolio"></ds-button>
   </ds-page-head>
+  <ds-menu id="export-menu" hidden items='[{"label":"CSV file","icon":"download"},{"label":"PDF report","icon":"download"},{"divider":true},{"label":"Copy link"}]'></ds-menu>
+  <ds-scrim id="new-portfolio" hidden>
+    <ds-modal title="New portfolio" size="md">
+      <ds-field label="Name" required><ds-input placeholder="Portfolio name"></ds-input></ds-field>
+      <ds-field label="Owner"><ds-select placeholder="Select..." options="Avery Lin,Marcus Vale,Priya Shah"></ds-select></ds-field>
+      <ds-button slot="actions" variant="outline" label="Cancel" onclick="DS.overlay.close('new-portfolio')"></ds-button>
+      <ds-button slot="actions" label="Create" onclick="DS.overlay.close('new-portfolio'); DS.toast.show('Portfolio created', {tone: 'success'})"></ds-button>
+    </ds-modal>
+  </ds-scrim>
 
   <div class="app-stack">
     <ds-filter-bar placeholder="Search portfolios">
@@ -552,32 +561,6 @@ TEMPLATES = [
     {"id": "login", "label": "Sign in", "desc": "Auth shell: notice banner, login card, site footer", "file": "templates/login.html", "usesShell": "auth"},
 ]
 
-TOAST_SERVICE = """/* @desc DS.toast.show(text, {tone, title, timeout}) adds a toast to the bottom-right stack and returns it (timeout ms, default 5000, 0 keeps it). */
-DS.service("toast", function (DS) {
-  function stack() {
-    var el = document.querySelector(".toast-stack");
-    if (!el) {
-      el = document.createElement("div");
-      el.className = "toast-stack";
-      el.setAttribute("aria-live", "polite");
-      document.body.appendChild(el);
-    }
-    return el;
-  }
-  return {
-    show: function (text, opts) {
-      opts = opts || {};
-      var wrap = document.createElement("div");
-      wrap.innerHTML = DS.html("toast", { tone: opts.tone || "info", title: opts.title || "", text: String(text == null ? "" : text) });
-      var t = wrap.firstElementChild;
-      stack().appendChild(t);
-      var ms = opts.timeout == null ? 5000 : opts.timeout;
-      if (ms > 0) setTimeout(function () { if (t.parentNode) t.parentNode.removeChild(t); }, ms);
-      return t;
-    }
-  };
-});"""
-
 DESIGN_MD = """---
 name: Template Component System
 id: default
@@ -645,11 +628,60 @@ Type       --font --font-heading --font-mono; --text-display .. --text-xs; --w-l
 Space      --space-3xs (2) .. --space-3xl (56), base 16
 Radius     --radius-xs (2) .. --radius-2xl (32), --radius-pill
 Shadow     --shadow-xs .. --shadow-xl, --shadow-hard
+Motion     --duration-instant (70ms) .. --duration-slower (600ms); --ease-standard --ease-enter --ease-exit;
+           --motion-state --motion-move --motion-enter --motion-exit --motion-enter-large --motion-exit-large
 Charts     --series-1 .. --series-5, --chart-grid, --chart-axis
 ```
 
 Typography utilities from `foundations/typography.css` (`.display`, `.h1` to `.h6`, `.text-s`,
 `.text-muted`, `.title-page` ...) may be used on raw text elements.
+
+## Motion
+
+Motion is a token scale, like colour and space. A rule never writes a duration or a curve.
+
+| Change | Write | Value |
+|---|---|---|
+| Hover, focus, selected, colour | `transition: <property> var(--motion-state)` | 120ms, standard |
+| Something moves or resizes in place | `var(--motion-move)` | 200ms, standard |
+| Something appears (menu, tooltip, toast) | `var(--motion-enter)` | 280ms, enter curve |
+| Something goes away | `var(--motion-exit)` | 200ms, exit curve |
+| A modal or slideout appears / goes | `var(--motion-enter-large)` / `var(--motion-exit-large)` | 400ms / 280ms |
+
+- **The bigger the change, the longer it takes.** An exit is shorter than its enter.
+- **Three curves, by role.** `--ease-standard` for what stays on screen, `--ease-enter` for what
+  arrives (fast, then settles), `--ease-exit` for what leaves.
+- **Enter and exit are presets, not keyframes per block.** `foundations/motion.css` defines fade,
+  rise, drop, scale, slide-right and slide-left; a block names one in `component.json` (`"motion"`)
+  and `DS.motion` plays it. A page plays one with `DS.motion.enter(el, "rise")`.
+- **Reduced motion** is handled once, in `foundations/base.css` and `DS.motion`: every state change
+  still happens, without the travel. Blocks and pages add nothing for it.
+- **A style retimes the system through tokens** (claymorphism slows it and overshoots; neobrutalism
+  snaps a press). A style never writes a literal duration in a rule.
+
+## Behavior
+
+Interaction is written once, in `services/`, and blocks call it. A page never writes focus,
+Escape, outside-press or positioning code.
+
+| Service | Does | Used by |
+|---|---|---|
+| `DS.overlay` | open and close a scrim: enter and exit, focus moves in, Tab stays in, Escape and the backdrop close, focus returns | scrim, modal, slideout |
+| `DS.popup` | float a panel next to its button, keep it on screen, close on Escape, Tab or an outside press | menu, split button |
+| `DS.focus` | the tabbable elements of a region, a focus trap, remember and restore focus | overlay, popup, tooltip |
+| `DS.roving` | arrows, Home, End and type-ahead inside a list with one tab stop | menu, tabs |
+| `DS.motion` | play a named enter or exit and tell the caller when it ended | overlay, popup, toast |
+| `DS.toast` | show and dismiss a toast | toast |
+
+- **Opening needs no page code.** A button with `aria-haspopup="dialog" aria-controls="<scrim id>"`
+  opens that scrim; `aria-haspopup="menu" aria-controls="<menu id>"` toggles that menu. The scrim
+  or menu starts with `hidden`. From JS: `DS.overlay.open(id)`, `DS.overlay.close(id)`.
+- **A block that answers the keyboard says so** in `component.json` (`"keyboard"`: key, then what
+  it does). The gallery prints it under the block; the build warns when a dialog, menu or tab strip
+  has none.
+- **A dialog with no close button** (a loading modal) ignores Escape and the backdrop.
+- **`ds:close` can be cancelled** (`event.preventDefault()`), for example to keep a form with
+  unsaved changes open. `event.detail.reason` is `close`, `escape`, `backdrop` or `api`.
 
 ## Styles and schemes
 

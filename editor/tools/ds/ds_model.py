@@ -24,7 +24,7 @@ LAYER_RANK = ["layout", "atom", "molecule", "organism", "pattern", "shell"]
 BLOCK_DIRS = {"components": ("layout", "atom", "molecule", "organism"), "patterns": ("pattern",), "shells": ("shell",)}
 PROP_TYPES = ("string", "number", "boolean", "enum", "list", "json")
 SPEC_FIELDS = {"name", "title", "layer", "oneLine", "useWhen", "notForUseWhen", "replaces", "rootClass", "classRoots", "parts", "props",
-               "slots", "contains", "events", "states", "copy", "a11y", "desc"}
+               "slots", "contains", "events", "states", "copy", "keyboard", "motion", "a11y", "desc"}
 PROP_FIELDS = {"type", "values", "required", "default", "desc"}
 COPY_FIELDS = {"maxWords", "maxChars", "case"}
 EXAMPLE_FIELDS = {"title", "props", "slots", "frame", "desc", "attrs"}
@@ -35,6 +35,44 @@ RESERVED = {"custom", "slot", "paste"}  # <ds-paste> is the document-DS paste ma
 PASSTHROUGH = {"id", "class", "style", "hidden", "title", "role", "tabindex", "lang", "dir"}
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
 COLOR_LITERAL_RE = re.compile(r"#[0-9a-fA-F]{3,8}\b|\b(?:rgb|rgba|hsl|hsla)\s*\(")
+# Roles whose pattern needs keys beyond Tab and Enter: a block rendering one
+# declares its `keyboard` contract.
+KEYBOARD_ROLES = {"dialog", "alertdialog", "menu", "menubar", "tablist", "listbox", "tree", "grid", "combobox", "radiogroup", "slider"}
+# A DS with a motion scale (--duration-* tokens) writes no timing by hand.
+MOTION_DECL_RE = re.compile(r"(?<![\w-])(transition|animation)(?:-duration|-delay|-timing-function)?\s*:\s*([^;{}]*)")
+MOTION_LITERAL_RE = re.compile(r"(?<![\w.#-])(?:\d*\.)?\d*[1-9]\d*(?:ms|s)\b|\bcubic-bezier\s*\(|(?<![\w-])ease(?:-in|-out|-in-out)?(?![\w-])")
+MOTION_PRESET_RE = re.compile(r"\[data-ds-motion=[\"']?([\w-]+)[\"']?\]")
+
+
+def reduced_motion_lines(css):
+    """0-based line numbers inside an @media (prefers-reduced-motion) block:
+    the motion policy itself, which writes near-zero durations on purpose."""
+    out = set()
+    for m in re.finditer(r"@media[^{]*prefers-reduced-motion[^{]*\{", css):
+        depth, k = 1, m.end()
+        while depth and k < len(css):
+            depth += {"{": 1, "}": -1}.get(css[k], 0)
+            k += 1
+        out.update(range(css.count("\n", 0, m.start()), css.count("\n", 0, k) + 1))
+    return out
+
+
+def motion_literal(css_line):
+    """The first hand-written duration or curve in a transition / animation
+    declaration on this line, or None. Token references, `linear`, `steps()`,
+    zero and endless loops (`infinite`, a spinner) are not literals."""
+    for m in MOTION_DECL_RE.finditer(css_line):
+        value = m.group(2)
+        if "infinite" in value:
+            continue
+        prev = None
+        while prev != value:                    # drop var(...) and what it nests
+            prev = value
+            value = re.sub(r"var\([^()]*\)", " ", value)
+        hit = MOTION_LITERAL_RE.search(value)
+        if hit:
+            return hit.group(0).rstrip("(").strip()
+    return None
 
 
 def is_passthrough(attr):
@@ -397,6 +435,7 @@ class Block(object):
         self.examples = []
         self.root_class = None
         self.template_classes = set()
+        self.template_roles = set()
 
     @property
     def class_roots(self):
@@ -540,6 +579,11 @@ def _validate_spec(ds, b, path):
     for ev in s.get("events", []) or []:
         if not str(ev).startswith("ds:"):
             ds.add("error", "schema-invalid", "event '" + str(ev) + "' must start with ds:", path)
+    kb = s.get("keyboard", {})
+    if not isinstance(kb, dict) or any(not isinstance(k, str) or not isinstance(v, str) or not k.strip() or not v.strip() for k, v in kb.items()):
+        ds.add("error", "schema-invalid", "keyboard must be an object {key: what it does}", path)
+    if "motion" in s and (not isinstance(s["motion"], str) or not NAME_RE.match(s["motion"])):
+        ds.add("error", "schema-invalid", "motion must be the name of an enter / exit preset", path)
     copy = s.get("copy", {})
     if isinstance(copy, dict):
         for pn, rule in copy.items():
@@ -639,6 +683,9 @@ def load(ds_dir):
             for c in (t[1].get("class") or "").split():
                 if DYN not in c:
                     b.template_classes.add(c)
+            role = (t[1].get("role") or "").strip()
+            if role and DYN not in role:
+                b.template_roles.add(role)
         rc = b.spec.get("rootClass")
         if not rc and ol.tags:
             # default root class = the first class on the template root; a
@@ -676,7 +723,7 @@ def load(ds_dir):
         m = re.search(r"@desc\s+(.+)", src)
         if not re.search(r"DS\.service\(\s*[\"']" + re.escape(name) + r"[\"']", src):
             ds.add("warn", "service-name", "services/" + name + ".js should call DS.service(\"" + name + "\", ...)", p)
-        ds.services.append((name, m.group(1).strip() if m else "", p))
+        ds.services.append((name, re.sub(r"\s*\*/\s*$", "", m.group(1)).strip() if m else "", p))
 
     _check_ds(ds)
     return ds
@@ -685,9 +732,24 @@ def load(ds_dir):
 # ── DS-level checks ──────────────────────────────────────────────────────────
 def _check_ds(ds):
     from ds_page import check_markup   # local import: ds_page imports this module
+    presets = set()
+    for _, p in ds.css_files:
+        presets.update(MOTION_PRESET_RE.findall(strip_css_comments(_read(p))))
     for b in ds.blocks.values():
         spec_path = os.path.join(b.dir, "component.json")
         tpath = os.path.join(b.dir, "template.html")
+        # behavior and motion contracts
+        keyboard = b.spec.get("keyboard")
+        if keyboard and not b.behavior:
+            ds.add("error", "keyboard-without-behavior", "keyboard is declared but the block has no behavior.js to answer those keys", spec_path)
+        needs = sorted(b.template_roles & KEYBOARD_ROLES)
+        if needs and not keyboard:
+            ds.add("warn", "keyboard-contract-missing", "the template renders role=\"" + needs[0] + "\" but component.json declares no keyboard contract "
+                   "(the keys that pattern answers, and a behavior.js that answers them)", spec_path)
+        preset = b.spec.get("motion")
+        if isinstance(preset, str) and preset not in presets:
+            ds.add("error", "motion-preset-unknown", "motion '" + preset + "' is not a preset in the DS CSS ([data-ds-motion=\"" + preset + "\"])"
+                   + ("; known: " + ", ".join(sorted(presets)) if presets else ""), spec_path)
         for c in b.spec.get("contains", []) or []:
             if c not in ds.blocks:
                 ds.add("error", "unknown-block", "contains unknown block '" + c + "'", spec_path)
@@ -796,7 +858,13 @@ def _check_ds(ds):
         for b in ds.blocks.values():
             if b.style == p:
                 owner = b
+        timed = layer not in ("tokens", "themes") and any(t.startswith("--duration-") for t in ds.tokens)
+        policy = reduced_motion_lines(clean) if timed else set()
         for i, line in enumerate(clean.split("\n")):
+            lit = motion_literal(line) if timed and i not in policy else None
+            if lit:
+                ds.add("warn", "raw-motion-in-block-css", "hand-written timing '" + lit + "' outside tokens/themes; use the motion tokens: "
+                       + line.strip()[:80], p, i + 1)
             for v in VAR_REQUIRED_RE.findall(line):
                 if v not in ds.tokens:
                     ds.add("error", "token-undefined", v + " is used without a fallback but never defined in the DS", p, i + 1)

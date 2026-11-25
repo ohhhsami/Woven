@@ -110,8 +110,8 @@
   --chart-grid:#E3DACE;
   --chart-axis:#A89D8F;
 
-  /* slightly softer global easing - gentle squash, no hard snap */
-  --ease:.25s cubic-bezier(.34,1.56,.64,1);
+  /* motion: slower and with a gentle squash (the standard curve overshoots), no hard snap */
+  --duration-fast:180ms; --duration-base:250ms; --ease-standard:cubic-bezier(.34,1.56,.64,1);
 }
 
 /* ==========================================================================
@@ -209,7 +209,7 @@
 [data-theme="claymorphism"] .btn{
   border-radius:var(--radius-pill);
   border:0;
-  transition:transform var(--ease), box-shadow var(--ease), background var(--ease);
+  transition:transform var(--motion-move), box-shadow var(--motion-move), background var(--motion-move);
 }
 [data-theme="claymorphism"] .btn--primary{
   background:var(--primary-surface);

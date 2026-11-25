@@ -37,5 +37,10 @@
   ],
   "states": [
     "is-active"
-  ]
+  ],
+  "keyboard": {
+    "ArrowRight / ArrowLeft": "Next or previous tab, and shows it; wraps at the ends.",
+    "Home / End": "First or last tab.",
+    "Tab": "Leaves the strip: only the active tab is a tab stop."
+  }
 }

@@ -7,8 +7,8 @@ The contract between a component design system's files and Woven's tooling (`edi
 ```
 design-systems/<id>/
   meta.json
-  tokens/tokens.css            :root custom properties only
-  foundations/*.css            element base styles, typography roles, utilities
+  tokens/tokens.css            :root custom properties only (colour, type, space, radius, shadow, motion)
+  foundations/*.css            element base styles, typography roles, utilities, motion presets
   components/<name>/           a block (layer: layout | atom | molecule | organism)
   patterns/<name>/             a block (layer: pattern)
   shells/<name>/               a block (layer: shell)
@@ -81,6 +81,8 @@ components/<name>/
   "contains": ["icon"],
   "events": ["ds:change"],
   "states": ["is-open", "is-disabled"],
+  "keyboard": { "ArrowDown": "Opens the list and moves to the first option.", "Escape": "Closes the list." },
+  "motion": "drop",
   "copy": { "label": { "maxWords": 3 } }
 }
 ```
@@ -97,6 +99,8 @@ components/<name>/
 | `events` | Custom events the behavior dispatches (all prefixed `ds:`). |
 | `parts` | Optional `{name: description}`. Named inner elements a page may set attributes on (`input:id="amount"`). The template marks each one with `data-ds-part="name"`, exactly where it should land. |
 | `states` | Runtime state classes the behavior toggles. Never persisted. |
+| `keyboard` | Optional `{key: what it does}`: the keys the behavior answers beyond the browser's own. The gallery prints it under the block. A block that declares it must have a `behavior.js`. A template that renders `role="dialog"`, `alertdialog`, `menu`, `menubar`, `tablist`, `listbox`, `tree`, `grid`, `combobox`, `radiogroup` or `slider` should declare it (warning otherwise). |
+| `motion` | Optional name of the enter / exit preset the block appears and goes away with (see Motion). It must exist in the DS CSS as `[data-ds-motion="<name>"]`. Services read it from `DS.blocks[name].motion`. |
 | `copy` | Content rules per prop: `maxWords`, `maxChars`, `case` (`title`, `sentence`). |
 
 Unknown fields are an error, so typos surface.
@@ -211,6 +215,8 @@ Runtime-only state is never saved back to the page source:
 - any `data-ds-*` attribute;
 - ids starting with `ds-`, and `ds-` tokens inside id references (`aria-describedby`, `aria-labelledby`, `aria-controls`, `aria-owns`, `aria-errormessage`, ...). Ids the page wrote are kept.
 
+Three `data-ds-*` marks also change what is saved. `data-ds-float` (a panel a service positioned): its inline `style` is not saved. `data-ds-was-hidden` (an element a service un-hid to show it): `hidden` is written back. `data-ds-motion` (a preset playing) is dropped. So a page saved while a menu or a dialog is open is saved closed, as authored.
+
 So a behavior or service that marks an element at runtime uses one of those, never a plain `data-*` attribute (that would be saved as authored markup), and every id it generates starts with `ds-` (for example the error message a validation service links through `aria-describedby`). Pages never use `ds-` ids themselves (`reserved-id` warning). A page that wants a fixed current item uses a prop, not `aria-current`.
 
 Handler keys are `"<event>"`, which matches inside the block root, or `"<event> <selector>"`, which matches a descendant. `DS.emit(el, "ds:sort", detail)` dispatches a bubbling, cancelable event and returns it, so a behavior can check `.defaultPrevented` after page listeners ran.
@@ -225,6 +231,20 @@ DS.service("toast", function (DS) {
 });
 // used as DS.toast.show("Saved", { variant: "success" })
 ```
+
+### Shared behaviors
+
+Interaction that more than one block needs is a service, and the blocks' `behavior.js` call it. A block never carries its own focus trap, Escape handler, outside-press handler or positioning, and a page never writes one. The starter ships:
+
+| Service | What it owns | Called by |
+|---|---|---|
+| `DS.overlay` | `open(id)` / `close(id, reason)` for a scrim: enter and exit, focus moves in, Tab stays in, Escape and a backdrop press close, focus returns to the opener. `close` emits `ds:close` first (cancelable; `detail.reason` is `close`, `escape`, `backdrop` or `api`). A dialog with no close part ignores Escape and the backdrop. A scrim shown by toggling `hidden`, or visible at load, gets the same handling. | scrim, modal, slideout |
+| `DS.popup` | `open(panel, anchor, {placement})` / `close()`: floats the panel next to its anchor, flips and clamps it to the window, closes on Escape, Tab or an outside press, sets `aria-expanded` on the anchor. One popup at a time. | menu, split button |
+| `DS.focus` | `list(root)` (its tab stops), `trap(root)` (returns the release function; traps stack, and one whose root left the page is dropped), `hold()` (returns a function that puts focus back). A floated panel counts as inside the trap that opened it. | overlay, popup, tooltip |
+| `DS.roving` | `move(e, items, {orientation, loop})` (arrows, Home, End), `type(e, items)` (type-ahead), `focus(items, item)` (one tab stop). | menu, tabs |
+| `DS.motion` | `enter(el, preset)`, `exit(el, preset, done, hold)`, `clear(el)`, `of(el)` (the preset the element's block declares). | overlay, popup, toast |
+
+Two attributes open things with no page code: a button with `aria-haspopup="dialog" aria-controls="<scrim id>"` opens that scrim, and `aria-haspopup="menu" aria-controls="<menu id>"` toggles that menu (ArrowDown on the button opens it too; `data-placement` picks the side). The scrim or menu starts with `hidden`.
 
 Built-ins provided by the runtime itself: `DS.html`, `DS.expand`, `DS.serialize`, `DS.emit`, `DS.icon(name, { style, size })` (from `icons/`), `DS.props(root)`, `DS.update(root, newProps)` (re-render one instance in place), `DS.manifest`.
 
@@ -242,6 +262,24 @@ Built-ins provided by the runtime itself: `DS.html`, `DS.expand`, `DS.serialize`
 - `var(--x)` without a fallback must be defined somewhere in the DS. `var(--x, 4)` is a knob (a page or parent may set it) and needs no definition.
 - Avoid `!important` in blocks. Where one is unavoidable, specificity decides between `!important` rules, as in any stylesheet.
 - Pages never select a DS class (the checker enforces it); page CSS only places page-own classes.
+
+## Motion
+
+Motion is a token scale in `tokens/tokens.css`, the same way colour and space are:
+
+| Tokens | Meaning |
+|---|---|
+| `--duration-instant` `fast` `base` `moderate` `slow` `slower` | How long, by the size of the change. |
+| `--ease-standard` `--ease-enter` `--ease-exit` | The curve, by role: stays on screen, arrives, leaves. |
+| `--motion-state` `--motion-move` `--motion-enter` `--motion-exit` `--motion-enter-large` `--motion-exit-large` | A duration plus a curve for one role. This is what a rule writes: `transition: opacity var(--motion-state)`. |
+| `--motion-distance` | How far an entering element travels. |
+
+- **No hand-written timing.** In a DS that defines `--duration-*` tokens, a duration, `cubic-bezier()` or `ease*` keyword in a `transition` / `animation` declaration outside `tokens/` and `themes/` is a `raw-motion-in-block-css` warning. Token references, `linear`, `steps()`, zero, a knob fallback (`var(--x, 200ms)`), an endless loop (`infinite`, a spinner) and the reduced-motion block are not flagged.
+- **Presets.** `foundations/motion.css` defines the enter and exit presets as `[data-ds-motion="<name>"].is-entering` / `.is-leaving` rules over `ds-<name>-in` / `ds-<name>-out` keyframes. `DS.motion` sets the attribute and the state class, waits for the animation to end (a timer covers a hidden tab or a missing preset), then removes them. `exit(el, preset, done, hold)` with `hold` keeps the last frame until `clear(el)`, for a caller that hides several elements together.
+- **Reduced motion** is one rule in `foundations/base.css` (`prefers-reduced-motion`) plus `DS.motion`, which then skips straight to the end. Blocks add nothing for it.
+- **A theme retimes the system** by overriding tokens on its root selector. It is the one place a literal duration belongs.
+
+The gallery's Motion section plays every duration, curve, role and preset.
 
 ## examples.json
 
@@ -275,5 +313,7 @@ The gallery renders every example. Each block needs at least one, and every enum
 | `ds-custom` present | info | page |
 | `copy-rule` | warn | page |
 | `schema-invalid`, `template-not-single-root`, `missing-example`, `duplicate-block-name`, `token-undefined`, `raw-value-in-block-css` | error | DS |
+| `keyboard-without-behavior` (`keyboard` declared, no `behavior.js`), `motion-preset-unknown` | error | DS |
+| `keyboard-contract-missing` (a dialog, menu, tab strip... with no `keyboard`), `raw-motion-in-block-css` | warn | DS |
 
 Exit codes: 0 clean, 1 errors, 2 not a component DS.

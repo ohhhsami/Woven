@@ -9,3 +9,6 @@
 .menu__item .icon{width:16px;height:16px;color:var(--fg-muted);}
 .menu__item--danger,.menu__item--danger .icon{color:var(--error-700);}
 .menu__divider{border:0;border-top:1px solid var(--border-default);margin:var(--space-2xs) 0;}
+.menu[hidden]{display:none;}
+.menu__item:focus{outline:0;background:var(--surface-default);}
+.menu__item:focus-visible{outline:2px solid var(--focus-ring);outline-offset:-2px;}

@@ -7,7 +7,8 @@ The component starter is GENERATED from the document starter
 tokens and class names stay identical and the new-project customizer's token
 overrides and style overlays apply to both kinds. The block catalog (props,
 templates, examples, behaviors) is blocks.py, the icons icons.py, the sample
-pages, the toast service and DESIGN.md pages.py. Edit those, never the output,
+pages and DESIGN.md pages.py, the shared behaviors (services/) and the motion
+presets (foundations/motion.css) services.py. Edit those, never the output,
 and rerun this whenever the document starter changes. Stdlib only, 3.9-safe.
 """
 import json
@@ -21,6 +22,7 @@ sys.path.insert(0, HERE)
 import blocks as BL  # noqa: E402
 import icons  # noqa: E402
 import pages  # noqa: E402
+import services  # noqa: E402
 import split  # noqa: E402
 
 REPO = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "..", "..", ".."))
@@ -512,7 +514,10 @@ def main():
         for name, body in table.items():
             write("icons/" + set_name + "/" + name + ".svg", '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">' + body + "</svg>")
 
-    write("services/toast.js", pages.TOAST_SERVICE)
+    for name, src in services.SERVICES.items():
+        write("services/" + name + ".js", src)
+    for fn, css in services.FOUNDATIONS.items():
+        write("foundations/" + fn, css)
     for rel, text in pages.PAGES.items():
         write(rel, text)
     write("DESIGN.md", pages.DESIGN_MD)

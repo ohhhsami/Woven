@@ -39,6 +39,8 @@
    ========================================================================== */
 
 :root[data-theme="neobrutalism"]{
+  /* motion: a press snaps, nothing glides */
+  --duration-instant:40ms;
   /* ---- ink + paper raw anchors (local helpers - the NEUTRAL substrate) ---- */
   --nb-ink:#181412; --nb-ink-soft:#2E2823; --nb-paper:#F4EFE2;
   --nb-paper-bright:#FAF6EC; --nb-paper-shade:#EDE6D3; --nb-paper-deep:#E3DAC6;
@@ -314,7 +316,7 @@
 [data-theme="neobrutalism"] .btn{
   border:2px solid var(--nb-ink); border-radius:0; box-shadow:4px 4px 0 0 var(--nb-ink);
   font-weight:var(--w-semibold); text-transform:uppercase; letter-spacing:.03em;
-  transition:transform .04s ease, box-shadow .04s ease, background .12s ease;
+  transition:transform var(--duration-instant) var(--ease-standard), box-shadow var(--duration-instant) var(--ease-standard), background var(--motion-state);
 }
 [data-theme="neobrutalism"] .btn:hover{ text-decoration:none; }
 [data-theme="neobrutalism"] .btn:active,

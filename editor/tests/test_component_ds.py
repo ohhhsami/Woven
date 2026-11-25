@@ -253,6 +253,47 @@ class BrokenDS(unittest.TestCase):
         fs = ds_model.load(self.ds_dir).findings
         self.assertIn("css-outside-block", codes(fs, "warn"))
 
+    def test_keyboard_contract(self):
+        # a role whose pattern needs keys declares them, and declared keys need a behavior to answer them
+        self.put("components/stack/template.html", '<div class="stack stack--{{gap}}" role="menu"><ds-slot></ds-slot></div>')
+        self.assertIn("keyboard-contract-missing", codes(ds_model.load(self.ds_dir).findings, "warn"))
+        self.edit_json("components/stack/component.json", lambda d: d.update({"keyboard": {"ArrowDown": "Next item."}}))
+        fs = ds_model.load(self.ds_dir).findings
+        self.assertNotIn("keyboard-contract-missing", codes(fs, "warn"))
+        self.assertIn("keyboard-without-behavior", codes(fs, "error"))
+        self.put("components/stack/behavior.js", 'DS.behavior("stack", {});\n')
+        self.assertNotIn("keyboard-without-behavior", self.found())
+        self.edit_json("components/stack/component.json", lambda d: d.update({"keyboard": ["ArrowDown"]}))
+        self.assertIn("schema-invalid", self.found())
+
+    def test_plain_roles_need_no_keyboard_contract(self):
+        self.put("components/stack/template.html", '<div class="stack stack--{{gap}}" role="group"><ds-slot></ds-slot></div>')
+        self.assertNotIn("keyboard-contract-missing", codes(ds_model.load(self.ds_dir).findings, "warn"))
+
+    def test_motion_preset_must_exist(self):
+        self.edit_json("components/card/component.json", lambda d: d.update({"motion": "rise"}))
+        self.assertIn("motion-preset-unknown", self.found())
+        self.put("foundations/motion.css", '@keyframes ds-rise-in{from{opacity:0;}}\n[data-ds-motion="rise"].is-entering{animation:ds-rise-in var(--motion-enter, 1ms) both;}\n')
+        self.assertNotIn("motion-preset-unknown", self.found())
+        man = build_ds.manifest(ds_model.load(self.ds_dir), "v")
+        self.assertEqual(man["blocks"]["card"]["motion"], "rise")
+
+    def test_motion_scale_bans_hand_written_timings(self):
+        timed = ".stack { display: flex; transition: gap .2s ease; }\n"
+        self.put("components/stack/style.css", timed)
+        # a DS with no motion scale has nothing to point at
+        self.assertNotIn("raw-motion-in-block-css", codes(ds_model.load(self.ds_dir).findings, "warn"))
+        with open(os.path.join(self.ds_dir, "tokens", "tokens.css"), "a") as f:
+            f.write("\n:root{--duration-fast:120ms;--ease-standard:cubic-bezier(.3,0,.3,1);--motion-state:var(--duration-fast) var(--ease-standard);}\n")
+        self.assertIn("raw-motion-in-block-css", codes(ds_model.load(self.ds_dir).findings, "warn"))
+        # token references, the reduced-motion policy and an endless loop are not hand-written timings
+        self.put("components/stack/style.css", ".stack { transition: gap var(--motion-state); animation: turn 1s linear infinite; }\n"
+                 "@media (prefers-reduced-motion: reduce) {\n  .stack { transition-duration: .01ms; }\n}\n")
+        self.assertNotIn("raw-motion-in-block-css", codes(ds_model.load(self.ds_dir).findings, "warn"))
+        # a style (themes/) sets the scale, so literals are its job
+        self.put("themes/slow.css", '[data-theme="slow"]{--duration-fast:300ms;}\n[data-theme="slow"] .stack{transition:gap 300ms ease;}\n')
+        self.assertNotIn("raw-motion-in-block-css", codes(ds_model.load(self.ds_dir).findings, "warn"))
+
     def test_contains_allows_composition_in_templates(self):
         # same-element composition (.card on a stat block's root) and part reuse
         os.makedirs(os.path.join(self.ds_dir, "components", "stat"))

@@ -1,5 +1,8 @@
 /* foundations/base - split from the template's styles.css. */
 *,*::before,*::after{box-sizing:border-box;}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important;scroll-behavior:auto !important;}
+}
 html{-webkit-text-size-adjust:100%;}
 body{margin:0;font-family:var(--font);font-size:var(--text-base);font-weight:var(--w-regular);line-height:var(--lh-relaxed);color:var(--fg-default);background:var(--surface);-webkit-font-smoothing:antialiased;}
 a{color:var(--primary-fg);text-decoration:none;}

@@ -3,7 +3,7 @@
   "title": "Menu",
   "layer": "molecule",
   "oneLine": "Floating list of actions or options.",
-  "useWhen": "Overflow menus, split-button menus, account menus.",
+  "useWhen": "Overflow menus, split-button menus, account menus. As a popup: give it an id and hidden, and put aria-haspopup=\"menu\" aria-controls=\"<id>\" on the button that opens it.",
   "notForUseWhen": "Choosing a form value (ds-select).",
   "rootClass": "menu",
   "props": {
@@ -16,6 +16,17 @@
     "icon"
   ],
   "events": [
-    "ds:select"
-  ]
+    "ds:select",
+    "ds:open",
+    "ds:close"
+  ],
+  "keyboard": {
+    "ArrowDown / ArrowUp": "Next or previous item; wraps at the ends.",
+    "Home / End": "First or last item.",
+    "A letter": "The next item that starts with it.",
+    "Enter / Space": "Chooses the item.",
+    "Escape": "As a popup: closes it and returns focus to its button.",
+    "Tab": "As a popup: closes it and moves on."
+  },
+  "motion": "drop"
 }

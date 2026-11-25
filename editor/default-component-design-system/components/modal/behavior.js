@@ -1,14 +1,7 @@
-/* modal: the close button and Escape emit ds:close (cancelable); unless
-   prevented, the enclosing ds-scrim (or the modal itself) is hidden. */
-function closeIt(root) {
-  var ev = DS.emit(root, "ds:close", {});
-  if (ev.defaultPrevented) return;
-  var host = root.closest(".scrim") || root;
-  host.hidden = true;
-}
+/* modal: opening, focus, Escape and closing are DS.overlay's (services/overlay.js).
+   The close button emits ds:close {reason} (cancelable); unless prevented, the
+   enclosing ds-scrim (or the modal itself) plays its exit and is hidden. */
 DS.behavior("modal", {
-  on: {
-    "click [data-ds-part=close]": function (e, root) { closeIt(root); },
-    "keydown": function (e, root) { if (e.key === "Escape" && root.querySelector("[data-ds-part=close]")) closeIt(root); }
-  }
+  on: { "click [data-ds-part=close]": function (e, root) { DS.overlay.close(root, "close"); } },
+  init: function (root) { DS.overlay.label(root); }
 });

@@ -1,5 +1,5 @@
 /* button */
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:var(--space-2xs);height:34px;padding:var(--space-2xs) var(--space-base);border-radius:var(--radius-xl);font:var(--w-medium) var(--text-base)/1 var(--font);cursor:pointer;border:1px solid transparent;background:transparent;color:var(--fg-default);transition:background var(--ease),border-color var(--ease),color var(--ease);white-space:nowrap;text-decoration:none;}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:var(--space-2xs);height:34px;padding:var(--space-2xs) var(--space-base);border-radius:var(--radius-xl);font:var(--w-medium) var(--text-base)/1 var(--font);cursor:pointer;border:1px solid transparent;background:transparent;color:var(--fg-default);transition:background var(--motion-state),border-color var(--motion-state),color var(--motion-state);white-space:nowrap;text-decoration:none;}
 .btn:hover{text-decoration:none;}
 .btn--primary{background:var(--primary-surface);color:var(--on-primary);}
 .btn--primary:hover{background:var(--primary-hover);}

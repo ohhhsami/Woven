@@ -4,6 +4,11 @@ Each entry: name -> dict(dir, roots, spec, template, examples, css, js).
   roots   class roots whose template-CSS rules land in this block's style.css
   css     extra rules appended after the split rules (new markup hooks)
   js      behavior.js body (optional)
+
+Interaction is shared, not copied: a behavior calls the services in services.py
+(DS.overlay, DS.popup, DS.focus, DS.roving, DS.motion). A block that answers
+the keyboard declares it (keyboard={key: what it does}); one that enters and
+leaves names its preset (motion="scale").
 """
 import icons
 
@@ -13,7 +18,7 @@ B = {}
 
 def block(name, dir, layer, title, one, use, notfor, template, examples, props=None, slots=None,
           roots=None, root_class=None, class_roots=None, replaces=None, parts=None, events=None,
-          states=None, contains=None, copy=None, css="", js=None):
+          states=None, contains=None, copy=None, keyboard=None, motion=None, css="", js=None):
     spec = {"name": name, "title": title, "layer": layer, "oneLine": one, "useWhen": use}
     if notfor:
         spec["notForUseWhen"] = notfor
@@ -40,6 +45,10 @@ def block(name, dir, layer, title, one, use, notfor, template, examples, props=N
         spec["states"] = states
     if copy:
         spec["copy"] = copy
+    if keyboard:
+        spec["keyboard"] = keyboard
+    if motion:
+        spec["motion"] = motion
     B[name] = {"dir": dir, "roots": roots or [], "spec": spec, "template": template,
                "examples": examples, "css": css.strip(), "js": js}
 
@@ -554,11 +563,44 @@ block("tooltip", "components", "atom", "Tooltip",
         "slots": {"default": '<span class="text-s">Hover target</span>'}}],
       props={"text": s(required=True), "open": b("Always shown, for documentation."), "placement": enum(["top", "bottom"], "top")},
       slots={"default": {"accepts": "any"}}, roots=["tooltip"], copy={"text": {"maxWords": 12}},
+      states=["is-dismissed"], keyboard={"Escape": "Hides the hint until the pointer or focus leaves."},
       css="""
-.tooltip__bubble{position:absolute;left:50%;bottom:calc(100% + var(--space-xs));transform:translateX(-50%);opacity:0;pointer-events:none;transition:opacity var(--ease);z-index:20;}
+.tooltip__bubble{position:absolute;left:50%;bottom:calc(100% + var(--space-xs));transform:translateX(-50%);opacity:0;pointer-events:none;transition:opacity var(--motion-state);z-index:20;}
 .tooltip--bottom .tooltip__bubble{bottom:auto;top:calc(100% + var(--space-xs));}
 .tooltip:hover .tooltip__bubble,.tooltip:focus-within .tooltip__bubble,.tooltip--open .tooltip__bubble{opacity:1;}
-""")
+.tooltip.is-dismissed:not(.tooltip--open) .tooltip__bubble{opacity:0;}
+""",
+      js="""/* tooltip: the hint is tied to its trigger for screen readers (aria-describedby),
+   and Escape hides it without moving the pointer. */
+var hovered = null;
+function trigger(root) {
+  var bubble = root.querySelector(".tooltip__bubble"), els = DS.focus.list(root);
+  for (var i = 0; i < els.length; i++) if (!bubble.contains(els[i])) return els[i];
+  return null;
+}
+document.addEventListener("keydown", function (e) {
+  if (e.key === "Escape" && hovered) hovered.classList.add("is-dismissed");
+});
+DS.behavior("tooltip", {
+  on: {
+    "keydown": function (e, root) { if (e.key === "Escape") root.classList.add("is-dismissed"); },
+    "mouseenter": function (e, root) { if (e.target === root) hovered = root; },
+    "mouseleave": function (e, root) {
+      if (e.target !== root) return;
+      if (hovered === root) hovered = null;
+      root.classList.remove("is-dismissed");
+    },
+    "focusout": function (e, root) { if (!root.contains(e.relatedTarget)) root.classList.remove("is-dismissed"); }
+  },
+  init: function (root) {
+    var bubble = root.querySelector(".tooltip__bubble"), t = trigger(root);
+    if (!bubble || !t) return;
+    if (!bubble.id) bubble.id = "ds-tip-" + root.getAttribute("data-ds-i");
+    var ids = (t.getAttribute("aria-describedby") || "").split(/\\s+/).filter(Boolean);
+    if (ids.indexOf(bubble.id) < 0) ids.push(bubble.id);
+    t.setAttribute("aria-describedby", ids.join(" "));
+  }
+});""")
 
 block("separator", "components", "atom", "Separator",
       "Divides content: a line, a labelled line, or a vertical rule.",
@@ -706,6 +748,7 @@ block("otp", "components", "molecule", "One-time code",
       '<input inputmode="numeric" maxlength="1" aria-label="Digit 4">{{/if}}</span>',
       [{"title": "Four digits", "props": {}}, {"title": "Six digits", "props": {"length": "6"}}],
       props={"length": enum(["4", "6"], "4"), "label": s(default="One-time code")}, events=["ds:complete"],
+      keyboard={"A digit": "Fills the box and moves to the next one.", "Backspace": "In an empty box: back to the previous one."},
       roots=["otp"],
       js="""DS.behavior("otp", {
   on: {
@@ -779,13 +822,14 @@ block("button-group", "components", "molecule", "Button group",
 
 block("split-button", "components", "molecule", "Split button",
       "A main action plus a caret that opens more actions.",
-      "A primary action with close alternatives (Save / Save as draft).",
+      "A primary action with close alternatives (Save / Save as draft). The caret opens a ds-menu: caret:aria-controls=\"<menu id>\" on a hidden ds-menu with that id.",
       "Unrelated actions (separate buttons).",
       '<span class="btn-split{{#if variant == "outline"}} btn-split--outline{{/if}}"><ds-button variant="{{variant}}" label="{{label}}" data-ds-part="action"></ds-button>'
       '<button type="button" class="btn-split__caret" data-ds-part="caret" aria-label="{{caret-label}}" aria-haspopup="menu"><ds-icon name="chevron-down"></ds-icon></button></span>',
       [{"title": "Primary", "props": {"label": "Action"}}, {"title": "Outline", "props": {"label": "Action", "variant": "outline"}}],
       props={"label": s(required=True), "variant": enum(["primary", "outline"], "primary"), "caret-label": s(default="More actions")},
-      parts={"action": "The main button: action:onclick.", "caret": "The caret button: caret:onclick."}, events=["ds:menu"],
+      parts={"action": "The main button: action:onclick.", "caret": "The caret button: caret:aria-controls names the ds-menu it opens; caret:onclick."}, events=["ds:menu"],
+      keyboard={"ArrowDown": "On the caret: opens its menu and moves focus to the first item.", "Enter / Space": "On the caret: opens or closes its menu."},
       roots=["btn-split"], contains=["button", "icon"],
       js="""DS.behavior("split-button", {
   on: { "click .btn-split__caret": function (e, root) { DS.emit(root, "ds:menu", {}); } }
@@ -820,6 +864,8 @@ block("tabs", "components", "molecule", "Tabs",
       props={"labels": lst("Tab labels (simple form)."), "items": js_("[{label, count?, sub?}] for counts or sub-labels."),
              "active": s("The label of the active tab."), "look": enum(["underline", "cards", "buttons"], "underline")},
       events=["ds:change"], states=["is-active"], roots=["tabs", "tab"], class_roots=["tab"],
+      keyboard={"ArrowRight / ArrowLeft": "Next or previous tab, and shows it; wraps at the ends.", "Home / End": "First or last tab.",
+                "Tab": "Leaves the strip: only the active tab is a tab stop."},
       css=".tabs--buttons{width:max-content;max-width:100%;}",
       js="""/* tabs: a press makes that tab active and emits ds:change {value, index}.
    Panels: elements marked data-tab-panel="<label>" next to the strip (inside
@@ -848,9 +894,8 @@ DS.behavior("tabs", {
       DS.emit(root, "ds:change", { value: tab.getAttribute("data-value"), index: all.indexOf(tab) });
     },
     "keydown .tab": function (e, root) {
-      if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
-      var all = Array.prototype.slice.call(root.querySelectorAll(".tab")), i = all.indexOf(e.target.closest(".tab"));
-      var next = all[(i + (e.key === "ArrowRight" ? 1 : all.length - 1)) % all.length];
+      var next = DS.roving.move(e, root.querySelectorAll(".tab"), { orientation: "horizontal" });
+      if (!next) return;
       next.focus();
       next.click();
     }
@@ -915,7 +960,7 @@ block("toast", "components", "molecule", "Toast",
        {"title": "Info", "props": {"tone": "info", "text": "Lorem ipsum"}}],
       props={"tone": enum(["success", "error", "info", "attention"], "info"), "title": s("Bold title; the long-message layout drops the icon."),
              "text": s(), "closable": b(default=True)},
-      slots={"default": {"accepts": "text"}}, events=["ds:dismiss"],
+      slots={"default": {"accepts": "text"}}, events=["ds:dismiss"], motion="rise",
       roots=["toast", "toast-stack"], class_roots=["toast-stack"], contains=["icon"],
       css="""
 .toast-stack{position:fixed;right:var(--space-m);bottom:var(--space-m);z-index:1100;display:flex;flex-direction:column;gap:var(--space-xs);width:min(380px,calc(100vw - 32px));}
@@ -925,19 +970,23 @@ block("toast", "components", "molecule", "Toast",
   on: {
     "click .toast__close": function (e, root) {
       var ev = DS.emit(root, "ds:dismiss", {});
-      if (!ev.defaultPrevented && root.parentNode) root.parentNode.removeChild(root);
+      if (!ev.defaultPrevented) DS.toast.dismiss(root);
     }
   }
 });""")
 
 block("menu", "components", "molecule", "Menu",
       "Floating list of actions or options.",
-      "Overflow menus, split-button menus, account menus.",
+      "Overflow menus, split-button menus, account menus. As a popup: give it an id and hidden, and put aria-haspopup=\"menu\" aria-controls=\"<id>\" on the button that opens it.",
       "Choosing a form value (ds-select).",
       '<div class="menu" role="menu">{{#each items as it}}{{#if it.divider}}<hr class="menu__divider">{{else}}<div class="menu__item{{#if it.danger}} menu__item--danger{{/if}}" role="menuitem" tabindex="-1" data-value="{{#if it.value}}{{it.value}}{{else}}{{it.label}}{{/if}}">'
       '{{#if it.icon}}<ds-icon name="{{it.icon}}"></ds-icon>{{/if}}{{it.label}}</div>{{/if}}{{/each}}</div>',
       [{"title": "Actions", "props": {"items": [{"label": "Edit", "icon": "edit"}, {"label": "Duplicate", "icon": "layers"}, {"divider": True}, {"label": "Delete", "icon": "trash", "danger": True}]}}],
-      props={"items": js_("[{label, value?, icon?, danger?}] or {divider: true}.")}, events=["ds:select"],
+      props={"items": js_("[{label, value?, icon?, danger?}] or {divider: true}.")}, events=["ds:select", "ds:open", "ds:close"],
+      motion="drop",
+      keyboard={"ArrowDown / ArrowUp": "Next or previous item; wraps at the ends.", "Home / End": "First or last item.",
+                "A letter": "The next item that starts with it.", "Enter / Space": "Chooses the item.",
+                "Escape": "As a popup: closes it and returns focus to its button.", "Tab": "As a popup: closes it and moves on."},
       roots=["menu"], contains=["icon"],
       css="""
 .menu{width:max-content;max-width:100%;}
@@ -945,16 +994,28 @@ block("menu", "components", "molecule", "Menu",
 .menu__item .icon{width:16px;height:16px;color:var(--fg-muted);}
 .menu__item--danger,.menu__item--danger .icon{color:var(--error-700);}
 .menu__divider{border:0;border-top:1px solid var(--border-default);margin:var(--space-2xs) 0;}
+.menu[hidden]{display:none;}
+.menu__item:focus{outline:0;background:var(--surface-default);}
+.menu__item:focus-visible{outline:2px solid var(--focus-ring);outline-offset:-2px;}
 """,
-      js="""DS.behavior("menu", {
+      js="""/* menu: one tab stop; arrows, Home, End and letters move inside it (DS.roving).
+   Opened as a popup (DS.popup), choosing an item closes it. */
+DS.behavior("menu", {
   on: {
-    "click .menu__item": function (e, root) { DS.emit(root, "ds:select", { value: e.target.closest(".menu__item").getAttribute("data-value") }); },
+    "click .menu__item": function (e, root) {
+      DS.emit(root, "ds:select", { value: e.target.closest(".menu__item").getAttribute("data-value") });
+      if (DS.popup.isOpen(root)) DS.popup.close();
+    },
     "keydown .menu__item": function (e, root) {
-      var items = Array.prototype.slice.call(root.querySelectorAll(".menu__item")), i = items.indexOf(e.target.closest(".menu__item"));
-      if (e.key === "ArrowDown") { e.preventDefault(); items[(i + 1) % items.length].focus(); }
-      else if (e.key === "ArrowUp") { e.preventDefault(); items[(i + items.length - 1) % items.length].focus(); }
-      else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); items[i].click(); }
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.target.closest(".menu__item").click(); return; }
+      var items = root.querySelectorAll(".menu__item");
+      var next = DS.roving.move(e, items) || DS.roving.type(e, items);
+      if (next) DS.roving.focus(items, next);
     }
+  },
+  init: function (root) {
+    var first = root.querySelector(".menu__item");
+    if (first) first.tabIndex = 0;
   }
 });""")
 
@@ -1096,6 +1157,7 @@ block("table", "components", "organism", "Table",
       slots={"rows": {"accepts": "any", "ownClasses": True}},
       parts={"select-all": "The header checkbox: select-all:id.", "tbody": "The <tbody>: tbody:id for a page script that fills rows itself."},
       events=["ds:sort", "ds:select"], states=["is-selected", "is-asc", "is-desc"],
+      keyboard={"Enter / Space": "On a sortable header: sorts by that column, then reverses."},
       roots=["table", "table-scroll", "cell-title", "cell-sub", "cell-actions", "cell-reorder", "cell-navto", "cell-chips", "cell-range", "col-select", "sort", "cell"],
       class_roots=["table-scroll", "cell-title", "cell-sub", "cell-actions", "cell-reorder", "cell-navto", "cell-chips", "cell-range", "col-select", "sort", "cell"],
       contains=["checkbox", "icon", "avatar", "avatar-stack", "status", "progress", "tag", "badge", "button", "link", "sparkline", "grid-badge"],
@@ -1264,13 +1326,13 @@ _mrows = ('{{#each rows as r}}<div class="modal-row"><div><div class="modal-row_
           '{{#if r.value}}<span class="text-strong">{{r.value}}</span>{{/if}}</div>{{/each}}')
 block("modal", "components", "organism", "Modal",
       "Dialog card: centered feedback (confirm, delete, success, loading) or a header layout for forms and lists.",
-      "Confirmations, short forms, choosing from a list. Place it in ds-scrim.",
+      "Confirmations, short forms, choosing from a list. Place it in ds-scrim; open the scrim, never the modal.",
       "Long forms or detail panels (ds-slideout).",
-      '{{#if layout == "centered"}}<div class="modal modal--{{size}} modal--centered" role="dialog" aria-modal="true">{{#if dismissible}}' + _close + '{{/if}}'
+      '{{#if layout == "centered"}}<div class="modal modal--{{size}} modal--centered" role="dialog" aria-modal="true" tabindex="-1">{{#if dismissible}}' + _close + '{{/if}}'
       '{{#if status != "none"}}<span class="modal__status modal__status--{{status}}">' + _mstatus + '</span>{{/if}}'
       '<h2 class="modal__title" data-ds-part="title">{{title}}</h2>{{#if sub}}<p class="modal__sub">{{sub}}</p>{{/if}}<ds-slot></ds-slot>'
       '{{#if @slot.actions}}<div class="modal__actions"><ds-slot name="actions"></ds-slot></div>{{/if}}</div>'
-      '{{else}}<div class="modal modal--{{size}}" role="dialog" aria-modal="true"><div class="modal__head"><h2 class="modal__title" data-ds-part="title">{{title}}</h2>{{#if dismissible}}' + _close + '{{/if}}</div>'
+      '{{else}}<div class="modal modal--{{size}}" role="dialog" aria-modal="true" tabindex="-1"><div class="modal__head"><h2 class="modal__title" data-ds-part="title">{{title}}</h2>{{#if dismissible}}' + _close + '{{/if}}</div>'
       '<div class="modal__body">' + _mrows + '<ds-slot></ds-slot></div>{{#if @slot.actions}}<div class="modal__foot{{#if foot == "form"}} modal__foot--form{{/if}}"><ds-slot name="actions"></ds-slot></div>{{/if}}</div>{{/if}}',
       [{"title": "Confirmation", "props": {"layout": "centered", "status": "question", "title": "Confirm the transfer?", "sub": "The owner will be notified."},
         "slots": {"actions": '<ds-button label="Confirm"></ds-button>'}},
@@ -1302,8 +1364,9 @@ block("modal", "components", "organism", "Modal",
              "rows": js_("Header layout: [{title, sub?, value?}] list rows above the slot.")},
       slots={"default": {"accepts": "any"}, "actions": {"accepts": ["button"]}},
       parts={"close": "The close button: close:onclick.", "title": "The title heading: title:id, for aria-labelledby."},
-      events=["ds:close"], roots=["modal", "modal-row"], class_roots=["modal-row"], contains=["icon", "spinner", "button"],
-      copy={"title": {"maxWords": 10}},
+      events=["ds:open", "ds:close"], roots=["modal", "modal-row"], class_roots=["modal-row"], contains=["icon", "spinner", "button"],
+      copy={"title": {"maxWords": 10}}, motion="scale",
+      keyboard={"Escape": "Closes it, when it has a close button.", "Tab": "Stays inside the dialog while it is open."},
       css="""
 .modal__close--inline{position:static;}
 .modal-row__title{font-weight:var(--w-medium);}
@@ -1314,24 +1377,17 @@ block("modal", "components", "organism", "Modal",
 .modal__status--success .icon{stroke-width:2.6;}
 .modal__status--discard .icon,.modal__status--noaccess .icon{stroke-width:1.7;}
 """,
-      js="""/* modal: the close button and Escape emit ds:close (cancelable); unless
-   prevented, the enclosing ds-scrim (or the modal itself) is hidden. */
-function closeIt(root) {
-  var ev = DS.emit(root, "ds:close", {});
-  if (ev.defaultPrevented) return;
-  var host = root.closest(".scrim") || root;
-  host.hidden = true;
-}
+      js="""/* modal: opening, focus, Escape and closing are DS.overlay's (services/overlay.js).
+   The close button emits ds:close {reason} (cancelable); unless prevented, the
+   enclosing ds-scrim (or the modal itself) plays its exit and is hidden. */
 DS.behavior("modal", {
-  on: {
-    "click [data-ds-part=close]": function (e, root) { closeIt(root); },
-    "keydown": function (e, root) { if (e.key === "Escape" && root.querySelector("[data-ds-part=close]")) closeIt(root); }
-  }
+  on: { "click [data-ds-part=close]": function (e, root) { DS.overlay.close(root, "close"); } },
+  init: function (root) { DS.overlay.label(root); }
 });""")
 
 block("scrim", "components", "layout", "Scrim",
       "Dimmed full-screen backdrop that holds a modal (centered) or slideout (right).",
-      "Wrapping every modal and slideout. Toggle its hidden attribute to open and close.",
+      "Wrapping every modal and slideout. Give it an id and hidden; a button with aria-haspopup=\"dialog\" aria-controls=\"<id>\" opens it, or DS.overlay.open(id) / DS.overlay.close(id) from JS.",
       None,
       '<div class="scrim{{#if side == "right"}} scrim--right{{/if}}"><ds-slot></ds-slot></div>',
       [{"title": "With a modal", "props": {}, "frame": {"height": 320},
@@ -1339,19 +1395,18 @@ block("scrim", "components", "layout", "Scrim",
        {"title": "With a slideout", "props": {"side": "right"}, "frame": {"height": 320},
         "slots": {"default": '<ds-slideout size="sm" title="Details"><ds-kv label="Owner" value="Avery Lin"></ds-kv></ds-slideout>'}}],
       props={"side": enum(["center", "right"], "center")}, slots={"default": {"accepts": ["modal", "slideout"]}},
-      events=["ds:close"], roots=["scrim"], contains=["modal", "slideout"],
+      events=["ds:open", "ds:close"], roots=["scrim"], contains=["modal", "slideout"], motion="fade",
       css="""
 .scrim--right{justify-content:flex-end;padding:0;}
 .scrim[hidden]{display:none;}
+/* the page behind an open scrim does not scroll */
+html:has(.scrim:not([hidden])){overflow:hidden;}
 """,
-      js="""DS.behavior("scrim", {
-  on: {
-    "click": function (e, root) {
-      if (e.target !== root) return;
-      var ev = DS.emit(root, "ds:close", {});
-      if (!ev.defaultPrevented) root.hidden = true;
-    }
-  }
+      js="""/* scrim: a press on the backdrop closes its dialog, when that dialog can be
+   dismissed. A scrim already on screen at load keeps Tab inside and answers Escape. */
+DS.behavior("scrim", {
+  on: { "click": function (e, root) { if (e.target === root) DS.overlay.close(root, "backdrop"); } },
+  init: function (root) { DS.overlay.adopt(root); }
 });""")
 
 _so_top = ('<div class="slideout__top"><span class="title-overlay" data-ds-part="title">{{title}}</span>{{#if dismissible}}<button type="button" class="modal__close modal__close--inline" data-ds-part="close" aria-label="Close"><ds-icon name="close"></ds-icon></button>{{/if}}</div>')
@@ -1359,7 +1414,7 @@ block("slideout", "components", "organism", "Slideout",
       "Right-docked panel: simple (one column) or complex (main plus summary rail). Sizes 30 / 60 / 90 percent.",
       "Long forms, record details and review screens over a list. Place it in ds-scrim side=right.",
       "Short confirmations (ds-modal).",
-      '<div class="slideout slideout--{{size}}{{#if complex}} slideout--complex{{/if}}" role="dialog" aria-modal="true">{{#if complex}}<div class="slideout__main">' + _so_top +
+      '<div class="slideout slideout--{{size}}{{#if complex}} slideout--complex{{/if}}" role="dialog" aria-modal="true" tabindex="-1">{{#if complex}}<div class="slideout__main">' + _so_top +
       '<div class="slideout__content"><ds-slot></ds-slot></div></div><div class="slideout__summary"><div class="slideout__top"><span class="title-overlay">{{summary-title}}</span></div>'
       '<div class="slideout__content">{{#each summary as row}}<div class="modal-row"><span class="text-s text-subtle">{{row.label}}</span><span class="text-strong">{{row.value}}</span></div>{{/each}}</div>'
       '<div class="slideout__bottom"><ds-slot name="actions"></ds-slot></div></div>{{else}}' + _so_top +
@@ -1375,15 +1430,14 @@ block("slideout", "components", "organism", "Slideout",
       props={"size": enum(["sm", "md", "lg"], "md"), "title": s(required=True), "complex": b("Main column plus a summary rail on the right."),
              "summary-title": s(default="Summary"), "summary": js_("Complex layout: [{label, value}] rows in the summary rail."), "dismissible": b(default=True)},
       slots={"default": {"accepts": "any"}, "actions": {"accepts": ["button"]}},
-      parts={"close": "The close button: close:onclick.", "title": "The title: title:id."}, events=["ds:close"],
+      parts={"close": "The close button: close:onclick.", "title": "The title: title:id."}, events=["ds:open", "ds:close"],
+      motion="slide-right",
+      keyboard={"Escape": "Closes it, when it has a close button.", "Tab": "Stays inside the panel while it is open."},
       roots=["slideout", "slideout-field"], class_roots=["slideout-field"], contains=["modal", "icon", "button", "input", "select", "textarea"],
-      js="""DS.behavior("slideout", {
-  on: {
-    "click [data-ds-part=close]": function (e, root) {
-      var ev = DS.emit(root, "ds:close", {});
-      if (!ev.defaultPrevented) (root.closest(".scrim") || root).hidden = true;
-    }
-  }
+      js="""/* slideout: same contract as the modal (DS.overlay). */
+DS.behavior("slideout", {
+  on: { "click [data-ds-part=close]": function (e, root) { DS.overlay.close(root, "close"); } },
+  init: function (root) { DS.overlay.label(root); }
 });""")
 
 block("lifecycle", "components", "organism", "Lifecycle bar",
@@ -1914,7 +1968,7 @@ block("doc-block", "components", "molecule", "Document block",
 .doc-block > p{outline:none;caret-color:var(--primary-fg-emphasis);}
 .doc-block__quote{margin:0;padding:var(--space-s) var(--space-base);border-radius:var(--radius-base);font-size:var(--text-s);outline:none;}
 /* the empty line's hint shows while the block is hovered or focused */
-.doc-placeholder:empty::before{opacity:0;transition:opacity var(--ease);}
+.doc-placeholder:empty::before{opacity:0;transition:opacity var(--motion-state);}
 .doc-block:hover .doc-placeholder:empty::before,.doc-placeholder:focus:empty::before{opacity:1;}
 """)
 

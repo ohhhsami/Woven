@@ -4,3 +4,5 @@
 /* added for the component markup */
 .scrim--right{justify-content:flex-end;padding:0;}
 .scrim[hidden]{display:none;}
+/* the page behind an open scrim does not scroll */
+html:has(.scrim:not([hidden])){overflow:hidden;}

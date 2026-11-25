@@ -1,0 +1,29 @@
+/* motion - the enter and exit presets DS.motion plays (services/motion.js). A block names
+   its preset in component.json ("motion"). Timings are the motion tokens, so a style or a
+   project retimes every preset by changing tokens. */
+@keyframes ds-fade-in{from{opacity:0;}}
+@keyframes ds-fade-out{to{opacity:0;}}
+@keyframes ds-rise-in{from{opacity:0;transform:translateY(var(--motion-distance));}}
+@keyframes ds-rise-out{to{opacity:0;transform:translateY(var(--motion-distance));}}
+@keyframes ds-drop-in{from{opacity:0;transform:translateY(calc(var(--motion-distance) * -1));}}
+@keyframes ds-drop-out{to{opacity:0;transform:translateY(calc(var(--motion-distance) * -1));}}
+@keyframes ds-scale-in{from{opacity:0;transform:scale(.96);}}
+@keyframes ds-scale-out{to{opacity:0;transform:scale(.96);}}
+@keyframes ds-slide-right-in{from{transform:translateX(100%);}}
+@keyframes ds-slide-right-out{to{transform:translateX(100%);}}
+@keyframes ds-slide-left-in{from{transform:translateX(-100%);}}
+@keyframes ds-slide-left-out{to{transform:translateX(-100%);}}
+[data-ds-motion="fade"].is-entering{animation:ds-fade-in var(--motion-enter) both;}
+[data-ds-motion="fade"].is-leaving{animation:ds-fade-out var(--motion-exit) both;}
+[data-ds-motion="rise"].is-entering{animation:ds-rise-in var(--motion-enter) both;}
+[data-ds-motion="rise"].is-leaving{animation:ds-rise-out var(--motion-exit) both;}
+[data-ds-motion="drop"].is-entering{animation:ds-drop-in var(--motion-enter) both;}
+[data-ds-motion="drop"].is-leaving{animation:ds-drop-out var(--motion-exit) both;}
+[data-ds-motion="scale"].is-entering{animation:ds-scale-in var(--motion-enter-large) both;}
+[data-ds-motion="scale"].is-leaving{animation:ds-scale-out var(--motion-exit-large) both;}
+[data-ds-motion="slide-right"].is-entering{animation:ds-slide-right-in var(--motion-enter-large) both;}
+[data-ds-motion="slide-right"].is-leaving{animation:ds-slide-right-out var(--motion-exit-large) both;}
+[data-ds-motion="slide-left"].is-entering{animation:ds-slide-left-in var(--motion-enter-large) both;}
+[data-ds-motion="slide-left"].is-leaving{animation:ds-slide-left-out var(--motion-exit-large) both;}
+/* an element on its way out takes no more presses */
+.is-leaving{pointer-events:none;}

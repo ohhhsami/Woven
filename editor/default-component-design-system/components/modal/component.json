@@ -3,7 +3,7 @@
   "title": "Modal",
   "layer": "organism",
   "oneLine": "Dialog card: centered feedback (confirm, delete, success, loading) or a header layout for forms and lists.",
-  "useWhen": "Confirmations, short forms, choosing from a list. Place it in ds-scrim.",
+  "useWhen": "Confirmations, short forms, choosing from a list. Place it in ds-scrim; open the scrim, never the modal.",
   "notForUseWhen": "Long forms or detail panels (ds-slideout).",
   "rootClass": "modal",
   "classRoots": [
@@ -90,11 +90,17 @@
     "title": "The title heading: title:id, for aria-labelledby."
   },
   "events": [
+    "ds:open",
     "ds:close"
   ],
   "copy": {
     "title": {
       "maxWords": 10
     }
-  }
+  },
+  "keyboard": {
+    "Escape": "Closes it, when it has a close button.",
+    "Tab": "Stays inside the dialog while it is open."
+  },
+  "motion": "scale"
 }

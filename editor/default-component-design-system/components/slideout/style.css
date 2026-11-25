@@ -1,5 +1,5 @@
 /* slideout */
-.slideout{position:fixed;top:0;right:0;height:100vh;background:var(--surface);box-shadow:var(--shadow-base);display:flex;flex-direction:column;overflow:hidden;z-index:1000;transition:transform var(--ease);}
+.slideout{position:fixed;top:0;right:0;height:100vh;background:var(--surface);box-shadow:var(--shadow-base);display:flex;flex-direction:column;overflow:hidden;z-index:1000;transition:transform var(--motion-move);}
 .slideout--sm{width:max(307px,30vw);}
 .slideout--md{width:max(614px,60vw);}
 .slideout--lg{width:max(922px,90vw);}

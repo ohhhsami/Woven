@@ -1,7 +1,7 @@
 {
  "id": "default-component-design-system",
  "label": "Template Component System",
- "version": "8e7117ebf926",
+ "version": "66e497670f7c",
  "format": 1,
  "blocks": {
   "alert": {
@@ -49,6 +49,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<div class=\"alert alert--{{tone}}\" role=\"status\"><ds-icon set=\"solid\" name=\"{{tone}}\" class=\"alert__icon\"></ds-icon><div class=\"alert__body\">{{#if title}}<div class=\"alert__title\">{{title}}</div>{{/if}}<div class=\"text-s\"><ds-slot>{{text}}</ds-slot></div>{{#if @slot.actions}}<div class=\"alert__actions\"><ds-slot name=\"actions\"></ds-slot></div>{{/if}}</div></div>",
    "examples": [
@@ -129,6 +131,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<div class=\"app{{#if collapsed}} is-collapsed{{/if}}\"><ds-slot name=\"rail\"></ds-slot><div class=\"main\"><ds-slot name=\"topbar\"></ds-slot><div class=\"content\"><ds-slot></ds-slot></div></div></div>",
    "examples": [
@@ -189,6 +193,8 @@
     "ds:action"
    ],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {
     "title": {
      "maxWords": 3
@@ -276,6 +282,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<div class=\"auth\"><ds-slot name=\"header\"></ds-slot><div class=\"login-bg\"><ds-slot></ds-slot></div><ds-slot name=\"footer\"></ds-slot></div>",
    "examples": [
@@ -414,6 +422,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<span class=\"avatar{{#if size != \"m\"}} avatar--{{size}}{{/if}}{{#if tone != \"primary\"}} avatar--{{tone}}{{/if}}\">{{#if src}}<img src=\"{{src}}\" alt=\"{{alt}}\">{{else if icon}}<ds-icon name=\"{{icon}}\"></ds-icon>{{else}}{{initials}}{{/if}}</span>",
    "examples": [
@@ -490,6 +500,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<span class=\"avatar-stack\"><ds-slot></ds-slot></span>",
    "examples": [
@@ -528,6 +540,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<a class=\"breadcrumb-back\" href=\"{{href}}\"><ds-icon name=\"arrow-left\"></ds-icon>{{label}}</a>",
    "examples": [
@@ -679,6 +693,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<span class=\"badge{{#if color != \"primary\"}} badge--{{color}}{{/if}}{{#if look != \"filled\"}} badge--{{look}}{{/if}}{{#if form != \"count\"}} badge--{{form}}{{/if}}{{#if size != \"m\"}} badge--{{size}}{{/if}}\"{{#if form == \"dot\"}} aria-hidden=\"true\"{{/if}}>{{#if icon}}<ds-icon name=\"{{icon}}\"></ds-icon>{{/if}}{{#if form != \"dot\"}}<ds-slot>{{label}}</ds-slot>{{/if}}</span>",
    "examples": [
@@ -811,6 +827,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<nav class=\"breadcrumbs\" aria-label=\"Breadcrumb\">{{#each items as c}}{{#if @last}}<span class=\"current\" aria-current=\"page\">{{c.label}}</span>{{else}}{{#if c.more}}<span class=\"crumb-more\" aria-label=\"More levels\">···</span>{{else}}<a href=\"{{#if c.href}}{{c.href}}{{else}}#{{/if}}\">{{c.label}}</a>{{/if}}<span class=\"sep\" aria-hidden=\"true\">/</span>{{/if}}{{/each}}</nav>",
    "examples": [
@@ -883,6 +901,8 @@
     "ds:action"
    ],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<div class=\"dg-bulk\">{{#each items as a}}{{#if a.divider}}<span class=\"dg-bulk__sep\"></span>{{else}}<button type=\"button\" class=\"dg-bulk__act{{#if a.tone}} dg-bulk__act--{{a.tone}}{{/if}}\" data-value=\"{{a.label}}\">{{#if a.icon}}<ds-icon name=\"{{a.icon}}\"></ds-icon>{{/if}}{{a.label}}</button>{{/if}}{{/each}}<span class=\"dg-bulk__spacer\"></span><ds-slot name=\"actions\"></ds-slot></div>",
    "examples": [
@@ -1094,6 +1114,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {
     "label": {
      "maxWords": 4
@@ -1284,6 +1306,8 @@
    "states": [
     "is-active"
    ],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<div class=\"btn-group{{#if readonly}} is-readonly{{/if}}\" role=\"group\">{{#each options as o}}<ds-button variant=\"outline\" label=\"{{o}}\"{{#if o == value}} class=\"is-active\"{{/if}}></ds-button>{{/each}}</div>",
    "examples": [
@@ -1353,6 +1377,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<div class=\"card{{#if look != \"default\"}} card--{{look}}{{/if}}{{#if compact}} card--compact{{/if}}\">{{#if value}}<div class=\"display\">{{value}}</div><div class=\"text-s{{#if look != \"filled\"}} text-muted{{/if}}\">{{caption}}</div>{{/if}}<ds-slot></ds-slot></div>",
    "examples": [
@@ -1449,6 +1475,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "{{#if type == \"donut\"}}<svg class=\"chart chart--donut\" viewBox=\"0 0 120 120\" role=\"img\" aria-label=\"{{label}}\"><circle class=\"chart__track\" cx=\"60\" cy=\"60\" r=\"42\"/><g class=\"chart__marks\"></g>{{#if center}}<text class=\"chart__center\" x=\"60\" y=\"60\">{{center}}</text>{{/if}}</svg>{{else}}<svg class=\"chart chart--{{type}}\" viewBox=\"0 0 200 120\" role=\"img\" aria-label=\"{{label}}\"><line class=\"chart__grid\" x1=\"0\" y1=\"30\" x2=\"200\" y2=\"30\"/><line class=\"chart__grid\" x1=\"0\" y1=\"60\" x2=\"200\" y2=\"60\"/><line class=\"chart__grid\" x1=\"0\" y1=\"90\" x2=\"200\" y2=\"90\"/><g class=\"chart__marks\"></g><line class=\"chart__axis\" x1=\"0\" y1=\"110\" x2=\"200\" y2=\"110\"/></svg>{{/if}}",
    "examples": [
@@ -1592,6 +1620,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {
     "title": {
      "maxWords": 6
@@ -1681,6 +1711,8 @@
    "states": [
     "is-active"
    ],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<button type=\"button\" class=\"check-btn{{#if active}} is-active{{/if}}\" aria-pressed=\"{{#if active}}true{{else}}false{{/if}}\"><ds-icon name=\"check\" class=\"check-btn__tick\"></ds-icon>{{label}}</button>",
    "examples": [
@@ -1739,6 +1771,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<input type=\"checkbox\" class=\"checkbox{{#if shape == \"circle\"}} checkbox--circle{{/if}}{{#if error}} is-error{{/if}}\"{{#if name}} name=\"{{name}}\"{{/if}}{{#if value}} value=\"{{value}}\"{{/if}}{{#if checked}} checked{{/if}}{{#if disabled}} disabled{{/if}}>",
    "examples": [
@@ -1814,6 +1848,8 @@
     "ds:remove"
    ],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<span class=\"chip\">{{#if kind == \"thumbnail\"}}<span class=\"chip__thumb\"></span>{{/if}}{{#if kind == \"attachment\"}}<ds-icon name=\"paperclip\"></ds-icon>{{/if}}<ds-slot>{{label}}</ds-slot>{{#if removable}}<button type=\"button\" class=\"chip__close\" aria-label=\"Remove\"><ds-icon name=\"close\"></ds-icon></button>{{/if}}</span>",
    "examples": [
@@ -1890,6 +1926,8 @@
    },
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<label class=\"choice{{#if readonly}} is-readonly{{/if}}\">{{#if type == \"radio\"}}<ds-radio data-ds-part=\"control\" name=\"{{name}}\" value=\"{{value}}\"{{#if checked}} checked{{/if}}{{#if disabled}} disabled{{/if}}></ds-radio>{{else}}<ds-checkbox data-ds-part=\"control\" name=\"{{name}}\" value=\"{{value}}\"{{#if checked}} checked{{/if}}{{#if disabled}} disabled{{/if}}></ds-checkbox>{{/if}}<span>{{label}}</span></label>",
    "examples": [
@@ -1963,6 +2001,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<div class=\"choice-group{{#if direction == \"vertical\"}} choice-group--vertical{{/if}}\" role=\"{{#if type == \"radio\"}}radiogroup{{else}}group{{/if}}\">{{#each options as o}}<ds-choice type=\"{{type}}\" name=\"{{name}}\" label=\"{{o}}\" value=\"{{o}}\"{{#if o == value}} checked{{/if}}></ds-choice>{{/each}}</div>",
    "examples": [
@@ -2013,6 +2053,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<div class=\"shell-wrap\"><ds-slot></ds-slot></div>",
    "examples": [
@@ -2066,6 +2108,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<article class=\"doc{{#if @slot.rail}}{{else}} doc--solo{{/if}}\"><div class=\"doc__main\">{{#if @slot.toolbar}}<div class=\"doc__toolbar\"><ds-slot name=\"toolbar\"></ds-slot></div>{{/if}}<h1 class=\"doc__title\"{{#if editable}} contenteditable=\"true\"{{/if}}>{{title}}</h1><ds-slot></ds-slot></div>{{#if @slot.rail}}<aside class=\"doc-rail\"><ds-slot name=\"rail\"></ds-slot></aside>{{/if}}</article>",
    "examples": [
@@ -2147,6 +2191,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<div class=\"doc-block\">{{#if handles}}<span class=\"doc-block__handle\" aria-hidden=\"true\"></span><span class=\"doc-block__add\" aria-hidden=\"true\"></span>{{/if}}{{#if kind == \"h1\"}}<h2 class=\"doc-h1\"{{#if editable}} contenteditable=\"true\"{{/if}}>{{text}}</h2>{{else if kind == \"h2\"}}<h3 class=\"doc-h2\"{{#if editable}} contenteditable=\"true\"{{/if}}>{{text}}</h3>{{else if kind == \"h3\"}}<h4 class=\"doc-h3\"{{#if editable}} contenteditable=\"true\"{{/if}}>{{text}}</h4>{{else if kind == \"list\"}}<ul class=\"doc-block__list\"{{#if editable}} contenteditable=\"true\"{{/if}}>{{#each items as it}}<li>{{it}}</li>{{/each}}</ul>{{else if kind == \"quote\"}}<blockquote class=\"doc-block__quote\"{{#if editable}} contenteditable=\"true\"{{/if}}><ds-slot>{{text}}</ds-slot></blockquote>{{else if kind == \"placeholder\"}}<p class=\"doc-placeholder\"{{#if editable}} contenteditable=\"true\"{{/if}} data-placeholder=\"{{placeholder}}\"></p>{{else}}<p{{#if editable}} contenteditable=\"true\"{{/if}}><ds-slot>{{text}}</ds-slot></p>{{/if}}</div>",
    "examples": [
@@ -2238,6 +2284,8 @@
     "ds:action"
    ],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<div class=\"doc-toolbar\" role=\"toolbar\">{{#each items as it}}{{#if it.divider}}<ds-separator vertical></ds-separator>{{else}}<ds-button variant=\"text\" icon=\"{{it.icon}}\" icon-only label=\"{{it.label}}\" data-value=\"{{it.label}}\"></ds-button>{{/if}}{{/each}}</div>",
    "examples": [
@@ -2316,6 +2364,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<div class=\"blank-slate blank-slate--{{kind}}\"><ds-icon set=\"solid\" name=\"{{kind}}\" class=\"blank-slate__icon\"></ds-icon><div class=\"blank-slate__title\">{{title}}</div><ds-slot name=\"actions\"></ds-slot></div>",
    "examples": [
@@ -2466,6 +2516,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "{{#if page}}<div class=\"exception-bg\"><div class=\"exception exception--{{tone}}\"><span class=\"exception__badge\"><ds-icon name=\"{{icon}}\"></ds-icon></span><h1 class=\"exception__title\">{{title}}</h1>{{#if sub}}<p class=\"exception__sub\">{{sub}}</p>{{/if}}<ds-slot name=\"actions\"></ds-slot></div></div>{{else}}<div class=\"exception exception--{{tone}}\"><span class=\"exception__badge\"><ds-icon name=\"{{icon}}\"></ds-icon></span><h1 class=\"exception__title\">{{title}}</h1>{{#if sub}}<p class=\"exception__sub\">{{sub}}</p>{{/if}}<ds-slot name=\"actions\"></ds-slot></div>{{/if}}",
    "examples": [
@@ -2533,6 +2585,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<div class=\"feed\">{{#each items as it}}<div class=\"feed__item\">{{#if it.unread}}<span class=\"feed__dot\" aria-label=\"Unread\"></span>{{/if}}<div class=\"feed__body\"><div class=\"feed__title\">{{it.title}}</div>{{#if it.desc}}<div class=\"feed__desc\">{{it.desc}}</div>{{/if}}</div>{{#if it.status}}<ds-status size=\"sm\"{{#if it.tone}} tone=\"{{it.tone}}\"{{/if}} label=\"{{it.status}}\"></ds-status>{{/if}}{{#if it.meta}}<span class=\"feed__meta\">{{it.meta}}</span>{{/if}}<ds-icon name=\"chevron-right\"></ds-icon></div>{{/each}}<ds-slot></ds-slot></div>",
    "examples": [
@@ -2634,6 +2688,8 @@
    },
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {
     "label": {
      "maxWords": 5
@@ -2748,6 +2804,8 @@
    },
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<div class=\"dg-filters\"><div class=\"dg-filters__search\"><ds-input-icon placeholder=\"{{placeholder}}\" data-ds-part=\"search\"></ds-input-icon><span class=\"vsep\"></span><ds-button variant=\"outline\" label=\"{{search-label}}\" data-ds-part=\"submit\"></ds-button></div>{{#if @slot.chips}}<div class=\"dg-filters__row\"><div class=\"dg-filters__chips\"><ds-slot name=\"chips\"></ds-slot></div>{{#if @slot.actions}}<div class=\"dg-filters__actions\"><ds-slot name=\"actions\"></ds-slot></div>{{/if}}</div>{{/if}}</div>",
    "examples": [
@@ -2789,6 +2847,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<button type=\"button\" class=\"dg-chip{{#if more}} dg-chip--more{{/if}}\"{{#if more}} aria-label=\"More filters\"{{/if}}>{{#if more}}<ds-icon name=\"more\"></ds-icon>{{else}}{{label}}<ds-icon name=\"chevron-down\"></ds-icon>{{/if}}</button>",
    "examples": [
@@ -2859,6 +2919,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "{{#if look == \"store\"}}<footer class=\"footer footer--store\"><div class=\"shell-wrap footer__in\"><span class=\"footer__brand-name\"><ds-logo label=\"{{brand}}\" size=\"s\"></ds-logo>{{brand}}</span><span class=\"footer__legal\">{{legal}}</span>{{#each links as l}}<a href=\"#\">{{l}}</a>{{/each}}<ds-slot name=\"bar\"></ds-slot></div></footer>{{else}}<footer class=\"footer footer--marketing\"><div class=\"shell-wrap\"><div class=\"footer__cols\"><div class=\"footer__brand\"><span class=\"footer__brand-name\"><ds-logo label=\"{{brand}}\" size=\"s\"></ds-logo>{{brand}}</span>{{#if tagline}}<p>{{tagline}}</p>{{/if}}</div>{{#each columns as c}}<div class=\"footer__col\"><h4>{{c.title}}</h4>{{#each c.links as l}}<a href=\"#\">{{l}}</a>{{/each}}</div>{{/each}}</div><div class=\"footer__bar\"><span>{{legal}}</span><ds-slot name=\"bar\"></ds-slot></div></div></footer>{{/if}}",
    "examples": [
@@ -2939,6 +3001,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {
     "label": {
      "maxWords": 2
@@ -2995,6 +3059,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<div class=\"dg-legend\">{{#if label}}<span class=\"dg-legend__label\">{{label}}</span>{{/if}}{{#each items as it}}{{#if @first}}{{else}}<span class=\"dg-legend__sep\"></span>{{/if}}<span class=\"dg-legend__item\"><ds-icon set=\"solid\" name=\"{{#if it.icon}}{{it.icon}}{{else}}signal{{/if}}\" class=\"legend-{{#if it.level}}{{it.level}}{{else}}hi{{/if}}\"></ds-icon>{{it.label}}</span>{{/each}}</div>",
    "examples": [
@@ -3114,6 +3180,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "{{#if set == \"solid\"}}<svg class=\"icon\" viewBox=\"{{iconViewBox name set}}\" fill=\"currentColor\" aria-hidden=\"true\">{{icon name set}}</svg>{{else}}<svg class=\"icon\" viewBox=\"{{iconViewBox name set}}\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\">{{icon name set}}</svg>{{/if}}",
    "examples": [
@@ -3196,6 +3264,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<input class=\"input{{#if pill}} input--pill{{/if}}{{#if bare}} input--bare{{/if}}{{#if state == \"error\"}} is-error{{/if}}{{#if state == \"valid\"}} is-valid{{/if}}{{#if state == \"focus\"}} is-focus{{/if}}\" type=\"{{type}}\"{{#if name}} name=\"{{name}}\"{{/if}}{{#if value}} value=\"{{value}}\"{{/if}}{{#if placeholder}} placeholder=\"{{placeholder}}\"{{/if}}{{#if autocomplete}} autocomplete=\"{{autocomplete}}\"{{/if}}{{#if required}} required{{/if}}{{#if readonly}} readonly{{/if}}{{#if disabled}} disabled{{/if}}>",
    "examples": [
@@ -3317,6 +3387,8 @@
     "ds:change"
    ],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<span class=\"input-affix{{#if stepper}} input-affix--stepper{{/if}}\">{{#if stepper}}<button type=\"button\" class=\"stepper-btn\" data-step=\"-1\" aria-label=\"Decrease\">−</button>{{/if}}{{#if prefix}}<span class=\"input-affix__pre\">{{prefix}}</span>{{/if}}<input data-ds-part=\"input\"{{#if type}} type=\"{{type}}\"{{/if}}{{#if name}} name=\"{{name}}\"{{/if}}{{#if value}} value=\"{{value}}\"{{/if}}{{#if placeholder}} placeholder=\"{{placeholder}}\"{{/if}}{{#if stepper}} inputmode=\"numeric\"{{/if}}{{#if disabled}} disabled{{/if}}>{{#if suffix}}<span class=\"input-affix__post\">{{suffix}}</span>{{/if}}{{#if reveal}}<button type=\"button\" class=\"input-affix__post input-affix__reveal\" aria-label=\"Show password\"><ds-icon name=\"eye\"></ds-icon></button>{{/if}}{{#if stepper}}<button type=\"button\" class=\"stepper-btn\" data-step=\"1\" aria-label=\"Increase\">+</button>{{/if}}</span>",
    "examples": [
@@ -3475,6 +3547,8 @@
    },
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<span class=\"input-icon{{#if position == \"right\"}} input-icon--right{{/if}}\"><ds-icon name=\"{{icon}}\"></ds-icon><ds-input data-ds-part=\"input\" type=\"{{type}}\" name=\"{{name}}\" value=\"{{value}}\" placeholder=\"{{placeholder}}\"{{#if disabled}} disabled{{/if}}{{#if error}} state=\"error\"{{/if}}></ds-input></span>",
    "examples": [
@@ -3515,6 +3589,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<div class=\"kpi-strip\">{{#each items as it}}<div class=\"kpi\"><span class=\"kpi__label\">{{it.label}}</span><span class=\"kpi__value\">{{it.value}}</span>{{#if it.delta}}<span class=\"kpi__delta{{#if it.trend}} is-{{it.trend}}{{/if}}\">{{it.delta}}</span>{{/if}}</div>{{/each}}</div>",
    "examples": [
@@ -3588,6 +3664,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<div class=\"kv{{#if span == \"2\"}} kv--span2{{/if}}{{#if span == \"full\"}} kv--span4{{/if}}\"><span class=\"kv__label\">{{label}}</span><span class=\"kv__value\"><ds-slot>{{value}}</ds-slot></span></div>",
    "examples": [
@@ -3651,6 +3729,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<div class=\"kv-grid kv-grid--{{cols}}\"><ds-slot></ds-slot></div>",
    "examples": [
@@ -3722,6 +3802,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<span class=\"legend\">{{#each items as it}}<span class=\"legend__item\">{{#if marker == \"swatch\"}}<span class=\"legend__swatch{{#if it.series}} legend__swatch--{{it.series}}{{else}} legend__dot--{{it.tone}}{{/if}}\"></span>{{else}}<span class=\"dot{{#if it.series}} legend__swatch--{{it.series}}{{else}} legend__dot--{{it.tone}}{{/if}}\"></span>{{/if}}{{it.label}}</span>{{/each}}</span>",
    "examples": [
@@ -3823,6 +3905,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<div class=\"lifecycle\"><div class=\"lifecycle__row\"><ds-status tone=\"{{tone}}\" label=\"{{status}}\"></ds-status><ds-slot name=\"meta\"></ds-slot></div>{{#if callout}}<div class=\"lifecycle__callout lifecycle__callout--{{callout-tone}}\">{{callout}}</div>{{/if}}</div>",
    "examples": [
@@ -3914,6 +3998,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<a class=\"link{{#if variant == \"mono\"}} link--mono{{/if}}{{#if disabled}} is-disabled{{/if}}\" href=\"{{href}}\"{{#if new-tab}} target=\"_blank\" rel=\"noopener\"{{/if}}><ds-slot>{{label}}</ds-slot></a>",
    "examples": [
@@ -3976,6 +4062,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<div class=\"list list--{{look}}\">{{#each items as it}}<div class=\"list__item\"><span class=\"text-strong\">{{it.label}}</span>{{#if it.badge}}<ds-badge size=\"sm\" label=\"{{it.badge}}\"></ds-badge>{{else if it.href}}<ds-link href=\"{{it.href}}\" label=\"{{#if it.action}}{{it.action}}{{else}}View{{/if}}\"></ds-link>{{else if it.meta}}<span class=\"text-s text-subtle\">{{it.meta}}</span>{{/if}}</div>{{/each}}<ds-slot></ds-slot></div>",
    "examples": [
@@ -4062,6 +4150,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<div class=\"login-card\"><ds-logo label=\"{{brand}}\" tile></ds-logo><div><h1 class=\"title-overlay login-card__title\">{{title}}</h1>{{#if sub}}<p class=\"text-s text-muted login-card__sub\">{{sub}}</p>{{/if}}</div><ds-slot></ds-slot>{{#if @slot.alt}}<div class=\"login-divider\">{{divider}}</div><ds-slot name=\"alt\"></ds-slot>{{/if}}</div>",
    "examples": [
@@ -4120,6 +4210,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "{{#if src}}<img class=\"logo{{#if size != \"m\"}} logo--{{size}}{{/if}}\" src=\"{{src}}\" alt=\"{{label}}\">{{else}}<span class=\"logo logo--mark{{#if tile}} logo--tile{{/if}}{{#if size != \"m\"}} logo--{{size}}{{/if}}\" role=\"img\" aria-label=\"{{label}}\"></span>{{/if}}",
    "examples": [
@@ -4158,7 +4250,7 @@
    "layer": "molecule",
    "kind": "components",
    "oneLine": "Floating list of actions or options.",
-   "useWhen": "Overflow menus, split-button menus, account menus.",
+   "useWhen": "Overflow menus, split-button menus, account menus. As a popup: give it an id and hidden, and put aria-haspopup=\"menu\" aria-controls=\"<id>\" on the button that opens it.",
    "notForUseWhen": "Choosing a form value (ds-select).",
    "props": {
     "items": {
@@ -4174,9 +4266,20 @@
    ],
    "parts": {},
    "events": [
-    "ds:select"
+    "ds:select",
+    "ds:open",
+    "ds:close"
    ],
    "states": [],
+   "keyboard": {
+    "ArrowDown / ArrowUp": "Next or previous item; wraps at the ends.",
+    "Home / End": "First or last item.",
+    "A letter": "The next item that starts with it.",
+    "Enter / Space": "Chooses the item.",
+    "Escape": "As a popup: closes it and returns focus to its button.",
+    "Tab": "As a popup: closes it and moves on."
+   },
+   "motion": "drop",
    "copy": {},
    "template": "<div class=\"menu\" role=\"menu\">{{#each items as it}}{{#if it.divider}}<hr class=\"menu__divider\">{{else}}<div class=\"menu__item{{#if it.danger}} menu__item--danger{{/if}}\" role=\"menuitem\" tabindex=\"-1\" data-value=\"{{#if it.value}}{{it.value}}{{else}}{{it.label}}{{/if}}\">{{#if it.icon}}<ds-icon name=\"{{it.icon}}\"></ds-icon>{{/if}}{{it.label}}</div>{{/if}}{{/each}}</div>",
    "examples": [
@@ -4245,6 +4348,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {
     "label": {
      "maxWords": 4
@@ -4309,6 +4414,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<div class=\"list-mobile\">{{#each items as it}}<a class=\"list-mobile__row\" href=\"{{#if it.href}}{{it.href}}{{else}}#{{/if}}\">{{#if it.icon}}<ds-avatar icon=\"{{it.icon}}\" tone=\"{{#if it.tone}}{{it.tone}}{{else}}primary{{/if}}\"></ds-avatar>{{else if it.initials}}<ds-avatar initials=\"{{it.initials}}\" tone=\"{{#if it.tone}}{{it.tone}}{{else}}primary{{/if}}\"></ds-avatar>{{/if}}<span class=\"list-mobile__body\"><span class=\"list-mobile__title\">{{it.title}}</span>{{#if it.sub}}<span class=\"list-mobile__sub\">{{it.sub}}</span>{{/if}}</span>{{#if it.meta}}<span class=\"list-mobile__meta{{#if it.positive}} list-mobile__meta--positive{{/if}}\">{{it.meta}}</span>{{/if}}{{#if it.chevron}}<span class=\"list-mobile__chevron\"><ds-icon name=\"chevron-right\"></ds-icon></span>{{/if}}</a>{{/each}}<ds-slot></ds-slot></div>",
    "examples": [
@@ -4371,7 +4478,7 @@
    "layer": "organism",
    "kind": "components",
    "oneLine": "Dialog card: centered feedback (confirm, delete, success, loading) or a header layout for forms and lists.",
-   "useWhen": "Confirmations, short forms, choosing from a list. Place it in ds-scrim.",
+   "useWhen": "Confirmations, short forms, choosing from a list. Place it in ds-scrim; open the scrim, never the modal.",
    "notForUseWhen": "Long forms or detail panels (ds-slideout).",
    "props": {
     "layout": {
@@ -4456,15 +4563,21 @@
     "title": "The title heading: title:id, for aria-labelledby."
    },
    "events": [
+    "ds:open",
     "ds:close"
    ],
    "states": [],
+   "keyboard": {
+    "Escape": "Closes it, when it has a close button.",
+    "Tab": "Stays inside the dialog while it is open."
+   },
+   "motion": "scale",
    "copy": {
     "title": {
      "maxWords": 10
     }
    },
-   "template": "{{#if layout == \"centered\"}}<div class=\"modal modal--{{size}} modal--centered\" role=\"dialog\" aria-modal=\"true\">{{#if dismissible}}<button type=\"button\" class=\"modal__close{{#if layout == \"header\"}} modal__close--inline{{/if}}\" data-ds-part=\"close\" aria-label=\"Close\"><ds-icon name=\"close\"></ds-icon></button>{{/if}}{{#if status != \"none\"}}<span class=\"modal__status modal__status--{{status}}\">{{#if status == \"question\"}}<ds-icon name=\"question\"></ds-icon>{{/if}}{{#if status == \"info\"}}<ds-icon name=\"info-mark\"></ds-icon>{{/if}}{{#if status == \"success\"}}<ds-icon name=\"check\"></ds-icon>{{/if}}{{#if status == \"stop\"}}<ds-icon name=\"close\"></ds-icon>{{/if}}{{#if status == \"warn\"}}<ds-icon set=\"solid\" name=\"warn\"></ds-icon>{{/if}}{{#if status == \"delete\"}}<ds-icon set=\"solid\" name=\"trash\"></ds-icon>{{/if}}{{#if status == \"discard\"}}<ds-icon name=\"discard\"></ds-icon>{{/if}}{{#if status == \"noaccess\"}}<ds-icon name=\"unavailable\"></ds-icon>{{/if}}{{#if status == \"loading\"}}<ds-spinner></ds-spinner>{{/if}}</span>{{/if}}<h2 class=\"modal__title\" data-ds-part=\"title\">{{title}}</h2>{{#if sub}}<p class=\"modal__sub\">{{sub}}</p>{{/if}}<ds-slot></ds-slot>{{#if @slot.actions}}<div class=\"modal__actions\"><ds-slot name=\"actions\"></ds-slot></div>{{/if}}</div>{{else}}<div class=\"modal modal--{{size}}\" role=\"dialog\" aria-modal=\"true\"><div class=\"modal__head\"><h2 class=\"modal__title\" data-ds-part=\"title\">{{title}}</h2>{{#if dismissible}}<button type=\"button\" class=\"modal__close{{#if layout == \"header\"}} modal__close--inline{{/if}}\" data-ds-part=\"close\" aria-label=\"Close\"><ds-icon name=\"close\"></ds-icon></button>{{/if}}</div><div class=\"modal__body\">{{#each rows as r}}<div class=\"modal-row\"><div><div class=\"modal-row__title\">{{r.title}}</div>{{#if r.sub}}<div class=\"modal-row__sub\">{{r.sub}}</div>{{/if}}</div>{{#if r.value}}<span class=\"text-strong\">{{r.value}}</span>{{/if}}</div>{{/each}}<ds-slot></ds-slot></div>{{#if @slot.actions}}<div class=\"modal__foot{{#if foot == \"form\"}} modal__foot--form{{/if}}\"><ds-slot name=\"actions\"></ds-slot></div>{{/if}}</div>{{/if}}",
+   "template": "{{#if layout == \"centered\"}}<div class=\"modal modal--{{size}} modal--centered\" role=\"dialog\" aria-modal=\"true\" tabindex=\"-1\">{{#if dismissible}}<button type=\"button\" class=\"modal__close{{#if layout == \"header\"}} modal__close--inline{{/if}}\" data-ds-part=\"close\" aria-label=\"Close\"><ds-icon name=\"close\"></ds-icon></button>{{/if}}{{#if status != \"none\"}}<span class=\"modal__status modal__status--{{status}}\">{{#if status == \"question\"}}<ds-icon name=\"question\"></ds-icon>{{/if}}{{#if status == \"info\"}}<ds-icon name=\"info-mark\"></ds-icon>{{/if}}{{#if status == \"success\"}}<ds-icon name=\"check\"></ds-icon>{{/if}}{{#if status == \"stop\"}}<ds-icon name=\"close\"></ds-icon>{{/if}}{{#if status == \"warn\"}}<ds-icon set=\"solid\" name=\"warn\"></ds-icon>{{/if}}{{#if status == \"delete\"}}<ds-icon set=\"solid\" name=\"trash\"></ds-icon>{{/if}}{{#if status == \"discard\"}}<ds-icon name=\"discard\"></ds-icon>{{/if}}{{#if status == \"noaccess\"}}<ds-icon name=\"unavailable\"></ds-icon>{{/if}}{{#if status == \"loading\"}}<ds-spinner></ds-spinner>{{/if}}</span>{{/if}}<h2 class=\"modal__title\" data-ds-part=\"title\">{{title}}</h2>{{#if sub}}<p class=\"modal__sub\">{{sub}}</p>{{/if}}<ds-slot></ds-slot>{{#if @slot.actions}}<div class=\"modal__actions\"><ds-slot name=\"actions\"></ds-slot></div>{{/if}}</div>{{else}}<div class=\"modal modal--{{size}}\" role=\"dialog\" aria-modal=\"true\" tabindex=\"-1\"><div class=\"modal__head\"><h2 class=\"modal__title\" data-ds-part=\"title\">{{title}}</h2>{{#if dismissible}}<button type=\"button\" class=\"modal__close{{#if layout == \"header\"}} modal__close--inline{{/if}}\" data-ds-part=\"close\" aria-label=\"Close\"><ds-icon name=\"close\"></ds-icon></button>{{/if}}</div><div class=\"modal__body\">{{#each rows as r}}<div class=\"modal-row\"><div><div class=\"modal-row__title\">{{r.title}}</div>{{#if r.sub}}<div class=\"modal-row__sub\">{{r.sub}}</div>{{/if}}</div>{{#if r.value}}<span class=\"text-strong\">{{r.value}}</span>{{/if}}</div>{{/each}}<ds-slot></ds-slot></div>{{#if @slot.actions}}<div class=\"modal__foot{{#if foot == \"form\"}} modal__foot--form{{/if}}\"><ds-slot name=\"actions\"></ds-slot></div>{{/if}}</div>{{/if}}",
    "examples": [
     {
      "title": "Confirmation",
@@ -4640,6 +4753,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<div class=\"notice-banner\"><ds-slot>{{text}}</ds-slot></div>",
    "examples": [
@@ -4682,6 +4797,11 @@
     "ds:complete"
    ],
    "states": [],
+   "keyboard": {
+    "A digit": "Fills the box and moves to the next one.",
+    "Backspace": "In an empty box: back to the previous one."
+   },
+   "motion": "",
    "copy": {},
    "template": "<span class=\"otp\" role=\"group\" aria-label=\"{{label}}\">{{#if length == \"6\"}}<input inputmode=\"numeric\" maxlength=\"1\" aria-label=\"Digit 1\"><input inputmode=\"numeric\" maxlength=\"1\" aria-label=\"Digit 2\"><input inputmode=\"numeric\" maxlength=\"1\" aria-label=\"Digit 3\"><input inputmode=\"numeric\" maxlength=\"1\" aria-label=\"Digit 4\"><input inputmode=\"numeric\" maxlength=\"1\" aria-label=\"Digit 5\"><input inputmode=\"numeric\" maxlength=\"1\" aria-label=\"Digit 6\">{{else}}<input inputmode=\"numeric\" maxlength=\"1\" aria-label=\"Digit 1\"><input inputmode=\"numeric\" maxlength=\"1\" aria-label=\"Digit 2\"><input inputmode=\"numeric\" maxlength=\"1\" aria-label=\"Digit 3\"><input inputmode=\"numeric\" maxlength=\"1\" aria-label=\"Digit 4\">{{/if}}</span>",
    "examples": [
@@ -4737,6 +4857,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {
     "title": {
      "maxWords": 6
@@ -4803,6 +4925,8 @@
     "ds:page"
    ],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<div class=\"pagination-bar\">{{#if info}}<span class=\"pagination__info\">{{info}}</span>{{/if}}<div class=\"pagination\" role=\"navigation\" aria-label=\"Pagination\"><button type=\"button\" class=\"pagination__item pagination__item--icon\" data-page=\"prev\" aria-label=\"Previous page\"{{#if page == \"1\"}} disabled{{/if}}><ds-icon name=\"chevron-left\"></ds-icon></button>{{#each items as p}}{{#if p == \"…\"}}<span class=\"pagination__item pagination__item--more\" aria-hidden=\"true\">…</span>{{else}}<button type=\"button\" class=\"pagination__item{{#if p == page}} is-active{{/if}}\" data-page=\"{{p}}\"{{#if p == page}} aria-current=\"page\"{{/if}}>{{p}}</button>{{/if}}{{/each}}<button type=\"button\" class=\"pagination__item pagination__item--icon\" data-page=\"next\" aria-label=\"Next page\"{{#if page == pages}} disabled{{/if}}><ds-icon name=\"chevron-right\"></ds-icon></button></div></div>",
    "examples": [
@@ -4873,6 +4997,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<div class=\"phone\"><div class=\"phone__status\"><span class=\"phone__time\">{{time}}</span><span class=\"phone__glyphs\"><svg viewBox=\"0 0 20 14\" fill=\"currentColor\" aria-hidden=\"true\"><rect x=\"0\" y=\"9\" width=\"3\" height=\"5\" rx=\"1\"/><rect x=\"5\" y=\"6\" width=\"3\" height=\"8\" rx=\"1\"/><rect x=\"10\" y=\"3\" width=\"3\" height=\"11\" rx=\"1\"/><rect x=\"15\" y=\"0\" width=\"3\" height=\"14\" rx=\"1\"/></svg><svg viewBox=\"0 0 18 14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" aria-hidden=\"true\"><path d=\"M1 4.5C3.2 2.5 6 1.5 9 1.5s5.8 1 8 3\"/><path d=\"M3.5 7.5C5.1 6.1 7 5.4 9 5.4s3.9.7 5.5 2.1\"/><path d=\"M6 10.5c.9-.8 1.9-1.2 3-1.2s2.1.4 3 1.2\"/><circle cx=\"9\" cy=\"13\" r=\"1\" fill=\"currentColor\" stroke=\"none\"/></svg><svg viewBox=\"0 0 26 14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.4\" aria-hidden=\"true\"><rect x=\"1\" y=\"1\" width=\"21\" height=\"12\" rx=\"3\"/><rect x=\"3\" y=\"3\" width=\"14\" height=\"8\" rx=\"1.5\" fill=\"currentColor\" stroke=\"none\"/><path d=\"M24 5v4\" stroke-width=\"2\" stroke-linecap=\"round\"/></svg></span></div><div class=\"phone__screen\"><ds-slot></ds-slot></div>{{#if @slot.tabbar}}<nav class=\"phone__tabbar\"><ds-slot name=\"tabbar\"></ds-slot></nav>{{/if}}</div>",
    "examples": [
@@ -4925,6 +5051,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<div class=\"progress{{#if tone != \"default\"}} progress--{{tone}}{{/if}}{{#if light}} is-light{{/if}}\" role=\"progressbar\" aria-valuemin=\"0\" aria-valuemax=\"100\" aria-valuenow=\"{{value}}\" style=\"--progress:{{value}}%\"><div class=\"progress__fill\"></div></div>",
    "examples": [
@@ -4997,6 +5125,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<input type=\"radio\" class=\"{{#if shape == \"dot\"}}dot-select{{else}}radio{{/if}}{{#if error}} is-error{{/if}}\"{{#if name}} name=\"{{name}}\"{{/if}}{{#if value}} value=\"{{value}}\"{{/if}}{{#if checked}} checked{{/if}}{{#if disabled}} disabled{{/if}}>",
    "examples": [
@@ -5025,7 +5155,7 @@
    "layer": "layout",
    "kind": "components",
    "oneLine": "Dimmed full-screen backdrop that holds a modal (centered) or slideout (right).",
-   "useWhen": "Wrapping every modal and slideout. Toggle its hidden attribute to open and close.",
+   "useWhen": "Wrapping every modal and slideout. Give it an id and hidden; a button with aria-haspopup=\"dialog\" aria-controls=\"<id>\" opens it, or DS.overlay.open(id) / DS.overlay.close(id) from JS.",
    "notForUseWhen": "",
    "props": {
     "side": {
@@ -5053,9 +5183,12 @@
    ],
    "parts": {},
    "events": [
+    "ds:open",
     "ds:close"
    ],
    "states": [],
+   "keyboard": {},
+   "motion": "fade",
    "copy": {},
    "template": "<div class=\"scrim{{#if side == \"right\"}} scrim--right{{/if}}\"><ds-slot></ds-slot></div>",
    "examples": [
@@ -5192,6 +5325,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<section class=\"section-card\">{{#if title}}<div class=\"section-card__head\">{{#if icon}}<span class=\"section-card__icon\"><ds-icon name=\"{{icon}}\"></ds-icon></span>{{/if}}<div><h2 class=\"section-card__title\">{{title}}</h2>{{#if desc}}<p class=\"section-card__desc\">{{desc}}</p>{{/if}}</div>{{#if @slot.actions}}<div class=\"section-card__actions\"><ds-slot name=\"actions\"></ds-slot></div>{{/if}}</div>{{/if}}<ds-slot></ds-slot></section>",
    "examples": [
@@ -5254,6 +5389,8 @@
    "states": [
     "is-active"
    ],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<div class=\"segmented{{#if look == \"outline\"}} segmented--outline{{/if}}{{#if block}} segmented--mobile{{/if}}{{#if readonly}} is-readonly{{/if}}{{#if disabled}} is-disabled{{/if}}\" role=\"group\">{{#each options as o}}<button type=\"button\"{{#if o == value}} class=\"is-active\" aria-pressed=\"true\"{{else}} aria-pressed=\"false\"{{/if}}>{{o}}</button>{{/each}}</div>",
    "examples": [
@@ -5352,6 +5489,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<select class=\"select{{#if state == \"error\"}} is-error{{/if}}{{#if state == \"valid\"}} is-valid{{/if}}{{#if state == \"focus\"}} is-focus{{/if}}\"{{#if name}} name=\"{{name}}\"{{/if}}{{#if disabled}} disabled{{/if}}>{{#if placeholder}}<option value=\"\">{{placeholder}}</option>{{/if}}{{#each options as o}}<option{{#if o == value}} selected{{/if}}>{{o}}</option>{{/each}}</select>",
    "examples": [
@@ -5462,6 +5601,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "{{#if vertical}}<hr class=\"separator-v{{#if space != \"none\"}} separator-v--{{space}}{{/if}}\" aria-orientation=\"vertical\">{{else if label}}<div class=\"separator--label\" role=\"separator\">{{label}}</div>{{else}}<hr class=\"separator{{#if weight != \"thin\"}} separator--{{weight}}{{/if}}\">{{/if}}",
    "examples": [
@@ -5551,6 +5692,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<aside class=\"sidebar\"><span class=\"sidebar__wave\" aria-hidden=\"true\"></span><div class=\"sidebar__logo\"><ds-logo label=\"{{brand}}\"></ds-logo>{{#if title}}<span class=\"sep\"></span><span class=\"title\">{{title}}</span>{{/if}}</div><nav class=\"sidebar__nav\">{{#each items as it}}{{#if it.section}}<div class=\"sidebar__section\">{{it.section}}</div>{{else}}<a class=\"nav-link{{#if it.sub}} nav-link--sub{{/if}}{{#if it.active}} is-active{{/if}}\" href=\"{{#if it.href}}{{it.href}}{{else}}#{{/if}}\"{{#if it.active}} aria-current=\"page\"{{/if}}>{{#if it.icon}}<ds-icon name=\"{{it.icon}}\"></ds-icon>{{/if}}<span class=\"nav-label\">{{it.label}}</span></a>{{/if}}{{/each}}</nav>{{#if user}}<div class=\"sidebar__user\"><a class=\"nav-link\" href=\"{{user-href}}\"><ds-icon name=\"user\"></ds-icon><span class=\"nav-label\">{{user}}</span></a></div>{{/if}}</aside>",
    "examples": [
@@ -5629,6 +5772,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<div class=\"site\"><ds-slot name=\"header\"></ds-slot><main class=\"site__main\"><ds-slot></ds-slot></main><ds-slot name=\"footer\"></ds-slot></div>",
    "examples": [
@@ -5679,6 +5824,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<footer class=\"site-footer\"><div class=\"site-footer__top\"><div><div class=\"site-footer__brand\">{{brand}}</div>{{#if blurb}}<p class=\"site-footer__blurb\">{{blurb}}</p>{{/if}}</div><nav class=\"site-footer__links\">{{#each links as l}}<a href=\"#\">{{l}}</a>{{/each}}</nav></div><div class=\"site-footer__bottom\"><span>{{legal}}</span><span>{{note}}</span></div></footer>",
    "examples": [
@@ -5762,11 +5909,17 @@
     "title": "The title: title:id."
    },
    "events": [
+    "ds:open",
     "ds:close"
    ],
    "states": [],
+   "keyboard": {
+    "Escape": "Closes it, when it has a close button.",
+    "Tab": "Stays inside the panel while it is open."
+   },
+   "motion": "slide-right",
    "copy": {},
-   "template": "<div class=\"slideout slideout--{{size}}{{#if complex}} slideout--complex{{/if}}\" role=\"dialog\" aria-modal=\"true\">{{#if complex}}<div class=\"slideout__main\"><div class=\"slideout__top\"><span class=\"title-overlay\" data-ds-part=\"title\">{{title}}</span>{{#if dismissible}}<button type=\"button\" class=\"modal__close modal__close--inline\" data-ds-part=\"close\" aria-label=\"Close\"><ds-icon name=\"close\"></ds-icon></button>{{/if}}</div><div class=\"slideout__content\"><ds-slot></ds-slot></div></div><div class=\"slideout__summary\"><div class=\"slideout__top\"><span class=\"title-overlay\">{{summary-title}}</span></div><div class=\"slideout__content\">{{#each summary as row}}<div class=\"modal-row\"><span class=\"text-s text-subtle\">{{row.label}}</span><span class=\"text-strong\">{{row.value}}</span></div>{{/each}}</div><div class=\"slideout__bottom\"><ds-slot name=\"actions\"></ds-slot></div></div>{{else}}<div class=\"slideout__top\"><span class=\"title-overlay\" data-ds-part=\"title\">{{title}}</span>{{#if dismissible}}<button type=\"button\" class=\"modal__close modal__close--inline\" data-ds-part=\"close\" aria-label=\"Close\"><ds-icon name=\"close\"></ds-icon></button>{{/if}}</div><div class=\"slideout__content\"><ds-slot></ds-slot></div>{{#if @slot.actions}}<div class=\"slideout__bottom\"><ds-slot name=\"actions\"></ds-slot></div>{{/if}}{{/if}}</div>",
+   "template": "<div class=\"slideout slideout--{{size}}{{#if complex}} slideout--complex{{/if}}\" role=\"dialog\" aria-modal=\"true\" tabindex=\"-1\">{{#if complex}}<div class=\"slideout__main\"><div class=\"slideout__top\"><span class=\"title-overlay\" data-ds-part=\"title\">{{title}}</span>{{#if dismissible}}<button type=\"button\" class=\"modal__close modal__close--inline\" data-ds-part=\"close\" aria-label=\"Close\"><ds-icon name=\"close\"></ds-icon></button>{{/if}}</div><div class=\"slideout__content\"><ds-slot></ds-slot></div></div><div class=\"slideout__summary\"><div class=\"slideout__top\"><span class=\"title-overlay\">{{summary-title}}</span></div><div class=\"slideout__content\">{{#each summary as row}}<div class=\"modal-row\"><span class=\"text-s text-subtle\">{{row.label}}</span><span class=\"text-strong\">{{row.value}}</span></div>{{/each}}</div><div class=\"slideout__bottom\"><ds-slot name=\"actions\"></ds-slot></div></div>{{else}}<div class=\"slideout__top\"><span class=\"title-overlay\" data-ds-part=\"title\">{{title}}</span>{{#if dismissible}}<button type=\"button\" class=\"modal__close modal__close--inline\" data-ds-part=\"close\" aria-label=\"Close\"><ds-icon name=\"close\"></ds-icon></button>{{/if}}</div><div class=\"slideout__content\"><ds-slot></ds-slot></div>{{#if @slot.actions}}<div class=\"slideout__bottom\"><ds-slot name=\"actions\"></ds-slot></div>{{/if}}{{/if}}</div>",
    "examples": [
     {
      "title": "Simple form",
@@ -5872,6 +6025,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "{{#if look == \"cell\"}}<span class=\"spark{{#if trend != \"none\"}} is-{{trend}}{{/if}}\" role=\"img\" aria-label=\"{{label}}\"><svg viewBox=\"0 0 72 22\" preserveAspectRatio=\"none\" fill=\"none\" aria-hidden=\"true\"></svg></span>{{else}}<svg class=\"sparkline{{#if trend != \"none\"}} is-{{trend}}{{/if}}\" viewBox=\"0 0 80 24\" preserveAspectRatio=\"none\" role=\"img\" aria-label=\"{{label}}\"></svg>{{/if}}",
    "examples": [
@@ -5980,6 +6135,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<svg class=\"spinner\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" role=\"img\" aria-label=\"{{label}}\"><path d=\"M12 3a9 9 0 109 9\" opacity=\".9\"/></svg>",
    "examples": [
@@ -5995,7 +6152,7 @@
    "layer": "molecule",
    "kind": "components",
    "oneLine": "A main action plus a caret that opens more actions.",
-   "useWhen": "A primary action with close alternatives (Save / Save as draft).",
+   "useWhen": "A primary action with close alternatives (Save / Save as draft). The caret opens a ds-menu: caret:aria-controls=\"<menu id>\" on a hidden ds-menu with that id.",
    "notForUseWhen": "Unrelated actions (separate buttons).",
    "props": {
     "label": {
@@ -6024,12 +6181,17 @@
    ],
    "parts": {
     "action": "The main button: action:onclick.",
-    "caret": "The caret button: caret:onclick."
+    "caret": "The caret button: caret:aria-controls names the ds-menu it opens; caret:onclick."
    },
    "events": [
     "ds:menu"
    ],
    "states": [],
+   "keyboard": {
+    "ArrowDown": "On the caret: opens its menu and moves focus to the first item.",
+    "Enter / Space": "On the caret: opens or closes its menu."
+   },
+   "motion": "",
    "copy": {},
    "template": "<span class=\"btn-split{{#if variant == \"outline\"}} btn-split--outline{{/if}}\"><ds-button variant=\"{{variant}}\" label=\"{{label}}\" data-ds-part=\"action\"></ds-button><button type=\"button\" class=\"btn-split__caret\" data-ds-part=\"caret\" aria-label=\"{{caret-label}}\" aria-haspopup=\"menu\"><ds-icon name=\"chevron-down\"></ds-icon></button></span>",
    "examples": [
@@ -6087,6 +6249,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "{{#if direction == \"col\"}}<div class=\"col\"><ds-slot></ds-slot></div>{{else}}<div class=\"row{{#if justify != \"start\"}} row--{{justify}}{{/if}}\"><ds-slot></ds-slot></div>{{/if}}",
    "examples": [
@@ -6176,6 +6340,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {
     "label": {
      "maxWords": 8
@@ -6313,6 +6479,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {
     "label": {
      "maxWords": 3
@@ -6423,6 +6591,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<div class=\"steps{{#if vertical}} steps--vertical{{/if}}\">{{#each items as st}}{{#if @first}}{{else}}<span class=\"steps__line{{#if st.state == \"done\"}} is-done{{/if}}{{#if st.state == \"current\"}} is-done{{/if}}\"></span>{{/if}}<div class=\"step{{#if st.state == \"done\"}} step--done{{/if}}{{#if st.state == \"current\"}} step--current{{/if}}\"><span class=\"step__badge\">{{#if st.state == \"done\"}}<ds-icon name=\"check\"></ds-icon>{{/if}}</span><span class=\"step__label\">{{st.label}}</span></div>{{/each}}</div>",
    "examples": [
@@ -6494,6 +6664,8 @@
    "states": [
     "is-active"
    ],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<nav class=\"subnav\">{{#each items as it}}<a class=\"subnav__item{{#if it.label == active}} is-active{{/if}}\" href=\"{{#if it.href}}{{it.href}}{{else}}#{{/if}}\">{{it.label}}{{#if it.count}}<span class=\"subnav__count\">{{it.count}}</span>{{/if}}</a>{{/each}}</nav>",
    "examples": [
@@ -6552,6 +6724,8 @@
    "states": [
     "is-active"
    ],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<div class=\"switch{{#if readonly}} is-readonly{{/if}}\" role=\"group\">{{#each options as o}}<button type=\"button\"{{#if o == value}} class=\"is-active\" aria-pressed=\"true\"{{else}} aria-pressed=\"false\"{{/if}}>{{o}}</button>{{/each}}</div>",
    "examples": [
@@ -6597,6 +6771,8 @@
    "states": [
     "is-active"
    ],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<div class=\"tabbar\">{{#each items as it}}<a class=\"tabbar__item{{#if it.active}} is-active{{/if}}\" href=\"{{#if it.href}}{{it.href}}{{else}}#{{/if}}\"{{#if it.active}} aria-current=\"page\"{{/if}}><span class=\"tabbar__icon\"><ds-icon name=\"{{it.icon}}\"></ds-icon></span><span class=\"tabbar__label\">{{it.label}}</span></a>{{/each}}</div>",
    "examples": [
@@ -6693,6 +6869,10 @@
     "is-asc",
     "is-desc"
    ],
+   "keyboard": {
+    "Enter / Space": "On a sortable header: sorts by that column, then reverses."
+   },
+   "motion": "",
    "copy": {},
    "template": "{{#if scroll}}<div class=\"table-scroll\"><table class=\"table{{#if look == \"flat\"}} table--flat{{/if}}{{#if look == \"dense\"}} table--flat table--dense{{/if}}\"><thead><tr>{{#if selectable}}<th class=\"col-select\"><ds-checkbox data-ds-part=\"select-all\" aria-label=\"Select all rows\"></ds-checkbox></th>{{/if}}{{#each columns as col}}<th class=\"{{#if col.num}}cell--num {{/if}}{{#if col.sortable}}is-sortable{{/if}}{{#if col.sort == \"asc\"}} is-asc{{/if}}{{#if col.sort == \"desc\"}} is-desc{{/if}}\"{{#if col.sortable}} tabindex=\"0\" aria-sort=\"{{#if col.sort == \"asc\"}}ascending{{else if col.sort == \"desc\"}}descending{{else}}none{{/if}}\"{{/if}}>{{#if col.label}}{{col.label}}{{else}}{{col}}{{/if}}{{#if col.sortable}} <span class=\"sort\"><ds-icon name=\"sort\"></ds-icon></span>{{/if}}</th>{{/each}}</tr></thead><tbody data-ds-part=\"tbody\"><!--ds-slot name=\"rows\"--></tbody></table></div>{{else}}<table class=\"table{{#if look == \"flat\"}} table--flat{{/if}}{{#if look == \"dense\"}} table--flat table--dense{{/if}}\"><thead><tr>{{#if selectable}}<th class=\"col-select\"><ds-checkbox data-ds-part=\"select-all\" aria-label=\"Select all rows\"></ds-checkbox></th>{{/if}}{{#each columns as col}}<th class=\"{{#if col.num}}cell--num {{/if}}{{#if col.sortable}}is-sortable{{/if}}{{#if col.sort == \"asc\"}} is-asc{{/if}}{{#if col.sort == \"desc\"}} is-desc{{/if}}\"{{#if col.sortable}} tabindex=\"0\" aria-sort=\"{{#if col.sort == \"asc\"}}ascending{{else if col.sort == \"desc\"}}descending{{else}}none{{/if}}\"{{/if}}>{{#if col.label}}{{col.label}}{{else}}{{col}}{{/if}}{{#if col.sortable}} <span class=\"sort\"><ds-icon name=\"sort\"></ds-icon></span>{{/if}}</th>{{/each}}</tr></thead><tbody data-ds-part=\"tbody\"><!--ds-slot name=\"rows\"--></tbody></table>{{/if}}",
    "examples": [
@@ -6835,6 +7015,12 @@
    "states": [
     "is-active"
    ],
+   "keyboard": {
+    "ArrowRight / ArrowLeft": "Next or previous tab, and shows it; wraps at the ends.",
+    "Home / End": "First or last tab.",
+    "Tab": "Leaves the strip: only the active tab is a tab stop."
+   },
+   "motion": "",
    "copy": {},
    "template": "<div class=\"tabs tabs--{{look}}\" role=\"tablist\">{{#if items}}{{#each items as t}}<button type=\"button\" role=\"tab\" class=\"tab{{#if t.sub}} tab--stacked{{/if}}{{#if t.label == active}} is-active{{/if}}\" aria-selected=\"{{#if t.label == active}}true{{else}}false{{/if}}\" data-value=\"{{t.label}}\">{{t.label}}{{#if t.count}}<span class=\"tab__count\">{{t.count}}</span>{{/if}}{{#if t.sub}}<span class=\"tab__sub\">{{t.sub}}</span>{{/if}}</button>{{/each}}{{else}}{{#each labels as l}}<button type=\"button\" role=\"tab\" class=\"tab{{#if l == active}} is-active{{/if}}\" aria-selected=\"{{#if l == active}}true{{else}}false{{/if}}\" data-value=\"{{l}}\">{{l}}</button>{{/each}}{{/if}}</div>",
    "examples": [
@@ -6959,6 +7145,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {
     "label": {
      "maxWords": 3
@@ -7080,6 +7268,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<textarea class=\"textarea{{#if bare}} textarea--bare{{/if}}{{#if state == \"error\"}} is-error{{/if}}{{#if state == \"valid\"}} is-valid{{/if}}{{#if state == \"focus\"}} is-focus{{/if}}\"{{#if name}} name=\"{{name}}\"{{/if}}{{#if placeholder}} placeholder=\"{{placeholder}}\"{{/if}}{{#if rows}} rows=\"{{rows}}\"{{/if}}{{#if maxlength}} maxlength=\"{{maxlength}}\"{{/if}}{{#if readonly}} readonly{{/if}}{{#if disabled}} disabled{{/if}}>{{value}}</textarea>",
    "examples": [
@@ -7143,6 +7333,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<div class=\"timeline\">{{#each items as it}}<div class=\"timeline__item timeline--{{it.state}}\"><span class=\"timeline__icon\">{{#if it.state == \"success\"}}<ds-icon name=\"check\"></ds-icon>{{/if}}{{#if it.state == \"unsuccessful\"}}<ds-icon name=\"close\"></ds-icon>{{/if}}</span><div><div class=\"timeline__label\">{{it.label}}</div>{{#if it.date}}<div class=\"timeline__date\">{{it.date}}</div>{{/if}}</div></div>{{/each}}</div>",
    "examples": [
@@ -7221,6 +7413,8 @@
     "ds:dismiss"
    ],
    "states": [],
+   "keyboard": {},
+   "motion": "rise",
    "copy": {},
    "template": "<div class=\"toast toast--{{tone}}\" role=\"status\">{{#if title}}{{else}}<ds-icon set=\"solid\" name=\"{{tone}}\" class=\"toast__icon\"></ds-icon>{{/if}}<div class=\"toast__body\">{{#if title}}<div class=\"toast__title\">{{title}}</div>{{/if}}<div><ds-slot>{{text}}</ds-slot></div></div>{{#if closable}}<button type=\"button\" class=\"toast__close\" aria-label=\"Dismiss\"><ds-icon name=\"close\"></ds-icon></button>{{/if}}</div>",
    "examples": [
@@ -7285,6 +7479,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<div class=\"toolbar toolbar--dense\" role=\"toolbar\"><ds-slot></ds-slot>{{#if @slot.end}}<span class=\"toolbar__spacer\"></span><ds-slot name=\"end\"></ds-slot>{{/if}}</div>",
    "examples": [
@@ -7334,7 +7530,13 @@
    "contains": [],
    "parts": {},
    "events": [],
-   "states": [],
+   "states": [
+    "is-dismissed"
+   ],
+   "keyboard": {
+    "Escape": "Hides the hint until the pointer or focus leaves."
+   },
+   "motion": "",
    "copy": {
     "text": {
      "maxWords": 12
@@ -7444,6 +7646,8 @@
    },
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "{{#if look == \"marketing\"}}<header class=\"topbar topbar--marketing\"><nav class=\"shell-wrap topbar__nav\"><a class=\"topbar__brand\" href=\"{{brand-href}}\"><ds-logo label=\"{{brand}}\" size=\"s\"></ds-logo>{{brand}}</a><div class=\"topbar__links\">{{#each links as l}}<a href=\"{{#if l.href}}{{l.href}}{{else}}#{{/if}}\"{{#if l.active}} class=\"is-active\"{{/if}}>{{#if l.label}}{{l.label}}{{else}}{{l}}{{/if}}</a>{{/each}}</div><div class=\"topbar__cta\"><ds-slot name=\"actions\"></ds-slot></div></nav></header>{{else if look == \"store\"}}<header class=\"topbar topbar--store\"><nav class=\"shell-wrap topbar__nav\"><a class=\"topbar__brand\" href=\"{{brand-href}}\"><ds-logo label=\"{{brand}}\" size=\"s\"></ds-logo>{{brand}}</a><div class=\"topbar__cats\">{{#each links as l}}<a href=\"{{#if l.href}}{{l.href}}{{else}}#{{/if}}\"{{#if l.active}} class=\"is-active\"{{/if}}>{{#if l.label}}{{l.label}}{{else}}{{l}}{{/if}}</a>{{/each}}</div>{{#if search}}<label class=\"topbar__search\"><ds-icon name=\"search\"></ds-icon><input type=\"search\" placeholder=\"{{search}}\" aria-label=\"{{search}}\" data-ds-part=\"search\"></label>{{/if}}<span class=\"cart-btn\"><ds-button variant=\"outline-mono\" icon=\"cart\" label=\"{{cart-label}}\" data-ds-part=\"cart\"></ds-button>{{#if cart-count}}<ds-badge size=\"sm\" label=\"{{cart-count}}\"></ds-badge>{{/if}}</span><ds-slot name=\"actions\"></ds-slot></nav></header>{{else}}<header class=\"topbar topbar--app\"><span class=\"title-paragraph\">{{title}}</span><span class=\"topbar__spacer\"></span><ds-slot name=\"actions\"></ds-slot></header>{{/if}}",
    "examples": [
@@ -7536,6 +7740,8 @@
    "parts": {},
    "events": [],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<nav class=\"topnav\">{{#if burger}}<button type=\"button\" class=\"topnav__burger\" aria-label=\"Menu\"><ds-icon name=\"menu\"></ds-icon></button>{{/if}}<span class=\"topnav__logo\"><ds-logo label=\"{{brand}}\" size=\"s\"></ds-logo>{{#if title}}<span class=\"topnav__sep\"></span><span class=\"topnav__title\">{{title}}</span>{{/if}}</span>{{#if items}}<div class=\"topnav__items\">{{#each items as it}}{{#if it.divider}}<span class=\"topnav__divider\"></span>{{else}}<a class=\"topnav__item{{#if it.active}} is-active{{/if}}\" href=\"{{#if it.href}}{{it.href}}{{else}}#{{/if}}\">{{#if it.icon}}<ds-icon name=\"{{it.icon}}\"></ds-icon>{{/if}}{{it.label}}{{#if it.caret}}<ds-icon name=\"chevron-down\" class=\"caret\"></ds-icon>{{/if}}</a>{{/if}}{{/each}}</div>{{/if}}<span class=\"topnav__spacer\"></span><span class=\"topnav__wave\" aria-hidden=\"true\"></span>{{#if logout}}<a class=\"topnav__logout\" href=\"{{logout-href}}\"><ds-icon name=\"logout\"></ds-icon>{{logout}}</a>{{/if}}</nav>",
    "examples": [
@@ -7630,6 +7836,8 @@
     "ds:files"
    ],
    "states": [],
+   "keyboard": {},
+   "motion": "",
    "copy": {},
    "template": "<label class=\"{{#if look == \"soft\"}}dropzone{{else}}upload{{/if}}\"><ds-icon name=\"upload\"></ds-icon><span class=\"text-s\">{{title}}</span>{{#if hint}}<span class=\"text-xs text-subtle\">{{hint}}</span>{{/if}}<input type=\"file\" class=\"upload__input\" data-ds-part=\"input\"{{#if accept}} accept=\"{{accept}}\"{{/if}}{{#if multiple}} multiple{{/if}}></label>",
    "examples": [
@@ -7929,8 +8137,28 @@
  "defaultIconStyle": "outline",
  "services": [
   {
+   "name": "focus",
+   "desc": "For blocks: DS.focus.trap(root) keeps Tab inside root until the returned function is called; DS.focus.list(root) its tab stops; DS.focus.hold() returns a function that puts focus back."
+  },
+  {
+   "name": "motion",
+   "desc": "DS.motion.enter(el, preset) / DS.motion.exit(el, preset, done) play a named enter or exit (fade, rise, drop, scale, slide-right, slide-left) on the motion tokens; reduced motion skips to the end."
+  },
+  {
+   "name": "overlay",
+   "desc": "DS.overlay.open(id) shows a ds-scrim: enter, focus moves inside and stays there, Escape and the backdrop close it. DS.overlay.close(id) emits ds:close first (cancelable, detail.reason), plays the exit, returns focus. No code needed from a button with aria-haspopup=\"dialog\" aria-controls=\"<id>\"."
+  },
+  {
+   "name": "popup",
+   "desc": "DS.popup.open(panel, anchor, {placement}) floats a ds-menu next to its anchor, keeps it on screen, and closes it on Escape, Tab or a press outside; DS.popup.close(). No code needed from a button with aria-haspopup=\"menu\" aria-controls=\"<id>\" (data-placement: bottom-start, bottom-end, top-start, top-end)."
+  },
+  {
+   "name": "roving",
+   "desc": "For blocks: DS.roving.move(e, items, {orientation, loop}) the item an arrow, Home or End key moves to; DS.roving.type(e, items) type-ahead; DS.roving.focus(items, item) makes it the one tab stop."
+  },
+  {
    "name": "toast",
-   "desc": "DS.toast.show(text, {tone, title, timeout}) adds a toast to the bottom-right stack and returns it (timeout ms, default 5000, 0 keeps it). */"
+   "desc": "DS.toast.show(text, {tone, title, timeout}) adds a toast to the bottom-right stack and returns it (timeout ms, default 5000, 0 keeps it); DS.toast.dismiss(toast) plays its exit and removes it."
   }
  ]
 }

@@ -14,7 +14,7 @@
   display:inline-flex; align-items:center; justify-content:center;
   background:var(--primary-surface); color:var(--on-primary);
   border:1px solid transparent; box-shadow:var(--shadow-l);
-  cursor:pointer; transition:transform var(--ease), box-shadow var(--ease), background var(--ease);
+  cursor:pointer; transition:transform var(--motion-state), box-shadow var(--motion-state), background var(--motion-state);
 }
 .fab:hover{ transform:translateY(-1px); box-shadow:var(--shadow-xl); }
 .fab:active{ transform:translateY(0); }

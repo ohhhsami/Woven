@@ -1,5 +1,5 @@
 /* select */
-.select{width:100%;font:var(--w-regular) var(--text-base)/1.6 var(--font);color:var(--fg-default);background:var(--surface);border:1px solid var(--border-default);border-radius:var(--radius-base);transition:border-color var(--ease);}
+.select{width:100%;font:var(--w-regular) var(--text-base)/1.6 var(--font);color:var(--fg-default);background:var(--surface);border:1px solid var(--border-default);border-radius:var(--radius-base);transition:border-color var(--motion-state);}
 .select{height:40px;padding:6px var(--space-s);}
 .select:hover{border-color:var(--neutral-300);}
 .select:focus{outline:none;border-color:var(--primary-border);}

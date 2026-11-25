@@ -60,7 +60,31 @@ Type         --display 48.16 / --text-h1 42.4 / h2 37.12 / h3 28.64 / h4 23.68 /
 Radius       --radius-xs .. --radius-2xl ; --radius-base 8 (inputs/cards) ; --radius-pill (buttons/tags/tabs/switch)
 Shadow       --shadow-xs .. --shadow-xl, --shadow-hard ; 10%-black elevation, used sparingly
 Spacing      --space-3xs .. --space-3xl ; base unit 16px
+Motion       --duration-instant 70 / fast 120 / base 200 / moderate 280 / slow 400 / slower 600 ms
+             --ease-standard (stays) / --ease-enter (arrives) / --ease-exit (leaves)
+             --motion-state / --motion-move / --motion-enter / --motion-exit / --motion-enter-large / --motion-exit-large
 ```
+
+## Motion
+
+Motion is a token scale, like colour and space. A rule never writes a duration or a curve.
+
+| Change | Write | Value |
+|---|---|---|
+| Hover, focus, selected, colour | `transition: <property> var(--motion-state)` | 120ms, standard |
+| Something moves or resizes in place | `var(--motion-move)` | 200ms, standard |
+| Something appears (menu, tooltip, toast) | `var(--motion-enter)` | 280ms, enter curve |
+| Something goes away | `var(--motion-exit)` | 200ms, exit curve |
+| A modal or slideout appears / goes | `var(--motion-enter-large)` / `var(--motion-exit-large)` | 400ms / 280ms |
+
+- **The bigger the change, the longer it takes.** An exit is shorter than its enter.
+- **Three curves, by role:** `--ease-standard` for what stays on screen, `--ease-enter` for what
+  arrives, `--ease-exit` for what leaves.
+- **Reduced motion is handled once** in `styles.css` (`prefers-reduced-motion`): every state change
+  still happens, without the travel. Pages add nothing for it.
+- **A style retimes the system through tokens** (claymorphism slows it and overshoots, neobrutalism
+  snaps a press). No rule in a style or a page writes a literal duration.
+- `--ease` is the older single name (now `--motion-move`); new rules use the roles above.
 
 ## Styles (`<html data-theme="NAME">`)
 

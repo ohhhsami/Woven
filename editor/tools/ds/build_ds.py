@@ -130,6 +130,8 @@ def manifest(ds, version):
             "replaces": s.get("replaces", []) or [], "contains": s.get("contains", []) or [],
             "parts": s.get("parts") if isinstance(s.get("parts"), dict) else {},
             "events": s.get("events", []) or [], "states": s.get("states", []) or [],
+            "keyboard": s.get("keyboard") if isinstance(s.get("keyboard"), dict) else {},
+            "motion": s.get("motion") if isinstance(s.get("motion"), str) else "",
             "copy": s.get("copy", {}) or {}, "template": b.template.strip(),
             "examples": b.examples,
         }
@@ -186,6 +188,24 @@ def _sig(b):
     return out
 
 
+def _shared_rule(ds, man):
+    """The catalog rule for interaction and motion, naming only what this DS ships."""
+    names = set(s["name"] for s in man["services"])
+    bits = []
+    if "overlay" in names or "popup" in names:
+        opens = []
+        if "overlay" in names:
+            opens.append("a hidden `<ds-scrim id>` opens from a button with `aria-haspopup=\"dialog\" aria-controls=\"<id>\"` (JS: `DS.overlay.open(id)` / `.close(id)`)")
+        if "popup" in names:
+            opens.append("a hidden `<ds-menu id>` from `aria-haspopup=\"menu\" aria-controls=\"<id>\"`")
+        bits.append("Interaction is the DS's: never write focus, Escape, outside-press or positioning code in a page; " + "; ".join(opens) + ".")
+    if any(t.startswith("--duration-") for t in ds.tokens):
+        bits.append("Motion is tokens: page CSS that animates writes `var(--motion-state)` (hover, focus), `var(--motion-move)`, "
+                    "`var(--motion-enter)` / `var(--motion-exit)`, never a duration or a curve"
+                    + ("; an enter or exit is `DS.motion.enter(el, preset)`." if "motion" in names else "."))
+    return " ".join(bits)
+
+
 def build_catalog(ds, man, ds_rel_hint):
     L = []
     L.append("# " + man["label"] + " - block catalog")
@@ -198,6 +218,9 @@ def build_catalog(ds, man, ds_rel_hint):
     L.append("3. In `<head>`: `<link rel=\"stylesheet\" href=\"" + ds_rel_hint + "/build/ds.css\">` and `<script src=\"" + ds_rel_hint + "/build/ds-runtime.js\"></script>`.")
     L.append("4. Passthrough attributes on any block: id, class (placement only), data-*, aria-*, on* handlers, hidden, title, role, tabindex. `slot=\"name\"` puts a child in a named slot; table rows go in `<template slot=\"name\">`. Attributes for an inner part: `part:attr` (e.g. `input:id=\"amount\"`, `close:onclick=\"...\"`).")
     L.append("5. Blocks talk through attributes and `ds:*` events; page JS listens with addEventListener. Persistent state (which tab is active) is a prop, never a class.")
+    shared = _shared_rule(ds, man)
+    if shared:
+        L.append("6. " + shared)
     L.append("")
     L.append("Signature: `prop!` required, `prop:a|b=a` enum with default, `:bool` `:number` `:list` (comma-separated) `:json`. `slots: name(accepts)`.")
     for layer, title in LAYER_TITLES:
@@ -270,6 +293,17 @@ GALLERY_CSS = """
 .dsg-ic{display:flex;flex-direction:column;align-items:center;gap:4px;padding:8px 4px;border:1px solid color-mix(in srgb,currentColor 10%,transparent);border-radius:8px;font:10px ui-monospace,Menlo,monospace;text-align:center;word-break:break-all}
 .dsg-ic svg{width:24px;height:24px}
 .dsg-err{color:#b00020;font:12px ui-monospace,Menlo,monospace}
+.dsg-mo-row{display:grid;grid-template-columns:200px 340px minmax(100px,1fr);gap:12px;align-items:center;padding:5px 12px;font:12px ui-monospace,Menlo,monospace;border-radius:6px;outline:0}
+.dsg-mo-row:hover,.dsg-mo-row:focus-visible{background:color-mix(in srgb,currentColor 6%,transparent)}
+.dsg-mo-v{opacity:.65;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsg-mo-track{position:relative;height:12px;border-radius:6px;background:color-mix(in srgb,currentColor 10%,transparent)}
+.dsg-mo-dot{position:absolute;top:0;left:0;width:12px;height:12px;border-radius:50%;background:currentColor}
+.dsg-mo-row:hover .dsg-mo-dot,.dsg-mo-row:focus .dsg-mo-dot{left:calc(100% - 12px)}
+.dsg-mo-presets{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 12px}
+.dsg-mo-play{font:12px ui-monospace,Menlo,monospace;color:inherit;background:transparent;border:1px solid color-mix(in srgb,currentColor 25%,transparent);border-radius:6px;padding:3px 9px;cursor:pointer}
+.dsg-mo-play:hover{background:color-mix(in srgb,currentColor 8%,transparent)}
+.dsg-mo-stage{margin-left:16px;width:120px;height:56px;display:inline-flex;align-items:center;justify-content:center;overflow:hidden;border-radius:8px;border:1px dashed color-mix(in srgb,currentColor 20%,transparent)}
+.dsg-mo-box{width:72px;height:32px;border-radius:6px;background:currentColor;opacity:.8}
 """
 
 GALLERY_JS = r"""
@@ -308,6 +342,12 @@ DS.ready(function () {
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class", "style"] });
     mo.observe(document.head, { childList: true, subtree: true, characterData: true });
   } catch (e) {}
+});
+document.addEventListener("click", function (e) {
+  var b = e.target.closest ? e.target.closest("[data-dsg-preset]") : null, box = document.getElementById("dsg-mo-box");
+  if (!b || !box || !window.DS || !DS.motion) return;
+  var name = b.getAttribute("data-dsg-preset");
+  DS.motion.exit(box, name, function () { DS.motion.enter(box, name); });
 });
 function syncFrame(f) {
   var d;
@@ -354,6 +394,43 @@ def _source_tag(name, props, slots):
     return "<ds-" + name + attrs + ">" + inner + "</ds-" + name + ">"
 
 
+def _gallery_motion(ds, man, tokens_css):
+    """The Motion foundation: the duration scale and the curves as rows that
+    play on hover or focus, the composed roles, and the enter / exit presets."""
+    decls = re.findall(r"(--[\w-]+)\s*:\s*([^;]+);", ds_model.strip_css_comments(tokens_css))
+    durations = [(n, v.strip()) for n, v in decls if n.startswith("--duration-")]
+    if not durations:
+        return ""
+    curves = [(n, v.strip()) for n, v in decls if n.startswith("--ease-")]
+    roles = [(n, v.strip()) for n, v in decls if n.startswith("--motion-") and "var(" in v]
+    curve = "var(" + curves[0][0] + ")" if curves else "ease"
+
+    def row(name, value, timing):
+        return ('<div class="dsg-mo-row" tabindex="0"><span class="dsg-mo-n">' + _e(name) + '</span><span class="dsg-mo-v">' + _e(value)
+                + '</span><span class="dsg-mo-track"><span class="dsg-mo-dot" style="transition:left ' + _e(timing) + '"></span></span></div>')
+    out = ['<section class="dsg-sec" id="f-motion"><h2 class="dsg-h">Motion</h2>'
+           '<p class="dsg-line">Hover or focus a row to play it. A rule writes a role (the last group), never a duration or a curve.</p>',
+           '<div class="dsg-ex-h"><span>Duration</span></div>']
+    out += [row(n, v, "var(" + n + ") " + curve) for n, v in durations]
+    if curves:
+        slow = "var(" + durations[-1][0] + ")"
+        out.append('<div class="dsg-ex-h"><span>Easing</span></div>')
+        out += [row(n, v, slow + " var(" + n + ")") for n, v in curves]
+    if roles:
+        out.append('<div class="dsg-ex-h"><span>Roles</span></div>')
+        out += [row(n, v, "var(" + n + ")") for n, v in roles]
+    presets = []
+    for _, p in ds.css_files:
+        for name in ds_model.MOTION_PRESET_RE.findall(ds_model.strip_css_comments(_read(p))):
+            if name not in presets:
+                presets.append(name)
+    if presets and any(s["name"] == "motion" for s in man["services"]):
+        out.append('<div class="dsg-ex-h"><span>Enter and exit presets (press one to play its exit, then its enter)</span></div><div class="dsg-mo-presets">'
+                   + "".join('<button type="button" class="dsg-mo-play" data-dsg-preset="' + _e(n) + '">' + _e(n) + "</button>" for n in presets)
+                   + '<span class="dsg-mo-stage"><span class="dsg-mo-box" id="dsg-mo-box"></span></span></div>')
+    return "".join(out) + "</section>"
+
+
 def build_gallery(ds, man):
     tokens_css = ""
     for layer, p in ds.css_files:
@@ -366,6 +443,10 @@ def build_gallery(ds, man):
     sw = "".join('<div class="dsg-sw"><div class="dsg-sw-c" style="background:var(' + c + ')"></div><div class="dsg-sw-n">' + _e(c) + "</div></div>" for c in colors)
     body.append('<section class="dsg-sec" id="f-color"><h2 class="dsg-h">Colour</h2><div class="dsg-swatches">' + sw + "</div></section>")
     body.append('<section class="dsg-sec" id="f-tokens"><h2 class="dsg-h">Tokens</h2><div class="dsg-meta">' + _e(", ".join(other)) + "</div></section>")
+    motion = _gallery_motion(ds, man, tokens_css)
+    if motion:
+        nav[-1] += '<a class="dsg-nav-a" href="#f-motion">Motion</a>'
+        body.append(motion)
     for layer, title in LAYER_TITLES:
         rows = sorted((b for b in man["blocks"].values() if b["layer"] == layer), key=lambda x: x["name"])
         if not rows:
@@ -383,6 +464,10 @@ def build_gallery(ds, man):
                 info.append("Replaces: " + ", ".join("<" + r + ">" for r in b["replaces"]))
             if b.get("events"):
                 info.append("Events: " + ", ".join(b["events"]))
+            if b.get("motion"):
+                info.append("Motion: " + b["motion"] + " (enter and exit preset)")
+            for key, what in (b.get("keyboard") or {}).items():
+                info.append("Key  " + key + ": " + what)
             exs = []
             for ex in b.get("examples") or []:
                 if not isinstance(ex, dict):
@@ -404,9 +489,11 @@ def build_gallery(ds, man):
         cells = "".join('<div class="dsg-ic"><svg viewBox="' + _e(d["v"]) + '" fill="currentColor" aria-hidden="true">' + d["b"] + "</svg>" + _e(n) + "</div>"
                         for n, d in sorted(man["icons"][style].items()))
         body.append('<section class="dsg-sec" id="f-icons-' + _e(style) + '"><h2 class="dsg-h">Icons: ' + _e(style) + '</h2><div class="dsg-icons">' + cells + "</div></section>")
-    return ("<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
+    # the GENERATED mark sits in the first lines: build() and ds_model.version() look for it in the head of the file
+    return ("<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<!-- GENERATED by editor/tools/ds/build_ds.py - do not edit -->\n"
+            "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
             "<title>" + _e(man["label"]) + " blocks</title>\n<link rel=\"stylesheet\" href=\"ds.css\">\n<script src=\"ds-runtime.js\"></script>\n"
-            "<style>" + GALLERY_CSS + "</style>\n</head>\n<body>\n<!-- GENERATED by editor/tools/ds/build_ds.py - do not edit -->\n"
+            "<style>" + GALLERY_CSS + "</style>\n</head>\n<body>\n"
             "<div class=\"dsg\" data-ds-gallery-chrome>\n<nav class=\"dsg-nav\">" + "".join(nav) + "</nav>\n<main class=\"dsg-main\"><h1 class=\"dsg-title\">"
             + _e(man["label"]) + "</h1><p class=\"dsg-sub\">" + str(len(man["blocks"])) + " blocks, version " + _e(man["version"]) + "</p>\n"
             + "\n".join(body) + "\n</main>\n</div>\n<script>" + GALLERY_JS + "</script>\n</body>\n</html>\n")

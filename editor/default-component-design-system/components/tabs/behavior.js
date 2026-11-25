@@ -25,9 +25,8 @@ DS.behavior("tabs", {
       DS.emit(root, "ds:change", { value: tab.getAttribute("data-value"), index: all.indexOf(tab) });
     },
     "keydown .tab": function (e, root) {
-      if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
-      var all = Array.prototype.slice.call(root.querySelectorAll(".tab")), i = all.indexOf(e.target.closest(".tab"));
-      var next = all[(i + (e.key === "ArrowRight" ? 1 : all.length - 1)) % all.length];
+      var next = DS.roving.move(e, root.querySelectorAll(".tab"), { orientation: "horizontal" });
+      if (!next) return;
       next.focus();
       next.click();
     }

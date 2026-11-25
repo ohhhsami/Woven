@@ -42,5 +42,6 @@
   ],
   "events": [
     "ds:dismiss"
-  ]
+  ],
+  "motion": "rise"
 }

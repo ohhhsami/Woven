@@ -34,6 +34,8 @@
    ========================================================================== */
 
 :root[data-theme="neumorphism"]{
+  /* motion: shadows settle a little slower than a flat UI */
+  --duration-fast:180ms;
   /* ---- the ONE shared base colour ----
      Page and components share this exact value. Everything that used to be a
      distinct surface/neutral fill is remapped onto the base so nothing reads as
@@ -233,7 +235,7 @@
   border-radius:var(--radius-base);
   box-shadow:var(--neu-raise-sm);
   color:var(--neu-text);
-  transition:box-shadow 180ms ease-out, color 180ms ease-out;
+  transition:box-shadow var(--duration-fast) var(--ease-enter),color var(--duration-fast) var(--ease-enter);
 }
 [data-theme="neumorphism"] .btn:hover{box-shadow:var(--neu-raise);}
 [data-theme="neumorphism"] .btn:active,
@@ -405,7 +407,7 @@
 }
 [data-theme="neumorphism"] .switch button{
   background:transparent;color:var(--neu-text-muted);border-radius:var(--radius-pill);
-  transition:box-shadow 180ms ease-out,color 180ms ease-out;
+  transition:box-shadow var(--duration-fast) var(--ease-enter),color var(--duration-fast) var(--ease-enter);
 }
 [data-theme="neumorphism"] .switch button.is-active{
   background:var(--neu-base);color:var(--neu-accent-strong);box-shadow:var(--neu-raise-sm);

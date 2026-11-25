@@ -3,7 +3,7 @@
   "title": "Split button",
   "layer": "molecule",
   "oneLine": "A main action plus a caret that opens more actions.",
-  "useWhen": "A primary action with close alternatives (Save / Save as draft).",
+  "useWhen": "A primary action with close alternatives (Save / Save as draft). The caret opens a ds-menu: caret:aria-controls=\"<menu id>\" on a hidden ds-menu with that id.",
   "notForUseWhen": "Unrelated actions (separate buttons).",
   "rootClass": "btn-split",
   "props": {
@@ -30,9 +30,13 @@
   ],
   "parts": {
     "action": "The main button: action:onclick.",
-    "caret": "The caret button: caret:onclick."
+    "caret": "The caret button: caret:aria-controls names the ds-menu it opens; caret:onclick."
   },
   "events": [
     "ds:menu"
-  ]
+  ],
+  "keyboard": {
+    "ArrowDown": "On the caret: opens its menu and moves focus to the first item.",
+    "Enter / Space": "On the caret: opens or closes its menu."
+  }
 }

@@ -29,9 +29,15 @@
       "accepts": "any"
     }
   },
+  "states": [
+    "is-dismissed"
+  ],
   "copy": {
     "text": {
       "maxWords": 12
     }
+  },
+  "keyboard": {
+    "Escape": "Hides the hint until the pointer or focus leaves."
   }
 }

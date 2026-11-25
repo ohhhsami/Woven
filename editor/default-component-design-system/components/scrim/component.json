@@ -3,7 +3,7 @@
   "title": "Scrim",
   "layer": "layout",
   "oneLine": "Dimmed full-screen backdrop that holds a modal (centered) or slideout (right).",
-  "useWhen": "Wrapping every modal and slideout. Toggle its hidden attribute to open and close.",
+  "useWhen": "Wrapping every modal and slideout. Give it an id and hidden; a button with aria-haspopup=\"dialog\" aria-controls=\"<id>\" opens it, or DS.overlay.open(id) / DS.overlay.close(id) from JS.",
   "rootClass": "scrim",
   "props": {
     "side": {
@@ -28,6 +28,8 @@
     "slideout"
   ],
   "events": [
+    "ds:open",
     "ds:close"
-  ]
+  ],
+  "motion": "fade"
 }

@@ -63,6 +63,12 @@
     "title": "The title: title:id."
   },
   "events": [
+    "ds:open",
     "ds:close"
-  ]
+  ],
+  "keyboard": {
+    "Escape": "Closes it, when it has a close button.",
+    "Tab": "Stays inside the panel while it is open."
+  },
+  "motion": "slide-right"
 }

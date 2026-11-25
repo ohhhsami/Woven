@@ -1,0 +1,2 @@
+/* float - a panel DS.popup has floated next to its anchor (services/popup.js sets top and left). */
+[data-ds-float]{position:fixed;z-index:1200;margin:0;max-height:calc(100vh - var(--space-base));overflow:auto;}

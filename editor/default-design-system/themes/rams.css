@@ -350,7 +350,7 @@
   border-radius:var(--radius-base);
   box-shadow:var(--ram-raise-sm);
   color:var(--ram-ink);
-  transition:box-shadow 120ms ease-out,background 120ms ease-out,transform 60ms ease-out;
+  transition:box-shadow var(--duration-fast) var(--ease-enter),background var(--duration-fast) var(--ease-enter),transform var(--duration-instant) var(--ease-enter);
 }
 [data-theme="rams"] .btn:hover{background:var(--ram-grad-key);box-shadow:var(--ram-raise);}
 [data-theme="rams"] .btn:active,
@@ -483,7 +483,7 @@
 }
 [data-theme="rams"] .switch button{
   background:transparent;border:0;color:var(--ram-ink-muted);border-radius:var(--radius-pill);
-  transition:box-shadow 120ms ease-out,color 120ms ease-out;
+  transition:box-shadow var(--duration-fast) var(--ease-enter),color var(--duration-fast) var(--ease-enter);
 }
 [data-theme="rams"] .switch button.is-active{
   background:var(--ram-grad-key);color:var(--ram-ink);box-shadow:var(--ram-raise-sm);

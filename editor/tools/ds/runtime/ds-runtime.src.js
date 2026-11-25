@@ -48,6 +48,11 @@
     }
     return v;
   }
+  // Marks a service leaves while it holds an element open (services/overlay.js,
+  // popup.js, motion.js). Saving drops them, drops the inline position of a
+  // floated panel, and writes `hidden` back on an element a service un-hid, so
+  // a page saved with a menu or a dialog open is saved closed, as authored.
+  var RUNTIME_MARKS = { "data-ds-float": 1, "data-ds-was-hidden": 1, "data-ds-motion": 1 };
   // extra attributes a page may set on a block's named PART (`input:name="x"`)
   var PART_EXTRA = { name: 1, "for": 1, form: 1, autocomplete: 1 };
   var TABLE_PARTS = { tr: 1, td: 1, th: 1, thead: 1, tbody: 1, tfoot: 1, caption: 1, colgroup: 1, col: 1 };
@@ -650,11 +655,13 @@
       }
       if (STATE_ATTRS[an]) continue;
       if (!isPass(an)) continue;
+      if (an === "style" && el.hasAttribute("data-ds-float")) continue;
       if (tinfo.attrs[an] === a.value) continue;
       var sv = savedValue(an, a.value);
       if (sv === null || tinfo.attrs[an] === sv) continue;
       out += attrString(an, sv);
     }
+    if (el.hasAttribute("data-ds-was-hidden") && !el.hasAttribute("hidden")) out += " hidden";
     if (slotName && slotName !== "default") out += attrString("slot", slotName);
     out += ">";
     for (var r = 0; r < regions.length; r++) {
@@ -675,7 +682,8 @@
     var out = "<" + tag;
     for (var i = 0; i < el.attributes.length; i++) {
       var a = el.attributes[i];
-      if (a.name === "data-ds-i" || a.name === "data-ds-unknown") continue;
+      if (a.name === "data-ds-i" || a.name === "data-ds-unknown" || RUNTIME_MARKS[a.name]) continue;
+      if (a.name === "style" && el.hasAttribute("data-ds-float")) continue;
       if (inSlot && (a.name.indexOf("data-ds") === 0 || STATE_ATTRS[a.name])) continue;
       var sv = savedValue(a.name, a.value);
       if (sv === null) continue;
@@ -685,6 +693,7 @@
       }
       out += attrString(a.name, sv);
     }
+    if (el.hasAttribute("data-ds-was-hidden") && !el.hasAttribute("hidden")) out += " hidden";
     if (slotName && slotName !== "default") out += attrString("slot", slotName);
     out += ">";
     if (VOID[tag]) return out;

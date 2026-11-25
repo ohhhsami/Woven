@@ -20,9 +20,18 @@
   </ds-topbar>
 
   <ds-page-head title="Portfolios" sub="12 active portfolios">
-    <ds-button slot="actions" variant="outline" icon="download" label="Export"></ds-button>
-    <ds-button slot="actions" icon="plus" label="New portfolio"></ds-button>
+    <ds-button slot="actions" variant="outline" icon="download" label="Export" aria-haspopup="menu" aria-controls="export-menu"></ds-button>
+    <ds-button slot="actions" icon="plus" label="New portfolio" aria-haspopup="dialog" aria-controls="new-portfolio"></ds-button>
   </ds-page-head>
+  <ds-menu id="export-menu" hidden items='[{"label":"CSV file","icon":"download"},{"label":"PDF report","icon":"download"},{"divider":true},{"label":"Copy link"}]'></ds-menu>
+  <ds-scrim id="new-portfolio" hidden>
+    <ds-modal title="New portfolio" size="md">
+      <ds-field label="Name" required><ds-input placeholder="Portfolio name"></ds-input></ds-field>
+      <ds-field label="Owner"><ds-select placeholder="Select..." options="Avery Lin,Marcus Vale,Priya Shah"></ds-select></ds-field>
+      <ds-button slot="actions" variant="outline" label="Cancel" onclick="DS.overlay.close('new-portfolio')"></ds-button>
+      <ds-button slot="actions" label="Create" onclick="DS.overlay.close('new-portfolio'); DS.toast.show('Portfolio created', {tone: 'success'})"></ds-button>
+    </ds-modal>
+  </ds-scrim>
 
   <div class="app-stack">
     <ds-filter-bar placeholder="Search portfolios">

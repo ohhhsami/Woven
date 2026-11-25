@@ -97,13 +97,38 @@
 
   /* ---- Layout ---- */
   --sidebar-w:216px; --header-h:56px; --max-content:1240px; --max-tight:880px;
-  --ease:.2s ease-in-out;
+
+  /* ---- Motion ---- */
+  /* Duration: pick by the size of the change, never by taste. */
+  --duration-instant:70ms;    /* press feedback, toggles */
+  --duration-fast:120ms;      /* hover, focus, colour */
+  --duration-base:200ms;      /* small moves and fades (the default) */
+  --duration-moderate:280ms;  /* menus, tooltips, toasts */
+  --duration-slow:400ms;      /* modals, slideouts, large panels */
+  --duration-slower:600ms;    /* backdrop dim, page-level change */
+  /* Easing: the role of the element, not a curve picked by eye. */
+  --ease-standard:cubic-bezier(.3,0,.3,1);   /* stays on screen: moves, resizes, recolours */
+  --ease-enter:cubic-bezier(0,0,.3,1);       /* arrives: starts fast, settles */
+  --ease-exit:cubic-bezier(.4,0,1,1);        /* leaves: starts slow, goes */
+  /* What a transition or animation writes: duration plus easing for one role. */
+  --motion-state:var(--duration-fast) var(--ease-standard);   /* hover, focus, selected */
+  --motion-move:var(--duration-base) var(--ease-standard);    /* position or size change in place */
+  --motion-enter:var(--duration-moderate) var(--ease-enter);  /* an element appears */
+  --motion-exit:var(--duration-base) var(--ease-exit);        /* an element goes away (shorter than its enter) */
+  --motion-enter-large:var(--duration-slow) var(--ease-enter);  /* modal, slideout */
+  --motion-exit-large:var(--duration-moderate) var(--ease-exit);
+  --motion-distance:8px;      /* how far an entering element travels */
+  --ease:var(--motion-move);  /* the older single name, kept for existing rules */
 }
 
 /* ==========================================================================
    Base
    ========================================================================== */
 *,*::before,*::after { box-sizing:border-box; }
+/* Motion policy: a user who asks for reduced motion still gets every state change, without the travel. */
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important;scroll-behavior:auto !important;}
+}
 html { -webkit-text-size-adjust:100%; }
 body {
   margin:0; font-family:var(--font); font-size:var(--text-base); font-weight:var(--w-regular);
@@ -143,7 +168,7 @@ code,pre,kbd,samp,.mono{font-family:var(--font-mono);}
   display:inline-flex;align-items:center;justify-content:center;gap:var(--space-2xs);
   height:34px;padding:var(--space-2xs) var(--space-base);border-radius:var(--radius-xl);
   font:var(--w-medium) var(--text-base)/1 var(--font);cursor:pointer;border:1px solid transparent;
-  background:transparent;color:var(--fg-default);transition:background var(--ease),border-color var(--ease),color var(--ease);
+  background:transparent;color:var(--fg-default);transition:background var(--motion-state),border-color var(--motion-state),color var(--motion-state);
   white-space:nowrap;text-decoration:none;
 }
 .btn:hover{text-decoration:none;}
@@ -234,7 +259,7 @@ code,pre,kbd,samp,.mono{font-family:var(--font-mono);}
 .input,.select,.textarea{
   width:100%;font:var(--w-regular) var(--text-base)/1.6 var(--font);color:var(--fg-default);
   background:var(--surface);border:1px solid var(--border-default);border-radius:var(--radius-base);
-  transition:border-color var(--ease);
+  transition:border-color var(--motion-state);
 }
 .input,.select{height:40px;padding:6px var(--space-s);}
 .textarea{padding:var(--space-xs) var(--space-s);min-height:96px;resize:vertical;}
@@ -259,7 +284,7 @@ code,pre,kbd,samp,.mono{font-family:var(--font-mono);}
 /* Checkbox + radio */
 .checkbox,.radio{
   appearance:none;width:20px;height:20px;margin:0;flex:none;cursor:pointer;
-  border:1.5px solid var(--neutral-300);background:var(--surface);transition:background var(--ease),border-color var(--ease);
+  border:1.5px solid var(--neutral-300);background:var(--surface);transition:background var(--motion-state),border-color var(--motion-state);
 }
 .checkbox{border-radius:var(--radius-s);}
 .radio{border-radius:50%;}
@@ -736,7 +761,7 @@ code,pre,kbd,samp,.mono{font-family:var(--font-mono);}
 
 /* ---- Slideout ---- */
 .slideout{position:fixed;top:0;right:0;height:100vh;background:var(--surface);box-shadow:var(--shadow-base);
-  display:flex;flex-direction:column;overflow:hidden;z-index:1000;transition:transform var(--ease);}
+  display:flex;flex-direction:column;overflow:hidden;z-index:1000;transition:transform var(--motion-move);}
 .slideout--sm{width:max(307px,30vw);} .slideout--md{width:max(614px,60vw);} .slideout--lg{width:max(922px,90vw);}
 .slideout__top{padding:var(--space-base);border-bottom:1px solid var(--border-default);display:flex;align-items:center;justify-content:space-between;gap:var(--space-s);flex:none;}
 .slideout__content{flex:1;overflow-y:auto;padding:var(--space-base);display:flex;flex-direction:column;gap:var(--space-base);}

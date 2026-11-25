@@ -3,6 +3,7 @@
 .tooltip__bubble{background:var(--neutral-900);color:var(--white);font-size:var(--text-xs);padding:6px 10px;border-radius:var(--radius-base);box-shadow:var(--shadow-base);white-space:nowrap;}
 
 /* added for the component markup */
-.tooltip__bubble{position:absolute;left:50%;bottom:calc(100% + var(--space-xs));transform:translateX(-50%);opacity:0;pointer-events:none;transition:opacity var(--ease);z-index:20;}
+.tooltip__bubble{position:absolute;left:50%;bottom:calc(100% + var(--space-xs));transform:translateX(-50%);opacity:0;pointer-events:none;transition:opacity var(--motion-state);z-index:20;}
 .tooltip--bottom .tooltip__bubble{bottom:auto;top:calc(100% + var(--space-xs));}
 .tooltip:hover .tooltip__bubble,.tooltip:focus-within .tooltip__bubble,.tooltip--open .tooltip__bubble{opacity:1;}
+.tooltip.is-dismissed:not(.tooltip--open) .tooltip__bubble{opacity:0;}

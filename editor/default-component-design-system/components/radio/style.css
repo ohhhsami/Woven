@@ -1,5 +1,5 @@
 /* radio */
-.radio{appearance:none;width:20px;height:20px;margin:0;flex:none;cursor:pointer;border:1.5px solid var(--neutral-300);background:var(--surface);transition:background var(--ease),border-color var(--ease);}
+.radio{appearance:none;width:20px;height:20px;margin:0;flex:none;cursor:pointer;border:1.5px solid var(--neutral-300);background:var(--surface);transition:background var(--motion-state),border-color var(--motion-state);}
 .radio{border-radius:50%;}
 .radio:checked{border:6px solid var(--primary-surface);}
 .radio:disabled{background:var(--surface-strong);border-color:var(--neutral-200);cursor:not-allowed;}

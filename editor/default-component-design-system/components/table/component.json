@@ -75,5 +75,8 @@
     "is-selected",
     "is-asc",
     "is-desc"
-  ]
+  ],
+  "keyboard": {
+    "Enter / Space": "On a sortable header: sorts by that column, then reverses."
+  }
 }

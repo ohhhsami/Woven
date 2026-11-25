@@ -6,7 +6,7 @@
 .doc-h1:empty::before,.doc-h2:empty::before,.doc-h3:empty::before{content:'Heading';color:var(--fg-subtle);pointer-events:none;}
 .doc-block{position:relative;padding:var(--space-3xs) 0;margin-left:var(--space-l);}
 .doc-block > .doc-h1,.doc-block > .doc-h2,.doc-block > .doc-h3,.doc-block > p{margin:0;}
-.doc-block__handle,.doc-block__add{position:absolute;top:50%;transform:translateY(-50%);display:inline-flex;align-items:center;justify-content:center;width:18px;height:24px;border-radius:var(--radius-s);color:var(--fg-subtle);cursor:grab;opacity:0;transition:opacity var(--ease),background var(--ease),color var(--ease);}
+.doc-block__handle,.doc-block__add{position:absolute;top:50%;transform:translateY(-50%);display:inline-flex;align-items:center;justify-content:center;width:18px;height:24px;border-radius:var(--radius-s);color:var(--fg-subtle);cursor:grab;opacity:0;transition:opacity var(--motion-state),background var(--motion-state),color var(--motion-state);}
 .doc-block__add{left:calc(var(--space-l) * -1);cursor:pointer;}
 .doc-block__handle{left:calc(var(--space-base) * -1);}
 .doc-block:hover .doc-block__handle,.doc-block:hover .doc-block__add,.doc-block:focus-within .doc-block__handle,.doc-block:focus-within .doc-block__add{opacity:1;}
@@ -25,5 +25,5 @@
 .doc-block > p{outline:none;caret-color:var(--primary-fg-emphasis);}
 .doc-block__quote{margin:0;padding:var(--space-s) var(--space-base);border-radius:var(--radius-base);font-size:var(--text-s);outline:none;}
 /* the empty line's hint shows while the block is hovered or focused */
-.doc-placeholder:empty::before{opacity:0;transition:opacity var(--ease);}
+.doc-placeholder:empty::before{opacity:0;transition:opacity var(--motion-state);}
 .doc-block:hover .doc-placeholder:empty::before,.doc-placeholder:focus:empty::before{opacity:1;}
