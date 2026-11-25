@@ -60701,9 +60701,13 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
           e.preventDefault(); e.stopPropagation();
         }
       } else if (cmd && e.key.toLowerCase() === "z") {
-        e.preventDefault(); e.stopPropagation();
-        WovenEdit.history(pickerIframeRef.current?.contentDocument, e.shiftKey ? 1 : -1);
-        pickedDomRef.current = null; setPickedElement(null);
+        // Take the key only when the frame had an edit to step through. With
+        // nothing to undo here (an element is merely picked), leave it for the
+        // project history, or a deleted node could never be brought back.
+        if (WovenEdit.history(pickerIframeRef.current?.contentDocument, e.shiftKey ? 1 : -1)) {
+          e.preventDefault(); e.stopPropagation();
+          pickedDomRef.current = null; setPickedElement(null);
+        }
       } else if (cmd && (e.key === "r" || e.key === "R")) {
         // Cmd+R = replace picked target with clipboard content.
         // Browser refresh is suppressed UNCONDITIONALLY while pick-mode is
