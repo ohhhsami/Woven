@@ -46585,6 +46585,9 @@ function _injectPatchBlock(html, ops, priorOps, opts) {
     // op took them out (their parent was deleted) the insert stays out, and
     // only a page that drew the anchor again gets it again. Markup with no
     // element carries no marker, so the kept anchor is what stops a repeat.
+    // Markup is parsed where it goes: a shape inside an <svg> must be an SVG
+    // element, and a <td> or <tr> parsed outside a table loses its tags.
+    'function frag(ctx,html){var r=document.createRange();r.selectNodeContents(ctx);return r.createContextualFragment(html);}',
     'function applyInsert(op){',
     '  var attr=op.marker||"data-th-ins";',
     '  if(op.key){try{if(document.querySelector("[".concat(attr,"=\\"").concat(op.key,"\\"]")))return;}catch(_){}}',
@@ -46597,10 +46600,10 @@ function _injectPatchBlock(html, ops, priorOps, opts) {
     '  if(!anch)anch=$(op.anchor);',
     '  if(!anch||(op.position!=="inside"&&!anch.parentNode))return;',
     '  try{',
-    '    var t=document.createElement("template");t.innerHTML=op.html;',
-    '    var made2=Array.prototype.slice.call(t.content.children);',
-    '    if(op.position==="inside")anch.appendChild(t.content);',
-    '    else anch.parentNode.insertBefore(t.content,op.position==="before"?anch:anch.nextSibling);',
+    '    var t=frag(op.position==="inside"?anch:anch.parentNode,op.html);',
+    '    var made2=Array.prototype.slice.call(t.children);',
+    '    if(op.position==="inside")anch.appendChild(t);',
+    '    else anch.parentNode.insertBefore(t,op.position==="before"?anch:anch.nextSibling);',
     '    placed.set(op,{a:anch,n:made2});',
     '  }catch(_){}',
     '}',
@@ -46611,8 +46614,7 @@ function _injectPatchBlock(html, ops, priorOps, opts) {
     '  if(rec){el2=back(op,rec);if(!el2||el2==="all")return;}',
     '  if(!el2)el2=resolveTarget(op);',
     '  if(!el2||!el2.parentElement)return;',
-    '  var t=document.createElement("div");t.innerHTML=op.html;',
-    '  var ns=Array.prototype.slice.call(t.childNodes);',
+    '  var ns=Array.prototype.slice.call(frag(el2.parentElement,op.html).childNodes);',
     '  if(!ns.length)return;',
     '  var p=el2.parentElement;',
     '  try{el2.replaceWith.apply(el2,ns);}catch(_){return;}',

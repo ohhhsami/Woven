@@ -381,6 +381,21 @@ const PAGE = [
       assert.deepEqual(await kids(r.html), { b: true, text: 'Notice read that', rows: 2 }, 'a replayed one keeps the child too');
     }
 
+    // 15. Markup is parsed where it goes: SVG shapes stay SVG, table cells
+    //     keep their tags.
+    {
+      const SVGT = '<!doctype html><html><head><title>t</title></head><body><main><svg class="ic" width="20" height="20"><circle class="dot" cx="5" cy="5" r="4"/></svg><table class="t"><tbody><tr class="r"><td class="c">A</td><td class="c">B</td></tr></tbody></table></main></body></html>';
+      const r = await save(SVGT, [
+        { type: 'insert', anchor: 'main > svg.ic > circle.dot', position: 'after', html: '<rect data-th-ins="k1" width="4" height="4"></rect>', key: 'k1' },
+        { type: 'replace', selector: 'main > table.t > tbody > tr.r > :nth-child(1 of td.c)', fp: fp('td', 'c', 'A'), key: 'k3', html: '<td class="c" data-th-rep="k3">New</td>' },
+      ]);
+      const live = await browser.newPage();
+      await live.setContent(r.html); await live.waitForTimeout(100);
+      const got = await live.evaluate(() => ({ rect: document.querySelector('svg rect')?.namespaceURI, cells: [...document.querySelectorAll('td')].map(n => n.textContent).join(',') }));
+      await live.close();
+      assert.deepEqual(got, { rect: 'http://www.w3.org/2000/svg', cells: 'New,B' });
+    }
+
     console.log('edit write-back: ok');
   } finally { await browser.close(); }
 })().catch(err => { console.error(err); process.exit(1); });
