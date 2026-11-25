@@ -217,6 +217,44 @@ const PAGE = [
       assert.ok(r.html.includes('<h1 class="title">Orders</h1>') && r.html.includes('style="color: blue;"'));
     }
 
+    // 12. A row moved out of a card, then the emptied card deleted: delete row,
+    //     insert the row before the card, delete the card. The replay runs on
+    //     every mutation; once the card is gone its selector and fingerprint
+    //     must not reach the first card or the moved row.
+    {
+      const MOVE = [
+        '<!doctype html><html><head><title>t</title></head><body>',
+        '<div id="v"><div class="wrap">',
+        '<div class="card entry"><button class="btn">Sign in</button></div>',
+        '<div class="card entry"><div class="row alt"><a class="link" href="#a">Forgot password?</a><a class="link" href="#b">Forgot ID?</a></div></div>',
+        '<div class="faq">Questions</div>',
+        '</div></div>',
+        '<script>setTimeout(function(){document.body.append(document.createElement("i"));},50);</script>',
+        '</body></html>',
+      ].join('\n');
+      const card2 = '#v > div.wrap > :nth-child(2 of div.card.entry)';
+      const ops = [
+        { type: 'delete', selector: card2 + ' > div.row.alt', fp: fp('div', 'alt row', 'Forgot password?Forgot ID?'), parent: card2, replay: true },
+        { type: 'insert', anchor: card2, position: 'before', key: 'k1', html: '<div class="row alt" data-th-ins="k1"><a class="link" href="#a">Forgot password?</a><a class="link" href="#b">Forgot ID?</a></div>' },
+        { type: 'delete', selector: card2, fp: fp('div', 'card entry'), parent: '#v > div.wrap' },
+      ];
+      const r = await save(MOVE, ops);
+      assert.equal(r.held.length, 3, 'all three replay (the first is marked replay)');
+      const live = await browser.newPage();
+      await live.setContent(r.html);
+      await live.waitForTimeout(200);
+      const kids = await live.$$eval('#v > .wrap > *', ns => ns.map(n => n.className));
+      assert.deepEqual(kids, ['card entry', 'row alt', 'faq'], 'first card kept, row moved, emptied card gone');
+      await live.close();
+
+      // The save check: the moved copy is not the deleted row coming back.
+      const shows = await page.evaluate(() => {
+        const d = new DOMParser().parseFromString('<div class="row alt" data-th-ins="k1">Forgot password?Forgot ID?</div>', 'text/html');
+        return T._editShows(d, { type: 'delete', tag: 'div', cls: 'alt row', text: 'Forgot password?Forgot ID?', max: 0 });
+      });
+      assert.equal(shows, true, 'a held insert does not undo a written delete');
+    }
+
     console.log('edit write-back: ok');
   } finally { await browser.close(); }
 })().catch(err => { console.error(err); process.exit(1); });

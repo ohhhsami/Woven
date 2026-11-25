@@ -46035,7 +46035,9 @@ function _editShows(doc, expect) {
     return !!at && at.getAttribute(expect.name) === expect.value;
   }
   const twins = _bakeTwins(doc, expect);
-  if (expect.type === "delete") return twins.length <= expect.max;
+  // A copy a held op inserted (a move is delete + insert) is not the deleted
+  // element coming back, so it does not undo the written delete.
+  if (expect.type === "delete") return twins.filter(n => !(n.closest && n.closest("[data-th-ins],[data-th-rep],[data-th-clone-of]"))).length <= expect.max;
   if (expect.type === "text") return twins.some(n => (expect.slot === "inner" ? n.textContent : expect.slot === "value" ? (n.value != null ? n.value : n.getAttribute("value")) : n.getAttribute(expect.slot)) === expect.value);
   return twins.some(n => Object.keys(expect.props).every(prop => n.style.getPropertyValue(prop) === expect.props[prop]));
 }
@@ -46397,15 +46399,38 @@ function _injectPatchBlock(html, ops, priorOps, opts) {
     '    var scope=(op.parent?$(op.parent):null)||document;',
     '    if(scope.querySelectorAll){',
     '      var cands=scope.querySelectorAll(op.fp.tag||"*");',
-    '      var matches=[];for(var ci=0;ci<cands.length;ci++){if(fpOk(cands[ci],op.fp))matches.push(cands[ci]);}if(matches.length===1)el=matches[0];',
+    // A delete never falls back to an element another held op created (a
+    // moved copy carries the same fingerprint as the original it replaced).
+    '      var matches=[];for(var ci=0;ci<cands.length;ci++){if(fpOk(cands[ci],op.fp)&&!(op.type==="delete"&&made(cands[ci])))matches.push(cands[ci]);}if(matches.length===1)el=matches[0];',
     '    }',
     '  }',
     '  if(el&&op.id)el.setAttribute("data-woven-id",op.id);',
     '  return resolved(op,el);',
     '}',
+    // The replay runs again on every mutation. Once a delete has removed its
+    // target, its selector and fingerprint describe a gap: the next sibling
+    // shifts into `:nth-child(N)`, and the fingerprint scan finds the one
+    // lookalike left (the first of two cards, or the copy a move inserted).
+    // Deleting that cascades through the page. So after the first removal a
+    // delete runs again only when an element like its target came BACK (a
+    // script re-rendered it): more lookalikes than right after the removal.
+    // An exact identity (data-woven-id, a creator marker) still deletes.
+    'var delSeen=new Map();',
+    'function made(n){return !!(n&&n.closest&&n.closest("[data-th-ins],[data-th-rep],[data-th-clone-of]"));}',
+    'function delTwins(fp,inMade){var c=document.querySelectorAll(fp.tag||"*"),k=0;for(var i=0;i<c.length;i++){if(fpOk(c[i],fp)&&(inMade||!made(c[i])))k++;}return k;}',
     'function applyDelete(op){',
+    '  var seen=delSeen.get(op);',
+    '  if(seen&&delTwins(op.fp,seen.inMade)<=seen.max){',
+    '    var exact=op.id?$("[data-woven-id=\\"".concat(op.id,"\\"]")):null;',
+    '    if(!exact&&op.m&&op.m.a&&op.m.v)exact=$("[".concat(op.m.a,"=\\"",op.m.v,"\\"]"));',
+    '    if(exact&&exact.parentElement)exact.parentElement.removeChild(exact);',
+    '    return;',
+    '  }',
     '  var victim=resolveTarget(op);',
-    '  if(victim&&victim.parentElement)victim.parentElement.removeChild(victim);',
+    '  if(!victim||!victim.parentElement)return;',
+    '  var inMade=made(victim);',
+    '  victim.parentElement.removeChild(victim);',
+    '  if(op.fp)delSeen.set(op,{inMade:inMade,max:delTwins(op.fp,inMade)});',
     '}',
     'function rememberOverride(op,node,kind,value){',
     '  if(!op.component||!op.component.part)return;',
