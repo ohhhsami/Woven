@@ -326,6 +326,7 @@ button {
   gap: 6px;
   padding: 10px 0;
   width: var(--th-right-rail-w, 44px);
+  justify-content: center;   /* icons sit at mid-height, like every rail */
   background: var(--surface);
   border-right: 1px solid var(--border);
   z-index: 9550;
@@ -4448,6 +4449,7 @@ select.sysadd-input {
   align-items: center;
   gap: 6px;
   padding: 10px 0;
+  justify-content: center;   /* icons sit at mid-height, like every rail */
   background: var(--surface);
   border-right: 1px solid var(--border);
   min-height: 0;
@@ -4594,13 +4596,22 @@ select.sysadd-input {
    daemon + CLI indicators (moved out of the top bars). Chips render
    compact (dot-only); their hover tips and the CLI usage popover fly LEFT
    and UP so nothing clips at the viewport's bottom-right corner. */
+/* The panel icons sit at mid-height: an empty spacer above them and the
+   status cluster below share the leftover height equally, the cluster holding
+   its icons at its own bottom edge. A rail with no status cluster gets a
+   matching spacer below instead. */
+.th-right-rail::before,
+.th-right-rail:not(:has(.th-right-rail-status))::after {
+  content: "";
+  flex: 1 1 0;
+}
 .th-right-rail-status {
-  margin-top: auto;
+  flex: 1 1 0;
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: flex-end;
   gap: 6px;
-  padding-top: 8px;
 }
 .th-right-rail-status .daemon-indicator,
 .th-right-rail-status .cli-indicator {
@@ -22127,6 +22138,7 @@ a.ds-badge:hover, button.ds-badge:hover {
   align-items: center;
   gap: 4px;
   padding: 8px 6px;
+  justify-content: center;   /* icons sit at mid-height, like every rail */
   background: var(--surface);
   border-right: 1px solid var(--border);
   overflow: visible;
