@@ -45,7 +45,10 @@ and why. Agents read that taste when they pick a direction, imagery or type.
   Vimeo, X), not as a still of it, and a find's card leads with its moving
   sample (after your keepers), so it plays on the board. A Motion scenes or
   Shaders find always has one; other families get one when a source has it.
-  Generated takes are still pictures.
+  When its sources have no video, a Motion scenes or Shaders find gets one
+  generated clip (a few seconds, silent). Capabilities > Caretaker, settings:
+  "videos" per run (2 at first, 0 turns them off). Other generated takes are
+  still pictures.
 - **Video**: a video card plays silently while it is on screen and pauses
   off it or while the tab is hidden; an embed card shows its still (or the
   player's name) with a play mark. The detail plays the video with controls,
@@ -239,6 +242,18 @@ opens on Projects instead.
   such a draft `NO MOVING SAMPLE`: the Caretaker never drops a moving sample
   as a duplicate of a picture, and sends that draft back once for one.
   `taste.board` sorts a find's samples by pick, then video, post, picture.
+- **Video takes** (`POST /__caretaker/video?run=` `{proposal, src: "new",
+  prompt | promptFile, reason, aspect}`; `GET ?job=&wait=` like an image
+  job): only for a draft in a moving family, one per draft (a "more" run may
+  add its own), `muse.maxVideos` per run, counted when asked. `_video_route`
+  renders from a prompt alone on fal: the Settings video default (an
+  image-to-video pick becomes its text-to-video sibling), else the model
+  catalog's default; no fal key means no video takes and the brief leaves
+  the step out. The clip is `VIDEO_TAKE_S` seconds, cut and given a poster
+  like any video. A render that fails removes its sample; a video is never
+  drawn again (`/__caretaker/image` refuses a video `src`). On accept a kept
+  clip goes to `catalog/captured/<slug>/` with the captures. Revising a
+  draft's text keeps the captures and extra takes added since.
 - **Research in the Woven browser** (`agent_browser.py`, Capabilities >
   Browser; References has one line and a Browser settings window with the
   same panel): in the `woven` mode, Caretaker workers get a config holding

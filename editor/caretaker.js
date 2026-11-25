@@ -529,7 +529,10 @@ function CaretakerSettingsModal({ st, onClose, onPatch, onBrief }) {
                 <span style=${ckMeta}>drafts, at most</span>
                 <input type="number" min="0" max="60" style=${ckNum} value=${muse.maxImages}
                   onChange=${e => onPatch("muse", { maxImages: +e.target.value })} aria-label="Images per run"/>
-                <span style=${ckMeta}>images</span>
+                <span style=${ckMeta}>images,</span>
+                <input type="number" min="0" max="10" style=${ckNum} value=${muse.maxVideos == null ? 2 : muse.maxVideos}
+                  onChange=${e => onPatch("muse", { maxVideos: +e.target.value })} aria-label="Videos per run"/>
+                <span style=${ckMeta}>videos</span>
               </span>
             </div>
           </div>

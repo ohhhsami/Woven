@@ -300,6 +300,115 @@ class SamplesTests(Workspace):
         card = {i["id"]: i for i in serve._taste.board()["items"]}["p:" + self.pid]
         self.assertEqual([m["type"] for m in card["images"]], ["image", "embed"], "a keeper still leads")
 
+    def _as_motion(self):
+        prop = self.ck._load_prop(self.pid)
+        prop["family"] = "motion"
+        self.ck._save_prop(prop)
+
+    def _video(self, **kw):
+        body = dict({"proposal": self.pid, "src": "new", "reason": "The glow sweeping across the panel",
+                     "prompt": "A dark glass panel fills the frame. A soft band of teal light sweeps slowly from "
+                               "left to right across it and fades out at the right edge. Camera fixed."}, **kw)
+        return self.ck.request_video(self.key, body)
+
+    def test_a_generated_video_take(self):
+        made = []
+
+        def fake_video(prompt, aspect, out):
+            made.append((aspect, out))
+            Path(out).write_bytes(b"\x00\x00\x00\x18ftypisom" + b"\0" * 64)
+            Path(media.poster_name(out)).write_bytes(PNG_1x1)
+            return os.path.basename(out)
+        route = {"ok": True, "provider": "fal", "model": "sample/clip", "label": "fal sample/clip"}
+        with patch.object(self.ck, "_video_route", return_value=route), \
+                patch.object(self.ck, "_generate_video", fake_video):
+            with self.assertRaises(ValueError, msg="a material draft gets image takes only"):
+                self._video()
+            self._as_motion()
+            self.assertIn("NO MOVING SAMPLE", self.ck.drafts_text(ids=[self.pid]))
+            with self.assertRaises(ValueError, msg="a prompt that says nothing about the motion"):
+                self._video(prompt="a glowing panel")
+            r = self._video()
+            self.assertEqual((r.get("ok"), r.get("src"), r.get("type")), (True, "material-sample-glow-take-1.mp4", "video"), r)
+            self.assertEqual(made[0][0], "16:9")
+            take = self.ck._load_prop(self.pid)["images"][-1]
+            self.assertEqual((take["kind"], take["type"], take["model"]), ("take", "video", "sample/clip"))
+            packet = self.ck.drafts_text(ids=[self.pid])
+            self.assertNotIn("NO MOVING SAMPLE", packet)
+            self.assertIn("generated take; MOVES: plays as a video on the board", packet)
+            self.assertIn(str(self.dir / "material-sample-glow-take-1.poster.jpg"), packet, "checked by its still")
+            with self.assertRaises(ValueError, msg="one generated video per draft"):
+                self._video()
+            with self.assertRaises(ValueError, msg="a video is never drawn again as a picture"):
+                self.ck.request_image(self.key, {"proposal": self.pid, "src": "material-sample-glow-take-1.mp4",
+                                                 "prompt": "A dark smoky glowing material, deep teal light, close up."})
+            card = {i["id"]: i for i in serve._taste.board()["items"]}
+            self.ck._save_prop(dict(self.ck._load_prop(self.pid), status="pending"))
+            card = {i["id"]: i for i in serve._taste.board()["items"]}["p:" + self.pid]
+            self.assertEqual((card["images"][0]["type"], card["images"][0]["kind"]), ("video", "take"),
+                             "the card leads with the clip")
+            self.ck.accept(self.pid)
+        cap = self.install / "catalog" / "captured" / "material-sample-glow"
+        self.assertTrue((cap / "material-sample-glow-take-1.mp4").is_file(), "a generated video stays out of the repo")
+        self.assertTrue((cap / "material-sample-glow-take-1.poster.jpg").is_file())
+        self.assertTrue((self.install / "catalog" / "material-sample-glow.png").is_file(), "a picture sits by the entry")
+        fm, _ = self.ck._frontmatter((self.install / "catalog" / "material-sample-glow.md").read_text())
+        clip = self.ck._fm_images(fm)[-1]
+        self.assertEqual((clip["type"], clip["poster"]),
+                         ("video", "catalog/captured/material-sample-glow/material-sample-glow-take-1.poster.jpg"))
+
+    def test_video_takes_hold_their_cap_and_a_failed_one_leaves_no_trace(self):
+        self._as_motion()
+        route = {"ok": True, "provider": "fal", "model": "sample/clip", "label": "fal sample/clip"}
+
+        def broken(prompt, aspect, out):
+            raise RuntimeError("the video model returned no video")
+        with patch.object(self.ck, "_video_route", return_value={"ok": False, "reason": self.ck.NO_VIDEO}):
+            with self.assertRaises(ValueError, msg="no fal key"):
+                self._video()
+            self.assertNotIn("Video takes", self.ck.worker_text(self.key))
+        with patch.object(self.ck, "_video_route", return_value=route), \
+                patch.object(self.ck, "_generate_video", broken):
+            brief = self.ck.worker_text(self.key)
+            self.assertIn("Video takes: A draft in Motion scenes or Shaders", brief)
+            self.assertIn("at most 2 this run", brief)
+            self.assertIn("/__caretaker/video?run=" + self.key, brief)
+            for _ in range(2):
+                r = self._video()
+                self.assertEqual(r.get("ok"), False, r)
+                self.assertEqual(len(self.ck._load_prop(self.pid)["images"]), 1, "the clip that failed is gone")
+            with self.assertRaises(ValueError, msg="the run's cap counts what was asked for"):
+                self._video()
+            self.ck.set_config({"jobs": {"muse": {"maxVideos": 0}}})
+            self.assertNotIn("Video takes", self.ck.worker_text(self.key))
+            self.assertEqual(self.ck.load()["config"]["muse"]["maxVideos"], 0)
+
+    def test_the_video_route_renders_from_a_prompt_alone(self):
+        key = patch.object(serve, "_resolve_provider_key", lambda p: "k" if p == "fal" else "")
+        for picked, want in (({}, "fal-ai/veo3.1"),
+                             ({"video": {"provider": "fal", "model": "fal-ai/kling-video/v2.6/pro/image-to-video"}},
+                              "fal-ai/kling-video/v2.5-turbo/pro/text-to-video"),
+                             ({"video": {"provider": "higgsfield", "model": "dop-turbo"}}, "fal-ai/veo3.1"),
+                             ({"video": {"provider": "fal", "model": "fal-ai/luma-dream-machine/ray-2"}},
+                              "fal-ai/luma-dream-machine/ray-2")):
+            with key, patch.object(serve, "_default_providers_get", return_value=picked):
+                self.assertEqual(self.ck._video_route().get("model"), want, picked)
+        with patch.object(serve, "_resolve_provider_key", return_value=""):
+            self.assertEqual(self.ck._video_route(), {"ok": False, "reason": self.ck.NO_VIDEO})
+
+    def test_new_text_keeps_the_samples_added_since(self):
+        self.ck.add_media(self.key, {"proposal": self.pid, "path": self.shot(), "source": "https://studio.example/work",
+                                     "caption": "A glowing panel by Studio Sample"})
+        self.ck.add_media(self.key, {"proposal": self.pid, "url": "https://x.com/sample/status/1234567890123",
+                                     "source": "https://studio.example/work",
+                                     "caption": "The glow transition, playing, in the studio's post"})
+        md = (self.dir / "material-sample-glow.md").read_text().replace("A soft glowing", "A soft, warm glowing")
+        self.ck.revise_proposal(self.pid, {"markdown": md})
+        imgs = self.ck._load_prop(self.pid)["images"]
+        self.assertEqual([(i.get("kind"), i.get("type") or "image", i["src"]) for i in imgs],
+                         [("take", "image", "material-sample-glow.png"), ("capture", "image", "cap-1.png"),
+                          ("capture", "embed", "")])
+
     @unittest.skipUnless(FFMPEG, "ffmpeg not installed")
     def test_a_captured_video_gets_its_poster(self):
         v = self.scratch / "reel.mp4"

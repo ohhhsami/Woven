@@ -137,7 +137,7 @@ CADENCES = ("none", "daily", "weekly")
 DEFAULT_CONFIG = {
     "muse": {"enabled": False, "cadence": "none", "weekday": 0, "hour": 9,
              "families": ["aesthetic", "illust", "material", "shader"],
-             "perRun": 5, "maxImages": 8, "enabledAt": None},
+             "perRun": 5, "maxImages": 8, "maxVideos": 2, "enabledAt": None},
     "backfill": {"enabled": False, "cadence": "none", "weekday": 0, "hour": 3,
                  "perRun": 6, "enabledAt": None},
 }
@@ -201,6 +201,11 @@ MORE_TAKES = 3
 # Families whose point is movement: a draft there needs at least one sample
 # that moves (a video, or a YouTube, Vimeo or X post), not only stills.
 MOVING_FAMILIES = ("motion", "shader")
+# A generated video take: only for those families, one per draft, a few per
+# run (config muse.maxVideos; each is a paid render of some minutes).
+VIDEOS_PER_RUN = 2
+VIDEO_TAKE_S = 4
+VIDEO_CALL_S = 960
 SLUG_OK = re.compile(r"^[a-z0-9][a-z0-9-]{2,90}$")
 BRIEF_MAX = 4000
 IMAGE_WAIT_S = 100
@@ -1512,7 +1517,15 @@ def revise_proposal(pid: str, body: dict) -> dict:
             md, imgs = _with_images(_undash(md).strip() + "\n", prop["slug"], prop["family"])
             with open(os.path.join(_prop_dir(pid), prop["file"]), "w", encoding="utf-8") as f:
                 f.write(md)
-            prop["images"] = [{"src": i["src"], "reason": i["reason"], "aspect": i["aspect"]} for i in imgs]
+            # the entry's own images, then the samples added since (captures,
+            # extra takes): new text never throws those away
+            had = prop.get("images") or []
+            old = {i["src"]: i for i in had if i.get("src")}
+            named = [dict(old.get(i["src"]) or {}, src=i["src"], reason=i["reason"], aspect=i["aspect"])
+                     for i in imgs]
+            names = {i["src"] for i in named}
+            prop["images"] = named + [i for i in had if i.get("src") not in names
+                                      and (i.get("kind") == "capture" or "-take-" in (i.get("src") or ""))]
         for k, n in (("title", 120), ("summary", 400), ("why", 600), ("closest", 200)):
             if isinstance(body.get(k), str):
                 prop[k] = _undash(body[k].strip())[:n]
@@ -1843,6 +1856,8 @@ def request_image(run_key: str, body: dict) -> dict:
         raise ValueError("src must be \"new\" or one of %s" % ", ".join(i.get("src") or "" for i in prop.get("images") or []))
     if more and not img.get("new"):
         raise ValueError("this run only adds new takes (src \"new\")")
+    if _media.is_video(src):
+        raise ValueError("%s is a video: it cannot be drawn again as an image. Drop it if it fails" % src)
     prompt = body.get("prompt") or ""
     if not prompt and body.get("promptFile"):
         prompt = _read_scratch(body["promptFile"])
@@ -1866,6 +1881,130 @@ def request_image(run_key: str, body: dict) -> dict:
                     i["prompt"] = prompt[:2000]
             _save_prop(p)
         return {"ok": True, "proposal": pid, "src": src}
+    return _image_job(gen)
+
+
+NO_VIDEO = "No video generation is set up: add a fal key in Settings > API keys."
+
+
+def _max_videos(cfg: dict) -> int:
+    v = (cfg or {}).get("maxVideos")
+    try:
+        return VIDEOS_PER_RUN if v is None else max(0, int(v))
+    except Exception:
+        return VIDEOS_PER_RUN
+
+
+def _video_route():
+    """How a video take gets made, or why it can't be: the Settings video
+    default rendered from a prompt alone (an image-to-video pick becomes its
+    text-to-video sibling), else the catalog's default text-to-video model.
+    fal only: it is the one provider here that renders from text.
+    Returns {"ok", "label", "provider", "model"} or {"ok": False, "reason"}."""
+    if not S._resolve_provider_key("fal"):
+        return {"ok": False, "reason": NO_VIDEO}
+    ud = (S._default_providers_get() or {}).get("video") or {}
+    prov, model = (ud.get("provider") or "").lower(), (ud.get("model") or "").strip()
+    if prov and model:
+        prov, model, _ = S._video_resolve_prompt_only(prov, model)
+    if prov != "fal" or not model or "video-to-video" in model or S._video_model_is_i2v_only(prov, model):
+        model = S._catalog_model_for("video-gen", "fal", "t2v")
+    if not model:
+        return {"ok": False, "reason": NO_VIDEO}
+    return {"ok": True, "provider": "fal", "model": model, "label": "fal " + model}
+
+
+def _generate_video(prompt: str, aspect: str, out_path: str) -> str:
+    """Render one video take beside `out_path` (an .mp4 path), cut to a short
+    silent clip with its poster. Returns the file's name as it is now."""
+    route = _video_route()
+    if not route["ok"]:
+        raise RuntimeError(route["reason"])
+    key, model, opts = S._resolve_provider_key("fal"), route["model"], {}
+    # only the families whose duration vocabulary serve.py knows; the others keep their own default
+    if any(k in model for k in ("veo3", "luma-dream-machine", "kling-video", "seedance", "happy-horse")):
+        opts["duration"] = VIDEO_TAKE_S
+    data = _limited(lambda: S._fal_generate_video(key, prompt, model, aspect, opts), VIDEO_CALL_S, "the video")
+    ext = _media.sniff(data or b"")
+    if ext not in _media.VIDEO_TYPES:
+        raise RuntimeError("the video model returned no video")
+    if len(data) > _media.MAX_VIDEO:
+        raise RuntimeError("the video model returned a file that is too large")
+    raw = os.path.splitext(out_path)[0] + ext
+    with open(raw, "wb") as f:
+        f.write(data)
+    return _media.prepare_video(raw)["name"]
+
+
+def request_video(run_key: str, body: dict) -> dict:
+    """A generated video take for a draft about movement: `src` "new" only,
+    one per draft (a "more" run may add its own), `maxVideos` per run."""
+    d, run = _run_counts(run_key)
+    if not run:
+        raise ValueError("unknown run key %r" % run_key)
+    if run.get("job") == "backfill":
+        raise ValueError("video takes are made for a research run's own drafts")
+    route = _video_route()
+    if not route["ok"]:
+        raise ValueError(route["reason"])
+    cap = _max_videos(d["config"]["muse"])
+    if cap <= 0:
+        raise ValueError("video takes are off (videos per run is 0 in Capabilities > Caretaker)")
+    if int(run.get("videos") or 0) >= cap:
+        raise ValueError("this run already used its %d videos (the cap)" % cap)
+    pid = body.get("proposal") or ""
+    prop = _load_prop(pid)
+    if not prop or prop.get("status") not in ("draft", "pending"):
+        raise ValueError("no draft or waiting proposal %r" % pid)
+    if prop.get("kind") != "entry" or prop.get("family") not in MOVING_FAMILIES:
+        raise ValueError("video takes are only for %s drafts: give this one image takes" % " and ".join(
+            FAMILIES[f]["label"] for f in MOVING_FAMILIES))
+    if (body.get("src") or "new").strip() != "new":
+        raise ValueError("a video take is always new (src \"new\"): a video is not drawn again")
+    more = run.get("more") == pid
+    made = lambda i: i.get("kind") != "capture" and _media.is_video(i.get("src"))  # noqa: E731
+    if not more and any(made(i) for i in prop.get("images") or []):
+        raise ValueError("this draft already has its generated video (one per draft)")
+    _sample_room(prop, run, run_key)
+    prompt = body.get("prompt") or ""
+    if not prompt and body.get("promptFile"):
+        prompt = _read_scratch(body["promptFile"])
+    prompt = prompt.strip()
+    if len(prompt) < 60:
+        raise ValueError("write a detailed video prompt (60+ characters): what the frame shows, what moves, "
+                         "how fast, how it starts and ends")
+    aspect = body.get("aspect") if body.get("aspect") in ("16:9", "9:16") else "16:9"
+    n = 1 + sum(1 for i in prop.get("images") or [] if "-take-" in (i.get("src") or ""))
+    src = "%s-take-%d.mp4" % (prop.get("slug") or pid, n)
+    reason = _undash(str(body.get("reason") or "A generated clip of the motion").strip())[:200]
+    img = {"src": src, "reason": reason, "aspect": aspect, "kind": "take", "type": "video"}
+    if more:
+        img["new"] = True
+    with _LOCK:
+        fresh = _load_prop(pid) or prop
+        fresh["images"] = (fresh.get("images") or []) + [img]
+        _save_prop(fresh)
+    _bump_run(run_key, "videos")   # counted when asked, so retries can't dodge the cap
+    out = os.path.join(_prop_dir(pid), src)
+
+    def gen():
+        try:
+            name = _generate_video(prompt, aspect, out)
+        except Exception:
+            with _LOCK:           # a clip that was never made leaves the draft
+                p = _load_prop(pid) or prop
+                p["images"] = [i for i in p.get("images") or [] if i.get("src") != src]
+                _save_prop(p)
+            raise
+        with _LOCK:
+            p = _load_prop(pid) or prop
+            if not more:
+                _back_to_draft(p)
+            for i in p.get("images") or []:
+                if i.get("src") == src:
+                    i.update(src=name, prompt=prompt[:2000], model=route["model"])
+            _save_prop(p)
+        return {"ok": True, "proposal": pid, "src": name, "type": "video"}
     return _image_job(gen)
 
 
@@ -1894,7 +2033,7 @@ def _sample_room(prop: dict, run: dict, run_key: str) -> None:
     if run.get("more"):
         if run["more"] != prop.get("id"):
             raise ValueError("this run is for %s only" % run["more"])
-        if int(run.get("captures") or 0) + int(run.get("images") or 0) >= MORE_TAKES:
+        if sum(int(run.get(k) or 0) for k in ("captures", "images", "videos")) >= MORE_TAKES:
             raise ValueError("this run already brought %d new samples (the cap)" % MORE_TAKES)
         if n >= SAMPLES_MAX:
             raise ValueError("this find already has %d samples (the cap)" % SAMPLES_MAX)
@@ -2179,13 +2318,14 @@ def accept(pid: str) -> dict:
             dest = os.path.join(lib, prop["file"])
             if os.path.exists(dest):
                 raise ValueError("%s already exists in the library" % prop["file"])
-            # Only the samples the user kept. Generated takes sit beside the
-            # entry; captures of other people's work go to catalog/captured/
-            # (kept out of the repo), each with the page it came from.
+            # Only the samples the user kept. Generated pictures sit beside
+            # the entry; captures of other people's work go to
+            # catalog/captured/ (kept out of the repo), each with the page it
+            # came from, and so does a generated video (a heavy file).
             files, items, cap = [], [], "captured/%s" % os.path.splitext(prop["file"])[0]
             for i in _keepers(prop):
                 it = {k: i[k] for k in IMAGE_KEYS if i.get(k)}
-                if i.get("kind") != "capture":
+                if i.get("kind") != "capture" and not _media.is_video(i.get("src")):
                     files.append((i["src"], i["src"]))
                     it["src"] = i["src"]
                 elif i.get("src"):
@@ -2845,7 +2985,9 @@ DELIVERABLES = {
         "on the user's board (a video, or a post); the file listed is only its still. The user wants to see "
         "work move, so when a moving sample and a picture show the same piece, drop the picture, never the "
         "moving one. A draft the packet marks NO MOVING SAMPLE gets `revise` once, asking for a video or a "
-        "post of the work, unless the worker's report says its sources have none.")},
+        "post of the work, or a generated video take, unless the worker's report says none could be had. A "
+        "generated video is checked by its still like any other; one that fails is dropped, never drawn "
+        "again.")},
     "image": {"label": "sample images", "button": "Add image", "done": "Image added", "check": (
         "Images: dispatch the image checker ONCE with every sample path from the packet (a video's is its "
         "poster) and, per image, "
@@ -3160,13 +3302,36 @@ def worker_text(run_key: str) -> str:
         "`{\"proposal\": \"<id>\", \"src\": \"<src>\", \"promptFile\": \"%s/<src>.txt\"}` to "
         "`%s/__caretaker/image?run=%s`. It answers when the image is done, or with `pending` and a job id: "
         "then `curl -sS \"%s/__caretaker/image?job=<id>&wait=100\"` until done.\n"
+        "%s"
         "5. Report to the Caretaker (your final message, not to the user): one line per draft (id, slug, what "
         "it adds, its samples and the sources they came from, anything you are unsure about), and what you "
         "considered but skipped.\n" % (
             per, scratch, scratch, scratch, URL, run_key, scratch, SAMPLES_FIRST, scratch, URL, run_key,
             _media.MAX_VIDEO // (1024 * 1024), " or ".join(FAMILIES[f]["label"] for f in MOVING_FAMILIES),
-            scratch, scratch, URL, run_key, URL))
+            scratch, scratch, URL, run_key, URL, _video_take_step(run_key, scratch, cfg)))
     return "\n".join(out)
+
+
+def _video_take_step(run_key: str, scratch: str, cfg: dict, only_for: str = "") -> str:
+    """The brief's paragraph on generated video takes, or "" when they are
+    off (no fal key, or videos per run set to 0). `only_for` names one find's
+    family in a "more" run: nothing for a family that is not about movement."""
+    cap = _max_videos(cfg)
+    if cap <= 0 or not _video_route()["ok"] or (only_for and only_for not in MOVING_FAMILIES):
+        return ""
+    fams = " or ".join(FAMILIES[f]["label"] for f in MOVING_FAMILIES)
+    who = ("This find may get one generated video" if only_for else
+           "A draft in %s that still has no moving sample after step 3 gets one generated video" % fams)
+    return ("   Video takes: %s (at most %d this run; each is a paid render of a few minutes, so never "
+            "for a draft that already moves, and never for another family). Describe motion, not a "
+            "picture: what the frame shows, what moves, in which direction and how fast, how it starts and "
+            "ends, camera fixed, no people, no logos, no readable text. Write that to `%s/<slug>-video.txt` "
+            "and POST `{\"proposal\": \"<id>\", \"src\": \"new\", \"promptFile\": "
+            "\"%s/<slug>-video.txt\", \"reason\": \"what the clip shows\"}` to "
+            "`%s/__caretaker/video?run=%s`. It answers `pending` with a job id: "
+            "`curl -sS \"%s/__caretaker/video?job=<id>&wait=100\"` until done, up to 15 minutes. A clip that "
+            "fails is not asked for again: say so in your report.\n" % (
+                who, cap, scratch, scratch, URL, run_key, URL))
 
 
 def more_text(run_key: str, run: dict) -> str:
@@ -3218,8 +3383,10 @@ def more_text(run_key: str, run: dict) -> str:
            "3. Or a generated take that mixes what was kept (name in the prompt which quality comes from which "
            "kept sample): write the prompt to `%s/<n>.txt` and POST `{\"proposal\": \"%s\", \"src\": \"new\", "
            "\"promptFile\": \"%s/<n>.txt\"}` to `%s/__caretaker/image?run=%s`, then wait on the job as it says.\n"
+           "%s"
            "4. Report: one line per new sample, and what it takes from which keeper.\n" % (
-               pid, URL, run_key, scratch, pid, scratch, URL, run_key)]
+               pid, URL, run_key, scratch, pid, scratch, URL, run_key,
+               _video_take_step(run_key, scratch, load()["config"]["muse"], only_for=prop.get("family") or "-"))]
     return "\n".join(out)
 
 
@@ -4093,6 +4260,7 @@ _TOOL_NEEDLES = (
     ("/__caretaker/drafts", "Reading the review packet"), ("/__caretaker/look", "Checking the images"),
     ("/review", "Recording a verdict"), ("/__caretaker/report", "Writing the run summary"),
     ("/__caretaker/image", "Drawing an image"), ("/__caretaker/media", "Saving a capture"),
+    ("/__caretaker/video", "Making a video"),
     ("/__caretaker/proposals", "Saving a draft"), ("/__caretaker/context", "Reading its run context"),
     ("/__caretaker/brief", "Updating the taste brief"))
 
@@ -4466,7 +4634,8 @@ def set_config(body: dict) -> dict:
                         raise ValueError(av["reason"])
                     cur["enabledAt"] = time.time()
                 cur["enabled"] = on
-            for k, lo, hi in (("weekday", 0, 6), ("hour", 0, 23), ("perRun", 1, 30), ("maxImages", 0, 60)):
+            for k, lo, hi in (("weekday", 0, 6), ("hour", 0, 23), ("perRun", 1, 30), ("maxImages", 0, 60),
+                              ("maxVideos", 0, 10)):
                 if k in patch:
                     try:
                         cur[k] = max(lo, min(hi, int(patch[k])))
@@ -4620,7 +4789,7 @@ def handle_get(h, path: str, qs):
             ids = [x for x in (_q(qs, "id") or "").split(",") if x]
             return text(drafts_text(_q(qs, "run"), ids=ids or None, status=_q(qs, "status") or "draft",
                                     limit=int(_q(qs, "limit") or 50)))
-        if path == "/__caretaker/image":
+        if path in ("/__caretaker/image", "/__caretaker/video"):
             return h._reply(200, _image_wait(_q(qs, "job"), float(_q(qs, "wait") or 0)))
         if path == "/__caretaker/look":
             return h._reply(200, look_wait(_q(qs, "job"), float(_q(qs, "wait") or 0)))
@@ -4671,6 +4840,8 @@ def handle_post(h, path: str, qs):
             return h._reply(200, create_proposal(_q(qs, "run"), body))
         if path == "/__caretaker/image":
             return h._reply(200, request_image(_q(qs, "run"), body))
+        if path == "/__caretaker/video":
+            return h._reply(200, request_video(_q(qs, "run"), body))
         if path == "/__caretaker/media":
             return h._reply(200, add_media(_q(qs, "run"), body))
         if path == "/__caretaker/look":
