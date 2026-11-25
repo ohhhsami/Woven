@@ -4737,16 +4737,17 @@ select.sysadd-input {
   max-width: calc(100vw - var(--th-right-rail-w, 44px));
   z-index: 60;
 }
-/* Overlay variant: no open tile is pinned, so the view keeps its full width
-   and the dock floats over its right edge (pinning any tile squeezes instead).
-   In the .app grid the dock track stays 0 and the panel hangs left out of it
-   by its own width. */
+/* Overlay variant: a tile is peeked (opened by hovering its rail icon), so
+   the dock floats over the view's right edge by the peeked width. The view
+   only makes room for the pinned tiles. In the .app grid the dock track is as
+   wide as the pinned tiles (--th-dock-w, 0 with none) and the panel hangs
+   left out of it by the rest of its own width. */
 .right-dock-overlay {
   box-shadow: -4px 0 16px rgba(0, 0, 0, 0.08);
 }
 .app > .right-dock-overlay {
   width: var(--th-dock-panel-w, 0px);
-  margin-left: calc(-1 * var(--th-dock-panel-w, 0px));
+  margin-left: calc(var(--th-dock-w, 0px) - var(--th-dock-panel-w, 0px));
   z-index: 60;
 }
 /* Left-edge drag handle - resize the whole dock (canvas shrinks as it grows). */
@@ -4800,8 +4801,8 @@ body[data-panel-resizing="true"] .dock-resize-edge::after {
   flex-direction: column;
   overflow: hidden;
 }
-/* Pin + close (×) for non-thread tiles - thread tiles carry the pin in
-   ChatDrawer's own header, beside its ×. A pinned tile's pin reads active. */
+/* Close (×) for non-thread tiles - thread tiles carry their own × in the
+   ChatDrawer header. */
 .dock-tile-actions {
   position: absolute;
   top: 8px; right: 10px;
@@ -4820,9 +4821,6 @@ body[data-panel-resizing="true"] .dock-resize-edge::after {
 }
 .dock-tile-btn svg { width: 13px; height: 13px; display: block; }
 .dock-tile-btn:hover { background: var(--surface-2); color: var(--text); }
-.dock-tile-btn.is-on,
-.chat-action-pin.is-on { color: var(--accent, oklch(72% 0.16 50)); }
-.chat-action-pin svg { display: block; width: 14px; height: 14px; }
 
 /* Drag-to-swap grip (top-left of each tile when 2+ windows are open). */
 .dock-tile-grip {
@@ -6371,11 +6369,11 @@ body[data-panel-resizing="true"] .dock-divider::after { background: var(--accent
 .workflow-body[data-chat-active="true"] .workflow-canvas-wrap {
   /* min(…, 100vw) mirrors the .right-dock-floating width clamp - the reserved
      margin must match the dock's VISUAL width, not the raw var. */
-  margin-right: min(var(--workflow-dock-width, 644px), 100vw);
+  margin-right: min(var(--workflow-dock-reserve, var(--workflow-dock-width, 644px)), 100vw);
   transition: margin-right 0.12s ease;
 }
 .workflow-body[data-chat-active="true"] .workflow-proto-viewer {
-  margin-right: min(var(--workflow-dock-width, 644px), 100vw);
+  margin-right: min(var(--workflow-dock-reserve, var(--workflow-dock-width, 644px)), 100vw);
   transition: margin-right 0.12s ease;
 }
 
@@ -6971,6 +6969,33 @@ body:has(.workflow-body[data-view="proto"]) .canvas-ctxmenu {
      Below the chat drawer / dock (60) and the nav rail (56). */
   position: relative;
   z-index: 55;
+}
+/* Hover peek of a left panel: the hovered rail icon's panel, floating beside
+   the rail over the pinned column and the canvas (which keeps its width).
+   A child of the rail, so it shares the rail's stacking tier. Widths mirror
+   the pinned column's per-panel widths, so pinning does not resize it. */
+.workflow-peek-col {
+  position: absolute;
+  left: 100%;
+  top: 0;
+  bottom: 0;
+  width: var(--workflow-lib-width, 240px);
+  max-width: calc(100vw - 48px - var(--th-right-rail-w, 44px));
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--surface);
+  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border-strong);
+  box-shadow: 8px 0 24px rgba(0, 0, 0, 0.06);
+  cursor: default;
+}
+.workflow-peek-col[data-panel="personas"] {
+  width: min(max(var(--workflow-lib-width, 240px), 340px), 44vw);
+}
+.workflow-peek-col[data-panel^="pv-"] {
+  width: min(max(var(--workflow-lib-width, 240px), 280px), 40vw);
 }
 /* Left chat panel (workflow mode) - lives in the library column when the
    "chat" rail option is active. Stays MOUNTED (display:none) while other

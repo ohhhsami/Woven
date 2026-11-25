@@ -13265,43 +13265,89 @@ function dockSlot(i, count) {
   return [{ gridColumn: "1", gridRow: "1" }, { gridColumn: "2", gridRow: "1" }, { gridColumn: "2", gridRow: "2" }, { gridColumn: "1", gridRow: "2" }][i];
 }
 
-/* Dock pins. Every dock tile FLOATS over the view by default and closes on a
-   click outside the dock; the pin beside a tile's × makes the dock reserve its
-   width and squeeze the view instead. Pins are kept per tile KIND under
-   settings.dock.pinned, so a pinned panel opens pinned next time. The three
-   dock hosts share them through th:dock-pins. dockSqueezes() is true when ANY
-   open tile is pinned (false for an empty dock). */
-function loadDockPins() {
-  const p = loadDock().pinned;
-  return Array.isArray(p) ? p : [];
+/* Rail peek. Hovering a rail icon PEEKS its panel: it floats over the view
+   and leaves when the pointer leaves the icon and the panel. Clicking the icon
+   PINS it: the panel takes its place in the layout and the view makes room.
+   Clicking a pinned icon closes it. The agent chat is the one exception: it
+   is always pinned, and hovering its icon peeks the runs list instead.
+
+   One timer per side ("left" | "right"), shared by the rail and its panel, so
+   moving from the icon into the panel cancels the pending close. */
+const RAIL_PEEK_IN = 140, RAIL_PEEK_OUT = 260;
+const _railPeekTimers = {};
+function railPeekSoon(side, fn, ms) {
+  clearTimeout(_railPeekTimers[side]);
+  _railPeekTimers[side] = setTimeout(fn, ms);
 }
-function useDockPins() {
-  const [pins, setPins] = useState(loadDockPins);
-  useEffect(() => {
-    const on = () => setPins(loadDockPins());
-    window.addEventListener("th:dock-pins", on);
-    return () => window.removeEventListener("th:dock-pins", on);
-  }, []);
-  const togglePin = useCallback((kind) => {
-    const cur = loadDockPins();
-    saveDock({ pinned: cur.includes(kind) ? cur.filter(k => k !== kind) : [...cur, kind] });
-    try { window.dispatchEvent(new CustomEvent("th:dock-pins")); } catch {}
-  }, []);
-  return [pins, togglePin];
-}
-function dockSqueezes(windows, pins) {
-  return (windows || []).some(w => (pins || []).includes(w.kind));
+function railPeekHold(side) { clearTimeout(_railPeekTimers[side]); }
+/* A peek must not leave under the user's hands: while a dialog is up, a panel
+   edge is being dragged, or a field inside the peeked panel has focus. An
+   outside click still closes it. */
+function railPeekBusy(panel) {
+  try {
+    if (document.querySelector(".modal-scrim, [aria-modal='true']")) return true;
+    if (document.body.hasAttribute("data-panel-resizing")) return true;
+    const a = document.activeElement;
+    const inside = a && panel && (typeof panel === "string" ? !!a.closest(panel) : panel.contains(a));
+    if (inside && a.matches("input, textarea, select, [contenteditable=''], [contenteditable='true']")) return true;
+  } catch {}
+  return false;
 }
 
-/* useDockDismiss - close the unpinned dock tiles on a pointerdown outside the
-   dock and the right rail (the rail toggles tiles itself). The decision waits
+/* The chat icon's hover, for every host: peek the runs list (LeftRunsPopover
+   closes itself when the pointer leaves it). `can` says whether a peek makes
+   sense right now (not when the open chat column already IS the runs list). */
+function runsPeekHandlers(setRunsOverlay, can) {
+  return {
+    onHover: () => railPeekSoon("left", () => { if (!can || can()) setRunsOverlay(true); }, RAIL_PEEK_IN),
+    onUnhover: () => railPeekSoon("left", () => { if (!railPeekBusy(".left-runs-pop")) setRunsOverlay(false); }, RAIL_PEEK_OUT),
+  };
+}
+
+/* Dock windows opened by hover carry `peek: true`. The dock reserves width
+   only for the others (the pinned ones); peeked tiles float over the view.
+   dockRailToggle is the rail-icon branch of every host's openWindow:
+     { kind, peek: true }  hover: show the panel as a peek (replaces any other peek)
+     { peek: "end" }       hover left: drop every peek
+     { kind }              click: pin a peek, close a pinned panel, or open pinned */
+function dockRailToggle(prev, desc) {
+  if (desc.peek === "end") return prev.some(w => w.peek) ? prev.filter(w => !w.peek) : prev;
+  const idx = prev.findIndex(w => w.kind === desc.kind);
+  const add = (list, w) => (list.length < 4 ? [...list, w] : [...list.slice(0, 3), w]);
+  if (desc.peek) {
+    if (idx >= 0) return prev;
+    // Beside ONE pinned tile the peek takes the left column, so the pinned
+    // tile stays where it is. A full dock has no room to peek: a hover never
+    // pushes a pinned tile out.
+    const rest = prev.filter(w => !w.peek);
+    const w = { id: "w_" + desc.kind, kind: desc.kind, peek: true };
+    if (rest.length >= 4) return rest.length === prev.length ? prev : rest;
+    return rest.length === 1 ? [w, ...rest] : [...rest, w];
+  }
+  if (idx >= 0) {
+    if (!prev[idx].peek) return prev.filter((_, i) => i !== idx);
+    const next = prev.slice(); next[idx] = { ...next[idx], peek: false }; return next;
+  }
+  return add(prev, { id: "w_" + desc.kind, kind: desc.kind });
+}
+function dockSqueezes(windows) {
+  return (windows || []).some(w => !w.peek);
+}
+/* Columns the view makes room for: the pinned tiles only. */
+function dockPinnedCols(windows) {
+  const n = (windows || []).filter(w => !w.peek).length;
+  return n >= 2 ? 2 : n;
+}
+
+/* useDockDismiss - close the peeked panels on a pointerdown outside the
+   panel and its rail (the rail toggles them itself; `sel` names both). The decision waits
    until the event has passed through React, because a tile's menus and
    dialogs portal to <body> yet still bubble through the dock's React tree;
    onPointerDownCapture on the dock root marks those as inside. Modals (the
    uiConfirm a tile awaits mounts in its own host) never dismiss. A click into
    an iframe never reaches this document, so focus moving to an iframe outside
    the dock counts as an outside click too. */
-function useDockDismiss(ids, onDismiss, off) {
+function useDockDismiss(ids, onDismiss, off, sel = ".right-dock, .th-right-rail") {
   const insideRef = useRef(false);
   const live = useRef({ ids, onDismiss }); live.current = { ids, onDismiss };
   const armed = !off && ids.length > 0;
@@ -13310,13 +13356,13 @@ function useDockDismiss(ids, onDismiss, off) {
     const dismiss = () => { const { ids, onDismiss } = live.current; if (ids.length) onDismiss(ids); };
     const onDown = (e) => {
       const t = e.target;
-      if (t instanceof Element && t.closest(".right-dock, .th-right-rail, .modal-scrim, [aria-modal='true']")) return;
+      if (t instanceof Element && t.closest(sel + ", .modal-scrim, [aria-modal='true']")) return;
       insideRef.current = false;
       setTimeout(() => { if (!insideRef.current) dismiss(); }, 0);
     };
     const onBlur = () => setTimeout(() => {
       const a = document.activeElement;
-      if (a && a.tagName === "IFRAME" && !a.closest(".right-dock")) dismiss();
+      if (a && a.tagName === "IFRAME" && !a.closest(sel)) dismiss();
     }, 0);
     window.addEventListener("pointerdown", onDown, true);
     window.addEventListener("blur", onBlur);
@@ -13359,17 +13405,13 @@ function RightDock({ windows, renderThread, onOpenRun, onOpenSubagent, onOpenTas
     return () => { cancelled = true; clearInterval(t); };
   }, [needRuns]);
 
-  const [pins, togglePin] = useDockPins();
-  const unpinned = windows.filter(w => !pins.includes(w.kind));
-  const markInside = useDockDismiss(unpinned.map(w => w.id), (ids) => {
-    for (const w of windows) if (ids.includes(w.id)) onClose(w.id, w.kind === "thread" ? w.run : undefined);
-  }, hidden);
-  const pinBtn = (w, cls) => {
-    const on = pins.includes(w.kind);
-    return html`<button type="button" className=${cls + (on ? " is-on" : "")} aria-pressed=${on ? "true" : "false"}
-      title=${on ? "Unpin - float again" : "Pin - squeeze the view"} aria-label=${on ? "Unpin panel" : "Pin panel"}
-      onClick=${() => togglePin(w.kind)}><${Icon.Pin}/></button>`;
+  const peeked = windows.filter(w => w.peek);
+  const closePeeks = (ids) => {
+    for (const w of windows) if (w.peek && (!ids || ids.includes(w.id))) onClose(w.id);
   };
+  const livePeek = useRef(closePeeks); livePeek.current = closePeeks;
+  const markInside = useDockDismiss(peeked.map(w => w.id), (ids) => closePeeks(ids), hidden);
+  const rootRef = useRef(null);
 
   // Grip mousedown → begin a swap drag. Snapshot every tile's rect once, then
   // hit-test the pointer against them on move; on drop, swap the two windows.
@@ -13406,7 +13448,7 @@ function RightDock({ windows, renderThread, onOpenRun, onOpenSubagent, onOpenTas
   const count = windows.length;
 
   const tileBody = (w) => {
-    if (w.kind === "thread")   return renderThread(w, pinBtn(w, "chat-action chat-action-pin"));
+    if (w.kind === "thread")   return renderThread(w);
     if (w.kind === "subagent") return html`<${SubagentPanel} agent=${w.agent} runId=${w.runId} runTitle=${w.runTitle} />`;
     if (w.kind === "task")     return html`<${TaskPanel} task=${w.task} runTitle=${w.runTitle} />`;
     if (w.kind === "critique") return html`<${CritiquePanel} id=${w.critiqueId} runTitle=${w.runTitle} />`;
@@ -13422,9 +13464,11 @@ function RightDock({ windows, renderThread, onOpenRun, onOpenSubagent, onOpenTas
   const rowDividerStyle = count === 3 ? { left: "var(--dock-col-split, 50%)", right: "0" } : null;
 
   return html`
-    <div className=${"right-dock" + (floating ? " right-dock-floating" : "") + (dockSqueezes(windows, pins) ? "" : " right-dock-overlay")}
+    <div ref=${rootRef} className=${"right-dock" + (floating ? " right-dock-floating" : "") + (peeked.length ? " right-dock-overlay" : "")}
       style=${hidden ? { display: "none" } : null} aria-hidden=${hidden ? "true" : null}
-      onPointerDownCapture=${markInside}>
+      onPointerDownCapture=${markInside}
+      onMouseEnter=${() => railPeekHold("right")}
+      onMouseLeave=${() => railPeekSoon("right", () => { if (!railPeekBusy(rootRef.current)) livePeek.current(); }, RAIL_PEEK_OUT)}>
       <div className="dock-resize-edge" onMouseDown=${onResizeStart} title="Drag to resize the dock"/>
       <div className="dock-grid" data-count=${count}>
         ${windows.map((w, i) => {
@@ -13440,7 +13484,6 @@ function RightDock({ windows, renderThread, onOpenRun, onOpenSubagent, onOpenTas
               `}
               ${w.kind !== "thread" && html`
                 <div className="dock-tile-actions">
-                  ${pinBtn(w, "dock-tile-btn")}
                   <button type="button" className="dock-tile-btn" title="Close panel" aria-label="Close panel"
                     onClick=${() => onClose(w.id)}><${Icon.X}/></button>
                 </div>
@@ -14081,9 +14124,11 @@ function LeftChatRunsList({ onOpenRun, onStartNewChat, onAfterPick }) {
    right of the LEFT rail. Floats on TOP of whatever is beneath - canvas or
    the open chat panel - with its own width, never the chat's. Esc / off-click
    close it (clicks on the [data-left-runs-toggle] icon don't count - the
-   toggle owns those). */
+   toggle owns those). It is a PEEK of the chat icon: the pointer leaving it
+   (and the icon) closes it, see "Rail peek". */
 function LeftRunsPopover({ onOpenRun, onStartNewChat, onClose }) {
   const ref = useRef(null);
+  const liveClose = useRef(onClose); liveClose.current = onClose;
   useEffect(() => {
     const off = (e) => {
       if (ref.current && ref.current.contains(e.target)) return;
@@ -14099,7 +14144,9 @@ function LeftRunsPopover({ onOpenRun, onStartNewChat, onClose }) {
     return () => { document.removeEventListener("mousedown", off); window.removeEventListener("keydown", key); };
   }, [onClose]);
   return html`
-    <div className="left-runs-pop" ref=${ref}>
+    <div className="left-runs-pop" ref=${ref}
+      onMouseEnter=${() => railPeekHold("left")}
+      onMouseLeave=${() => railPeekSoon("left", () => { if (!railPeekBusy(ref.current)) liveClose.current && liveClose.current(); }, RAIL_PEEK_OUT)}>
       <div className="runs-panel-head"><span>Agent runs</span></div>
       <${LeftChatRunsList} onOpenRun=${onOpenRun} onStartNewChat=${onStartNewChat}/>
     </div>
@@ -14816,55 +14863,31 @@ function RightNavRail({ onOpenRun, onStartNewChat, onStartChatWithPrompt, onOpen
     return () => window.removeEventListener("th:open-rail-panel", onOpen);
   }, [onOpenWindow]);
 
+  // Hover peeks the panel, click pins it (see "Rail peek").
+  const live = useRef(onOpenWindow); live.current = onOpenWindow;
   if (hidden) return null;
+
+  const item = (kind, IconC, label, extraCls) => html`
+    <${HoverTip}
+      placement="left"
+      quiet=${true}
+      className=${"th-right-rail-btn" + (extraCls || "") + (openKinds?.includes(kind) ? " is-active" : "")}
+      ariaLabel=${label}
+      tip=${label}
+      onHover=${() => railPeekSoon("right", () => live.current && live.current({ kind, peek: true }), RAIL_PEEK_IN)}
+      onUnhover=${() => railPeekSoon("right", () => { if (!railPeekBusy(".right-dock")) live.current && live.current({ peek: "end" }); }, RAIL_PEEK_OUT)}
+      onClick=${() => { railPeekHold("right"); onOpenWindow && onOpenWindow(kind); }}
+    >
+      <span className="th-right-rail-icon-wrap"><${IconC}/></span>
+    <//>`;
 
   return html`<${React.Fragment}>
     <nav className="th-right-rail" aria-label="Panels">
       ${extra || null}
-      <${HoverTip}
-        placement="left"
-        className=${"th-right-rail-btn" + (openKinds?.includes("tasks") ? " is-active" : "")}
-        ariaLabel="Open tasks & subagents"
-        tip="Tasks & subagents - every dispatch + to-do across runs, finished included"
-        onClick=${() => { onOpenWindow && onOpenWindow("tasks"); }}
-      >
-        <span className="th-right-rail-icon-wrap">
-          <${Icon.Bot}/>
-        </span>
-      <//>
-      <${HoverTip}
-        placement="left"
-        className=${"th-right-rail-btn" + (openKinds?.includes("comments") ? " is-active" : "")}
-        ariaLabel="Open comments"
-        tip="Comments - reviewer & live-guest feedback across the project (not AI build comments)"
-        onClick=${() => { onOpenWindow && onOpenWindow("comments"); }}
-      >
-        <span className="th-right-rail-icon-wrap">
-          <${Icon.CommentDots}/>
-        </span>
-      <//>
-      <${HoverTip}
-        placement="left"
-        className=${"th-right-rail-btn" + (openKinds?.includes("scratch") ? " is-active" : "")}
-        ariaLabel="Open scratchpads"
-        tip="Scratchpads - throwaway canvases with the same tools; never committed to git"
-        onClick=${() => { onOpenWindow && onOpenWindow("scratch"); }}
-      >
-        <span className="th-right-rail-icon-wrap">
-          <${Icon.NotesDoc}/>
-        </span>
-      <//>
-      <${HoverTip}
-        placement="left"
-        className=${"th-right-rail-btn th-right-rail-btn-git" + (openKinds?.includes("git") ? " is-active" : "")}
-        ariaLabel="Open git & GitHub"
-        tip="Git - commit, push, pull & history for this project"
-        onClick=${() => { onOpenWindow && onOpenWindow("git"); }}
-      >
-        <span className="th-right-rail-icon-wrap">
-          <${Icon.Branch}/>
-        </span>
-      <//>
+      ${item("tasks", Icon.Bot, "Tasks & subagents")}
+      ${item("comments", Icon.CommentDots, "Comments")}
+      ${item("scratch", Icon.NotesDoc, "Scratchpads")}
+      ${item("git", Icon.Branch, "Git", " th-right-rail-btn-git")}
       ${statusArea && html`<div className="th-right-rail-status">${statusArea}</div>`}
     </nav>
   <//>`;
@@ -14920,12 +14943,11 @@ function RightRailDock({ mode }) {
 
   // ── Right tiling dock (same model as the editor App / workflow canvas) ──
   const [dockWindows, setDockWindows]   = useState([]);
-  const [dockPins] = useDockPins();
   const [dockColSplit, setDockColSplit] = useState(() => Number(loadDock().colSplit) || 50);
   const [dockRowSplit, setDockRowSplit] = useState(() => Number(loadDock().rowSplit) || 50);
   const dockColRef = useRef(dockColSplit); dockColRef.current = dockColSplit;
   const dockRowRef = useRef(dockRowSplit); dockRowRef.current = dockRowSplit;
-  const serializeDock = (ws) => ws.filter(w => w.kind !== "subagent" && w.kind !== "task" && w.kind !== "critique").map(w => w.kind === "thread" ? { kind: "thread", runId: w.run?.runId } : { kind: w.kind });
+  const serializeDock = (ws) => ws.filter(w => !w.peek && w.kind !== "subagent" && w.kind !== "task" && w.kind !== "critique").map(w => w.kind === "thread" ? { kind: "thread", runId: w.run?.runId } : { kind: w.kind });
   const openWindow = useCallback((descOrKind) => {
     const desc = typeof descOrKind === "string" ? { kind: descOrKind } : descOrKind;
     setDockWindows(prev => {
@@ -14948,9 +14970,7 @@ function RightRailDock({ mode }) {
         if (at >= 0) { next = prev.slice(); next[at] = { ...next[at], agent: desc.agent, runId: desc.runId ?? next[at].runId, runTitle: desc.runTitle }; }
         else { const w = { id: wid, kind: "subagent", agent: desc.agent, runId: desc.runId, runTitle: desc.runTitle }; next = prev.length < 4 ? [...prev, w] : [...prev.slice(0, 3), w]; }
       } else if (desc.kind !== "thread") {
-        const idx = prev.findIndex(w => w.kind === desc.kind);
-        if (idx >= 0) next = prev.filter((_, i) => i !== idx);
-        else { const w = { id: "w_" + desc.kind, kind: desc.kind }; next = prev.length < 4 ? [...prev, w] : [...prev.slice(0, 3), w]; }
+        next = dockRailToggle(prev, desc);
       } else {
         const rid = desc.run?.runId;
         let at = prev.findIndex(w => w.kind === "thread" && w.run?.runId === rid);
@@ -14992,19 +15012,17 @@ function RightRailDock({ mode }) {
   // dismisses it. Toggling it closed with no thread beneath collapses the
   // whole panel.
   const [runsOverlay, setRunsOverlay] = useState(false);
-  // Two-step chat icon: when the chat panel is closed the first click just
-  // reopens it on the previous thread (chatRun stays seeded by the mount
-  // attach). Only once the chat is already open does the icon (now a list
-  // glyph) open the runs popover. A visible popover always toggles closed.
-  // No-thread case: the open panel already shows the runs list INLINE (the
-  // chatRun-null fallback), so the popover would be a duplicate list stacked
-  // on top - toggle the panel closed instead.
+  // Chat icon: a click opens or closes the chat panel (always pinned, on the
+  // previous thread - chatRun stays seeded by the mount attach); hovering it
+  // peeks the runs list. No-thread case: the open panel already shows the
+  // runs list INLINE, so there is nothing to peek.
   const onChatIconClick = useCallback(() => {
-    if (runsOverlay) { setRunsOverlay(false); return; }
-    if (!leftChatOpen) { setLeftChatOpen(true); return; }
-    if (!chatRun) { setLeftChatOpen(false); return; }
-    setRunsOverlay(true);
-  }, [runsOverlay, leftChatOpen, chatRun]);
+    railPeekHold("left");
+    setRunsOverlay(false);
+    setLeftChatOpen(o => !o);
+  }, []);
+  const runsPeekOk = useRef(true); runsPeekOk.current = !(leftChatOpen && !chatRun);
+  const runsPeek = useMemo(() => runsPeekHandlers(setRunsOverlay, () => runsPeekOk.current), []);
   useEffect(() => {
     const root = document.documentElement;
     root.style.setProperty("--dock-col-split", dockColSplit + "%");
@@ -15066,19 +15084,18 @@ function RightRailDock({ mode }) {
     };
   }, [chatWidth, dockTotalWidth]);
   // Reserve-width signal for full-page surfaces (Development / User testing) so
-  // their content shrinks beside the dock instead of sitting under it. 0 when no
-  // dock tile is pinned (unpinned tiles float over the content), the live dock
-  // width otherwise (tracks resize).
-  const dockSqueeze = dockSqueezes(dockWindows, dockPins);
+  // their content shrinks beside the dock instead of sitting under it: the
+  // width of the PINNED tiles only (a peeked tile floats over the content).
+  const dockReserve = dockWidth * dockPinnedCols(dockWindows);
   useEffect(() => {
     const root = document.documentElement;
-    root.style.setProperty("--dev-dock-w", (dockSqueeze ? dockTotalWidth : 0) + "px");
+    root.style.setProperty("--dev-dock-w", dockReserve + "px");
     root.style.setProperty("--dev-left-chat-w", (leftChatOpen ? chatWidth : 0) + "px");
     return () => {
       root.style.removeProperty("--dev-dock-w");
       root.style.removeProperty("--dev-left-chat-w");
     };
-  }, [chatWidth, dockTotalWidth, dockSqueeze, leftChatOpen]);
+  }, [chatWidth, dockReserve, leftChatOpen]);
   const startDockResize = useCallback((e) => {
     e.preventDefault();
     try { document.body.setAttribute("data-panel-resizing", "true"); } catch {}
@@ -15260,15 +15277,16 @@ function RightRailDock({ mode }) {
     <nav className="th-left-rail" aria-label="Chat">
       <${HoverTip}
         placement="right"
-        className=${"th-right-rail-btn left-runs-toggle" + (runsOverlay || leftChatOpen ? " is-active" : "")}
-        ariaLabel=${leftChatOpen ? (chatRun ? "Agent runs" : "Close the runs list") : "Chat"}
-        tip=${leftChatOpen
-          ? (chatRun ? "Agent runs - pick a thread or start a new chat" : "Close the runs list")
-          : "Chat - back to your conversation"}
+        className=${"th-right-rail-btn left-runs-toggle" + (leftChatOpen ? " is-active" : "")}
+        ariaLabel="Chat"
+        tip=${leftChatOpen ? "Chat - open" : "Chat - closed"}
+        quiet=${runsPeekOk.current}
+        onHover=${runsPeek.onHover}
+        onUnhover=${runsPeek.onUnhover}
         onClick=${onChatIconClick}
       >
         <span className="th-right-rail-icon-wrap">
-          ${leftChatOpen ? html`<${Icon.List}/>` : html`<${Icon.Comment}/>`}
+          <${Icon.Comment}/>
         </span>
       <//>
     </nav>
@@ -15297,9 +15315,8 @@ function RightRailDock({ mode }) {
       onOpenRun=${reopenRun}
       onOpenSubagent=${(agent, run) => openWindow({ kind: "subagent", agent, runId: run?.runId, runTitle: run?.title || run?.kind })}
       onOpenTask=${(task, run) => openWindow({ kind: "task", task, runTitle: run?.title || run?.kind })}
-      renderThread=${(w, pin) => html`<${ChatDrawer}
+      renderThread=${(w) => html`<${ChatDrawer}
         key=${w.id}
-        headerExtra=${pin}
         run=${w.run}
         variant="tile"
         onOpenRun=${goToRun}
@@ -38368,7 +38385,6 @@ function WorkflowCanvas() {
   // --workflow-dock-width slot + canvas-shrink margin). chatRun is
   // the focused thread; a sync effect mirrors it into a thread window.
   const [dockWindows, setDockWindows]   = useState([]);
-  const [dockPins] = useDockPins();
   // Fullscreen canvas mode lives HERE (not inside WorkflowSurface) so the
   // sibling RightDock can hide with it - the dock is rendered by WorkflowCanvas,
   // not WorkflowSurface, so it never saw the surface-local fullscreen flag.
@@ -38377,7 +38393,7 @@ function WorkflowCanvas() {
   const [dockRowSplit, setDockRowSplit] = useState(() => Number(loadDock().rowSplit) || 50);
   const dockColRef = useRef(dockColSplit); dockColRef.current = dockColSplit;
   const dockRowRef = useRef(dockRowSplit); dockRowRef.current = dockRowSplit;
-  const serializeDock = (ws) => ws.filter(w => w.kind !== "subagent" && w.kind !== "task" && w.kind !== "critique").map(w => w.kind === "thread" ? { kind: "thread", runId: w.run?.runId } : { kind: w.kind });
+  const serializeDock = (ws) => ws.filter(w => !w.peek && w.kind !== "subagent" && w.kind !== "task" && w.kind !== "critique").map(w => w.kind === "thread" ? { kind: "thread", runId: w.run?.runId } : { kind: w.kind });
   const openWindow = useCallback((descOrKind) => {
     // Callers pass either a kind string (rail buttons) or a descriptor object
     // ({ kind, run }) - normalise so desc.kind is always defined.
@@ -38404,9 +38420,7 @@ function WorkflowCanvas() {
         if (at >= 0) { next = prev.slice(); next[at] = { ...next[at], agent: desc.agent, runId: desc.runId ?? next[at].runId, runTitle: desc.runTitle }; }
         else { const w = { id: wid, kind: "subagent", agent: desc.agent, runId: desc.runId, runTitle: desc.runTitle }; next = prev.length < 4 ? [...prev, w] : [...prev.slice(0, 3), w]; }
       } else if (desc.kind !== "thread") {
-        const idx = prev.findIndex(w => w.kind === desc.kind);
-        if (idx >= 0) next = prev.filter((_, i) => i !== idx);
-        else { const w = { id: "w_" + desc.kind, kind: desc.kind }; next = prev.length < 4 ? [...prev, w] : [...prev.slice(0, 3), w]; }
+        next = dockRailToggle(prev, desc);
       } else {
         const rid = desc.run?.runId;
         let at = prev.findIndex(w => w.kind === "thread" && w.run?.runId === rid);
@@ -38532,6 +38546,7 @@ function WorkflowCanvas() {
   const dockColsRef = useRef(dockCols);
   dockColsRef.current = dockCols;
   const dockTotalWidth = dockWidth * dockCols;
+  const dockReserve = dockWidth * dockPinnedCols(dockWindows);
   const startLibResize = useCallback((e) => {
     e.preventDefault();
     // Latch: iframes go pointer-transparent for the drag duration (CSS
@@ -38608,12 +38623,15 @@ function WorkflowCanvas() {
     root.style.setProperty("--workflow-lib-width",  libWidth  + "px");
     root.style.setProperty("--workflow-chat-width", chatWidth + "px");
     root.style.setProperty("--workflow-dock-width", dockTotalWidth + "px");
+    // What the canvas makes room for: the pinned tiles only (peeks float).
+    root.style.setProperty("--workflow-dock-reserve", dockReserve + "px");
     return () => {
       root.style.removeProperty("--workflow-lib-width");
       root.style.removeProperty("--workflow-chat-width");
       root.style.removeProperty("--workflow-dock-width");
+      root.style.removeProperty("--workflow-dock-reserve");
     };
-  }, [libWidth, chatWidth, dockTotalWidth]);
+  }, [libWidth, chatWidth, dockTotalWidth, dockReserve]);
   // Truthfulness Principle 8 (status does not lie) applied to the
   // chat surface. On mount, if the daemon has an active (non-done, non-error)
   // run for this project, auto-attach to it. Without this, reloading the
@@ -40034,7 +40052,7 @@ function WorkflowCanvas() {
       onOpenHistory=${() => { history.refresh(); setHistoryOpen(true); }}
       onCloseHistory=${() => setHistoryOpen(false)}
       chatActive=${dockWindows.length > 0}
-      dockSqueeze=${dockSqueezes(dockWindows, dockPins)}
+      dockSqueeze=${dockSqueezes(dockWindows)}
       chatBusy=${!!chatRun && !chatRunFinished}
       chatExists=${!!chatRun}
       chatOpenTick=${chatOpenTick}
@@ -40105,9 +40123,8 @@ function WorkflowCanvas() {
       onOpenRun=${reopenWorkflowRun}
       onOpenSubagent=${(agent, run) => openWindow({ kind: "subagent", agent, runId: run?.runId, runTitle: run?.title || run?.kind })}
       onOpenTask=${(task, run) => openWindow({ kind: "task", task, runTitle: run?.title || run?.kind })}
-      renderThread=${(w, pin) => html`<${ChatDrawer}
+      renderThread=${(w) => html`<${ChatDrawer}
         key=${w.id}
-        headerExtra=${pin}
         run=${w.run}
         variant="tile"
         onOpenRun=${reopenWorkflowRun}
@@ -54371,11 +54388,19 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
   // dismisses it. Toggling it closed with no thread beneath collapses the
   // whole panel.
   const [runsOverlay, setRunsOverlay] = useState(false);
-  // Two-step chat icon: when the chat panel is hidden (a tool panel or the
-  // whiteboard took its place), the first click just brings the conversation
-  // back - the previous thread is still mounted beneath. Only once the chat
-  // is already showing does the icon (now a list glyph) open the runs
-  // popover. A visible popover always toggles closed.
+  // Hover peek (see "Rail peek"). `leftPeek` is the panel a rail icon is
+  // showing on hover: it floats beside the rail, over whatever is pinned in
+  // the column (`leftPanel`), and the canvas keeps its width. A click on the
+  // icon pins it into the column. The chat is the exception: it is always
+  // pinned, and hovering its icon peeks the runs list (runsOverlay).
+  const [leftPeek, setLeftPeek] = useState(null);
+  const endLeftPeek = useCallback(() => { setLeftPeek(null); setRunsOverlay(false); }, []);
+  const leftPeekOut = useCallback(() => {
+    railPeekSoon("left", () => { if (!railPeekBusy(".workflow-peek-col, .left-runs-pop")) endLeftPeek(); }, RAIL_PEEK_OUT);
+  }, [endLeftPeek]);
+  const markPeekInside = useDockDismiss(leftPeek ? [leftPeek] : [], endLeftPeek, false, ".workflow-peek-col, .workflow-nav-rail");
+  // Chat icon: a click opens or closes the chat column. The previous thread
+  // stays mounted beneath a tool panel, so opening brings it straight back.
   const onChatIconClick = useCallback(() => {
     // A per-node agent chat (WorkflowAgentChatDialog - a fixed drawer portaled
     // over the left column) may be covering the panel. The rail chat icon
@@ -54384,14 +54409,10 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
     // keeps going on the daemon and stays reachable from the runs list / the
     // node's Chat button.
     try { window.dispatchEvent(new CustomEvent("th:chat-claim", { detail: { owner: "main" } })); } catch {}
-    if (runsOverlay) { setRunsOverlay(false); return; }
-    if (leftPanel !== "chat") { setLeftPanel("chat"); return; }
-    // No thread yet: the chat column is already showing the runs list
-    // inline (the !chatExists fallback), so the popover would duplicate
-    // it - collapse the panel instead.
-    if (!chatExists) { setLeftPanel(null); return; }
-    setRunsOverlay(true);
-  }, [runsOverlay, leftPanel, chatExists]);
+    railPeekHold("left");
+    endLeftPeek();
+    setLeftPanel(p => (p === "chat" ? null : "chat"));
+  }, [endLeftPeek]);
   // The thread's own close (ChatDrawer ×) collapses the whole panel - the
   // WorkflowCanvas onClose dispatches this after clearing chatRun.
   useEffect(() => {
@@ -54409,6 +54430,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
     try { window.dispatchEvent(new CustomEvent("th:chat-claim", { detail: { owner: "rail" } })); } catch {}
   }, []);
   const onRailPanel = useCallback((which) => {
+    railPeekHold("left"); endLeftPeek();
     dismissNodeChats();
     // The tools live in the bottom bar now, so a panel and whiteboard mode
     // coexist: a panel icon never changes the mode.
@@ -54421,7 +54443,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
       return;
     }
     setLeftPanel(p => (p === which ? null : which));
-  }, [mainView, dismissNodeChats]);
+  }, [mainView, dismissNodeChats, endLeftPeek]);
   // Zoom overlay state - set to { filePath, branch, nodeId } when the user
   // clicks 🔍 on a Workflow prototype node or HTML asset card, or "Edit" on
   // a prototype-viewer tab. Null otherwise. The overlay portals to
@@ -66043,25 +66065,28 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
   // The panel always opens on References (the sources of truth come first);
   // an empty stage also gets its last file back, as before.
   const onRailPreviewFiles = useCallback(() => {
+    railPeekHold("left"); endLeftPeek();
     dismissNodeChats();
     if (leftPanel === "pv-files") { setLeftPanel(null); return; }
     if (!protoViewerPath) window.dispatchEvent(new CustomEvent("th:proto-open-last"));
     toggleWbMode(false);   // wb tools may still own the column from canvas mode
     setPvFilesTab("references");
     setLeftPanel("pv-files");
-  }, [leftPanel, protoViewerPath, toggleWbMode, dismissNodeChats, setPvFilesTab]);
+  }, [leftPanel, protoViewerPath, toggleWbMode, dismissNodeChats, setPvFilesTab, endLeftPeek]);
   const onRailPreviewAssets = useCallback(() => {
+    railPeekHold("left"); endLeftPeek();
     dismissNodeChats();
     toggleWbMode(false);
     setLeftPanel(p => (p === "pv-assets" ? null : "pv-assets"));
-  }, [toggleWbMode, dismissNodeChats]);
+  }, [toggleWbMode, dismissNodeChats, endLeftPeek]);
   // Personas live on the rail in BOTH views (canvas and preview), right under
   // the chat entry: they are defined here and armed from the chat composer.
   // The panel opens beside whichever view is showing and never switches it.
   const onRailPersonas = useCallback(() => {
+    railPeekHold("left"); endLeftPeek();
     dismissNodeChats();
     setLeftPanel(p => (p === "personas" ? null : "personas"));
-  }, [dismissNodeChats]);
+  }, [dismissNodeChats, endLeftPeek]);
   // The composer's critic menu links here ("Define personas" / "Edit personas").
   useEffect(() => {
     if (embedded) return;
@@ -67972,6 +67997,43 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
   };
   const palettePlaces = embedded ? WORKFLOW_NAV_PLACES.filter(p => !p.group.startsWith("Left panel")) : WORKFLOW_NAV_PLACES;
 
+  // One Layers panel element, for the pinned column and for the hover peek.
+  const layersPanelEl = () => html`
+            <${WorkflowLayersPanel}
+              nodes=${data.nodes || []}
+              wb=${wbItems}
+              paintOrder=${paintOrder}
+              selectedNodeIds=${selectedNodeIds}
+              selectedWbIds=${selectedWbIds}
+              canGroup=${selectionGroupState.canGroup}
+              canUngroup=${selectionGroupState.canUngroup}
+              onGroup=${groupSelection}
+              onUngroup=${ungroupSelection}
+              onSelectOne=${selectLayerRow}
+              onSelectGroup=${selectWholeGroup}
+              onRename=${renameGroup}
+            />`;
+  // Which rail icons peek on hover right now. A panel already pinned and
+  // showing has nothing to peek; a canvas panel does not peek over the
+  // Preview (its click switches the view), nor a Preview panel over the canvas.
+  const canPeek = (which) => {
+    if (fullscreen) return false;
+    if (which === "runs") return !embedded && !(leftPanel === "chat" && !chatExists);
+    if (which === leftPanel && !(embedded && wbMode)) return false;
+    if (which === "personas") return !embedded;
+    if (which.startsWith("pv-")) return mainView === "proto";
+    return mainView === "canvas";
+  };
+  const peekProps = (which) => canPeek(which) ? {
+    quiet: true,
+    onHover: () => railPeekSoon("left", () => {
+      if (which === "runs") { setLeftPeek(null); setRunsOverlay(true); }
+      else { setRunsOverlay(false); setLeftPeek(which); }
+    }, RAIL_PEEK_IN),
+    onUnhover: leftPeekOut,
+  } : {};
+  const peekShown = leftPeek && canPeek(leftPeek) ? leftPeek : null;
+
   return html`
     <div className="workflow-root" data-fullscreen=${fullscreen ? "true" : "false"}
       data-embedded=${embedded ? "true" : "false"}
@@ -68050,15 +68112,15 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
         <nav className="workflow-nav-rail" aria-label="Workflow panels">
           <${HoverTip}
             placement="right"
-            className=${"workflow-nav-rail-btn workflow-nav-rail-btn-chat left-runs-toggle" + (runsOverlay || leftPanel === "chat" ? " is-active" : "") + (chatBusy ? " is-busy" : "")}
-            ariaLabel=${leftPanel === "chat" ? (chatExists ? "Agent runs" : "Close the runs list") : "Chat"}
-            tip=${leftPanel === "chat"
-              ? (chatExists ? "Agent runs - pick a thread or start a new chat" : "Close the runs list")
-              : "Chat - back to your conversation"}
+            ...${peekProps("runs")}
+            className=${"workflow-nav-rail-btn workflow-nav-rail-btn-chat left-runs-toggle" + (leftPanel === "chat" ? " is-active" : "") + (chatBusy ? " is-busy" : "")}
+            ariaLabel="Chat"
+            tip=${leftPanel === "chat" ? "Chat - open" : "Chat - closed"}
             onClick=${onChatIconClick}
-          >${leftPanel === "chat" ? html`<${Icon.List}/>` : html`<${Icon.Comment}/>`}<//>
+          ><${Icon.Comment}/><//>
           ${!embedded && html`<${HoverTip}
             placement="right"
+            ...${peekProps("personas")}
             className=${"workflow-nav-rail-btn workflow-nav-rail-btn-personas" + (leftPanel === "personas" ? " is-active" : "")}
             ariaLabel="Personas"
             tip="Personas - simulated users who critique the work"
@@ -68069,7 +68131,8 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
               <div className="workflow-nav-rail-sep workflow-nav-rail-sep-preview"/>
               <${HoverTip}
                 placement="right"
-                className=${"workflow-nav-rail-btn workflow-nav-rail-btn-preview" + (leftPanel === "pv-files" ? " is-active" : "")}
+                ...${peekProps("pv-files")}
+            className=${"workflow-nav-rail-btn workflow-nav-rail-btn-preview" + (leftPanel === "pv-files" ? " is-active" : "")}
                 ariaLabel="References and files"
                 tip=${protoViewerPath
                   ? "References and files - the project's sources of truth, and the prototype's pages"
@@ -68078,7 +68141,8 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
               >${html`<${Icon.Folder}/>`}<//>
               <${HoverTip}
                 placement="right"
-                className=${"workflow-nav-rail-btn workflow-nav-rail-btn-preview" + (leftPanel === "pv-assets" ? " is-active" : "")}
+                ...${peekProps("pv-assets")}
+            className=${"workflow-nav-rail-btn workflow-nav-rail-btn-preview" + (leftPanel === "pv-assets" ? " is-active" : "")}
                 ariaLabel="Page assets"
                 tip="Assets - visual assets on the open page"
                 onClick=${onRailPreviewAssets}
@@ -68088,6 +68152,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
           <div className="workflow-nav-rail-sep"/>
           <${HoverTip}
             placement="right"
+            ...${peekProps("layers")}
             className=${"workflow-nav-rail-btn" + (mainView === "canvas" && leftPanel === "layers" ? " is-active" : "")}
             ariaLabel="Layers"
             tip="Layers - stacking order and groups"
@@ -68095,6 +68160,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
           ><${Icon.Layers}/><//>
           <${HoverTip}
             placement="right"
+            ...${peekProps("library")}
             className=${"workflow-nav-rail-btn" + (mainView === "canvas" && leftPanel === "library" ? " is-active" : "")}
             ariaLabel="Local library"
             tip="Local library - saved prompts + blocks"
@@ -68102,6 +68168,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
           ><${Icon.Library}/><//>
           <${HoverTip}
             placement="right"
+            ...${peekProps("protos")}
             className=${"workflow-nav-rail-btn" + (mainView === "canvas" && leftPanel === "protos" ? " is-active" : "")}
             ariaLabel="Prototypes & HTML"
             tip="Prototypes & HTML - prototypes, designs + other HTML pages"
@@ -68109,11 +68176,26 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
           ><${Icon.Monitor}/><//>
           <${HoverTip}
             placement="right"
+            ...${peekProps("visual")}
             className=${"workflow-nav-rail-btn" + (mainView === "canvas" && leftPanel === "visual" ? " is-active" : "")}
             ariaLabel="Visual assets"
             tip="Visual assets - image / SVG / video / scenes"
             onClick=${() => onRailPanel("visual")}
           ><${Icon.Image}/><//>
+          ${/* The hover peek: the hovered icon's panel, floating beside the
+              rail over the pinned column and the canvas. */ ""}
+          ${peekShown && html`
+            <div className="workflow-peek-col" data-panel=${peekShown}
+              onPointerDownCapture=${markPeekInside}
+              onMouseEnter=${() => railPeekHold("left")}
+              onMouseLeave=${leftPeekOut}>
+              ${peekShown === "layers" ? layersPanelEl()
+                : peekShown === "pv-files" ? html`<${PreviewFilesPanel} activePath=${protoViewerPath} onClose=${endLeftPeek} tab=${pvFilesTab} onTab=${setPvFilesTab}/>`
+                : peekShown === "pv-assets" ? html`<${PreviewAssetsPanel} activePath=${protoViewerPath} onClose=${endLeftPeek}/>`
+                : peekShown === "personas" ? html`<${PersonasPanel} onClose=${endLeftPeek}/>`
+                : html`<${WorkflowLibrary} tab=${peekShown}/>`}
+            </div>
+          `}
         </nav>
         <div className="workflow-library-col">
           ${/* On the main canvas the tools live in the bottom bar
@@ -68121,20 +68203,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
               modes. Only an EMBEDDED board (a dock tile, no room for a bottom
               bar) still swaps in the tool strip while whiteboarding. */ ""}
           ${!(embedded && wbMode) && leftPanel === "layers" ? html`
-            <${WorkflowLayersPanel}
-              nodes=${data.nodes || []}
-              wb=${wbItems}
-              paintOrder=${paintOrder}
-              selectedNodeIds=${selectedNodeIds}
-              selectedWbIds=${selectedWbIds}
-              canGroup=${selectionGroupState.canGroup}
-              canUngroup=${selectionGroupState.canUngroup}
-              onGroup=${groupSelection}
-              onUngroup=${ungroupSelection}
-              onSelectOne=${selectLayerRow}
-              onSelectGroup=${selectWholeGroup}
-              onRename=${renameGroup}
-            />
+            ${layersPanelEl()}
           ` : (embedded && wbMode) ? html`
             <${WorkflowWhiteboardTools}
               tool=${wbTool}
@@ -88854,12 +88923,16 @@ window.addEventListener("blur", releaseParkedTitle);
    ancestors. This wrapper renders the bubble at document.body via createPortal
    and positions it via the anchor's getBoundingClientRect, so it escapes any
    clipping context regardless of where the host button is mounted. */
-function HoverTip({ tip, className, disabled, onClick, onMouseDown, ariaLabel, as, style, placement: placementProp, children }) {
+function HoverTip({ tip, className, disabled, onClick, onMouseDown, ariaLabel, as, style, placement: placementProp, onHover, onUnhover, quiet, children }) {
   const anchorRef = useRef(null);
   const [pos, setPos] = useState(null);
+  // onHover / onUnhover: a rail icon that peeks its panel on hover. `quiet`
+  // drops the bubble there, because the panel opens where the tip would sit
+  // and names itself; the label stays on the button for screen readers.
   const place = () => {
+    if (onHover) onHover();
     const el = anchorRef.current;
-    if (!el) return;
+    if (!el || quiet) return;
     // placement="left" / "right" pins the side for the icon rails docked to a
     // viewport edge (a centered bubble would spill off that edge). Everything
     // else opens above, or beside when there is no headroom (top-nav buttons
@@ -88867,7 +88940,7 @@ function HoverTip({ tip, className, disabled, onClick, onMouseDown, ariaLabel, a
     const pinned = placementProp === "left" || placementProp === "right" ? placementProp : null;
     if (tipShowsFor(el, typeof tip === "string" ? tip : null)) setPos(portalTipPos(el.getBoundingClientRect(), pinned));
   };
-  const clear = () => setPos(null);
+  const clear = () => { if (onUnhover) onUnhover(); setPos(null); };
   // Portaled bubble - rendered even on disabled buttons so the user can still
   // read WHY a control is disabled (the tip text usually carries that reason).
   // The ref refits on every render so a tip whose text changes while shown
@@ -88975,8 +89048,8 @@ function HoverTip({ tip, className, disabled, onClick, onMouseDown, ariaLabel, a
       style=${style}
       onMouseEnter=${place}
       onMouseLeave=${clear}
-      onFocus=${place}
-      onBlur=${clear}
+      onFocus=${quiet ? null : place}
+      onBlur=${quiet ? null : clear}
     >${children}${bubble}</button>
   `;
 }
@@ -120117,7 +120190,10 @@ const EDITOR_TOOL_TABS = [
    (tab-tip-right) since the rail hugs the left edge. Views that carry their own
    left panel (User flow's .flow-nav, IA's .ia-sitemap-wrap) render inside the
    `view` grid cell, to the right of this rail - no overlap. */
-function EditorLeftRail({ view, setView, chatOpen, chatHasThread, onToggleChat }) {
+function EditorLeftRail({ view, setView, chatOpen, chatHasThread, onToggleChat, runsPeek }) {
+  // The runs list peeks on hover (see "Rail peek"), so the label bubble only
+  // shows when there is no list to peek.
+  const peeks = !!runsPeek && !(chatOpen && !chatHasThread);
   return html`
     <div className="editor-left-rail">
       ${onToggleChat && html`
@@ -120126,11 +120202,11 @@ function EditorLeftRail({ view, setView, chatOpen, chatHasThread, onToggleChat }
             className="tab tab-icon left-runs-toggle"
             data-active=${!!chatOpen}
             onClick=${onToggleChat}
-            aria-label=${chatOpen ? (chatHasThread ? "Agent runs" : "Close the runs list") : "Chat"}
-            title=${chatOpen ? (chatHasThread ? "Agent runs" : "Close the runs list") : "Chat"}
-          >${chatOpen ? html`<${Icon.List}/>` : html`<${Icon.Comment}/>`}<span className="tab-tip tab-tip-right">${chatOpen
-            ? (chatHasThread ? "Agent runs - pick a thread or start a new chat" : "Close the runs list")
-            : "Chat - back to your conversation"}</span></button>
+            onMouseEnter=${runsPeek ? runsPeek.onHover : null}
+            onMouseLeave=${runsPeek ? runsPeek.onUnhover : null}
+            aria-label="Chat"
+            title=${peeks ? null : "Chat"}
+          ><${Icon.Comment}/>${!peeks && html`<span className="tab-tip tab-tip-right">${chatOpen ? "Chat - open" : "Chat - closed"}</span>`}</button>
         </div>
       `}
       <div className="elr-group">
@@ -125902,7 +125978,6 @@ function App() {
   // effect mirrors every chat-open into a thread window so existing open paths
   // (spawnFromComposer, openNewChat, reopen) all tile automatically.
   const [dockWindows, setDockWindows]   = useState([]);
-  const [dockPins] = useDockPins();
   const [dockWidth, setDockWidth]       = useState(() => Number(loadDock().width) || 720);
   const [dockColSplit, setDockColSplit] = useState(() => Number(loadDock().colSplit) || 50);
   const [dockRowSplit, setDockRowSplit] = useState(() => Number(loadDock().rowSplit) || 50);
@@ -125917,7 +125992,7 @@ function App() {
   const dockTotalWidth = dockWidth * dockCols;
 
   // Serialise windows for persistence (threads keep only their runId).
-  const serializeDock = (ws) => ws.filter(w => w.kind !== "subagent" && w.kind !== "task" && w.kind !== "critique").map(w => w.kind === "thread" ? { kind: "thread", runId: w.run?.runId } : { kind: w.kind });
+  const serializeDock = (ws) => ws.filter(w => !w.peek && w.kind !== "subagent" && w.kind !== "task" && w.kind !== "critique").map(w => w.kind === "thread" ? { kind: "thread", runId: w.run?.runId } : { kind: w.kind });
 
   const openWindow = useCallback((descOrKind) => {
     // Callers pass either a kind string (rail buttons) or a descriptor object
@@ -125945,9 +126020,7 @@ function App() {
         if (at >= 0) { next = prev.slice(); next[at] = { ...next[at], agent: desc.agent, runId: desc.runId ?? next[at].runId, runTitle: desc.runTitle }; }
         else { const w = { id: wid, kind: "subagent", agent: desc.agent, runId: desc.runId, runTitle: desc.runTitle }; next = prev.length < 4 ? [...prev, w] : [...prev.slice(0, 3), w]; }
       } else if (desc.kind !== "thread") {
-        const idx = prev.findIndex(w => w.kind === desc.kind);
-        if (idx >= 0) next = prev.filter((_, i) => i !== idx);          // toggle off
-        else { const w = { id: "w_" + desc.kind, kind: desc.kind }; next = prev.length < 4 ? [...prev, w] : [...prev.slice(0, 3), w]; }
+        next = dockRailToggle(prev, desc);
       } else {
         const rid = desc.run?.runId;
         let at = prev.findIndex(w => w.kind === "thread" && w.run?.runId === rid);
@@ -126023,34 +126096,32 @@ function App() {
   // dismisses it. Toggling it closed with no thread beneath collapses the
   // whole panel.
   const [runsOverlay, setRunsOverlay] = useState(false);
-  // Two-step chat icon: when the chat panel is closed the first click just
-  // reopens it on the previous thread (chatRun stays seeded via lastRunId).
-  // Only once the chat is already open does the icon (now a list glyph) open
-  // the runs popover. A visible popover always toggles closed.
-  // No-thread case: the open panel already shows the runs list INLINE (the
-  // chatRun-null fallback), so the popover would be a duplicate list stacked
-  // on top - toggle the panel closed instead.
+  // Chat icon: a click opens or closes the chat panel (always pinned, on the
+  // previous thread - chatRun stays seeded via lastRunId); hovering it peeks
+  // the runs list. No-thread case: the open panel already shows the runs
+  // list INLINE, so there is nothing to peek.
   const onChatIconClick = useCallback(() => {
-    if (runsOverlay) { setRunsOverlay(false); return; }
-    if (!leftChatOpen) { setLeftChatOpen(true); return; }
-    if (!chatRun) { setLeftChatOpen(false); return; }
-    setRunsOverlay(true);
-  }, [runsOverlay, leftChatOpen, chatRun]);
+    railPeekHold("left");
+    setRunsOverlay(false);
+    setLeftChatOpen(o => !o);
+  }, []);
+  const runsPeekOk = useRef(true); runsPeekOk.current = !(leftChatOpen && !chatRun);
+  const runsPeek = useMemo(() => runsPeekHandlers(setRunsOverlay, () => runsPeekOk.current), []);
 
   // Publish dock geometry as CSS custom properties for the .app grid + dock.
   // Embed mode pins the dock track to 0: RightDock never renders there, so a
-  // non-zero width would just carve an empty column out of the view. A dock
-  // with no pinned tile also keeps the track at 0 and floats over the view at
-  // --th-dock-panel-w instead.
-  const dockSqueeze = dockSqueezes(dockWindows, dockPins);
-  const dockSqueezeRef = useRef(dockSqueeze); dockSqueezeRef.current = dockSqueeze;
+  // non-zero width would just carve an empty column out of the view. The
+  // track is as wide as the PINNED tiles only; peeked tiles float over the
+  // view, the whole dock being --th-dock-panel-w wide.
+  const dockPinCols = dockPinnedCols(dockWindows);
+  const dockPinColsRef = useRef(dockPinCols); dockPinColsRef.current = dockPinCols;
   useEffect(() => {
     const root = document.documentElement;
-    root.style.setProperty("--th-dock-w", (!embedMode && dockSqueeze) ? dockTotalWidth + "px" : "0px");
+    root.style.setProperty("--th-dock-w", embedMode ? "0px" : (dockWidth * dockPinCols) + "px");
     root.style.setProperty("--th-dock-panel-w", dockTotalWidth + "px");
     root.style.setProperty("--dock-col-split", dockColSplit + "%");
     root.style.setProperty("--dock-row-split", dockRowSplit + "%");
-  }, [embedMode, dockSqueeze, dockTotalWidth, dockColSplit, dockRowSplit]);
+  }, [embedMode, dockPinCols, dockWidth, dockTotalWidth, dockColSplit, dockRowSplit]);
 
   const openKinds = dockWindows.filter(w => w.kind !== "thread").map(w => w.kind);
 
@@ -126069,7 +126140,7 @@ function App() {
     const onMove = (ev) => {
       const w = Math.max(360 * cols, Math.min(window.innerWidth - 44, startW + (startX - ev.clientX)));
       document.documentElement.style.setProperty("--th-dock-panel-w", w + "px");
-      if (dockSqueezeRef.current) document.documentElement.style.setProperty("--th-dock-w", w + "px");
+      document.documentElement.style.setProperty("--th-dock-w", (w / cols) * dockPinColsRef.current + "px");
       dockWidthRef.current = w / cols;
     };
     const onUp = () => {
@@ -126728,6 +126799,7 @@ function App() {
         chatOpen=${leftChatOpen}
         chatHasThread=${!!chatRun}
         onToggleChat=${onChatIconClick}
+        runsPeek=${runsPeek}
       />`}
       ${!embedMode && leftChatOpen && html`
         <div className="app-left-chat">
@@ -126839,9 +126911,8 @@ function App() {
         }}
         onOpenSubagent=${(agent, run) => openWindow({ kind: "subagent", agent, runId: run?.runId, runTitle: run?.title || run?.kind })}
       onOpenTask=${(task, run) => openWindow({ kind: "task", task, runTitle: run?.title || run?.kind })}
-        renderThread=${(w, pin) => html`<${ChatDrawer}
+        renderThread=${(w) => html`<${ChatDrawer}
           key=${w.id}
-          headerExtra=${pin}
           run=${w.run}
           variant="tile"
           onOpenRun=${goToRun}
