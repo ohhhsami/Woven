@@ -215,6 +215,26 @@ block. Replace page and a draft's Apply work the same way; a draft's held
 edits ride with its notes in one agent run. With no chat to start, the result
 message says how many edits still replay.
 
+A replayed edit runs again on every change to the page, and its selector and
+fingerprint only describe the page as it was when the edit was made. So the
+replay binds each edit to the element it found, and follows these rules:
+
+- While that element is on the page it is the target. Nothing is looked up
+  again.
+- When another held edit took the element out (a delete, a replace), the edit
+  stays off. It never moves on to the next lookalike.
+- When the page drew the region again (the parent is gone, or every sibling it
+  had is), the edits apply again in order on the fresh markup.
+- A delete runs again on the same node put back, or on a new sibling with the
+  target's exact text (`fp.x`). A row the running page adds is left alone.
+- An element another edit created is found by its marker or its
+  `data-woven-id` only. When the copy is deleted, the merge drops every edit
+  made on it or inside it with it.
+- A delete carries its own `key`, so two deletes of lookalikes stay two.
+
+The write into the markup uses the exact text too: where the selector names a
+lookalike in the source, only the element with that text is written to.
+
 ### Frames while the editor writes
 
 While the editor itself writes a page (a save or an Apply, from its first

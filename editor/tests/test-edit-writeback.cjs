@@ -255,6 +255,103 @@ const PAGE = [
       assert.equal(shows, true, 'a held insert does not undo a written delete');
     }
 
+    // 13. An op outlives its target. Every case below once landed on the next
+    //     lookalike ("Card 2" and "Card 3" share a digit-free fingerprint).
+    {
+      const doc = (body, script) => '<!doctype html><html><head><title>t</title></head><body><h1 class="title">Sample</h1><main>' + body + '</main>' + (script ? '<script>' + script + '</script>' : '') + '</body></html>';
+      const cards = n => Array.from({ length: n }, (_, i) => '<div class="card"><h3>Card ' + (i + 1) + '</h3></div>').join('');
+      const C = i => 'main > :nth-child(' + i + ' of div.card)';
+      const card = { tag: 'div', cls: 'card', text: 'Card' };
+      const rows = '<ul class="rows"><li class="row">Item 1</li><li class="row">Item 2</li><li class="row">Item 3</li><li class="row">Item 4</li></ul>';
+      const row2 = { type: 'delete', selector: 'ul.rows > :nth-child(2 of li.row)', fp: { tag: 'li', cls: 'row', text: 'Item', x: 'Item 2' }, parent: 'ul.rows' };
+      // A held insert keeps every later edit a replay op.
+      const hold = { type: 'insert', anchor: 'h1.title', position: 'after', html: '<p data-th-ins="kb" data-woven-id="wb">note</p>', key: 'kb' };
+      const poke = async () => { for (let i = 0; i < 3; i++) { document.body.appendChild(document.createElement('i')); await new Promise(r => setTimeout(r, 30)); } };
+      const shown = async (html, ops, act) => {
+        const r = await save(html, ops);
+        const live = await browser.newPage();
+        await live.setContent(r.html);
+        await live.waitForTimeout(100);
+        await live.evaluate(act || poke);
+        await live.waitForTimeout(100);
+        const main = await live.$$eval('main > *, main > ul > *', ns => ns.filter(n => n.tagName !== 'UL').map(n => n.textContent.trim() + (n.style.backgroundColor ? ' [' + n.style.backgroundColor + ']' : '')));
+        await live.close();
+        return { main, html: r.html, held: r.held };
+      };
+
+      let r = await shown(doc(cards(5)), [hold,
+        { type: 'text', selector: C(2) + ' > h3', id: 'wH', fp: { tag: 'h3', text: 'Card' }, parent: C(2), was: 'Card 2', text: 'Premium' },
+        { type: 'delete', selector: C(2), fp: { tag: 'div', cls: 'card', text: 'Premium' }, parent: 'main' }]);
+      assert.deepEqual(r.main, ['Card 1', 'Card 3', 'Card 4', 'Card 5'], 'rename then delete: the rename does not walk on to the next card');
+
+      r = await shown(doc(cards(5)), [
+        { type: 'insert', anchor: C(2), position: 'inside', html: '<span data-th-ins="k2" data-woven-id="w2">NEW</span>', key: 'k2' },
+        { type: 'delete', selector: C(2), fp: { tag: 'div', cls: 'card', text: 'Card NEW' }, parent: 'main' }]);
+      assert.deepEqual(r.main, ['Card 1', 'Card 3', 'Card 4', 'Card 5'], 'insert inside then delete: the insert does not move into the next card');
+
+      r = await shown(doc(cards(3)), [hold,
+        { type: 'style', selector: C(2), id: 'wA', fp: card, parent: 'main', styles: { backgroundColor: 'red' } },
+        { type: 'delete', selector: C(2), fp: card, parent: 'main' }]);
+      assert.deepEqual(r.main, ['Card 1', 'Card 3'], 'recolor then delete: the next card keeps its color');
+
+      r = await shown(doc(cards(4)), [
+        { type: 'reorder', selector: C(3), id: 'wR', fp: card, parent: 'main', anchor: C(1), anchorMeta: { id: 'wS', fp: card, parent: 'main' }, position: 'before', key: 'kr' },
+        { type: 'delete', selector: C(1), fp: card, parent: 'main' }]);
+      assert.deepEqual(r.main, ['Card 1', 'Card 2', 'Card 4'], 'move then delete: no other card moves');
+
+      // The page draws the list again: the edits apply again, in order.
+      r = await shown(doc(cards(3)), [hold,
+        { type: 'text', selector: C(2) + ' > h3', id: 'wH', fp: { tag: 'h3', text: 'Card' }, parent: C(2), was: 'Card 2', text: 'Premium' },
+        { type: 'style', selector: C(3), id: 'wB', fp: card, parent: 'main', styles: { backgroundColor: 'red' } },
+        { type: 'delete', selector: C(2), fp: { tag: 'div', cls: 'card', text: 'Premium' }, parent: 'main' }],
+        async () => { const m = document.querySelector('main'); m.innerHTML = m.innerHTML.replace(/ (style|data-woven-id)="[^"]*"/g, '').replace('</div>', '</div><div class="card"><h3>Card 2</h3></div>'); await new Promise(r => setTimeout(r, 50)); });
+      assert.deepEqual(r.main, ['Card 1', 'Card 3 [red]'], 'a redrawn list gets the rename, the recolor and the delete again');
+
+      // The running page adds a row: that is not the deleted row coming back.
+      const addRow = () => { const li = document.createElement('li'); li.className = 'row'; li.textContent = 'Item 9'; document.querySelector('ul.rows').append(li); };
+      r = await shown(doc(rows), [{ ...row2, replay: true }], addRow);
+      assert.deepEqual(r.main, ['Item 1', 'Item 3', 'Item 4', 'Item 9'], 'a row the page adds does not set the delete off again');
+      r = await shown(doc(rows), [{ ...row2, replay: true }], () => { const li = document.createElement('li'); li.className = 'row'; li.textContent = 'Item 2'; document.querySelector('ul.rows').append(li); });
+      assert.deepEqual(r.main, ['Item 1', 'Item 3', 'Item 4'], 'the deleted row put back is deleted again');
+
+      // Markup with no element has no marker: it is still placed once.
+      r = await shown(doc(cards(1)), [{ type: 'insert', anchor: C(1), position: 'after', html: 'hello ', key: 'kt' }]);
+      const hellos = await page.evaluate(h => (h.match(/hello /g) || []).length, r.html);
+      assert.equal(hellos, 1);
+      const live = await browser.newPage();
+      await live.setContent(r.html); await live.waitForTimeout(100); await live.evaluate(poke);
+      assert.equal(await live.evaluate(() => (document.querySelector('main').textContent.match(/hello/g) || []).length), 1, 'text-only insert is placed once');
+      await live.close();
+
+      // Two deletes of lookalikes at one selector are two edits.
+      r = await save(doc(rows), [{ ...row2, key: 'd1' }, { ...row2, key: 'd2', fp: { ...row2.fp, x: 'Item 3' } }]);
+      assert.ok(!r.html.includes('Item 2') && !r.html.includes('Item 3') && r.html.includes('Item 4'), 'both rows are deleted');
+
+      // Duplicate a card, edit the copy, delete the copy: nothing is left, and
+      // the original is not touched (in the file or on the page).
+      const two = doc('<div class="card"><h3>Title A</h3></div><div class="card"><h3>Title B</h3></div>');
+      const copy = { type: 'insert', anchor: C(1), position: 'after', html: '<div class="card" data-th-ins="kd" data-woven-id="wc"><h3 data-woven-id="wh">Title A</h3></div>', key: 'kd' };
+      r = await save(two, [copy,
+        { type: 'text', selector: '[data-woven-id="wh"]', id: 'wh', fp: { tag: 'h3', text: 'Title A' }, parent: '[data-woven-id="wc"]', was: 'Title A', text: 'Changed' },
+        { type: 'style', selector: '[data-woven-id="wc"]', id: 'wc', fp: { tag: 'div', cls: 'card', text: 'Title A' }, parent: 'main', m: { a: 'data-th-ins', v: 'kd' }, styles: { backgroundColor: 'red' } },
+        { type: 'insert', anchor: '[data-woven-id="wc"]', position: 'inside', html: '<b data-th-ins="ki">in</b>', key: 'ki' },
+        { type: 'delete', selector: '[data-woven-id="wc"]', fp: { tag: 'div', cls: 'card', text: 'Changed in' }, parent: 'main', cancelIns: 'kd', key: 'd3' }]);
+      assert.equal(r.held.length, 0, 'the copy and every edit to it are gone');
+      assert.equal(r.html, two, 'the file is as it was');
+      // An edit to a copy whose creator is gone finds nothing; it never scans.
+      r = await shown(two, [{ type: 'text', selector: '[data-woven-id="wh"]', id: 'wh', fp: { tag: 'h3', text: 'Title A' }, parent: '[data-woven-id="wc"]', was: 'Title A', text: 'Changed' }]);
+      assert.deepEqual(r.main, ['Title A', 'Title B'], 'an orphan edit does not land on the original');
+      assert.ok(r.html.includes('<h3>Title A</h3>'), 'and is not written onto it');
+
+      // A script adds a lookalike before the target: the selector names the
+      // next card in the source. The exact text finds the right one.
+      const pre = 'var d=document.createElement("div");d.className="card";d.innerHTML="<h3>Card 0</h3>";document.querySelector("main").prepend(d);';
+      r = await save(doc(cards(3), pre), [{ type: 'delete', selector: C(3), fp: { ...card, x: 'Card 2' }, parent: 'main', key: 'd4' }]);
+      assert.ok(r.html.includes('Card 3') && !r.html.includes('Card 2'), 'the delete is written on the card the user saw');
+      r = await save(doc(cards(3), pre), [{ type: 'style', selector: C(3), id: 'wz', fp: { ...card, x: 'Card 2' }, parent: 'main', styles: { backgroundColor: 'red' } }]);
+      assert.ok(/<div class="card" style="background-color: red;"><h3>Card 2/.test(r.html), 'the style is written on the card the user saw');
+    }
+
     console.log('edit write-back: ok');
   } finally { await browser.close(); }
 })().catch(err => { console.error(err); process.exit(1); });

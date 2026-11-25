@@ -45602,7 +45602,9 @@ function _extractPatchOps(html) {
 /* Merge prior (already-persisted) ops with this session's fresh ops.
    Style ops on the same selector collapse into one (later props win);
    text ops on the same selector replace; everything else dedupes on
-   exact JSON identity. Structural edits are never silently truncated. */
+   exact JSON identity. Structural edits are never silently truncated: a
+   delete carries its own key, so two deletes of lookalikes at one selector
+   stay two. */
 function _mergePatchOps(prior, fresh) {
   const merged = [];
   const styleBySel = new Map();
@@ -45689,20 +45691,40 @@ function _resolvePatchOpCancellations(ops) {
       if (child !== creator && child.anchor === old) child.anchor = replacement || creator.anchor || creator.selector;
     }
   };
+  // Ops made ON what `creator` put on the page (an edit to the copy, a paste
+  // inside it) go when the creator goes. Left behind, they find no target,
+  // and their fingerprint scan lands on the one lookalike left: the original
+  // the copy was made from. An op placed beside the creator's root is not
+  // inside it; `reconnect` moves that one.
+  const dropInside = (creator, keep) => {
+    const ids = new Set([...String(creator.html || "").matchAll(/data-woven-id="([^"]+)"/g)].map(m => m[1]));
+    const sels = new Set([...ids].map(id => '[data-woven-id="' + id + '"]'));
+    const root = rootSelector(creator.html);
+    const mark = creator.key || creator.selector;
+    for (const o of out.slice()) {
+      if (o === creator || o === keep || !out.includes(o)) continue;
+      const inside = (o.id && ids.has(o.id)) || (o.m && mark && o.m.v === mark) || sels.has(o.selector)
+        || (sels.has(o.anchor) && (o.anchor !== root || o.position === "inside"));
+      if (!inside) continue;
+      if (typeof o.html === "string") dropInside(o, keep);
+      drop(o);
+    }
+  };
   for (const del of out.slice()) {
-    if (!del || del.type !== "delete") continue;
+    if (!del || del.type !== "delete" || !out.includes(del)) continue;
     if (del.cancelIns) {
       const creator = out.find(o => o.type === "insert" && o.key === del.cancelIns);
-      if (creator) { reconnect(creator); drop(creator); drop(del); continue; }
+      if (creator) { dropInside(creator, del); reconnect(creator); drop(creator); drop(del); continue; }
     }
     if (del.cancelDup) {
       const creator = out.find(o => o.type === "duplicate"
         && (o.key === del.cancelDup || o.selector === del.cancelDup));
-      if (creator) { drop(creator); drop(del); continue; }
+      if (creator) { dropInside(creator, del); drop(creator); drop(del); continue; }
     }
     if (del.cancelRep) {
       const creator = out.find(o => o.type === "replace" && o.key === del.cancelRep);
       if (creator) {
+        dropInside(creator, del);
         reconnect(creator, creator.selector);
         Object.assign(del, { selector: creator.selector, id: creator.id, fp: creator.fp, parent: creator.parent, m: creator.m });
         delete del.cancelRep;
@@ -45935,10 +45957,21 @@ function _bakeResolve(doc, op) {
     if ((fp.cls || "") !== cls) return false;
     return (fp.text || "") === fpText(n);
   };
+  // The selector was recorded on the RUNNING page. A script that adds a
+  // lookalike before the target shifts every position, so in the source the
+  // selector can name the next lookalike. The exact text (`fp.x`) settles it:
+  // among lookalikes only the one with that text is the target.
+  const exact = n => fp.x == null || (n.textContent || "").replace(/\s+/g, " ").trim().slice(0, 64) === fp.x;
   const el = $(op.selector);
-  if (fpOk(el)) return el;
+  if (fpOk(el) && exact(el)) return el;
+  // An element another edit created has an identity, not a place: with no
+  // such element in the source there is nothing to write to.
+  if (String(op.selector || "").indexOf("[data-woven-id=") === 0) return null;
   const scope = (op.parent ? $(op.parent) : null) || doc;
-  const matches = [...scope.querySelectorAll(fp.tag)].filter(fpOk);
+  const twins = [...scope.querySelectorAll(fp.tag)].filter(fpOk);
+  // The only one of its kind: a script changed its digits, it is still it.
+  if (fpOk(el) && twins.length === 1 && twins[0] === el) return el;
+  const matches = twins.filter(exact);
   return matches.length === 1 ? matches[0] : null;
 }
 
@@ -46017,7 +46050,7 @@ function _bakeOne(html, doc, op) {
   return { html: next, doc: check, expect };
 }
 
-function _patchOpKey(op) { return op.type + ":" + (op.id || op.selector || "") + ":" + (op.prop || op.name || ""); }
+function _patchOpKey(op) { return op.type + ":" + (op.id || op.selector || "") + ":" + (op.prop || op.name || (op.type === "delete" && op.key) || ""); }
 function _bakeClassKey(n) {
   return (typeof n.className === "string" ? n.className : "").trim().split(/\s+/).filter(c => c && c.indexOf("th-pick-") !== 0).sort().join(" ");
 }
@@ -46327,8 +46360,8 @@ function _injectPatchBlock(html, ops, priorOps, opts) {
     '    try{elFound=document.querySelector("[data-th-rkey-el=\\"".concat(op.key,"\\"]"));}catch(_){}',
     '    try{sib=document.querySelector("[data-th-rkey-sib=\\"".concat(op.key,"\\"]"));}catch(_){}',
     '  }',
-    '  if(!elFound)elFound=op.id?resolveTarget(op):$(op.selector);',
-    '  if(!sib)sib=op.anchorMeta?resolveTarget(Object.assign({selector:op.anchor},op.anchorMeta)):$(op.anchor);',
+    '  if(!elFound)elFound=resolveTarget(op);',
+    '  if(!sib)sib=resolveTarget(op.__sib||(op.__sib=Object.assign({selector:op.anchor},op.anchorMeta||{})));',
     '  if(!elFound||!sib||!sib.parentElement||sib.parentElement!==elFound.parentElement)return;',
     // A structural command runs once per live pair. Replaying older moves on
     // the same nodes would displace siblings inserted by later commands.
@@ -46353,18 +46386,42 @@ function _injectPatchBlock(html, ops, priorOps, opts) {
     // op.marker overrides the idempotency attribute - cancellation can
     // rewrite a replace-of-inserted into an insert whose html carries a
     // data-th-rep stamp instead of data-th-ins.
+    // An insert is placed once per anchor. Its nodes are kept: when a held
+    // op took them out (their parent was deleted) the insert stays out, and
+    // only a page that drew the anchor again gets it again. Markup with no
+    // element carries no marker, so the kept anchor is what stops a repeat.
     'function applyInsert(op){',
     '  var attr=op.marker||"data-th-ins";',
     '  if(op.key){try{if(document.querySelector("[".concat(attr,"=\\"").concat(op.key,"\\"]")))return;}catch(_){}}',
-    '  var anch=$(op.anchor);if(!anch||typeof op.html!=="string"||!op.html)return;',
-    '  try{anch.insertAdjacentHTML(op.position==="inside"?"beforeend":op.position==="before"?"beforebegin":"afterend",op.html);}catch(_){}',
+    '  if(typeof op.html!=="string"||!op.html)return;',
+    '  var rec=placed.get(op),anch=null;',
+    '  if(rec){',
+    '    for(var i=0;i<rec.n.length;i++){if(rec.n[i].isConnected||dormant(rec.n[i]))return;}',
+    '    if(rec.a.isConnected){if(!rec.n.length)return;anch=rec.a;}else if(dormant(rec.a))return;',
+    '  }',
+    '  if(!anch)anch=$(op.anchor);',
+    '  if(!anch||(op.position!=="inside"&&!anch.parentNode))return;',
+    '  try{',
+    '    var t=document.createElement("template");t.innerHTML=op.html;',
+    '    var made2=Array.prototype.slice.call(t.content.children);',
+    '    if(op.position==="inside")anch.appendChild(t.content);',
+    '    else anch.parentNode.insertBefore(t.content,op.position==="before"?anch:anch.nextSibling);',
+    '    placed.set(op,{a:anch,n:made2});',
+    '  }catch(_){}',
     '}',
     'function applyReplace(op){',
     '  if(op.key){try{if(document.querySelector("[data-th-rep=\\"".concat(op.key,"\\"]")))return;}catch(_){}}',
-    '  var el2=resolveTarget(op);if(!el2||typeof op.html!=="string"||!op.html)return;',
+    '  if(typeof op.html!=="string"||!op.html)return;',
+    '  var rec=taken.get(op),el2=null;',
+    '  if(rec){el2=back(op,rec);if(!el2||el2==="all")return;}',
+    '  if(!el2)el2=resolveTarget(op);',
+    '  if(!el2||!el2.parentElement)return;',
     '  var t=document.createElement("div");t.innerHTML=op.html;',
     '  var ns=Array.prototype.slice.call(t.childNodes);',
-    '  if(ns.length){try{el2.replaceWith.apply(el2,ns);}catch(_){}}',
+    '  if(!ns.length)return;',
+    '  var p=el2.parentElement;',
+    '  try{el2.replaceWith.apply(el2,ns);}catch(_){return;}',
+    '  note(op,el2,p);',
     '}',
     // delete owns its resolution (like reorder/insert/replace):
     // the generic `$(op.selector) || return` below would bail before the
@@ -46388,16 +46445,60 @@ function _injectPatchBlock(html, ops, priorOps, opts) {
     '  if(fp.text&&fpText(n)!==fp.text)return false;',
     '  return true;',
     '}',
-    'function resolveTarget(op){',
-    '  if(op.id){var stable=$("[data-woven-id=\\\""+op.id+"\\\"]");if(stable)return resolved(op,stable);}',
-    '  if(op.m&&op.m.a&&op.m.v){',
-    '    try{var byM=document.querySelector("["+op.m.a+"=\\""+op.m.v+"\\"]");if(byM)return resolved(op,byM);}catch(_){}',
+    // The replay runs again on every mutation, and a selector or fingerprint
+    // only describes the page as it was when the edit was made. So an op is
+    // BOUND to the node it resolved: while that node is on the page it is the
+    // target, with no second lookup. When the node left the page, who took it
+    // out decides:
+    //   - a held op (a delete, a replace): the op stays off. Looking again
+    //     would land on the next lookalike (the card that moved into
+    //     `:nth-child(N)`), and a rename, a recolor, a move or an insert made
+    //     before a delete would walk through the section one card per burst.
+    //   - the page (a script drew the region again): the op resolves again,
+    //     in order, on the fresh markup.
+    'var bound=new Map();',    // op -> the node it resolved
+    'var gone=new WeakMap();', // node a held op took out -> {live}
+    'var taken=new Map();',    // delete / replace op -> {t,v,p,kids}
+    'var placed=new Map();',   // insert op -> {a,n}
+    'function made(n){return !!(n&&n.closest&&n.closest("[data-th-ins],[data-th-rep],[data-th-clone-of]"));}',
+    'function dormant(n){var r=n;while(r.parentNode)r=r.parentNode;var t=gone.get(r);return !!(t&&t.live);}',
+    'function fpFull(n){return (n.textContent||"").replace(/\\s+/g," ").trim().slice(0,64);}',
+    'function note(op,victim,p){var t={live:true};gone.set(victim,t);taken.set(op,{t:t,v:victim,p:p,kids:Array.prototype.slice.call(p.children)});}',
+    // After a held op took its target out of parent `p`: the node to take out
+    // again (the same node put back, or a new child with the target's exact
+    // text), "all" when the page drew the region again (every sibling it had
+    // is gone, or the parent is), or null. A row the running page adds next
+    // to the others is not the target coming back.
+    'function back(op,rec){',
+    '  if(rec.v.isConnected)return rec.v;',
+    '  if(!rec.p.isConnected)return dormant(rec.p)?null:"all";',
+    '  var now=rec.p.children,kept=0,lost=0,fresh=[],i;',
+    '  for(i=0;i<rec.kids.length;i++){if(rec.kids[i].parentNode===rec.p)kept++;else if(!dormant(rec.kids[i]))lost++;}',
+    '  for(i=0;i<now.length;i++){if(rec.kids.indexOf(now[i])<0&&!made(now[i]))fresh.push(now[i]);}',
+    '  if(!fresh.length)return null;',
+    '  if(!kept&&lost)return "all";',
+    '  if(!op.fp||op.fp.x==null)return null;',
+    '  var hit=[];for(i=0;i<fresh.length;i++){if(fpOk(fresh[i],op.fp)&&fpFull(fresh[i])===op.fp.x)hit.push(fresh[i]);}',
+    '  return hit.length===1?hit[0]:null;',
+    '}',
+    // Before each pass: a region the page drew again frees the ops that were
+    // off because of it, so they run again in order on the fresh markup.
+    'function redrawn(){taken.forEach(function(rec,op){if(back(op,rec)==="all"){rec.t.live=false;taken.delete(op);}});}',
+    // An element another held op created is found by its marker or its
+    // data-woven-id only. With its creator gone there is nothing to find, and
+    // a fingerprint scan would land on the original it was copied from.
+    'function find(op){',
+    '  if(op.id){var stable=$("[data-woven-id=\\\""+op.id+"\\\"]");if(stable)return stable;}',
+    '  var own=!!(op.m&&op.m.a&&op.m.v);',
+    '  if(own){',
+    '    try{var byM=document.querySelector("["+op.m.a+"=\\""+op.m.v+"\\"]");if(byM)return byM;}catch(_){}',
     '  }',
     '  var el=$(op.selector);',
+    '  if(String(op.selector||"").indexOf("[data-woven-id=")===0)return el;',
     '  if(op.fp&&!fpOk(el,op.fp)){',
     '    el=null;',
     '    var scope=(op.parent?$(op.parent):null)||document;',
-    '    if(scope.querySelectorAll){',
+    '    if(!own&&scope.querySelectorAll){',
     '      var cands=scope.querySelectorAll(op.fp.tag||"*");',
     // A delete never falls back to an element another held op created (a
     // moved copy carries the same fingerprint as the original it replaced).
@@ -46405,32 +46506,33 @@ function _injectPatchBlock(html, ops, priorOps, opts) {
     '    }',
     '  }',
     '  if(el&&op.id)el.setAttribute("data-woven-id",op.id);',
+    '  return el;',
+    '}',
+    'function resolveTarget(op){',
+    '  var b=bound.get(op);',
+    '  if(b){if(b.isConnected)return resolved(op,b);if(dormant(b))return null;bound.delete(op);}',
+    '  var el=find(op);',
+    '  if(el)bound.set(op,el);',
     '  return resolved(op,el);',
     '}',
-    // The replay runs again on every mutation. Once a delete has removed its
-    // target, its selector and fingerprint describe a gap: the next sibling
-    // shifts into `:nth-child(N)`, and the fingerprint scan finds the one
-    // lookalike left (the first of two cards, or the copy a move inserted).
-    // Deleting that cascades through the page. So after the first removal a
-    // delete runs again only when an element like its target came BACK (a
-    // script re-rendered it): more lookalikes than right after the removal.
-    // An exact identity (data-woven-id, a creator marker) still deletes.
-    'var delSeen=new Map();',
-    'function made(n){return !!(n&&n.closest&&n.closest("[data-th-ins],[data-th-rep],[data-th-clone-of]"));}',
-    'function delTwins(fp,inMade){var c=document.querySelectorAll(fp.tag||"*"),k=0;for(var i=0;i<c.length;i++){if(fpOk(c[i],fp)&&(inMade||!made(c[i])))k++;}return k;}',
+    // After its first removal a delete runs again only on what `back` names,
+    // or on an exact identity (data-woven-id, a creator marker).
     'function applyDelete(op){',
-    '  var seen=delSeen.get(op);',
-    '  if(seen&&delTwins(op.fp,seen.inMade)<=seen.max){',
-    '    var exact=op.id?$("[data-woven-id=\\"".concat(op.id,"\\"]")):null;',
-    '    if(!exact&&op.m&&op.m.a&&op.m.v)exact=$("[".concat(op.m.a,"=\\"",op.m.v,"\\"]"));',
-    '    if(exact&&exact.parentElement)exact.parentElement.removeChild(exact);',
-    '    return;',
+    '  var rec=taken.get(op),victim=null;',
+    '  if(rec){',
+    '    victim=back(op,rec);',
+    '    if(victim==="all")victim=null;',
+    '    else if(!victim){',
+    '      if(op.id)victim=$("[data-woven-id=\\"".concat(op.id,"\\"]"));',
+    '      if(!victim&&op.m&&op.m.a&&op.m.v)victim=$("[".concat(op.m.a,"=\\"",op.m.v,"\\"]"));',
+    '      if(!victim)return;',
+    '    }',
     '  }',
-    '  var victim=resolveTarget(op);',
+    '  if(!victim)victim=resolved(op,find(op));',
     '  if(!victim||!victim.parentElement)return;',
-    '  var inMade=made(victim);',
-    '  victim.parentElement.removeChild(victim);',
-    '  if(op.fp)delSeen.set(op,{inMade:inMade,max:delTwins(op.fp,inMade)});',
+    '  var p=victim.parentElement;',
+    '  p.removeChild(victim);',
+    '  note(op,victim,p);',
     '}',
     'function rememberOverride(op,node,kind,value){',
     '  if(!op.component||!op.component.part)return;',
@@ -46479,7 +46581,7 @@ function _injectPatchBlock(html, ops, priorOps, opts) {
     '    if(tt)rememberOverride(op,tt,"text",op.text);',
     '    return;',
     '  }',
-    '  var el=$(op.selector);if(!el)return;',
+    '  var el=resolveTarget(op);if(!el)return;',
     '  if(op.type==="nudge"){',
     '    if(typeof op.left==="number")el.style.left=op.left+"px";',
     '    if(typeof op.top==="number")el.style.top=op.top+"px";',
@@ -46516,7 +46618,7 @@ function _injectPatchBlock(html, ops, priorOps, opts) {
     // mutations from our own writes don't trigger the observer callback.
     'function applyAll(){',
     '  if(applying)return;applying=true;',
-    '  try{for(var i=0;i<OPS.length;i++)applyOne(OPS[i]);}',
+    '  try{redrawn();for(var i=0;i<OPS.length;i++)applyOne(OPS[i]);}',
     '  finally{if(mo){try{mo.takeRecords();}catch(_){}}applying=false;}',
     '}',
     'function arm(){',
@@ -46660,6 +46762,10 @@ function _elementDeleteFingerprint(el) {
     const fp = { tag: el.tagName.toLowerCase() };
     if (cls) fp.cls = cls;
     if (text) fp.text = text;
+    // The exact text too. It tells lookalikes apart ("Card 2" from "Card 3")
+    // where both the selector and the digit-free text fit more than one.
+    const exact = (el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 64);
+    if (exact) fp.x = exact;
     return fp;
   } catch { return null; }
 }
@@ -59808,7 +59914,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
         el.classList.remove("th-pick-hover");
         el.classList.remove("th-pick-selected");
       });
-      const delOp = { type: "delete", selector: deleteSel };
+      const delOp = { type: "delete", selector: deleteSel, key: WovenEdit.uid() };
       if (delFp) delOp.fp = delFp;
       if (delParent) delOp.parent = delParent;
       if (cancelIns) delOp.cancelIns = cancelIns;
@@ -76498,7 +76604,7 @@ function performSelectionCommand(element, action, value = {}) {
 // fingerprint captured BEFORE removal, creator markers so the merge cancels a
 // pasted/duplicated element instead of fighting it.
 function _selectionDeleteOp(el) {
-  const op = { type: "delete", selector: elementPatchSelector(el) };
+  const op = { type: "delete", selector: elementPatchSelector(el), key: WovenEdit.uid() };
   const fp = _elementDeleteFingerprint(el);
   if (fp) op.fp = fp;
   op.parent = elementPatchSelector(el.parentElement);
@@ -77773,7 +77879,7 @@ function ZoomOverlay({ filePath, branch, sourceNode, data, setData, onClose, onR
     // (deleting a pasted/duplicated/replaced element drops the creator op
     // instead of persisting a delete that fights it on every replay burst).
     const patchSel = elementPatchSelector(el);
-    const delOp = { type: "delete", selector: patchSel };
+    const delOp = { type: "delete", selector: patchSel, key: WovenEdit.uid() };
     try {
       const mIns = el.getAttribute("data-th-ins");
       const mDup = el.getAttribute("data-th-clone-of");
