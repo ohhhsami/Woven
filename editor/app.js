@@ -45763,7 +45763,9 @@ function _mergePatchOps(prior, fresh) {
     seen.add(key);
     merged.push(op);
   }
-  return _resolvePatchOpCancellations(merged);
+  // A text edit that leaves the text as it was changes nothing. Replayed, it
+  // would still write, and on an element with children that removes them.
+  return _resolvePatchOpCancellations(merged.filter(op => !(op.type === "text" && typeof op.was === "string" && op.was === op.text && typeof op.html !== "string")));
 }
 
 /* Cancellation pass. The patch replay applies EVERY op on EVERY
@@ -46100,11 +46102,14 @@ function _bakeOne(html, doc, op) {
     if (value == null) el.removeAttribute(name); else el.setAttribute(name, value);
     next = _bakeSetAttr(html, tok, name, value);
   };
-  const setInner = (text) => {
+  const setInner = (text, markup) => {
     const range = _bakeRange(tokens, tok);
     if (!range || range.empty || /^(script|style)$/.test(tag)) return;
-    el.textContent = text;
-    next = html.slice(0, range.innerStart) + text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") + html.slice(range.innerEnd);
+    // Plain text never stands in for child elements: only a component part
+    // is edited that way. Text beside children is saved with its markup.
+    if (typeof markup !== "string" && el.firstElementChild && !op.component) return;
+    if (typeof markup === "string") el.innerHTML = markup; else el.textContent = text;
+    next = html.slice(0, range.innerStart) + (typeof markup === "string" ? markup : text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")) + html.slice(range.innerEnd);
   };
   if (op.type === "attribute") {
     if (!/^data-(theme|mode)$/.test(op.name || "")) return null;
@@ -46129,7 +46134,7 @@ function _bakeOne(html, doc, op) {
     // Without the exact text the user saw, the fingerprint cannot vouch for
     // digits (it drops them): a counter a script fills in would pass it.
     if (typeof op.was === "string" ? now !== op.was : /\d/.test(now)) return null;
-    if (slot === "inner") setInner(op.text); else setAttr(slot, op.text);
+    if (slot === "inner") setInner(op.text, prop === "text" ? op.html : undefined); else setAttr(slot, op.text);
   } else {
     const range = _bakeRange(tokens, tok);
     if (!range || !el.parentNode || /^(html|head|body)$/.test(tag)) return null;
@@ -46569,6 +46574,7 @@ function _injectPatchBlock(html, ops, priorOps, opts) {
     'var gone=new WeakMap();', // node a held op took out -> {live}
     'var taken=new Map();',    // delete / replace op -> {t,v,p,kids}
     'var placed=new Map();',   // insert op -> {a,n}
+    'var wrote=new WeakMap();', // node -> the markup a text op wrote in it
     'function made(n){return !!(n&&n.closest&&n.closest("[data-th-ins],[data-th-rep],[data-th-clone-of]"));}',
     'function dormant(n){var r=n;while(r.parentNode)r=r.parentNode;var t=gone.get(r);return !!(t&&t.live);}',
     'function fpFull(n){return (n.textContent||"").replace(/\\s+/g," ").trim().slice(0,64);}',
@@ -46673,7 +46679,8 @@ function _injectPatchBlock(html, ops, priorOps, opts) {
     // existed meant, so old edits.json keeps replaying unchanged.
     '  if(op.type==="text"){',
     '    var tt=resolveTarget(op);',
-    '    if(tt&&typeof op.text==="string"){',
+    // A text edit that changed nothing (`was` is the text) writes nothing.
+    '    if(tt&&typeof op.text==="string"&&!(typeof op.was==="string"&&op.was===op.text&&typeof op.html!=="string")){',
     '      var pr=op.prop||"text";',
     '      var tg=(tt.tagName||"").toLowerCase();',
     '      if(pr==="value"){if(tt.value!==op.text){tt.value=op.text;try{tt.setAttribute("value",op.text);}catch(_){}}',
@@ -46685,7 +46692,12 @@ function _injectPatchBlock(html, ops, priorOps, opts) {
     // Hard guard, not just an else: writing textContent to a <select> DELETES
     // every <option>. A legacy op recorded against a select carries no `prop`,
     // so without this it would still empty the dropdown on replay.
-    '      else if(tg!=="select"&&tg!=="input"&&tt.textContent!==op.text)tt.textContent=op.text;',
+    // Text beside child elements carries its markup, written once per node.
+    // Plain text never replaces child elements (it would flatten a whole
+    // block to one line); only a component part is edited that way.
+    '      else if(tg==="select"||tg==="input"){}',
+    '      else if(typeof op.html==="string"){if(wrote.get(tt)!==op.html){if(tt.innerHTML!==op.html)tt.innerHTML=op.html;wrote.set(tt,op.html);}}',
+    '      else if((op.component||!tt.firstElementChild)&&tt.textContent!==op.text)tt.textContent=op.text;',
     '    }',
     '    if(tt)rememberOverride(op,tt,"text",op.text);',
     '    return;',
@@ -66775,7 +66787,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
                 // Read back from the SAME slot the edit was written to, and
                 // record which one, so the replay does not fall back to
                 // textContent on an input / select.
-                text: thTextSlot(el).get(), prop: thTextSlot(el).prop,
+                ...thTextCommit(el),
               }, preMeta || {}));
               api.flashPickOp && api.flashPickOp("ok", "Text edited - Save to persist");
             } catch {}
@@ -77656,7 +77668,7 @@ function ZoomOverlay({ filePath, branch, sourceNode, data, setData, onClose, onR
           zoomBeginInlineEdit(el, () => {
             recordOp("Updated text (unsaved)", editSnap, Object.assign({
               type: "text", selector: preEditSelector,
-              text: thTextSlot(el).get(), prop: thTextSlot(el).prop,
+              ...thTextCommit(el),
             }, preEditMeta), el.ownerDocument);
           });
         } else if (tool === "comment") {
@@ -77701,7 +77713,7 @@ function ZoomOverlay({ filePath, branch, sourceNode, data, setData, onClose, onR
         zoomBeginInlineEdit(el, () => {
           recordOp("Updated text (unsaved)", editSnap, Object.assign({
             type: "text", selector: preSel,
-            text: thTextSlot(el).get(), prop: thTextSlot(el).prop,
+            ...thTextCommit(el),
           }, preMeta), doc);
         });
       };
@@ -79478,10 +79490,35 @@ function zoomBeginSlotEdit(el, slot, onCommitSave) {
    wires blur/Enter commits and Escape cancel. Restores the original text on
    cancel; calls onCommit(newText) on save. Elements whose visible text is not
    textContent are handed to zoomBeginSlotEdit above. */
+/* Is `el` a place to type text? A container whose text all sits in its
+   children is not: an inline edit there would cover the whole block, and its
+   saved text would stand in for every child. */
+function thHoldsOwnText(el) {
+  if (!el || !el.firstElementChild) return true;
+  for (const n of el.childNodes) if (n.nodeType === 3 && n.nodeValue.trim()) return true;
+  return false;
+}
+/* What an inline text edit of `el` saves. Text beside child elements (a line
+   break, a bold word, an icon) is saved with that markup (`html`), so the
+   children are still there after a reload. */
+function thTextCommit(el) {
+  const slot = thTextSlot(el);
+  const out = { text: slot.get(), prop: slot.prop };
+  if (slot.prop !== "text" || !el || !el.firstElementChild) return out;
+  const copy = el.cloneNode(true);
+  for (const n of copy.querySelectorAll("*")) {
+    for (const a of ["contenteditable", "spellcheck", "data-zoom-id", WovenEdit.ID]) n.removeAttribute(a);
+    n.classList.remove("th-pick-hover", "th-pick-selected");
+    if (n.getAttribute("class") === "") n.removeAttribute("class");
+  }
+  out.html = copy.innerHTML;
+  return out;
+}
 function zoomBeginInlineEdit(el, onCommitSave) {
   if (!el) return;
   const slot = thTextSlot(el);
   if (slot.prop !== "text") return zoomBeginSlotEdit(el, slot, onCommitSave);
+  if (!thHoldsOwnText(el)) return;
   try { el.ownerDocument.defaultView.__TH_PATCH_PAUSE = true; } catch {}
   const original = el.innerHTML;
   el.setAttribute("contenteditable", "true");

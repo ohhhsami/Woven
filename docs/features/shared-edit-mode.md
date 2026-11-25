@@ -232,6 +232,13 @@ replay binds each edit to the element it found, and follows these rules:
   made on it or inside it with it.
 - A delete carries its own `key`, so two deletes of lookalikes stay two.
 
+A text edit never stands in for child elements. A double-click starts an
+inline edit only on an element that holds text of its own, not on a container
+whose text all sits in its children. Text beside child elements (a line break,
+a bold word, an icon) is saved with its markup (`html` on the text op). Plain
+text is written or replayed only on an element with no child elements, or on a
+component part. A text edit that leaves the text as it was is dropped at save.
+
 The write into the markup uses the exact text too: where the selector names a
 lookalike in the source, only the element with that text is written to.
 

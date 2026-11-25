@@ -352,6 +352,35 @@ const PAGE = [
       assert.ok(/<div class="card" style="background-color: red;"><h3>Card 2/.test(r.html), 'the style is written on the card the user saw');
     }
 
+    // 14. Text never stands in for child elements. An inline edit that landed
+    //     on a container once saved the container's whole text, and the
+    //     replay flattened every child into one line.
+    {
+      const banner = { tag: 'div', cls: 'banner', text: 'Notice read this', x: 'Notice read this' };
+      const kids = async html => {
+        const live = await browser.newPage();
+        await live.setContent(html); await live.waitForTimeout(100);
+        const out = await live.evaluate(() => ({ b: !!document.querySelector('.banner > b'), text: document.querySelector('.banner').textContent, rows: document.querySelectorAll('ul.rows > li').length }));
+        await live.close();
+        return out;
+      };
+      // Nothing changed (`was` is the text): the edit is dropped.
+      let r = await save(PAGE, [{ type: 'text', selector: 'main#app > div.banner', fp: banner, was: 'Notice read this', text: 'Notice read this' }]);
+      assert.equal(r.html, PAGE, 'an edit that changes nothing leaves the file as it was');
+      // Plain text on an element with children: not written, and not replayed.
+      r = await save(PAGE, [{ type: 'text', selector: 'main#app > div.banner', fp: banner, was: 'Notice read this', text: 'Flat' }]);
+      assert.ok(r.html.includes('<div class="banner"><b>Notice</b> read this</div>'), 'the children stay in the file');
+      assert.deepEqual(await kids(r.html), { b: true, text: 'Notice read this', rows: 2 }, 'and on the running page');
+      // Text beside a child element is saved with its markup.
+      const mixed = { type: 'text', selector: 'main#app > div.banner', fp: banner, was: 'Notice read this', text: 'Notice read that', html: '<b>Notice</b> read that' };
+      r = await save(PAGE, [mixed]);
+      assert.equal(r.held.length, 0);
+      assert.ok(r.html.includes('<div class="banner"><b>Notice</b> read that</div>'), 'the markup is written with the new text');
+      r = await save(PAGE, [{ ...mixed, replay: true }]);
+      assert.equal(r.held.length, 1);
+      assert.deepEqual(await kids(r.html), { b: true, text: 'Notice read that', rows: 2 }, 'a replayed one keeps the child too');
+    }
+
     console.log('edit write-back: ok');
   } finally { await browser.close(); }
 })().catch(err => { console.error(err); process.exit(1); });
