@@ -120,6 +120,14 @@ QUESTIONS = {
         "type": "noul",
         "instructions": "The work being asked for needs facts, references or research from the web.",
     },
+    "interacts": {
+        "type": "noul",
+        "instructions": "The work being asked for adds or changes something on a screen that opens, closes, moves or animates, or how a screen answers the keyboard.",
+        "criteria": {
+            "true": "It adds, changes or fixes a dialog, modal, drawer, side panel, menu, dropdown, popup, tooltip, tabs, an accordion, a toast, a transition, an animation, a hover, press or enter effect, focus handling or keyboard behaviour, or builds a new screen that will need one of these.",
+            "false": "It changes only static layout, text, colours, images, data or a table's content, draws a chart or diagram, works off the screens, or only asks a question.",
+        },
+    },
     "new_build": {
         "type": "noul",
         "instructions": "The work being asked for builds a new app, website, game or prototype from nothing, or its first screens.",
@@ -196,6 +204,9 @@ SUBSECTIONS = {
     "### DS GUARD - mandatory drift gate": "builds_now",
     "### DS GUARD - component design system": "builds_now",
     "### Pasting components - design system": "builds_now",
+    # The bound design system's own motion tokens and shared behaviors; only
+    # present when the DS defines them.
+    "### Motion and interaction - design system": "interacts",
 }
 
 # The embedded design-system catalog as a whole (the text between its
@@ -212,7 +223,7 @@ DS_CATALOG = "screens"
 # applies and the preamble is the full one.
 MODE_LEAVES_OUT = {
     "plan": ("builds_now",),
-    "triage": ("builds_now", "screens", "new_build"),
+    "triage": ("builds_now", "screens", "new_build", "interacts"),
 }
 
 # Bold-titled blocks of the App capabilities and visual-verification

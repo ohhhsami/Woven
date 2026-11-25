@@ -459,6 +459,7 @@ class DesignSystem(object):
         self.findings = []
         self.icons = {}             # style -> name -> {"v": viewBox, "b": body}
         self.services = []          # (name, desc, path)
+        self.interaction_services = set()   # names of services tagged @interaction (shared behaviors, motion)
         self.tokens = set()         # custom properties defined anywhere in DS css
         self.ds_classes = set()     # every class appearing in DS css selectors
         self.css_files = []         # (layer, path)
@@ -724,6 +725,8 @@ def load(ds_dir):
         if not re.search(r"DS\.service\(\s*[\"']" + re.escape(name) + r"[\"']", src):
             ds.add("warn", "service-name", "services/" + name + ".js should call DS.service(\"" + name + "\", ...)", p)
         ds.services.append((name, re.sub(r"\s*\*/\s*$", "", m.group(1)).strip() if m else "", p))
+        if re.search(r"@interaction\b", src[:2000]):
+            ds.interaction_services.add(name)
 
     _check_ds(ds)
     return ds

@@ -1,4 +1,5 @@
 /* @desc DS.motion.enter(el, preset) / DS.motion.exit(el, preset, done) play a named enter or exit (fade, rise, drop, scale, slide-right, slide-left) on the motion tokens; reduced motion skips to the end. */
+/* @interaction */
 DS.service("motion", function (DS) {
   function reduced() {
     try { return window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (_) { return false; }

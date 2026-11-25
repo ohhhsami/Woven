@@ -44,6 +44,7 @@ FLOAT_CSS = """/* float - a panel DS.popup has floated next to its anchor (servi
 FOUNDATIONS = {"motion.css": MOTION_CSS, "float.css": FLOAT_CSS}
 
 MOTION = """/* @desc DS.motion.enter(el, preset) / DS.motion.exit(el, preset, done) play a named enter or exit (fade, rise, drop, scale, slide-right, slide-left) on the motion tokens; reduced motion skips to the end. */
+/* @interaction */
 DS.service("motion", function (DS) {
   function reduced() {
     try { return window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (_) { return false; }
@@ -105,6 +106,7 @@ DS.service("motion", function (DS) {
 });"""
 
 FOCUS = """/* @desc For blocks: DS.focus.trap(root) keeps Tab inside root until the returned function is called; DS.focus.list(root) its tab stops; DS.focus.hold() returns a function that puts focus back. */
+/* @interaction */
 DS.service("focus", function (DS) {
   var SEL = "a[href],area[href],button,input,select,textarea,summary,iframe,[tabindex],[contenteditable]";
   var traps = [];
@@ -164,6 +166,7 @@ DS.service("focus", function (DS) {
 });"""
 
 OVERLAY = """/* @desc DS.overlay.open(id) shows a ds-scrim: enter, focus moves inside and stays there, Escape and the backdrop close it. DS.overlay.close(id) emits ds:close first (cancelable, detail.reason), plays the exit, returns focus. No code needed from a button with aria-haspopup="dialog" aria-controls="<id>". */
+/* @interaction */
 DS.service("overlay", function (DS) {
   var stack = [], titles = 0;        // open overlays, innermost last: {host, dialog, restore, release}
   function byId(t) { return typeof t === "string" ? document.getElementById(t) : t; }
@@ -287,6 +290,7 @@ DS.service("overlay", function (DS) {
 });"""
 
 POPUP = """/* @desc DS.popup.open(panel, anchor, {placement}) floats a ds-menu next to its anchor, keeps it on screen, and closes it on Escape, Tab or a press outside; DS.popup.close(). No code needed from a button with aria-haspopup="menu" aria-controls="<id>" (data-placement: bottom-start, bottom-end, top-start, top-end). */
+/* @interaction */
 DS.service("popup", function (DS) {
   var cur = null, raf = 0;         // the one open popup: {panel, anchor, placement, up}
   var TRIGGER = "[aria-haspopup=\\"menu\\"][aria-controls],[aria-haspopup=\\"true\\"][aria-controls],[aria-haspopup=\\"listbox\\"][aria-controls]";
@@ -391,6 +395,7 @@ DS.service("popup", function (DS) {
 });"""
 
 ROVING = """/* @desc For blocks: DS.roving.move(e, items, {orientation, loop}) the item an arrow, Home or End key moves to; DS.roving.type(e, items) type-ahead; DS.roving.focus(items, item) makes it the one tab stop. */
+/* @interaction */
 DS.service("roving", function (DS) {
   var typed = "", typedAt = 0;
   function usable(items) {

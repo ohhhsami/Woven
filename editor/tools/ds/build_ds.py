@@ -3,8 +3,9 @@
 
     python3 build_ds.py --ds-dir <project>/design-systems/<id> [--strict] [--quiet]
 
-Writes build/ds.css, build/ds-runtime.js, build/manifest.json, build/CATALOG.md
-and build/gallery.html from the DS sources. Never hand-edit build/.
+Writes build/ds.css, build/ds-runtime.js, build/manifest.json, build/CATALOG.md,
+build/gallery.html and, for a DS with motion tokens or shared behaviors,
+build/INTERACTION.md from the DS sources. Never hand-edit build/.
 Spec: docs/features/component-ds-format.md. Stdlib only, Python 3.9-safe.
 
 Exit codes: 0 built clean, 1 built with errors (or refused with --strict),
@@ -188,22 +189,54 @@ def _sig(b):
     return out
 
 
-def _shared_rule(ds, man):
-    """The catalog rule for interaction and motion, naming only what this DS ships."""
-    names = set(s["name"] for s in man["services"])
-    bits = []
+def _motion_tokens(ds):
+    """[(name, value)] of the DS's motion tokens, in file order."""
+    css = ""
+    for layer, p in ds.css_files:
+        if layer == "tokens":
+            css += ds_model.strip_css_comments(_read(p))
+    return [(n, v.strip()) for n, v in re.findall(r"(--(?:duration|ease|motion)-[\w-]+)\s*:\s*([^;]+);", css)]
+
+
+def build_interaction(ds, man):
+    """build/INTERACTION.md: the motion and interaction rules of THIS design
+    system, naming only what it ships (its motion tokens, its presets, its
+    services tagged @interaction). Empty string when it ships none. Kept out
+    of CATALOG.md so a thread that adds nothing that opens, closes or
+    animates does not carry it (docs/features/preamble-pick.md)."""
+    services = [s for s in man["services"] if s["name"] in ds.interaction_services]
+    names = set(s["name"] for s in services)
+    tokens = _motion_tokens(ds)
+    if not services and not tokens:
+        return ""
+    L = ["GENERATED from design-systems/" + ds.id + "/. Do not edit; rebuild."]
     if "overlay" in names or "popup" in names:
-        opens = []
-        if "overlay" in names:
-            opens.append("a hidden `<ds-scrim id>` opens from a button with `aria-haspopup=\"dialog\" aria-controls=\"<id>\"` (JS: `DS.overlay.open(id)` / `.close(id)`)")
-        if "popup" in names:
-            opens.append("a hidden `<ds-menu id>` from `aria-haspopup=\"menu\" aria-controls=\"<id>\"`")
-        bits.append("Interaction is the DS's: never write focus, Escape, outside-press or positioning code in a page; " + "; ".join(opens) + ".")
-    if any(t.startswith("--duration-") for t in ds.tokens):
-        bits.append("Motion is tokens: page CSS that animates writes `var(--motion-state)` (hover, focus), `var(--motion-move)`, "
-                    "`var(--motion-enter)` / `var(--motion-exit)`, never a duration or a curve"
-                    + ("; an enter or exit is `DS.motion.enter(el, preset)`." if "motion" in names else "."))
-    return " ".join(bits)
+        L.append("- **Never write focus, Escape, outside-press or positioning code in a page.** The design system owns them.")
+    if "overlay" in names:
+        L.append("- **Dialog or panel:** `<ds-scrim id=\"x\" hidden>` holding the `ds-modal` / `ds-slideout`; the button that opens it carries "
+                 "`aria-haspopup=\"dialog\" aria-controls=\"x\"`. From JS: `DS.overlay.open(\"x\")`, `DS.overlay.close(\"x\")`. "
+                 "`ds:close` is cancelable (`detail.reason`: close, escape, backdrop, api). A dialog with no close button cannot be dismissed by the user.")
+    if "popup" in names:
+        L.append("- **Menu:** `<ds-menu id=\"m\" hidden items=...>`; the button that opens it carries `aria-haspopup=\"menu\" aria-controls=\"m\"` "
+                 "(`data-placement`: bottom-start, bottom-end, top-start, top-end). Listen for `ds:select` on the menu.")
+    roles = [n for n, v in tokens if n.startswith("--motion-") and "var(" in v]
+    if tokens:
+        L.append("- **Motion is tokens.** Page CSS that animates never writes a duration or a curve: "
+                 + (", ".join("`var(" + n + ")`" for n in roles) if roles else ", ".join("`var(" + n + ")`" for n, _ in tokens))
+                 + ". State = hover, focus, selected; move = in place; enter / exit = appears / goes; large = a dialog or panel. Reduced motion is handled by the design system.")
+        L.append("- Scale: " + "; ".join(n + " " + v for n, v in tokens if not n.startswith("--motion-")) + ".")
+    presets = []
+    for _, p in ds.css_files:
+        for name in ds_model.MOTION_PRESET_RE.findall(ds_model.strip_css_comments(_read(p))):
+            if name not in presets:
+                presets.append(name)
+    if presets and "motion" in names:
+        L.append("- **Enter and exit of your own element:** `DS.motion.enter(el, preset)`, `DS.motion.exit(el, preset, done)`; presets: " + ", ".join(presets) + ".")
+    keyed = sorted(n for n, b in man["blocks"].items() if b.get("keyboard"))
+    if keyed:
+        L.append("- Keyboard is built into: " + ", ".join("ds-" + n for n in keyed) + ". Add no key handlers for them.")
+    # services that only blocks call (focus, roving) are DS-author reference: the gallery lists them
+    return "\n".join(L) + "\n"
 
 
 def build_catalog(ds, man, ds_rel_hint):
@@ -218,9 +251,9 @@ def build_catalog(ds, man, ds_rel_hint):
     L.append("3. In `<head>`: `<link rel=\"stylesheet\" href=\"" + ds_rel_hint + "/build/ds.css\">` and `<script src=\"" + ds_rel_hint + "/build/ds-runtime.js\"></script>`.")
     L.append("4. Passthrough attributes on any block: id, class (placement only), data-*, aria-*, on* handlers, hidden, title, role, tabindex. `slot=\"name\"` puts a child in a named slot; table rows go in `<template slot=\"name\">`. Attributes for an inner part: `part:attr` (e.g. `input:id=\"amount\"`, `close:onclick=\"...\"`).")
     L.append("5. Blocks talk through attributes and `ds:*` events; page JS listens with addEventListener. Persistent state (which tab is active) is a prop, never a class.")
-    shared = _shared_rule(ds, man)
-    if shared:
-        L.append("6. " + shared)
+    if build_interaction(ds, man):
+        L.append("6. Dialogs, menus, focus, keyboard and animation are the design system's: before adding anything that opens, closes or animates, "
+                 "follow its motion and interaction rules (in your instructions when loaded, else Read `" + ds_rel_hint + "/build/INTERACTION.md`).")
     L.append("")
     L.append("Signature: `prop!` required, `prop:a|b=a` enum with default, `:bool` `:number` `:list` (comma-separated) `:json`. `slots: name(accepts)`.")
     for layer, title in LAYER_TITLES:
@@ -240,11 +273,12 @@ def build_catalog(ds, man, ds_rel_hint):
             if b.get("events"):
                 line += " Emits " + ", ".join(b["events"]) + "."
             L.append("- " + line)
-    if man["services"]:
+    if any(s["name"] not in ds.interaction_services for s in man["services"]):
         L.append("")
         L.append("## Services (shared functions)")
         for s in man["services"]:
-            L.append("- `DS." + s["name"] + "` " + (s["desc"] or ""))
+            if s["name"] not in ds.interaction_services:     # those are in build/INTERACTION.md
+                L.append("- `DS." + s["name"] + "` " + (s["desc"] or ""))
     L.append("")
     L.append("## Runtime")
     L.append("- `DS.html(name, props, slots)` expanded markup string; `DS.expand(el)` expand <ds-*> tags inserted by hand; `DS.update(root, props)` re-render one block; `DS.props(root)`; `DS.emit(el, type, detail)`; `DS.icon(name, {style})`; `DS.ready(fn)`.")
@@ -515,6 +549,12 @@ def build(ds_dir, strict=False):
     _write(os.path.join(build_dir, "ds-runtime.js"), build_runtime(ds, man))
     _write(os.path.join(build_dir, "manifest.json"), json.dumps(man, indent=1, ensure_ascii=False) + "\n")
     _write(os.path.join(build_dir, "CATALOG.md"), build_catalog(ds, man, "../../design-systems/" + ds.id))
+    interaction = build_interaction(ds, man)
+    ipath = os.path.join(build_dir, "INTERACTION.md")
+    if interaction:
+        _write(ipath, interaction)
+    elif os.path.isfile(ipath):
+        os.remove(ipath)
     gallery = build_gallery(ds, man)
     _write(os.path.join(build_dir, "gallery.html"), gallery)
     # The editor's DS surfaces (DS node, library viewer, global DS sync) open

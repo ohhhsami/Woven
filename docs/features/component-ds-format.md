@@ -22,6 +22,7 @@ design-systems/<id>/
     ds-runtime.js              runtime + all templates, schemas, behaviors, services, icons
     manifest.json              machine-readable catalog
     CATALOG.md                 one line per block (what agents read)
+    INTERACTION.md             its motion and interaction rules, when it has any (see Shared behaviors)
     gallery.html               every block's examples, rendered by the runtime
 ```
 
@@ -244,6 +245,8 @@ Interaction that more than one block needs is a service, and the blocks' `behavi
 | `DS.roving` | `move(e, items, {orientation, loop})` (arrows, Home, End), `type(e, items)` (type-ahead), `focus(items, item)` (one tab stop). | menu, tabs |
 | `DS.motion` | `enter(el, preset)`, `exit(el, preset, done, hold)`, `clear(el)`, `of(el)` (the preset the element's block declares). | overlay, popup, toast |
 
+A service file whose header carries `/* @interaction */` is a shared behavior. Those services are listed in `build/INTERACTION.md`, not in `CATALOG.md`. `build_ds.py` writes that file only for a DS with motion tokens or tagged services, from what the DS actually ships: how to open a dialog and a menu, the motion role tokens and the scale, the presets, and the blocks with built-in keys. The catalog keeps one line pointing to it, so an agent whose work opens, closes or animates nothing does not carry the rules (`docs/features/preamble-pick.md`).
+
 Two attributes open things with no page code: a button with `aria-haspopup="dialog" aria-controls="<scrim id>"` opens that scrim, and `aria-haspopup="menu" aria-controls="<menu id>"` toggles that menu (ArrowDown on the button opens it too; `data-placement` picks the side). The scrim or menu starts with `hidden`.
 
 Built-ins provided by the runtime itself: `DS.html`, `DS.expand`, `DS.serialize`, `DS.emit`, `DS.icon(name, { style, size })` (from `icons/`), `DS.props(root)`, `DS.update(root, newProps)` (re-render one instance in place), `DS.manifest`.
@@ -312,6 +315,8 @@ The gallery renders every example. Each block needs at least one, and every enum
 | `slot-dropped` (slot content the template did not render for these props) | warning | runtime only |
 | `ds-custom` present | info | page |
 | `copy-rule` | warn | page |
+| `raw-motion-in-page-css` (a hand-written duration or curve in page CSS, in a DS with a motion scale) | warn | page |
+| `page-redoes-ds-behavior` (a page script handles Escape or Tab itself, in a DS that ships `overlay` or `popup`) | warn | page |
 | `schema-invalid`, `template-not-single-root`, `missing-example`, `duplicate-block-name`, `token-undefined`, `raw-value-in-block-css` | error | DS |
 | `keyboard-without-behavior` (`keyboard` declared, no `behavior.js`), `motion-preset-unknown` | error | DS |
 | `keyboard-contract-missing` (a dialog, menu, tab strip... with no `keyboard`), `raw-motion-in-block-css` | warn | DS |

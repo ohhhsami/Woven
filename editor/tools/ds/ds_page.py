@@ -12,7 +12,7 @@ import re
 from html.parser import HTMLParser
 
 from ds_model import (Finding, VOID, is_passthrough, validate_props, selector_classes, strip_css_comments,
-                      CLASS_IN_SEL_RE, VAR_USE_RE, VAR_DEF_RE)
+                      CLASS_IN_SEL_RE, VAR_USE_RE, VAR_DEF_RE, motion_literal, reduced_motion_lines)
 
 INLINE_TAGS = {"b", "i", "em", "strong", "span", "a", "br", "code", "small", "sup", "sub", "mark", "abbr",
                "time", "u", "s", "kbd", "wbr"}
@@ -259,16 +259,41 @@ def check_css(ds, css, file, line0, page_tokens):
                                "page CSS selects DS class ." + hit[0] + " (`" + sel[:70] + "`); DS classes are styled only by the DS",
                                file, line0 + line - 1))
     clean = strip_css_comments(css)
+    # a DS with a motion scale: page CSS writes its tokens, never a timing by hand
+    timed = any(t.startswith("--duration-") for t in ds.tokens)
+    policy = reduced_motion_lines(clean) if timed else set()
+    roles = sorted(t for t in ds.tokens if t.startswith("--motion-") and t != "--motion-distance")
     for i, ln in enumerate(clean.split("\n")):
         for v in VAR_USE_RE.findall(ln):
             if v not in ds.tokens and v not in page_tokens:
                 out.append(Finding("warn", "unknown-token", v + " is not a DS token", file, line0 + i))
+        lit = motion_literal(ln) if timed and i not in policy else None
+        if lit:
+            out.append(Finding("warn", "raw-motion-in-page-css", "hand-written timing '" + lit + "'; use the design system's motion tokens ("
+                               + ", ".join("var(" + r + ")" for r in roles[:6]) + "): " + ln.strip()[:70], file, line0 + i))
     return out
+
+
+# What a page script writes when it redoes a behavior the DS already ships
+# (one finding per kind per script: the first line that shows it).
+_REDOES = (
+    ("Escape", re.compile(r"""["'](?:Escape|Esc)["']|\b(?:keyCode|which)\s*={2,3}\s*27\b"""),
+     "handles Escape itself; a ds-scrim and a ds-menu already close on Escape"),
+    ("Tab", re.compile(r"""\.key\s*={2,3}\s*["']Tab["']|\b(?:keyCode|which)\s*={2,3}\s*9\b"""),
+     "handles Tab itself; an open ds-scrim already keeps Tab inside its dialog"),
+)
 
 
 def check_js(ds, js, file, line0, level="warn"):
     out = []
+    redo = set() if ds.interaction_services & {"overlay", "popup"} else None
     for i, ln in enumerate(js.split("\n")):
+        if redo is not None:
+            for kind, rx, what in _REDOES:
+                if kind not in redo and rx.search(ln):
+                    redo.add(kind)
+                    out.append(Finding("warn", "page-redoes-ds-behavior", "page script " + what + " (DS.overlay, DS.popup). "
+                                       "Remove it unless it serves something that is not a design-system overlay or menu.", file, line0 + i))
         for m in DS_HTML_RE.finditer(ln):
             if m.group(1) not in ds.blocks:
                 out.append(Finding("error", "unknown-block", "DS.html('" + m.group(1) + "') is not a block in '" + ds.id + "'", file, line0 + i))

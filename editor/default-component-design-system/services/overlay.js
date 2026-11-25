@@ -1,4 +1,5 @@
 /* @desc DS.overlay.open(id) shows a ds-scrim: enter, focus moves inside and stays there, Escape and the backdrop close it. DS.overlay.close(id) emits ds:close first (cancelable, detail.reason), plays the exit, returns focus. No code needed from a button with aria-haspopup="dialog" aria-controls="<id>". */
+/* @interaction */
 DS.service("overlay", function (DS) {
   var stack = [], titles = 0;        // open overlays, innermost last: {host, dialog, restore, release}
   function byId(t) { return typeof t === "string" ? document.getElementById(t) : t; }

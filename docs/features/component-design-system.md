@@ -88,6 +88,9 @@ The file contract is [component-ds-format.md](component-ds-format.md).
   - a DS class used on hand-written markup
   - page CSS touching DS classes
   - `ds-custom` without a reason
+  - as warnings, only when the DS has them: a hand-written duration or curve in page CSS (the DS has a motion scale), and a page script that handles Escape or Tab itself (the DS ships the overlay or popup behavior)
+- **`ds_lint.py`** (document DS pages) warns `hardcoded-motion-value` for the same hand-written timings when the bound DS has a motion scale; the `ds-guardian` swaps them for the role tokens.
+- **Polish drawers** (`polish-microanimation-author`, `polish-hover-author`, `polish-pointer-author`) time every effect on the bound DS's motion scale when it has one.
 - **Runtime self-check (dev mode):** any element in the live page that carries a DS class but no `data-ds` was hand-built. The runtime logs it to the console, and `/__qa/run` collects it. This catches markup built in JS, which a source linter cannot see.
 - **Hook:** runs `ds_check` after every page write on a component-DS project, so errors return in the same turn. On codex and opencode, which have no hooks, the preamble tells the agent to run it, and the qa gate runs it regardless.
 
@@ -99,6 +102,8 @@ For a component DS, the preamble embeds `CATALOG.md` instead of DESIGN.md:
 <ds-filter-chip label! for field options:list size:m|s>  Table filter trigger. Not for form fields (ds-select). Replaces <select>.
 <ds-data-grid id! columns! rows sortable filterable page-size bulk>  Filter + search + table + pagination pattern.
 ```
+
+A design system with motion tokens or shared behaviors also has `build/INTERACTION.md` (how to open a dialog or a menu, the motion tokens to write, what is built in). It rides as its own part of the preamble, loaded only for work that opens, closes or animates something; the same split applies to a document DS's `## Motion` section of `DESIGN.md`.
 
 It comes with three rules: place blocks only; raw HTML only inside `ds-custom`; never style a DS class. The catalog is about one line per block, so it is far smaller than the DESIGN.md it replaces.
 

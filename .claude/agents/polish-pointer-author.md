@@ -226,6 +226,14 @@ Cursor-spotlight + magnetic-cursor + cursor-trail don't make sense on touch. Det
 - `playful`: spotlight at 8%; card-tilt at 8deg; fade-in over 400ms; condensing nav 70% scale.
 - `theatrical`: spotlight at 15%; card-tilt at 12deg; fade-in over 300ms; condensing nav 60% scale.
 
+### 4.8 A bound design system's motion scale wins (block on craft)
+
+If the prototype is bound to a design system (`design-systems/<id>/`), check it for a motion scale before you write: `grep -l -- '--duration-' design-systems/*/styles.css design-systems/*/tokens/tokens.css 2>/dev/null`.
+
+- **It has one:** every `transition` and `animation` you write is timed with its tokens, in CSS and in style strings set from JS: `var(--motion-state)` for hover, focus and colour, `var(--motion-move)` for a move in place, `var(--motion-enter)` / `var(--motion-exit)` for what appears or goes, or `var(--duration-*) var(--ease-*)` when no role fits. The millisecond ranges and example curves in this file do not apply. Under reduced motion the design system already zeroes those durations, so only switch off the effects that travel.
+- **It also has `design-systems/<id>/build/INTERACTION.md`:** read it, and add no dialog, menu, focus or key handling of your own.
+- **No bound design system, or no motion scale:** this section does not apply.
+
 ## 5. Recipe
 
 1. Read polish-plan.json + filter to `pointer-tinted` + `scroll-driven` sites.

@@ -1,4 +1,5 @@
 /* @desc For blocks: DS.roving.move(e, items, {orientation, loop}) the item an arrow, Home or End key moves to; DS.roving.type(e, items) type-ahead; DS.roving.focus(items, item) makes it the one tab stop. */
+/* @interaction */
 DS.service("roving", function (DS) {
   var typed = "", typedAt = 0;
   function usable(items) {

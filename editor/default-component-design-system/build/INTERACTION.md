@@ -1,0 +1,8 @@
+GENERATED from design-systems/default-component-design-system/. Do not edit; rebuild.
+- **Never write focus, Escape, outside-press or positioning code in a page.** The design system owns them.
+- **Dialog or panel:** `<ds-scrim id="x" hidden>` holding the `ds-modal` / `ds-slideout`; the button that opens it carries `aria-haspopup="dialog" aria-controls="x"`. From JS: `DS.overlay.open("x")`, `DS.overlay.close("x")`. `ds:close` is cancelable (`detail.reason`: close, escape, backdrop, api). A dialog with no close button cannot be dismissed by the user.
+- **Menu:** `<ds-menu id="m" hidden items=...>`; the button that opens it carries `aria-haspopup="menu" aria-controls="m"` (`data-placement`: bottom-start, bottom-end, top-start, top-end). Listen for `ds:select` on the menu.
+- **Motion is tokens.** Page CSS that animates never writes a duration or a curve: `var(--motion-state)`, `var(--motion-move)`, `var(--motion-enter)`, `var(--motion-exit)`, `var(--motion-enter-large)`, `var(--motion-exit-large)`. State = hover, focus, selected; move = in place; enter / exit = appears / goes; large = a dialog or panel. Reduced motion is handled by the design system.
+- Scale: --duration-instant 70ms; --duration-fast 120ms; --duration-base 200ms; --duration-moderate 280ms; --duration-slow 400ms; --duration-slower 600ms; --ease-standard cubic-bezier(.3,0,.3,1); --ease-enter cubic-bezier(0,0,.3,1); --ease-exit cubic-bezier(.4,0,1,1).
+- **Enter and exit of your own element:** `DS.motion.enter(el, preset)`, `DS.motion.exit(el, preset, done)`; presets: fade, rise, drop, scale, slide-right, slide-left.
+- Keyboard is built into: ds-menu, ds-modal, ds-otp, ds-slideout, ds-split-button, ds-table, ds-tabs, ds-tooltip. Add no key handlers for them.

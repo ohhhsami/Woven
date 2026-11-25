@@ -499,6 +499,64 @@ class ComponentStarter(unittest.TestCase):
         finally:
             shutil.rmtree(tmp)
 
+    def _page(self, d, name, head="", body=""):
+        p = os.path.join(d, "templates", name)
+        with open(p, "w") as f:
+            f.write('<!doctype html><html><head><link rel="stylesheet" href="../build/ds.css">'
+                    '<script src="../build/ds-runtime.js"></script>' + head + '</head><body>'
+                    '<ds-button label="Go"></ds-button>' + body + '</body></html>')
+        return p
+
+    def test_interaction_rules_are_their_own_file(self):
+        # the catalog keeps one pointer; the rules and the shared-behavior services ride apart
+        cat = open(os.path.join(STARTER, "build", "CATALOG.md")).read()
+        rules = open(os.path.join(STARTER, "build", "INTERACTION.md")).read()
+        self.assertIn("build/INTERACTION.md", cat)
+        self.assertNotIn("- `DS.overlay`", cat)       # block lines may still name it; its service entry moved
+        self.assertIn("`DS.toast`", cat)
+        for must in ('aria-haspopup="dialog"', 'aria-haspopup="menu"', "var(--motion-state)", "--duration-fast 120ms", "DS.motion.enter", "ds-modal"):
+            self.assertIn(must, rules)
+        self.assertLess(len(rules), 2400)
+        # a design system with no motion scale and no shared behaviors gets neither
+        self.assertFalse(os.path.exists(os.path.join(DS_DIR, "build", "INTERACTION.md")))
+        self.assertNotIn("INTERACTION.md", open(os.path.join(DS_DIR, "build", "CATALOG.md")).read())
+
+    def test_page_checks_for_motion_and_redone_behavior(self):
+        tmp = tempfile.mkdtemp()
+        try:
+            d = os.path.join(tmp, "default")
+            shutil.copytree(STARTER, d)
+            bad = self._page(d, "bad.html",
+                             head="<style>.pg-row{transition:opacity .3s ease;}\n.pg-ok{transition:opacity var(--motion-state);}</style>",
+                             body="<script>document.addEventListener('keydown', function (e) {\n  if (e.key === 'Escape') closeIt();\n"
+                                  "  if (e.key === 'Tab') trap(e);\n  if (e.key === 'Escape') again();\n});</script>")
+            _, fs = ds_check.run(d, [bad])
+            self.assertEqual(sorted(f.code for f in fs if f.level != "info"),
+                             ["page-redoes-ds-behavior", "page-redoes-ds-behavior", "raw-motion-in-page-css"])
+            self.assertEqual(codes(fs, "error"), [])
+            good = self._page(d, "good.html", head="<style>.pg-ok{transition:opacity var(--motion-state);}</style>",
+                              body="<script>document.addEventListener('ds:select', function (e) { go(e.detail.value); });</script>")
+            _, fs = ds_check.run(d, [good])
+            self.assertEqual([f.fmt() for f in fs if f.level != "info"], [])
+        finally:
+            shutil.rmtree(tmp)
+
+    def test_a_ds_without_them_runs_no_motion_or_behavior_page_check(self):
+        tmp = tempfile.mkdtemp()
+        try:
+            proj = os.path.join(tmp, "p")
+            shutil.copytree(PROJECT, proj)
+            page = os.path.join(proj, "source", "main", "timed.html")
+            with open(page, "w") as f:
+                f.write('<!doctype html><html><head><link rel="stylesheet" href="../../design-systems/mini/build/ds.css">'
+                        '<script src="../../design-systems/mini/build/ds-runtime.js"></script>'
+                        "<style>.pg-row{transition:opacity .3s ease;}</style></head><body><ds-button label=\"Go\"></ds-button>"
+                        "<script>document.addEventListener('keydown', function (e) { if (e.key === 'Escape') x(); });</script></body></html>")
+            _, fs = ds_check.run(os.path.join(proj, "design-systems", "mini"), [page])
+            self.assertEqual([f.code for f in fs if f.code in ("raw-motion-in-page-css", "page-redoes-ds-behavior")], [])
+        finally:
+            shutil.rmtree(tmp)
+
     def test_committed_build_is_current(self):
         man = json.load(open(os.path.join(STARTER, "build", "manifest.json")))
         self.assertEqual(man["version"], ds_model.load(STARTER).version(),

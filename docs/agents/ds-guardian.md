@@ -83,6 +83,13 @@ anywhere you write.
    replace with the literal the page visually intended and flag it in the verdict.
 3. **`hardcoded-token-value` (warn).** Swap the literal for `var(--token)` named
    in the finding. Mechanical; do them all.
+   **`hardcoded-motion-value` (warn).** A page rule times a `transition` or
+   `animation` by hand while the DS has a motion scale. Swap the duration and
+   curve for one role token named in the finding, by what changes:
+   `var(--motion-state)` for hover, focus, selected and colour;
+   `var(--motion-move)` for a move or resize in place; `var(--motion-enter)` /
+   `var(--motion-exit)` for something that appears or goes; the `-large` pair
+   for a dialog or panel. Keep the property list. Mechanical; do them all.
 4. **`ds-class-restyled-in-context` (warn).** A contextual rule reskins a DS
    component (`.order-page .input{border:...}`). Same treatment as 1b/1c: keep
    placement props (margin, width, grid-area, flex, position), remove skin props,

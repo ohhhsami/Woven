@@ -1,4 +1,5 @@
 /* @desc DS.popup.open(panel, anchor, {placement}) floats a ds-menu next to its anchor, keeps it on screen, and closes it on Escape, Tab or a press outside; DS.popup.close(). No code needed from a button with aria-haspopup="menu" aria-controls="<id>" (data-placement: bottom-start, bottom-end, top-start, top-end). */
+/* @interaction */
 DS.service("popup", function (DS) {
   var cur = null, raf = 0;         // the one open popup: {panel, anchor, placement, up}
   var TRIGGER = "[aria-haspopup=\"menu\"][aria-controls],[aria-haspopup=\"true\"][aria-controls],[aria-haspopup=\"listbox\"][aria-controls]";

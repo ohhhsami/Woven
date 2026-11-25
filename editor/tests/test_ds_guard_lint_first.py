@@ -55,6 +55,22 @@ class LintSummary(unittest.TestCase):
             self.assertIn("pages=clean.html ", lines[0], name)
             self.assertIn("errors=0 warns=0", lines[0], name)
 
+    def test_hand_written_timing_warns_only_when_the_ds_has_a_motion_scale(self):
+        (self.proto / "timed.html").write_text(
+            "<html><head><style>.pg-row{transition:opacity .3s ease}\n.pg-ok{transition:opacity var(--motion-state)}\n"
+            "@media (prefers-reduced-motion:reduce){.pg-row{transition-duration:.01ms}}\n.pg-spin{animation:turn 1s linear infinite}</style></head>"
+            "<body><div class='card'>x</div></body></html>", encoding="utf-8")
+        code, lines = self._lint("timed.html")
+        self.assertIn(" warns=0", lines[0])               # no scale in this DS: nothing to point at
+        ds_css = Path(self.root) / "design-systems" / "ds1" / "styles.css"
+        ds_css.write_text(":root{--duration-fast:120ms;--ease-standard:cubic-bezier(.3,0,.3,1);--motion-state:var(--duration-fast) var(--ease-standard)}\n"
+                          + ds_css.read_text(encoding="utf-8"), encoding="utf-8")
+        code, lines = self._lint("timed.html")
+        self.assertIn("errors=0 warns=1", lines[0])
+        self.assertEqual(ds_lint.motion_literal("transition:opacity .3s ease"), ".3s")
+        for ok in ("transition:opacity var(--motion-state)", "animation:turn 1s linear infinite", "transition-duration:.01ms", "transition:none"):
+            self.assertIsNone(ds_lint.motion_literal(ok), ok)
+
     def test_a_missing_page_is_an_error_not_a_clean_lint(self):
         code, lines = self._lint("clean.html,gone.html")
         self.assertEqual(code, 3)

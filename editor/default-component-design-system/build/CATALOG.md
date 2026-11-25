@@ -1,6 +1,6 @@
 # Template Component System - block catalog
 
-GENERATED from design-systems/default-component-design-system/ (version 66e497670f7c). Do not edit; edit the block folders and rebuild.
+GENERATED from design-systems/default-component-design-system/ (version a5b7a5f38bea). Do not edit; edit the block folders and rebuild.
 
 Pages are built ONLY by placing these blocks. Rules:
 1. Static markup: `<ds-name prop="value">`. JS: `DS.html("name", {props}, {slot: html})` returns final markup; never hand-write a block's classes.
@@ -8,7 +8,7 @@ Pages are built ONLY by placing these blocks. Rules:
 3. In `<head>`: `<link rel="stylesheet" href="../../design-systems/default-component-design-system/build/ds.css">` and `<script src="../../design-systems/default-component-design-system/build/ds-runtime.js"></script>`.
 4. Passthrough attributes on any block: id, class (placement only), data-*, aria-*, on* handlers, hidden, title, role, tabindex. `slot="name"` puts a child in a named slot; table rows go in `<template slot="name">`. Attributes for an inner part: `part:attr` (e.g. `input:id="amount"`, `close:onclick="..."`).
 5. Blocks talk through attributes and `ds:*` events; page JS listens with addEventListener. Persistent state (which tab is active) is a prop, never a class.
-6. Interaction is the DS's: never write focus, Escape, outside-press or positioning code in a page; a hidden `<ds-scrim id>` opens from a button with `aria-haspopup="dialog" aria-controls="<id>"` (JS: `DS.overlay.open(id)` / `.close(id)`); a hidden `<ds-menu id>` from `aria-haspopup="menu" aria-controls="<id>"`. Motion is tokens: page CSS that animates writes `var(--motion-state)` (hover, focus), `var(--motion-move)`, `var(--motion-enter)` / `var(--motion-exit)`, never a duration or a curve; an enter or exit is `DS.motion.enter(el, preset)`.
+6. Dialogs, menus, focus, keyboard and animation are the design system's: before adding anything that opens, closes or animates, follow its motion and interaction rules (in your instructions when loaded, else Read `../../design-systems/default-component-design-system/build/INTERACTION.md`).
 
 Signature: `prop!` required, `prop:a|b=a` enum with default, `:bool` `:number` `:list` (comma-separated) `:json`. `slots: name(accepts)`.
 
@@ -110,11 +110,6 @@ Signature: `prop!` required, `prop:a|b=a` enum with default, `:bool` `:number` `
 - <ds-site> slots: header(topbar|notice-banner), default(any), footer(footer|site-footer)  Marketing page layout: masthead, main content, footer. Use: Landing pages, marketing sites, product homepages. Not for: Signed-in app screens (ds-app).
 
 ## Services (shared functions)
-- `DS.focus` For blocks: DS.focus.trap(root) keeps Tab inside root until the returned function is called; DS.focus.list(root) its tab stops; DS.focus.hold() returns a function that puts focus back.
-- `DS.motion` DS.motion.enter(el, preset) / DS.motion.exit(el, preset, done) play a named enter or exit (fade, rise, drop, scale, slide-right, slide-left) on the motion tokens; reduced motion skips to the end.
-- `DS.overlay` DS.overlay.open(id) shows a ds-scrim: enter, focus moves inside and stays there, Escape and the backdrop close it. DS.overlay.close(id) emits ds:close first (cancelable, detail.reason), plays the exit, returns focus. No code needed from a button with aria-haspopup="dialog" aria-controls="<id>".
-- `DS.popup` DS.popup.open(panel, anchor, {placement}) floats a ds-menu next to its anchor, keeps it on screen, and closes it on Escape, Tab or a press outside; DS.popup.close(). No code needed from a button with aria-haspopup="menu" aria-controls="<id>" (data-placement: bottom-start, bottom-end, top-start, top-end).
-- `DS.roving` For blocks: DS.roving.move(e, items, {orientation, loop}) the item an arrow, Home or End key moves to; DS.roving.type(e, items) type-ahead; DS.roving.focus(items, item) makes it the one tab stop.
 - `DS.toast` DS.toast.show(text, {tone, title, timeout}) adds a toast to the bottom-right stack and returns it (timeout ms, default 5000, 0 keeps it); DS.toast.dismiss(toast) plays its exit and removes it.
 
 ## Runtime

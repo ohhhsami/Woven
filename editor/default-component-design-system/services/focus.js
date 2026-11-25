@@ -1,4 +1,5 @@
 /* @desc For blocks: DS.focus.trap(root) keeps Tab inside root until the returned function is called; DS.focus.list(root) its tab stops; DS.focus.hold() returns a function that puts focus back. */
+/* @interaction */
 DS.service("focus", function (DS) {
   var SEL = "a[href],area[href],button,input,select,textarea,summary,iframe,[tabindex],[contenteditable]";
   var traps = [];

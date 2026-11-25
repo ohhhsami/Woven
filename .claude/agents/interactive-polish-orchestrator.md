@@ -60,7 +60,7 @@ The chat-Claude dispatches you in any of these cases:
 You do NOT trigger:
 
 - **BEFORE any build phase.** There must be source to polish.
-- **On a DS-bound prototype (`meta.dsRef` is set)** unless the user explicitly asked. The DS already commits motion + hover + token vocabulary; auto-polish bolted on top is a second voice talking over the first.
+- **On a DS-bound prototype (`meta.dsRef` is set)** unless the user explicitly asked. The DS already commits its hover and token vocabulary, and its motion when it defines a scale (`--duration-*` tokens); auto-polish bolted on top is a second voice talking over the first. When the user does ask for polish there, the drawers time everything on that scale (each drawer's "motion scale wins" rule).
 - **On a restrained-register genre** (precision product UI / Swiss grid / market terminal dashboard / warm restraint / newspaper of record / Bauhaus / anti-design / dense-mono / SF Pro / etc. - see capabilities.py for the canonical list) unless the user explicitly asked. The restraint IS the felt-state; polish blunts it.
 - **On an orchestrator-family slot in isolation** (sim, im, nx, game, scrapbook) - those orchestrators do their OWN motion + interaction internally. Polish operates on the SHELL HTML around their slots, not on their internal runtimes.
 

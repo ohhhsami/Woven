@@ -70,6 +70,20 @@ class ChecklistCoversThePreamble(unittest.TestCase):
             for u in preamble_pick.units(text):
                 yield key, text, u
 
+    def test_ds_motion_rules_ride_only_for_a_ds_that_has_them_and_apart_from_the_catalog(self):
+        doc, comp, empty = (self.built[(n, "normal", 0, 0)] for n in ("doc", "comp", "empty"))
+        self.assertIn("### Motion and interaction - design system `default`", doc)
+        self.assertNotIn("### Motion and interaction", comp)      # the fixture DS has no motion scale
+        self.assertNotIn("### Motion and interaction", empty)
+        a, b = doc.find("<design-system-index>"), doc.find("</design-system-index>")
+        self.assertNotIn("\n## Motion", doc[a:b])                 # left the catalog: one part of its own
+        part = [u for u in preamble_pick.units(doc) if u["name"].startswith("Motion and interaction")][0]
+        self.assertEqual(part["ask"], "interacts")
+        cut = preamble_pick.apply(doc, {"skip": [part["id"]], "judge": "t"})
+        self.assertNotIn("Motion is a token scale", cut)
+        self.assertIn("Motion and interaction", cut[cut.find(preamble_pick.INDEX_HEADER):])
+        self.assertIn("interacts", checklist.MODE_LEAVES_OUT["triage"])
+
     def test_every_section_and_block_has_a_row(self):
         missing = set()
         for key, text, u in self._units():

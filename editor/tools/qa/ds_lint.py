@@ -114,6 +114,32 @@ def subject_classes(selector):
     return classes_in_selector(subject), len(parts) > 1
 
 
+_MOTION_DECL = re.compile(r"(?<![\w-])(?:transition|animation)(?:-duration|-delay|-timing-function)?\s*:\s*([^;{}]*)")
+_MOTION_LITERAL = re.compile(r"(?<![\w.#-])((?:\d*\.)?\d*[1-9]\d*)(ms|s)\b|\bcubic-bezier\s*\(|(?<![\w-])ease(?:-in|-out|-in-out)?(?![\w-])")
+
+
+def motion_literal(body):
+    # type: (str) -> Optional[str]
+    """The first hand-written duration or curve in a transition / animation
+    declaration of this rule body, or None. Token references, `linear`,
+    `steps()`, zero, an endless loop (`infinite`) and a near-zero duration
+    (1ms or less: a reduced-motion override) are not literals. Same rule as
+    editor/tools/ds/ds_model.py motion_literal, for a document DS's pages."""
+    for m in _MOTION_DECL.finditer(body):
+        value = m.group(1)
+        if "infinite" in value:
+            continue
+        prev = None
+        while prev != value:
+            prev = value
+            value = re.sub(r"var\([^()]*\)", " ", value)
+        for hit in _MOTION_LITERAL.finditer(value):
+            if hit.group(2) and float(hit.group(1)) * (1 if hit.group(2) == "ms" else 1000) <= 1:
+                continue
+            return hit.group(0).rstrip("(").strip()
+    return None
+
+
 def body_props(body):
     # type: (str) -> Set[str]
     props = set()
@@ -515,6 +541,19 @@ def lint_page(page_path, ds_vocab, shared_classes, index=None, html=None):
                     "page": page, "selector": sel.strip()[:80], "value": lit,
                     "detail": "literal %s duplicates DS token --%s - use var(--%s)"
                               % (lit, tok, tok),
+                })
+
+    # Hand-written timings, when the DS has a motion scale (--duration-*).
+    if any(t.startswith("duration-") for t in ds_tokens):  # type: ignore[union-attr]
+        roles = sorted(t for t in ds_tokens if t.startswith("motion-") and t != "motion-distance")  # type: ignore[union-attr]
+        for sel, body in rules:
+            lit = motion_literal(body)
+            if lit:
+                findings.append({
+                    "rule": "hardcoded-motion-value", "severity": "warn",
+                    "page": page, "selector": sel.strip()[:80], "value": lit,
+                    "detail": "hand-written timing %s - the design system has a motion scale, use %s"
+                              % (lit, ", ".join("var(--%s)" % r for r in roles[:6]) or "its --duration-* and --ease-* tokens"),
                 })
 
     # ── Contract-aware split of the hand-rolled-vocabulary class ────────────

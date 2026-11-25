@@ -1601,7 +1601,8 @@ def _resolve_ds_binding(project_root: Optional[str], prototype: Optional[str]) -
             with open(os.path.join(ds_dir, "meta.json"), "r", encoding="utf-8") as f:
                 if (json.load(f) or {}).get("kind") == "component":
                     out["kind"] = "component"
-                    for key, fname in (("catalog", "build/CATALOG.md"), ("bundle", "build/ds.css"), ("runtime", "build/ds-runtime.js")):
+                    for key, fname in (("catalog", "build/CATALOG.md"), ("bundle", "build/ds.css"), ("runtime", "build/ds-runtime.js"),
+                                       ("interaction", "build/INTERACTION.md")):
                         if os.path.isfile(os.path.join(ds_dir, fname)):
                             out[key] = f"design-systems/{ds_id}/{fname}"
         except (OSError, ValueError):
@@ -1631,6 +1632,8 @@ def _design_system_catalog(project_root=None, prototype=None):
             with open(os.path.join(project_root, ds["designMd"]), "r",
                       encoding="utf-8", errors="replace") as f:
                 _idx_txt = f.read().strip()
+            # its motion and interaction sections ride as their own picked part
+            _idx_txt = _split_ds_interaction(_idx_txt)[0]
             if _idx_txt:
                 ds_index = (
                     "\n\n## Committed design-system vocabulary (embedded from `" + ds["designMd"] + "`)\n\n"
@@ -1651,6 +1654,58 @@ def _design_system_catalog(project_root=None, prototype=None):
         except Exception:
             ds_index = ""
     return ds_index
+
+
+# `## ` sections of a document DS's DESIGN.md that hold its motion and
+# interaction rules. They leave the embedded catalog and ride as one `### `
+# part of their own (_ds_interaction_block), which the preamble pick loads
+# only for work that opens, closes or animates something.
+_DS_INTERACTION_SECTIONS = ("motion", "behavior", "behaviour", "interaction", "motion and interaction")
+
+
+def _split_ds_interaction(design_md: str):
+    """(DESIGN.md without its motion / interaction sections, those sections'
+    text with their headers demoted to bold titles)."""
+    kept, taken, cur, into = [], [], [], False
+    for line in design_md.split("\n"):
+        if line.startswith("## "):
+            (taken if into else kept).extend(cur)
+            cur = []
+            into = line[3:].strip().lower() in _DS_INTERACTION_SECTIONS
+            if into:
+                line = "**" + line[3:].strip() + "**"
+        cur.append(line)
+    (taken if into else kept).extend(cur)
+    return "\n".join(kept).strip(), "\n".join(taken).strip()
+
+
+def _ds_interaction_block(ds, project_root) -> str:
+    """The bound design system's own motion and interaction rules, when it
+    has any: a document DS's `## Motion` / `## Behavior` sections of
+    DESIGN.md, or a component DS's generated build/INTERACTION.md. Empty for
+    a DS that defines neither, so nothing rides for it. Asked on its own
+    (preamble_checklist `interacts`): a thread that changes only static
+    layout, text or data starts without it."""
+    if not ds or not project_root:
+        return ""
+    src = ds.get("interaction") if ds.get("kind") == "component" else ds.get("designMd")
+    if not src:
+        return ""
+    try:
+        with open(os.path.join(project_root, src), "r", encoding="utf-8", errors="replace") as f:
+            body = f.read().strip()
+    except OSError:
+        return ""
+    if ds.get("kind") != "component":
+        body = _split_ds_interaction(body)[1]
+    if not body:
+        return ""
+    return (
+        "\n\n### Motion and interaction - design system `" + ds["id"] + "` owns them (from `" + src + "`)\n"
+        "Anything you add that opens, closes, moves or animates follows these rules of the bound design system. "
+        "Do not write your own timings, focus handling, key handlers or positioning where it already provides them.\n\n"
+        + body
+    )
 
 
 def _ds_paste_block(ds) -> str:
@@ -3970,6 +4025,8 @@ Rule of thumb: when in doubt, `curl $TH_DAEMON_URL/__capabilities` before saying
     _catalog_embedded = bool(_catalog)
     # A document DS's paste rules ride regardless: the hook expands markers even with the guard off.
     _catalog += _ds_paste_block(_ds_bound)
+    # The DS's own motion and interaction rules: only when it has some, and asked on their own.
+    _catalog += _ds_interaction_block(_ds_bound, project_root)
     _visual_block = VISUAL_DELEGATION_DISCIPLINE
     if not _g["visual"]:
         _preamble = _strip_sections_by_header(_preamble, [_VISUAL_GATE_HEADER])
