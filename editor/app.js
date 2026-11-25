@@ -45803,6 +45803,8 @@ function _mergePatchOps(prior, fresh) {
   for (const sourceOp of [...flatten(prior), ...flatten(fresh)]) {
     const op = sourceOp && JSON.parse(JSON.stringify(sourceOp));
     if (!op || !op.type) continue;
+    // Set again by each save, after it wrote what it could.
+    delete op.agent;
     if (op.cancelTargets?.length) {
       for (let i = merged.length - 1; i >= 0; i--) {
         if (["style", "text"].includes(merged[i].type) && op.cancelTargets.includes(merged[i].id)) { styleBySel.delete(merged[i].id || merged[i].selector); merged.splice(i, 1); }
@@ -45981,7 +45983,7 @@ function inspectorEditsAgentPrompt(entries) {
   const lines = [
     "Implement the visual edits the user just saved from Woven's visual editor, so they live in real source instead of a runtime patch.",
     "",
-    "How they were saved: the save already wrote into the markup every edit it could. The edits listed here could not be written that way (a script renders their target, or the text comes from data). Each file below carries a `<script data-th-patch=\"1\">` block whose `OPS` array re-applies them after the page loads (style / text / insert / delete / reorder / replace / attribute / stylesheet / script ops, keyed by CSS selector). The user sees the result, but it is fragile: a regenerate, a re-render or a markup change orphans the ops.",
+    "How they were saved: the save already wrote into the markup every edit it could. The edits listed here could not be written that way (a script renders their target, or the text comes from data). Each file below carries a `<script data-th-patch=\"1\">` block whose `OPS` array holds them (style / text / insert / delete / reorder / replace / attribute / stylesheet / script ops, keyed by CSS selector). Ops marked `\"agent\": true` are NOT applied on load: a script draws their target, so the page shows them only once you write them into the source (the component, the render code or data.js). The others re-apply after the page loads, which is fragile: a regenerate, a re-render or a markup change orphans them.",
     "",
     "Edits saved this time:",
   ];
@@ -46031,6 +46033,36 @@ const _BAKE_VOID = /^(area|base|br|col|embed|hr|img|input|link|meta|param|source
 const _BAKE_IMPLIED = /^(html|head|body|tbody|colgroup)$/;
 const _BAKE_RAW = /^(script|style|textarea|title|template|iframe|xmp|noembed|noframes)$/;
 const _BAKE_MOVES = /^(insert|duplicate|reorder|replace|delete)$/;
+/* Edits that never replay on a real page. One the save could not write into
+   the markup has a target a script draws (or redraws), and a replay there can
+   break the page: a delete of a node React still owns crashes the app, and a
+   replayed text freezes what the script keeps updating. Such an edit is kept
+   in the block with `agent: true`, is skipped on load, and an agent writes it
+   into the real source. Two kinds still replay: an insert (it only adds a
+   node the script never knew), and any edit on an element a held insert or
+   replace created (Woven's own element, not the script's). A copy (a
+   detached frame, a draft) replays everything: Apply carries it to the
+   original. */
+const _AGENT_TYPES = /^(duplicate|reorder|replace|delete|text)$/;
+/* The held ops that go to the agent, flagged in place. `html` is the page as
+   the save writes it: an element it holds by identity is in the markup, so
+   no script draws it. */
+function _flagAgentOps(ops, html) {
+  const ownIds = new Set(), ownKeys = new Set();
+  for (const m of String(html || "").matchAll(/data-woven-id="([^"]+)"/g)) ownIds.add(m[1]);
+  for (const m of String(html || "").matchAll(/data-th-(?:ins|rep|clone-of)="([^"]+)"/g)) ownKeys.add(m[1]);
+  for (const op of ops) {
+    if (!/^(insert|replace|duplicate)$/.test(op.type)) continue;
+    if (op.key) ownKeys.add(op.key);
+    if (op.type === "duplicate" && op.selector) ownKeys.add(op.selector);
+    for (const m of String(op.html || "").matchAll(/data-woven-id="([^"]+)"/g)) ownIds.add(m[1]);
+  }
+  const ours = op => {
+    const bySel = /^\[data-woven-id="([^"]+)"\]$/.exec(op.selector || "");
+    return !!((op.m && ownKeys.has(op.m.v)) || (op.id && ownIds.has(op.id)) || (bySel && ownIds.has(bySel[1])));
+  };
+  for (const op of ops) if (_AGENT_TYPES.test(op.type) && !ours(op)) op.agent = true;
+}
 
 /* Start and end tags of `html` with their offsets. Comments, the doctype and
    the raw content of script-like elements are skipped. It does not need to
@@ -46107,7 +46139,9 @@ function _bakeAlign(doc, tokens) {
 /* Where the element of start tag `tok` ends in the file. */
 function _bakeRange(tokens, tok) {
   if (_BAKE_VOID.test(tok.name)) return { outerEnd: tok.end, empty: true };
-  if (tok.selfClose) return null;
+  // `<circle/>` in SVG ends where it starts. On an HTML element the slash is
+  // ignored and the element runs on: the parse proof then fails the edit.
+  if (tok.selfClose) return { outerEnd: tok.end, empty: true };
   let depth = 0;
   for (let j = tokens.indexOf(tok) + 1; j < tokens.length; j++) {
     const t = tokens[j];
@@ -46137,9 +46171,16 @@ function _bakeSetAttr(html, tok, name, value) {
    hold it as the user saw it. Mirrors the replay's resolveTarget. */
 function _bakeResolve(doc, op) {
   const $ = s => { try { return s ? doc.querySelector(s) : null; } catch { return null; } };
-  if (op.m || op.component || op.replay) return null;
+  if (op.component || op.replay) return null;
   if (op.type === "attribute") return $(op.selector);
   if (op.id) { const stable = $('[data-woven-id="' + op.id + '"]'); if (stable) return stable; }
+  // An element another edit created is found by its creator's marker (an
+  // insert written into the markup keeps it), or not at all.
+  if (op.m) {
+    let hits = [];
+    try { hits = [...doc.querySelectorAll("[" + op.m.a + '="' + String(op.m.v).replace(/["\\]/g, "\\$&") + '"]')]; } catch {}
+    return hits.length === 1 ? hits[0] : null;
+  }
   const fp = op.fp;
   if (!fp || !fp.tag) return null;
   const fpText = n => (n.textContent || "").replace(/[\d%.,]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 64);
@@ -46164,13 +46205,97 @@ function _bakeResolve(doc, op) {
   // The only one of its kind: a script changed its digits, it is still it.
   if (fpOk(el) && twins.length === 1 && twins[0] === el) return el;
   const matches = twins.filter(exact);
-  return matches.length === 1 ? matches[0] : null;
+  if (matches.length === 1) return matches[0];
+  return _bakeExactPick(scope, fp) || (scope !== doc ? _bakeExactPick(doc, fp) : null);
+}
+/* The one element in `scope` with the tag and exact text of `fp` that shares
+   a class with it. A class a script adds on load (`is-active` on the shown
+   slide) is in the fingerprint but not in the source, so classes need not
+   match in full. Null when there is not exactly one. */
+function _bakeExactPick(scope, fp) {
+  if (!fp || fp.x == null || !scope || !scope.querySelectorAll) return null;
+  const want = (fp.cls || "").split(" ").filter(Boolean);
+  const hits = [...scope.querySelectorAll(fp.tag || "*")].filter(n =>
+    (n.textContent || "").replace(/\s+/g, " ").trim().slice(0, 64) === fp.x
+    && (!want.length || want.some(c => n.classList && n.classList.contains(c))));
+  return hits.length === 1 ? hits[0] : null;
+}
+/* An element as text: tag, classes, exact text. */
+function _bakeSig(n) {
+  return n.localName + "|" + _bakeClassKey(n) + "|" + (n.textContent || "").replace(/\s+/g, " ").trim().slice(0, 64);
+}
+/* An insert, a replace or a move written into `html`: the same byte splice
+   and parse proof as _bakeOne. Every element the edit names is found in the
+   source by its fingerprint (an insert's anchor by `anchorMeta`), so an
+   older op without one stays a held op. */
+function _bakeMove(html, doc, op) {
+  if (op.replay || op.component) return null;
+  if (op.type !== "reorder" && (typeof op.html !== "string" || !op.html || !op.key)) return null;
+  const tokens = _bakeTokenize(html);
+  const map = _bakeAlign(doc, tokens);
+  if (!map) return null;
+  const span = el => {
+    const tok = el && map.get(el);
+    const r = tok && _bakeRange(tokens, tok);
+    return r ? { tok, start: tok.start, end: r.outerEnd, innerEnd: r.innerEnd, empty: !!r.empty } : null;
+  };
+  const meta = m => m ? m : null;
+  const outer = n => /^(html|head|body)$/.test(n);
+  const parse = (ctx, markup) => { const r = doc.createRange(); r.selectNodeContents(ctx); return r.createContextualFragment(markup); };
+  const expect = { key: _patchOpKey(op), type: op.type };
+  let next;
+  if (op.type === "insert") {
+    // An older insert has no fingerprint of its anchor: only an anchor named
+    // by its own identity (an HTML id, a data-woven-id) is trusted.
+    const anchorMeta = op.anchorMeta || (/^(#[\w-]+|\[data-woven-id="[^"]+"\])$/.test(String(op.anchor || "")) ? {} : null);
+    if (!anchorMeta) return null;
+    const marker = op.marker || "data-th-ins";
+    if (op.html.indexOf(marker + '="' + op.key + '"') < 0) return null;
+    let anchor = null;
+    if (op.anchorMeta) anchor = _bakeResolve(doc, { type: "insert", selector: op.anchor, ...anchorMeta });
+    else { try { const hits = doc.querySelectorAll(op.anchor); anchor = hits.length === 1 ? hits[0] : null; } catch {} }
+    const at = span(anchor);
+    if (!at) return null;
+    const inside = op.position === "inside";
+    if (inside ? (at.empty || at.innerEnd == null || _BAKE_RAW.test(at.tok.name)) : outer(at.tok.name)) return null;
+    const pos = inside ? at.innerEnd : op.position === "before" ? at.start : at.end;
+    next = html.slice(0, pos) + op.html + html.slice(pos);
+    const frag = parse(inside ? anchor : anchor.parentNode, op.html);
+    if (inside) anchor.appendChild(frag); else anchor.parentNode.insertBefore(frag, op.position === "before" ? anchor : anchor.nextSibling);
+    Object.assign(expect, { marker, value: op.key });
+  } else if (op.type === "replace") {
+    if (op.html.indexOf('data-th-rep="' + op.key + '"') < 0) return null;
+    const target = _bakeResolve(doc, op);
+    const at = span(target);
+    if (!at || outer(at.tok.name) || !target.parentNode) return null;
+    next = html.slice(0, at.start) + op.html + html.slice(at.end);
+    target.replaceWith(parse(target.parentNode, op.html));
+    Object.assign(expect, { marker: "data-th-rep", value: op.key });
+  } else {
+    const el = _bakeResolve(doc, op);
+    const sib = op.anchorMeta ? _bakeResolve(doc, { type: "reorder", selector: op.anchor, ...op.anchorMeta }) : null;
+    if (!el || !sib || el === sib || el.parentNode !== sib.parentNode) return null;
+    const a = span(el), b = span(sib);
+    if (!a || !b || outer(a.tok.name)) return null;
+    const seg = html.slice(a.start, a.end);
+    const at = op.position === "before" ? b.start : b.end;
+    next = at <= a.start
+      ? html.slice(0, at) + seg + html.slice(at, a.start) + html.slice(a.end)
+      : html.slice(0, a.start) + html.slice(a.end, at) + seg + html.slice(at);
+    if (op.position === "before") sib.before(el); else sib.after(el);
+    Object.assign(expect, { a: _bakeSig(el), b: _bakeSig(sib), position: op.position === "before" ? "before" : "after" });
+  }
+  const check = new DOMParser().parseFromString(next, "text/html");
+  doc.normalize();
+  if (!doc.documentElement.isEqualNode(check.documentElement)) return null;
+  return { html: next, doc: check, expect };
 }
 
 /* One edit written into `html`. `doc` is `html` parsed. Returns the new text
    and its parsed tree, or null when the edit must stay a replay op (`doc` may
    then be changed: the caller parses again). */
 function _bakeOne(html, doc, op) {
+  if (/^(insert|replace|reorder)$/.test(op.type)) return _bakeMove(html, doc, op);
   if (!/^(style|text|delete|attribute)$/.test(op.type)) return null;
   const tokens = _bakeTokenize(html);
   const map = _bakeAlign(doc, tokens);
@@ -46245,7 +46370,7 @@ function _bakeOne(html, doc, op) {
   return { html: next, doc: check, expect };
 }
 
-function _patchOpKey(op) { return op.type + ":" + (op.id || op.selector || "") + ":" + (op.prop || op.name || (op.type === "delete" && op.key) || ""); }
+function _patchOpKey(op) { return op.type + ":" + (op.id || op.selector || "") + ":" + (op.prop || op.name || (/^(delete|insert|replace|reorder)$/.test(op.type) && op.key) || ""); }
 function _bakeClassKey(n) {
   return (typeof n.className === "string" ? n.className : "").trim().split(/\s+/).filter(c => c && c.indexOf("th-pick-") !== 0).sort().join(" ");
 }
@@ -46261,6 +46386,21 @@ function _editShows(doc, expect) {
     let at = null;
     try { at = doc.querySelector(expect.selector); } catch {}
     return !!at && at.getAttribute(expect.name) === expect.value;
+  }
+  if (expect.type === "insert" || expect.type === "replace") {
+    try { return !!doc.querySelector("[" + expect.marker + '="' + String(expect.value).replace(/["\\]/g, "\\$&") + '"]'); } catch { return false; }
+  }
+  // A move shows when the element sits on the right side of its anchor. An
+  // insert that replays on load may land between the two, so they need not
+  // touch.
+  if (expect.type === "reorder") {
+    const tag = expect.a.split("|")[0];
+    return [...doc.querySelectorAll(tag)].some(n => {
+      if (_bakeSig(n) !== expect.a || !n.parentElement) return false;
+      const kids = [...n.parentElement.children], i = kids.indexOf(n);
+      const side = expect.position === "before" ? kids.slice(i + 1) : kids.slice(0, i);
+      return side.some(s => _bakeSig(s) === expect.b);
+    });
   }
   const twins = _bakeTwins(doc, expect);
   // A copy a held op inserted (a move is delete + insert) is not the deleted
@@ -46311,15 +46451,26 @@ function _bakePatchOps(html, ops) {
   let cur = html, blocked = false;
   for (const op of ops) {
     let done = null;
-    if (!blocked && !(op.type === "delete" && held.length)) {
+    if (!blocked && !(_BAKE_MOVES.test(op.type) && held.some(h => !_AGENT_TYPES.test(h.type)))) {
       try { done = _bakeOne(cur, doc, op); } catch { done = null; }
       if (!done) { try { doc = parse(cur); } catch { return kept; } }
     }
-    if (done) { cur = done.html; doc = done.doc; written.push(done.expect); writtenOps.push(op); continue; }
+    if (done) {
+      cur = done.html; doc = done.doc;
+      // A later move of the same element replaces what an earlier one left:
+      // only the last order is what the page must show.
+      if (done.expect.type === "reorder") {
+        const touched = new Set([done.expect.a, done.expect.b]);
+        for (let i = written.length - 1; i >= 0; i--) {
+          if (written[i].type === "reorder" && (touched.has(written[i].a) || touched.has(written[i].b))) written.splice(i, 1);
+        }
+      }
+      written.push(done.expect); writtenOps.push(op); continue;
+    }
     held.push(op);
     if (_BAKE_MOVES.test(op.type)) blocked = true;
   }
-  return { html: cur, held, written, writtenOps };
+  return { html: cur, held, written, writtenOps, tried: true };
 }
 
 /* A note in the file, next to the replay block, for an agent that reads the
@@ -46465,11 +46616,19 @@ function _commitHeldEdits(entries) {
   return detail.taken;
 }
 
-/* What a save tells the user about `held` replay ops left on real pages. */
-function _heldEditsHint(held) {
-  return held > 0
-    ? " " + held + " edit" + (held === 1 ? " replays" : "s replay") + " on load and can flash. When the design is final, ask the AI to commit " + (held === 1 ? "it" : "them") + "."
-    : "";
+/* What a save tells the user about the `held` edits left on real pages, of
+   which `agent` wait for the agent and the rest replay on load. */
+function _heldEditsHint(held, agent = 0) {
+  const replay = held - agent;
+  let out = "";
+  if (agent > 0) out += " " + agent + " edit" + (agent === 1 ? " goes" : "s go") + " to an agent: a script draws " + (agent === 1 ? "its target" : "their targets") + ", so a replay could break the page.";
+  if (replay > 0) out += " " + replay + " edit" + (replay === 1 ? " replays" : "s replay") + " on load and can flash. When the design is final, ask the AI to commit " + (replay === 1 ? "it" : "them") + ".";
+  return out;
+}
+/* Edits a saved file holds for the agent (not replayed on load). */
+function _agentEditCount(html) {
+  const flat = ops => (ops || []).flatMap(op => op && op.type === "batch" ? flat(op.ops) : [op]).filter(Boolean);
+  return flat(_extractPatchOps(html)).filter(op => op.agent).length;
 }
 
 /* The replay ops each saved page still holds, as Save + agent entries. */
@@ -46522,10 +46681,20 @@ function _injectPatchBlock(html, ops, priorOps, opts) {
     if (opts && opts.replay && opts.replay.size) for (const op of ops) { if (opts.replay.has(_patchOpKey(op))) op.replay = true; }
     const baked = _bakePatchOps(stripped, ops);
     stripped = baked.html; ops = baked.held;
+    // Only a save that tried to write knows a held edit's target is drawn by
+    // a script. Without a browser to parse the page, edits keep replaying.
+    if (baked.tried && !(opts && opts.log)) _flagAgentOps(ops, stripped);
     if (opts && opts.report) opts.report(baked.written);
     if (opts && opts.wrote) opts.wrote(baked.writtenOps || [], baked.held);
   } else if (opts && opts.report) opts.report([]);
-  if (!ops || !ops.length) return stripped;
+  if (!ops || !ops.length) {
+    // A component written into the markup still follows its library.
+    if (/data-woven-component=/.test(stripped) && typeof WovenComponents !== "undefined") {
+      const runtime = "<script data-woven-component-runtime>(" + WovenComponents.runtime.toString() + ")(document);</script>";
+      return /<\/body>/i.test(stripped) ? stripped.replace(/<\/body>/i, runtime + "</body>") : stripped + runtime;
+    }
+    return stripped;
+  }
   let opsJson;
   try { opsJson = JSON.stringify(ops).replace(/</g, "\\u003c"); } catch { return stripped; }
   // Build the runtime block. Kept inline so the saved file is self-contained
@@ -46661,6 +46830,13 @@ function _injectPatchBlock(html, ops, priorOps, opts) {
     'function made(n){return !!(n&&n.closest&&n.closest("[data-th-ins],[data-th-rep],[data-th-clone-of]"));}',
     'function dormant(n){var r=n;while(r.parentNode)r=r.parentNode;var t=gone.get(r);return !!(t&&t.live);}',
     'function fpFull(n){return (n.textContent||"").replace(/\\s+/g," ").trim().slice(0,64);}',
+    'function exactPick(op,scope){',
+    '  var want=(op.fp.cls||"").split(" ").filter(Boolean),c=scope.querySelectorAll(op.fp.tag||"*"),hit=[];',
+    '  for(var i=0;i<c.length;i++){var n=c[i];if(fpFull(n)!==op.fp.x)continue;',
+    '    if(want.length&&!want.some(function(w){return n.classList&&n.classList.contains(w);}))continue;',
+    '    if(op.type==="delete"&&made(n))continue;hit.push(n);}',
+    '  return hit.length===1?hit[0]:null;',
+    '}',
     'function note(op,victim,p){var t={live:true};gone.set(victim,t);taken.set(op,{t:t,v:victim,p:p,kids:Array.prototype.slice.call(p.children)});}',
     // After a held op took its target out of parent `p`: the node to take out
     // again (the same node put back, or a new child with the target's exact
@@ -46693,6 +46869,14 @@ function _injectPatchBlock(html, ops, priorOps, opts) {
     '  }',
     '  var el=$(op.selector);',
     '  if(String(op.selector||"").indexOf("[data-woven-id=")===0)return el;',
+    // The selector was recorded on the page as the user saw it. A slide made
+    // active on load, or a lookalike a script added before the target, puts
+    // another element there. The one with the exact text wins.
+    '  if(op.fp&&op.fp.x!=null&&!(el&&fpFull(el)===op.fp.x)){',
+    '    var sc=(op.parent?$(op.parent):null)||document;',
+    '    var ex=exactPick(op,sc)||(sc!==document?exactPick(op,document):null);',
+    '    if(ex){if(op.id)ex.setAttribute("data-woven-id",op.id);return ex;}',
+    '  }',
     '  if(op.fp&&!fpOk(el,op.fp)){',
     '    el=null;',
     '    var scope=(op.parent?$(op.parent):null)||document;',
@@ -46738,6 +46922,7 @@ function _injectPatchBlock(html, ops, priorOps, opts) {
     '  try{var changes=JSON.parse(host.getAttribute("data-woven-overrides")||"{}");var part=op.component.part;changes[part]=changes[part]||{};if(kind==="styles")changes[part].styles=Object.assign({},changes[part].styles||{},value);else changes[part][kind]=value;if(kind==="text"&&op.prop)changes[part].textProp=op.prop;host.setAttribute("data-woven-overrides",JSON.stringify(changes));}catch(_){}',
     '}',
     'function applyOne(op){',
+    '  if(op.agent)return;',
     '  if(op.type==="attribute"){var at=$(op.selector);if(at&&/^data-(theme|mode)$/.test(op.name)){if(op.value==null)at.removeAttribute(op.name);else at.setAttribute(op.name,op.value);}return;}',
     '  if(op.type==="stylesheet"&&op.href){var href=new URL(op.href,document.baseURI).href;if(!Array.from(document.querySelectorAll("link[rel=stylesheet]")).some(function(n){return n.href===href;})){var link=document.createElement("link");link.rel="stylesheet";link.href=op.href;document.head.append(link);}return;}',
     // A component design system's runtime, for <ds-*> tags inserted on a page
@@ -46997,6 +47182,20 @@ function _patchTargetMeta(el) {
     }
   } catch {}
   return out;
+}
+
+/* Identity meta for an insert's anchor, as the source holds it: what the
+   insert (marked `key`) put inside it is left out of its fingerprint. */
+function _patchAnchorMeta(anchor, key) {
+  if (!anchor || !anchor.tagName) return undefined;
+  const meta = _patchTargetMeta(anchor);
+  try {
+    const copy = anchor.cloneNode(true);
+    if (key) copy.querySelectorAll('[data-th-ins="' + key + '"],[data-th-rep="' + key + '"]').forEach(n => n.remove());
+    const fp = _elementDeleteFingerprint(copy);
+    if (fp) meta.fp = fp; else delete meta.fp;
+  } catch {}
+  return meta;
 }
 
 /* The text a text edit replaces, read BEFORE the edit. A save writes the
@@ -59972,6 +60171,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
         stageInspectorEdit(ifrLive || ifr, doc, {
           type:     "insert",
           anchor:   inserted.anchor || anchorSel,
+          anchorMeta: _patchAnchorMeta(inserted.target, insKey),
           position: "after",
           html:     stampedHtml,
           key:      insKey,
@@ -60178,7 +60378,8 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
     return true;
   }, [resolveIframePath, flashPickOp]);
 
-  const commitInspectorEdits = useCallback(async (onlyPath) => {
+  // `withAgent` false: the caller starts the agent itself (Save + agent).
+  const commitInspectorEdits = useCallback(async (onlyPath, withAgent = true) => {
     const snapshot = Array.from(pendingInspectorEdits.values()).filter(entry => !onlyPath || entry.path === onlyPath);
     if (!snapshot.length) return true;
     const completed = new Map();
@@ -60202,14 +60403,24 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
       _dispatchPendingDigest(next);
       return next;
     });
-    // Edits that could not be written into the markup stay replay ops: say so.
-    let held = 0;
+    // Edits that could not be written into the markup: say so. Those a
+    // script draws go to an agent at once, since they do not replay.
+    let held = 0, agent = 0;
+    const forAgent = [];
     for (const [path, saved] of completed) {
-      if (!_keepsEditsAsOps(path)) held += _heldEditCount((WovenEdit.state(saved.doc) || {}).source);
+      if (_keepsEditsAsOps(path)) continue;
+      const source = (WovenEdit.state(saved.doc) || {}).source;
+      const n = _agentEditCount(source);
+      held += _heldEditCount(source); agent += n;
+      if (n) forAgent.push({ path, html: source });
     }
-    flashPickOp(errors.length ? "error" : "done", errors.length ? errors.join("; ") : "Edits saved." + _heldEditsHint(held));
+    flashPickOp(errors.length ? "error" : "done", errors.length ? errors.join("; ") : "Edits saved." + _heldEditsHint(held, agent));
+    if (!errors.length && withAgent && forAgent.length && onStartChatWithPrompt) {
+      Promise.resolve(onStartChatWithPrompt(inspectorEditsAgentPrompt(_heldEditEntries(forAgent))))
+        .catch(error => flashPickOp("error", "Saved, but the agent could not start: " + (error.message || error)));
+    }
     return errors.length === 0;
-  }, [pendingInspectorEdits, flashPickOp, _dispatchPendingDigest]);
+  }, [pendingInspectorEdits, flashPickOp, _dispatchPendingDigest, onStartChatWithPrompt]);
   const revertInspectorEdits = useCallback(() => {
     const snapshot = Array.from(pendingInspectorEdits.values());
     if (snapshot.length === 0) return;
@@ -60247,7 +60458,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
     const onSaveAgent = async () => {
       const saved = Array.from(pendingInspectorEdits.values()).filter(entry => entry.path && (entry.ops || []).length);
       if (!saved.length) return;
-      if (!(await commitInspectorEdits())) return;
+      if (!(await commitInspectorEdits(undefined, false))) return;
       // The save wrote what it could into the markup. The agent gets only the
       // edits that are still replay ops.
       const entries = _heldEditEntries(saved.map(entry => ({ path: entry.path, html: (WovenEdit.state(entry.doc) || {}).source })));
@@ -60459,7 +60670,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
       // 1. Flush anything still staged so the draft file on disk is what the
       //    user is actually looking at. Save is idempotent when nothing is
       //    pending, so this costs nothing in the common case.
-      if (!await commitInspectorEdits(path)) return;
+      if (!await commitInspectorEdits(path, false)) return;
 
       const ifr = wfFindPickHost(draftId);
       const session = WovenEdit.state(ifr?.contentDocument);
@@ -60978,6 +61189,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
       if (ifr) stageInspectorEdit(ifr, doc, {
         type:     "insert",
         anchor:   anchorSel,
+        anchorMeta: _patchAnchorMeta(el, insKey),
         position: "after",
         html:     stampedHtml,
         key:      insKey,
@@ -76942,7 +77154,7 @@ function executeSelectionCommand(element, action, value = {}) {
         }
       });
       return { element: result.nodes[0], message: "Moved layer",
-        op: { type: "batch", ops: [remove, { type: "insert", anchor: result.anchor, position, html: result.nodes.map(n => n.outerHTML).join(""), key: result.key }] } };
+        op: { type: "batch", ops: [remove, { type: "insert", anchor: result.anchor, anchorMeta: _patchAnchorMeta(result.target, result.key), position, html: result.nodes.map(n => n.outerHTML).join(""), key: result.key }] } };
     } catch (error) { parent.insertBefore(el, next); throw error; }
   }
   if (action === "mode") {
@@ -77010,7 +77222,7 @@ function executeSelectionCommand(element, action, value = {}) {
     if (!clip) throw new Error("Copy an element first.");
     const anchor = elementPatchSelector(el);
     const result = WovenEdit.paste(el, clip, position, elementPatchSelector);
-    const op = { type: "insert", anchor: result.anchor || anchor, position, html: result.html, key: result.key };
+    const op = { type: "insert", anchor: result.anchor || anchor, anchorMeta: _patchAnchorMeta(result.target, result.key), position, html: result.html, key: result.key };
     return { element: result.nodes[0], op };
   }
   if (action === "make-component" || action.endsWith("component")) {
@@ -77888,7 +78100,8 @@ function ZoomOverlay({ filePath, branch, sourceNode, data, setData, onClose, onR
 
   // ─── Save (commit to disk) ───────────────────────────────────────────
   const [heldCount, setHeldCount] = useState(0);
-  const saveToDisk = useCallback(async () => {
+  // `withAgent` false: the caller starts the agent itself (Save + agent).
+  const saveToDisk = useCallback(async (withAgent = true) => {
     if (!dirty) return;
     const doc = docRef.current; if (!doc) return;
     setBusy(true);
@@ -77920,11 +78133,18 @@ function ZoomOverlay({ filePath, branch, sourceNode, data, setData, onClose, onR
       }
       setDirty(WovenEdit.state(doc)?.dirty || nestedDirtyPathsRef.current.size > 0);
       // Edits that could not be written into the markup stay replay ops.
-      const held = _keepsEditsAsOps(filePath) ? 0 : _heldEditCount((WovenEdit.state(doc) || {}).source);
+      const savedSource = (WovenEdit.state(doc) || {}).source;
+      const held = _keepsEditsAsOps(filePath) ? 0 : _heldEditCount(savedSource);
+      const agent = _keepsEditsAsOps(filePath) ? 0 : _agentEditCount(savedSource);
       setHeldCount(held);
       showToast(nestedDirtyPathsRef.current.size > 0
         ? "Some imported edits remain unsaved. Check their save errors."
-        : "Saved " + refreshedPaths.length + " file" + (refreshedPaths.length === 1 ? "" : "s") + "." + _heldEditsHint(held));
+        : "Saved " + refreshedPaths.length + " file" + (refreshedPaths.length === 1 ? "" : "s") + "." + _heldEditsHint(held, agent));
+      // Edits a script draws do not replay: an agent writes them now.
+      if (withAgent === true && agent && !nestedDirtyPathsRef.current.size && onStartChatWithPrompt) {
+        Promise.resolve(onStartChatWithPrompt(inspectorEditsAgentPrompt(_heldEditEntries([{ path: filePath, html: savedSource }])), { prototype: branch }))
+          .catch(err => showToast("Saved, but the agent could not start: " + (err.message || err)));
+      }
       // Intentional immediate refresh: other surfaces rendering this file
       // (viewer tab, canvas node iframe) pick up the saved bytes NOW -
       // harmless while the zoom overlay covers them.
@@ -77948,7 +78168,7 @@ function ZoomOverlay({ filePath, branch, sourceNode, data, setData, onClose, onR
     } catch (err) {
       showToast("Save failed: " + (err.message || err));
     } finally { setBusy(false); }
-  }, [dirty, filePath, showToast, opHistory, historyIdx]);
+  }, [dirty, filePath, showToast, opHistory, historyIdx, onStartChatWithPrompt, branch]);
 
   // ─── Discard (revert in-memory mutations back to disk state) ─────────
   const discardChanges = useCallback(async () => {
@@ -78017,7 +78237,7 @@ function ZoomOverlay({ filePath, branch, sourceNode, data, setData, onClose, onR
       states.push(state);
     }
     if (!states.length) return;
-    await saveToDisk();
+    await saveToDisk(false);
     // A failed save leaves the session dirty; saveToDisk's toast says why.
     if (WovenEdit.state(docRef.current)?.dirty || nestedDirtyPathsRef.current.size) return;
     // The save wrote what it could into the markup. The agent gets only the
@@ -78315,7 +78535,7 @@ function ZoomOverlay({ filePath, branch, sourceNode, data, setData, onClose, onR
     const stampedMarkup = stampTmp.innerHTML;
     let op = null;
     if (isReplace) {
-      op = { type: "replace", selector: elementPatchSelector(el), html: stampedMarkup, key: opKey };
+      op = { type: "replace", selector: elementPatchSelector(el), ..._patchTargetMeta(el), html: stampedMarkup, key: opKey };
       try {
         const mIns = el.getAttribute("data-th-ins");
         const mDup = el.getAttribute("data-th-clone-of");
@@ -78328,6 +78548,7 @@ function ZoomOverlay({ filePath, branch, sourceNode, data, setData, onClose, onR
       op = {
         type:     "insert",
         anchor:   elementPatchSelector(el),
+        anchorMeta: _patchAnchorMeta(el),
         position: pos === "beforebegin" ? "before" : "after",
         html:     stampedMarkup,
         key:      opKey,

@@ -41,7 +41,7 @@ const PAGE = [
   try {
     const page = await browser.newPage();
     await page.setContent('<!doctype html><title>t</title>');
-    await page.addScriptTag({ content: hashCode + '\n' + patchCode + '\nwindow.T = { _injectInspectorPatch, _extractPatchOps, _mergePatchOps, _heldEditCount, _keepsEditsAsOps, _bakePatchOps, _editShows, _extractWrittenLog, _stripEditBlocks };' });
+    await page.addScriptTag({ content: hashCode + '\n' + patchCode + '\nwindow._heldEditsHint = _heldEditsHint; window.T = { _injectInspectorPatch, _extractPatchOps, _mergePatchOps, _heldEditCount, _keepsEditsAsOps, _bakePatchOps, _editShows, _extractWrittenLog, _stripEditBlocks };' });
     const save = (html, ops, opts) => page.evaluate(([h, o, x]) => {
       const out = T._injectInspectorPatch(h, o, undefined, x);
       return { html: out, held: T._extractPatchOps(out) };
@@ -103,8 +103,13 @@ const PAGE = [
       const afterMove = await save(PAGE, [insert, text]);
       assert.deepEqual(afterMove.held.map(o => o.type), ['insert', 'text'], 'an edit recorded after a kept move is kept');
       assert.ok(afterMove.html.includes('<h1 class="title">Orders</h1>'));
-      const delAfterHeld = await save(PAGE, [late, del, text]);
-      assert.deepEqual(delAfterHeld.held.map(o => o.type), ['text', 'delete', 'text'], 'a delete after a kept edit is kept, and so is what follows');
+      const lateStyle = { type: 'style', selector: 'main#app > p.late', fp: fp('p', 'late', 'Rendered late'), styles: { color: 'green' } };
+      const delAfterHeld = await save(PAGE, [lateStyle, del, text]);
+      assert.deepEqual(delAfterHeld.held.map(o => [o.type, !!o.agent]), [['style', false], ['delete', true], ['text', true]], 'a delete after a replayed edit is kept for the agent, and so is what follows');
+      // An edit kept for the agent never runs, so it does not hold back a delete.
+      const delAfterAgent = await save(PAGE, [late, del, text]);
+      assert.deepEqual(delAfterAgent.held.map(o => o.type), ['text']);
+      assert.ok(!delAfterAgent.html.includes('class="banner"') && delAfterAgent.html.includes('<h1 class="title">Invoices</h1>'));
       const delClean = await save(PAGE, [text, del]);
       assert.equal(delClean.held.length, 0);
       assert.ok(!delClean.html.includes('class="banner"') && delClean.html.includes('<h1 class="title">Invoices</h1>'), 'a delete after written edits is written');
@@ -213,7 +218,8 @@ const PAGE = [
         const out = T._injectInspectorPatch(h, o, undefined, { replay: new Set(keys.slice(0, 1)) });
         return { html: out, held: T._extractPatchOps(out) };
       }, [PAGE, ops, shows.keys]);
-      assert.deepEqual(r.held.map(o => [o.type, o.replay]), [['text', true], ['delete', undefined]], 'the undone edit is replayed, and the delete after it too');
+      assert.deepEqual(r.held.map(o => [o.type, o.replay, o.agent]), [['text', true, true]], 'the undone text edit goes to the agent; it does not hold back the delete after it');
+      assert.ok(!r.html.includes('class="banner"'));
       assert.ok(r.html.includes('<h1 class="title">Orders</h1>') && r.html.includes('style="color: blue;"'));
     }
 
@@ -238,7 +244,9 @@ const PAGE = [
         { type: 'insert', anchor: card2, position: 'before', key: 'k1', html: '<div class="row alt" data-th-ins="k1"><a class="link" href="#a">Forgot password?</a><a class="link" href="#b">Forgot ID?</a></div>' },
         { type: 'delete', selector: card2, fp: fp('div', 'card entry'), parent: '#v > div.wrap' },
       ];
-      const r = await save(MOVE, ops);
+      // A copy (a detached frame's page) replays structural edits; a real
+      // page hands them to the agent (section 16).
+      const r = await save(MOVE, ops, { log: true });
       assert.equal(r.held.length, 3, 'all three replay (the first is marked replay)');
       const live = await browser.newPage();
       await live.setContent(r.html);
@@ -267,8 +275,10 @@ const PAGE = [
       // A held insert keeps every later edit a replay op.
       const hold = { type: 'insert', anchor: 'h1.title', position: 'after', html: '<p data-th-ins="kb" data-woven-id="wb">note</p>', key: 'kb' };
       const poke = async () => { for (let i = 0; i < 3; i++) { document.body.appendChild(document.createElement('i')); await new Promise(r => setTimeout(r, 30)); } };
+      // Replay behaviour: a copy replays every held edit (a real page hands
+      // structural ones to the agent, section 16).
       const shown = async (html, ops, act) => {
-        const r = await save(html, ops);
+        const r = await save(html, ops, { log: true });
         const live = await browser.newPage();
         await live.setContent(r.html);
         await live.waitForTimeout(100);
@@ -368,7 +378,7 @@ const PAGE = [
       let r = await save(PAGE, [{ type: 'text', selector: 'main#app > div.banner', fp: banner, was: 'Notice read this', text: 'Notice read this' }]);
       assert.equal(r.html, PAGE, 'an edit that changes nothing leaves the file as it was');
       // Plain text on an element with children: not written, and not replayed.
-      r = await save(PAGE, [{ type: 'text', selector: 'main#app > div.banner', fp: banner, was: 'Notice read this', text: 'Flat' }]);
+      r = await save(PAGE, [{ type: 'text', selector: 'main#app > div.banner', fp: banner, was: 'Notice read this', text: 'Flat' }], { log: true });
       assert.ok(r.html.includes('<div class="banner"><b>Notice</b> read this</div>'), 'the children stay in the file');
       assert.deepEqual(await kids(r.html), { b: true, text: 'Notice read this', rows: 2 }, 'and on the running page');
       // Text beside a child element is saved with its markup.
@@ -376,7 +386,7 @@ const PAGE = [
       r = await save(PAGE, [mixed]);
       assert.equal(r.held.length, 0);
       assert.ok(r.html.includes('<div class="banner"><b>Notice</b> read that</div>'), 'the markup is written with the new text');
-      r = await save(PAGE, [{ ...mixed, replay: true }]);
+      r = await save(PAGE, [{ ...mixed, replay: true }], { log: true });
       assert.equal(r.held.length, 1);
       assert.deepEqual(await kids(r.html), { b: true, text: 'Notice read that', rows: 2 }, 'a replayed one keeps the child too');
     }
@@ -387,13 +397,82 @@ const PAGE = [
       const SVGT = '<!doctype html><html><head><title>t</title></head><body><main><svg class="ic" width="20" height="20"><circle class="dot" cx="5" cy="5" r="4"/></svg><table class="t"><tbody><tr class="r"><td class="c">A</td><td class="c">B</td></tr></tbody></table></main></body></html>';
       const r = await save(SVGT, [
         { type: 'insert', anchor: 'main > svg.ic > circle.dot', position: 'after', html: '<rect data-th-ins="k1" width="4" height="4"></rect>', key: 'k1' },
-        { type: 'replace', selector: 'main > table.t > tbody > tr.r > :nth-child(1 of td.c)', fp: fp('td', 'c', 'A'), key: 'k3', html: '<td class="c" data-th-rep="k3">New</td>' },
-      ]);
+        { type: 'replace', selector: 'main > table.t > tbody > tr.r > :nth-child(1 of td.c)', fp: fp('td', 'c', 'A'), key: 'k3', html: '<td class="c" data-th-rep="k3">New</td>', replay: true },
+      ], { log: true });
       const live = await browser.newPage();
       await live.setContent(r.html); await live.waitForTimeout(100);
       const got = await live.evaluate(() => ({ rect: document.querySelector('svg rect')?.namespaceURI, cells: [...document.querySelectorAll('td')].map(n => n.textContent).join(',') }));
       await live.close();
       assert.deepEqual(got, { rect: 'http://www.w3.org/2000/svg', cells: 'New,B' });
+    }
+
+    // 16. A real page: an insert, a replace and a move whose elements the
+    //     source holds are written into the markup. One whose target a script
+    //     draws is kept for the agent and never runs on load.
+    {
+      const P = '<!doctype html><html><head><title>t</title></head><body><main id="m"><div class="card"><h3>Card 1</h3></div><div class="card"><h3>Card 2</h3></div><div class="card"><h3>Card 3</h3></div><svg class="ic" width="20" height="20"><circle class="dot" cx="5" cy="5" r="4"/></svg><table class="t"><tbody><tr class="r"><td class="c">A</td></tr></tbody></table></main><script>var d=document.createElement("ul");d.className="drawn";d.innerHTML="<li class=it>One</li><li class=it>Two</li>";document.body.append(d);</script></body></html>';
+      const C = i => '#m > :nth-child(' + i + ' of div.card)';
+      const card = i => ({ fp: fp('div', 'card', 'Card'), parent: '#m' , x: undefined, ...{ fp: { tag: 'div', cls: 'card', text: 'Card', x: 'Card ' + i } } });
+      const r = await save(P, [
+        { type: 'insert', anchor: C(1), anchorMeta: card(1), position: 'after', key: 'k1', html: '<div class="card" data-th-ins="k1" data-woven-id="w1"><h3>New</h3></div>' },
+        { type: 'reorder', selector: C(4), ...card(3), anchor: C(1), anchorMeta: card(1), position: 'before', key: 'kr' },
+        { type: 'replace', selector: C(3), ...card(2), key: 'k2', html: '<section class="card" data-th-rep="k2">Swapped</section>' },
+        { type: 'insert', anchor: '#m > svg.ic > circle.dot', anchorMeta: { fp: { tag: 'circle' }, parent: '#m > svg.ic' }, position: 'after', key: 'k3', html: '<rect data-th-ins="k3" width="4" height="4"></rect>' },
+        { type: 'insert', anchor: '#m > table.t > tbody > tr.r', anchorMeta: { fp: { tag: 'tr', cls: 'r', text: 'A', x: 'A' }, parent: '#m > table.t > tbody' }, position: 'after', key: 'k4', html: '<tr data-th-ins="k4"><td>B</td></tr>' },
+        { type: 'delete', selector: 'ul.drawn > :nth-child(1 of li.it)', fp: { tag: 'li', cls: 'it', text: 'One', x: 'One' }, parent: 'ul.drawn', key: 'd1' },
+      ]);
+      assert.deepEqual(r.held.map(o => [o.type, o.agent]), [['delete', true]], 'only the edit on what the script draws is held, for the agent');
+      assert.ok(r.html.includes('<main id="m"><div class="card"><h3>Card 3</h3></div><div class="card"><h3>Card 1</h3></div><div class="card" data-th-ins="k1" data-woven-id="w1"><h3>New</h3></div><section class="card" data-th-rep="k2">Swapped</section>'), 'insert, move and replace are in the markup');
+      assert.ok(r.html.includes('<circle class="dot" cx="5" cy="5" r="4"/><rect data-th-ins="k3" width="4" height="4"></rect>') && r.html.includes('</tr><tr data-th-ins="k4"><td>B</td></tr>'));
+      const live = await browser.newPage();
+      await live.setContent(r.html); await live.waitForTimeout(150);
+      const got = await live.evaluate(() => ({ items: [...document.querySelectorAll('ul.drawn li')].map(n => n.textContent).join(','), rect: document.querySelector('svg rect').namespaceURI.endsWith('svg') }));
+      await live.close();
+      assert.deepEqual(got, { items: 'One,Two', rect: true }, 'the held delete does not run on load');
+
+      // What the running page must show for each written edit.
+      const shows = await page.evaluate(([h, o]) => {
+        const baked = T._bakePatchOps(h, o);
+        const parse = x => new DOMParser().parseFromString(x, 'text/html');
+        return { kept: baked.written.map(w => T._editShows(parse(baked.html), w)), undone: baked.written.map(w => T._editShows(parse(h), w)) };
+      }, [P, [
+        { type: 'insert', anchor: C(1), anchorMeta: card(1), position: 'after', key: 'k1', html: '<div class="card" data-th-ins="k1"><h3>New</h3></div>' },
+        { type: 'reorder', selector: C(3), ...card(3), anchor: C(1), anchorMeta: card(1), position: 'before', key: 'kr' },
+      ]]);
+      assert.deepEqual(shows, { kept: [true, true], undone: [false, false] });
+
+      // An insert that cannot be written still replays, and so does an edit
+      // on what it created: that element is Woven's, not the script's.
+      const own = await save(P, [
+        { type: 'insert', anchor: 'ul.drawn > :nth-child(1 of li.it)', anchorMeta: { fp: { tag: 'li', cls: 'it', text: 'One', x: 'One' }, parent: 'ul.drawn' }, position: 'after', key: 'k9', html: '<li class="it" data-th-ins="k9" data-woven-id="w9">Mine</li>' },
+        { type: 'text', selector: '[data-woven-id="w9"]', id: 'w9', fp: { tag: 'li', cls: 'it', text: 'Mine', x: 'Mine' }, m: { a: 'data-th-ins', v: 'k9' }, was: 'Mine', text: 'Ours' },
+      ]);
+      assert.deepEqual(own.held.map(o => [o.type, !!o.agent]), [['insert', false], ['text', false]]);
+      const ownLive = await browser.newPage();
+      await ownLive.setContent(own.html); await ownLive.waitForTimeout(150);
+      assert.equal(await ownLive.evaluate(() => [...document.querySelectorAll('ul.drawn li')].map(n => n.textContent).join(',')), 'One,Ours,Two');
+      await ownLive.close();
+
+      // A save that leaves agent edits says so.
+      const hint = await page.evaluate(() => _heldEditsHint(3, 2));
+      assert.ok(/2 edits go to an agent/.test(hint) && /1 edit replays/.test(hint));
+      // The next save recomputes the flag: a held op that can now be written is.
+      const again = await save(r.html, []);
+      assert.deepEqual(again.held.map(o => [o.type, o.agent]), [['delete', true]]);
+    }
+
+    // 17. A slide made active on load: the selector names another slide. The
+    //     exact text finds the one the user edited, in the file and on load.
+    {
+      const P = '<!doctype html><html><head><title>t</title></head><body><main><div class="slide">Slide 1</div><div class="slide">Slide 2</div><div class="slide">Slide 3</div></main><script>document.querySelector(".slide").classList.add("is-active");</script></body></html>';
+      const op = { type: 'style', selector: 'main > div.slide.is-active', fp: { tag: 'div', cls: 'is-active slide', text: 'Slide', x: 'Slide 3' }, parent: 'main', styles: { backgroundColor: 'red' } };
+      const w = await save(P, [op]);
+      assert.ok(w.html.includes('<div class="slide" style="background-color: red;">Slide 3</div>'), 'written on slide 3');
+      const r = await save(P, [{ ...op, replay: true }]);
+      const live = await browser.newPage();
+      await live.setContent(r.html); await live.waitForTimeout(100);
+      assert.deepEqual(await live.$$eval('main > div', ns => ns.map(n => n.style.backgroundColor)), ['', '', 'red'], 'replayed on slide 3');
+      await live.close();
     }
 
     console.log('edit write-back: ok');

@@ -240,7 +240,33 @@ text is written or replayed only on an element with no child elements, or on a
 component part. A text edit that leaves the text as it was is dropped at save.
 
 The write into the markup uses the exact text too: where the selector names a
-lookalike in the source, only the element with that text is written to.
+lookalike in the source, only the element with that text is written to. The
+replay does the same when the selector names another element than the one
+edited (a slide a script made active on load, a lookalike it added first).
+
+### Written, replayed or handed to the agent
+
+A save sorts each edit by what drew its target:
+
+- **Plain markup in the file.** Style, text, delete, insert, replace and move
+  are written into the markup (`_bakeOne`, `_bakeMove`): a byte splice proven
+  by a parse, then the running-page check. An insert finds its anchor by the
+  fingerprint it recorded (`anchorMeta`), or by an HTML id or `data-woven-id`.
+  A structural edit is written only when no earlier edit replays on load.
+- **Drawn by a script** (React, a render function, data.js, a design-system
+  runtime). A delete, replace, move or text edit is kept in the block with
+  `agent: true` and does not run on load: a delete of a node React owns
+  crashes the app, and a replayed text freezes what the script updates. The
+  save starts an agent with them at once (`_agentEditCount`); the page shows
+  them once the agent writes them into the source.
+- **Still replayed:** style, attribute, stylesheet and script edits; inserts
+  (they only add a node the script never knew); and any edit on an element the
+  file holds by identity or that a held insert created, since no script owns
+  it.
+
+A copy (a detached frame, a draft) replays every held edit: Apply carries them
+to the original, where the same sorting runs. Without a browser to parse the
+page (`_bakePatchOps` did not run), every held edit replays.
 
 ### Frames while the editor writes
 
