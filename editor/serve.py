@@ -7152,6 +7152,131 @@ def _list_projects() -> list:
     return out
 
 
+# ── background trash purge ──────────────────────────────────────────────────
+# A permanent delete of a big trashed project (a .git, node_modules, media)
+# can take minutes in rmtree, and the browser call that waited on it left a
+# half-deleted entry behind when the window closed: the list showed fewer
+# items, and a second delete failed on what the first one was still removing.
+# Purge now renames each entry to a hidden ".purging-<name>" folder (one
+# rename, instant, the list skips dot names) and a daemon thread does the
+# slow part: it works out which browser storage items only that code named,
+# then removes the folder. A ".purging-" folder left by a daemon restart is
+# picked up again by the next list or purge. Storage items to drop wait in
+# .trash/.storage-drops.json until a browser takes them (GET /__projects/trash).
+_TRASH_PURGE_PREFIX = ".purging-"
+_TRASH_DROPS_FILE = ".storage-drops.json"
+_TRASH_PURGE_LOCK = threading.Lock()
+_TRASH_PURGE_ACTIVE: set = set()   # .purging-<name> paths a thread owns
+_TRASH_SIZE_CACHE: dict = {}       # trash entry path -> (mtime, sizeBytes)
+
+
+def _trash_drops_add(trash: str, keys) -> None:
+    keys = [k for k in (keys or []) if isinstance(k, str) and k]
+    if not keys:
+        return
+    path = os.path.join(trash, _TRASH_DROPS_FILE)
+    with _TRASH_PURGE_LOCK:
+        cur = _read_json_dict(path, {}).get("keys") or []
+        merged = list(dict.fromkeys(list(cur) + keys))
+        tmp = path + ".tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"keys": merged}, f)
+            os.replace(tmp, path)
+        except OSError:
+            pass
+
+
+def _trash_drops_take(trash: str, done=None) -> list:
+    """The storage items waiting to be dropped. With `done`, forget those."""
+    path = os.path.join(trash, _TRASH_DROPS_FILE)
+    with _TRASH_PURGE_LOCK:
+        cur = _read_json_dict(path, {}).get("keys") or []
+        if done is None:
+            return list(cur)
+        gone = set(done)
+        left = [k for k in cur if k not in gone]
+        try:
+            if left:
+                tmp = path + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump({"keys": left}, f)
+                os.replace(tmp, path)
+            elif os.path.exists(path):
+                os.remove(path)
+        except OSError:
+            pass
+        return left
+
+
+def _trash_purge_worker(trash: str, paths: list, keys: list) -> None:
+    try:
+        if keys:
+            try:
+                trashed: set = set()
+                for p in paths:
+                    if os.path.isdir(p):
+                        trashed |= _storage_project_names(p)
+                if trashed:
+                    kept: set = set()
+                    for root in (EDITOR_DIR, os.path.join(WORKSPACE_DIR or "", "design-systems")):
+                        if root and os.path.isdir(root):
+                            kept |= _storage_names_in(root)
+                    for proj in _list_projects():
+                        if proj.get("path"):
+                            kept |= _storage_project_names(proj["path"])
+                    _trash_drops_add(trash, [k for k in keys
+                                             if _storage_named(k, trashed) and not _storage_named(k, kept)])
+            except Exception as e:
+                print("[trash] storage scan failed: %s: %s" % (type(e).__name__, e), file=sys.stderr)
+        for p in paths:
+            try:
+                shutil.rmtree(p)
+            except FileNotFoundError:
+                pass
+            except OSError as e:
+                # Read-only bits (git packs) are the usual cause: make them
+                # writable and try once more.
+                def _chmod_retry(fn, path, _exc):
+                    try:
+                        os.chmod(path, 0o700)
+                        fn(path)
+                    except OSError:
+                        pass
+                try:
+                    shutil.rmtree(p, onerror=_chmod_retry)
+                except OSError:
+                    print("[trash] purge of %s failed: %s" % (p, e), file=sys.stderr)
+    finally:
+        with _TRASH_PURGE_LOCK:
+            for p in paths:
+                _TRASH_PURGE_ACTIVE.discard(p)
+
+
+def _trash_purge_start(trash: str, paths: list, keys=None) -> None:
+    with _TRASH_PURGE_LOCK:
+        paths = [p for p in paths if p not in _TRASH_PURGE_ACTIVE]
+        _TRASH_PURGE_ACTIVE.update(paths)
+    if paths:
+        threading.Thread(target=_trash_purge_worker, args=(trash, paths, list(keys or [])),
+                         name="trash-purge", daemon=True).start()
+
+
+def _trash_purge_pending(trash: str) -> int:
+    """Count the .purging- folders still on disk, and restart a thread for
+    any no thread owns (the daemon restarted mid-purge)."""
+    trash = os.path.realpath(trash)
+    try:
+        left = [os.path.join(trash, n) for n in os.listdir(trash) if n.startswith(_TRASH_PURGE_PREFIX)]
+    except OSError:
+        return 0
+    with _TRASH_PURGE_LOCK:
+        orphans = [p for p in left if p not in _TRASH_PURGE_ACTIVE]
+    if orphans:
+        _trash_purge_start(trash, orphans)
+    return len(left)
+
+
 # ── browser storage of trashed projects ─────────────────────────────────────
 # The editor and every project page are served from this one address, so the
 # browser keeps ONE localStorage for all of them, and a project going to the
@@ -19127,6 +19252,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                 return self._project_trash_purge(qs)
             if parsed.path == "/__projects/trash/storage":
                 return self._project_trash_storage(qs)
+            if parsed.path == "/__projects/trash/storage-done":
+                return self._project_trash_storage_done(qs)
             if parsed.path == "/__projects/trash/restore":
                 return self._project_trash_restore(qs)
             if parsed.path == "/__projects/duplicate":
@@ -38130,15 +38257,42 @@ class H(http.server.SimpleHTTPRequestHandler):
                     "projectId": pid,
                     "label": label,
                     "deletedAt": _dt.datetime.fromtimestamp(mtime).isoformat() if mtime else None,
-                    "sizeBytes": self._dir_size_bytes(full),
+                    "sizeBytes": self._trash_entry_size(full, mtime),
                 })
         items.sort(key=lambda it: it.get("deletedAt") or "", reverse=True)
-        return self._reply(200, {"items": items})
+        pending = _trash_purge_pending(trash) if trash and os.path.isdir(trash) else 0
+        drops = _trash_drops_take(trash) if trash and os.path.isdir(trash) else []
+        return self._reply(200, {"items": items, "purging": pending, "storageDrops": drops})
 
-    # POST /__projects/trash/purge  body: { names: [<trash-folder-name>, ...] }
+    # A trash entry does not change once it is there, so its size (a full walk,
+    # slow on a big project) is measured once per entry.
+    def _trash_entry_size(self, full, mtime):
+        hit = _TRASH_SIZE_CACHE.get(full)
+        if hit and hit[0] == mtime:
+            return hit[1]
+        size = self._dir_size_bytes(full)
+        _TRASH_SIZE_CACHE[full] = (mtime, size)
+        return size
+
+    # POST /__projects/trash/storage-done  body: { keys: [...] }
+    # The browser removed these storage items: stop handing them out.
+    def _project_trash_storage_done(self, qs):
+        trash = self._trash_dir()
+        if not trash or not os.path.isdir(trash):
+            return self._reply(200, {"ok": True})
+        body = self._read_json_body()
+        keys = [k for k in (body.get("keys") or []) if isinstance(k, str)]
+        left = _trash_drops_take(trash, done=keys)
+        return self._reply(200, {"ok": True, "left": len(left)})
+
+    # POST /__projects/trash/purge  body: { names: [<trash-folder-name>, ...],
+    #   keys: [<the browser's localStorage item names>] (optional) }
     # Permanently removes the named trash entries. Each name must be a direct
     # child of the trash dir (validated + path-confined) - no traversal, never
-    # touches a live project.
+    # touches a live project. Answers at once: each entry is renamed out of the
+    # list and a background thread deletes it (see _trash_purge_worker), so
+    # closing the window mid-delete breaks nothing. A name already gone counts
+    # as removed: a repeated delete is not a failure.
     def _project_trash_purge(self, qs):
         if not WORKSPACE_DIR:
             return self._reply(400, {"error": "workspace mode not enabled"})
@@ -38151,24 +38305,40 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self._reply(400, {"error": "names must be a non-empty list"})
         name_ok = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
         trash_real = os.path.realpath(trash)
-        removed, errors = [], []
+        removed, errors, moved = [], [], []
         for raw in names:
             name = str(raw or "").strip()
             if not name or "/" in name or "\\" in name or not name_ok.match(name):
                 errors.append({"name": name, "error": "invalid name"})
                 continue
             target = os.path.join(trash, name)
+            if not os.path.lexists(target):
+                # Gone already (an earlier purge of it finished or is running).
+                removed.append(name)
+                continue
             # Confine: the resolved path must sit DIRECTLY under the trash dir.
             real = os.path.realpath(target)
             if os.path.dirname(real) != trash_real or not os.path.isdir(real):
                 errors.append({"name": name, "error": "not a trash entry"})
                 continue
+            hidden = os.path.join(trash_real, _TRASH_PURGE_PREFIX + name)
+            if os.path.lexists(hidden):
+                hidden = os.path.join(trash_real, "%s%s-%d" % (_TRASH_PURGE_PREFIX, name, int(time.time() * 1000)))
             try:
-                shutil.rmtree(real)
+                os.rename(real, hidden)
+            except FileNotFoundError:
                 removed.append(name)
+                continue
             except OSError as e:
                 errors.append({"name": name, "error": "%s: %s" % (type(e).__name__, e)})
-        return self._reply(200, {"ok": True, "removed": removed, "errors": errors})
+                continue
+            _TRASH_SIZE_CACHE.pop(target, None)
+            moved.append(hidden)
+            removed.append(name)
+        keys = [k for k in (body.get("keys") or []) if isinstance(k, str) and k]
+        _trash_purge_start(trash_real, moved, keys)
+        return self._reply(200, {"ok": True, "removed": removed, "errors": errors,
+                                 "background": len(moved)})
 
     # POST /__projects/trash/storage  body: { names: [<trash-folder-name>],
     # keys: [<the browser's localStorage item names>] }

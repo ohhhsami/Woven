@@ -36466,15 +36466,40 @@ function ProjectsHousekeeping({ onClose, onChanged }) {
   const [err, setErr] = useState(null);
   const [purging, setPurging] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const [bgCount, setBgCount] = useState(0);         // entries the daemon is still deleting
 
-  const load = useCallback(() => {
-    setItems(null); setErr(null); setSel(new Set());
+  // The daemon deletes in the background (POST purge answers at once), so the
+  // window can close mid-delete. It also hands back the browser storage items
+  // only the deleted projects' code named; drop them here and say so.
+  const applyDrops = (keys) => {
+    if (!keys || !keys.length) return;
+    for (const k of keys) { try { localStorage.removeItem(k); } catch {} }
+    fetch("/__projects/trash/storage-done", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ keys }),
+    }).catch(() => {});
+  };
+  const load = useCallback((quiet) => {
+    if (!quiet) { setItems(null); setErr(null); setSel(new Set()); }
     fetch("/__projects/trash")
       .then(r => r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status)))
-      .then(j => setItems(j.items || []))
-      .catch(e => { setErr(e.message || String(e)); setItems([]); });
+      .then(j => {
+        const next = j.items || [];
+        setItems(next);
+        setBgCount(j.purging || 0);
+        applyDrops(j.storageDrops);
+        if (quiet) setSel(s => new Set([...s].filter(n => next.some(it => it.name === n))));
+      })
+      .catch(e => { if (!quiet) { setErr(e.message || String(e)); setItems([]); } });
   }, []);
   useEffect(() => { load(); }, [load]);
+  // While the daemon is still deleting, check back so the count clears and
+  // the storage items it finds get dropped.
+  useEffect(() => {
+    if (!bgCount) return;
+    const t = setTimeout(() => load(true), 3000);
+    return () => clearTimeout(t);
+  }, [bgCount, load]);
 
   const fmtSize = (b) => {
     if (!b) return "0 B";
@@ -36502,31 +36527,21 @@ function ProjectsHousekeeping({ onClose, onChanged }) {
     setPurging(true); setErr(null);
     // The editor and every project page share this address's localStorage,
     // so a project's pages leave what they saved there after the project is
-    // gone. Only the trashed code says which items those are, so the daemon
-    // reads it BEFORE the purge takes it away, and the items no active
-    // project or the editor uses go first. An older daemon without the
-    // endpoint answers 404 and the purge carries on as before.
-    try {
-      const keys = [];
-      for (let i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i));
-      const r = await fetch("/__projects/trash/storage", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ names, keys }),
-      });
-      const j = r.ok ? await r.json() : {};
-      for (const k of j.drop || []) { try { localStorage.removeItem(k); } catch {} }
-    } catch {}
+    // gone. The purge carries the browser's item names; the daemon works out
+    // in the background which ones only the purged code named, and the list
+    // hands them back to drop (applyDrops).
+    const keys = [];
+    try { for (let i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i)); } catch {}
     try {
       const r = await fetch("/__projects/trash/purge", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ names }),
+        body: JSON.stringify({ names, keys }),
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
       load();
-      if ((j.errors || []).length) setErr(`${j.errors.length} entr${j.errors.length > 1 ? "ies" : "y"} couldn't be deleted.`);
+      if ((j.errors || []).length) setErr(`${j.errors.length} entr${j.errors.length > 1 ? "ies" : "y"} couldn't be deleted: ${j.errors[0].error}`);
     } catch (e) {
       setErr(e.message || String(e));
     } finally {
@@ -36572,6 +36587,7 @@ function ProjectsHousekeeping({ onClose, onChanged }) {
         <div className="newproj-card-body hk-body">
           <p className="hk-intro">Deleted projects are moved to <code>.trash/</code> and kept until you remove them here. Restore puts a project back on the landing page; permanent delete also clears what its pages saved in this browser, and cannot be undone.</p>
           ${err && html`<div className="shares-error-banner">${err}</div>`}
+          ${bgCount > 0 && html`<p className="hk-intro">Deleting ${bgCount} project${bgCount > 1 ? "s" : ""} in the background. You can close this window.</p>`}
           ${items === null
             ? html`<div className="runs-empty">Loading…</div>`
             : list.length === 0
