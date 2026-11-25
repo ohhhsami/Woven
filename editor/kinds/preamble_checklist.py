@@ -260,6 +260,7 @@ BLOCKS = {
     "Image → 3D": "three_d",
     "Text/Image → 3D WORLD as a Gaussian splat": "three_d",
     "The generated `.glb` carries a full PBR material set": "three_d",
+    "Blender-built 3D models": "three_d",
     "Animated sprite sheets": "sprite",
     "Pose / restyle a subject while keeping its identity": "same_subject",
     "Raster 9-slice game chrome": "game_chrome",

@@ -85,14 +85,8 @@ returns a textured PBR `.glb`.
   `InstancedMesh` when the brief wants a field of them.
 - If Meshy is NOT wired: build the hero from three.js primitives/CSG +
   §2 textures. Do not block the whole piece on a missing provider.
-- When headless Blender is installed (`python3 "$TH_PROTOCOL_ROOT/editor/blender_lane.py" status`
-  reports `"installed": true`; reference: `docs/features/blender-lane.md`):
-  a mesh over the 30k budget shrinks with
-  `blender_lane.py optimize <in.glb> --out <out.glb> --opt targetTriangles=30000`,
-  and a hero mesh no provider can supply can be modelled by a bpy script with
-  `blender_lane.py build <script.py> --out <out.glb> --preview <stem>` (check the
-  five preview views through a visual-verifier before loading it). Leave `draco`
-  off unless the scene wires a `DRACOLoader`.
+- A Meshy mesh over the 30k budget shrinks with headless Blender when it is
+  installed (§1.6): `blender_lane.py optimize <in.glb> --out <out.glb> --opt targetTriangles=30000`.
 
 ### 1.4 `three.js-webgpu` - WebGPURenderer + TSL (the high-fidelity escalation)
 
@@ -216,6 +210,81 @@ large (budget the loading veil; ~200-500k splats is the mobile ceiling). DOM/UI
 sits over the canvas with the usual z / pointer-events rules (§1.0 contract).
 No-WebGL / reduced-motion fallback: the `.world.json` thumbnail or pano as a
 static poster.
+
+### 1.6 `three.js + Blender-built glTF` - a mesh modelled by script
+
+**When:** the brief needs a SPECIFIC modelled object that is geometric rather
+than organic (a product, a vessel, furniture, a tool, a logo or lettering in
+depth, an architectural piece) and that would read as stacked boxes and
+cylinders if assembled from three.js primitives. three.js can lathe, extrude
+and sweep; what it cannot do cheaply is bevel edges, subdivide to a smooth
+form, cut booleans, or make separate parts meet cleanly. Those are one
+modifier each in Blender.
+It costs no provider credit, the result is deterministic, and the script stays
+editable. Prefer §1.3 (Meshy) for organic, sculpted or painted subjects
+(creatures, characters, food): a script will not sculpt those well, and a
+generated mesh arrives with baked textures.
+
+**The gate:** headless Blender must be installed. Check `localTools.blender`
+in `GET /__capabilities`, the "Blender" line of the preamble's local tool list,
+or `python3 "$TH_PROTOCOL_ROOT/editor/blender_lane.py" status`. If it is not
+installed, build from primitives/CSG or use §1.3; never tell the user to
+install it.
+
+**How:**
+
+```bash
+cd source/<branch>/<family>/<id>/models      # or source/<branch>/models when the piece has no folder
+python3 "$TH_PROTOCOL_ROOT/editor/blender_lane.py" build <name>.build.py \
+  --out <name>.glb --preview "${TMPDIR:-/tmp}/<name>"
+```
+
+```python
+import bpy, woven_bpy as wb
+wb.reset()                                   # empty scene
+# ...model with plain bpy / bmesh, one named object per part...
+steel = wb.material("steel", (0.55, 0.56, 0.58), roughness=0.35, metallic=1.0)
+for obj in bpy.context.scene.objects:
+    obj.data.materials.append(steel)
+    wb.smooth(obj)                           # round surfaces smooth, edges over 30 degrees stay hard
+```
+
+**Rules:**
+- `woven_bpy` helpers: `wb.reset()`, `wb.material(name, (r, g, b), roughness,
+  metallic, emission=None, emission_strength=1.0)` and `wb.smooth(obj, angle=30)`.
+  Model with plain `bpy` / `bmesh`; there are no modelling helpers.
+- The script is the editable source of the mesh: keep it beside the `.glb` as
+  `<name>.build.py`. A rebuild replaces the `.glb` and the previews.
+- +Z is up and the front faces -Y in Blender; the exporter converts to three.js
+  axes, so the model arrives upright facing +Z. Build in metres at real size
+  for a scene (scale in three.js); a 3D editor node fits its imports itself.
+- One named object per part you may want to move, hide or animate.
+- Every part gets a `wb.material`. Flat colours are enough; colours are LINEAR
+  (darken a colour picked by eye). Emission survives the export. For textured
+  surfaces assign §2 maps in three.js after loading.
+- Call `wb.smooth(obj)` on each part, or the mesh arrives faceted. Modifiers
+  are applied on export. The runner exports the scene when the script ends.
+- `--preview` writes `<name>-front.png`, `-right`, `-back`, `-left`, `-top`:
+  three-quarter views from each side and from above, not straight-on
+  elevations. Have a visual-verifier subagent look at all five and fix the
+  script until every part meets its neighbour and the model reads from each
+  side. A model nobody looked at is not done. Previews go to the system temp
+  folder, never under `source/`.
+- Triangle budget: the one your slot or research commits; where none is set,
+  the §1.3 ceiling (hero meshes ≤30k tris). `optimize` shrinks a mesh to a target.
+- Like any `.glb` (§1.3), it loads only from a served page, not from `file://`.
+- A subject close to the pale preview backdrop (light metal, white ceramic)
+  reads better with `--opt background=#3A3D44`.
+- Leave `draco` off unless the scene wires a `DRACOLoader`.
+
+**Other jobs, same tool:** `optimize` (shrink any `.glb`), `render` (PNG views
+of a model), `convert` (`.blend` / `.fbx` / `.obj` / `.stl` / `.usdz`),
+`inspect` (counts and size). Options: `blender_lane.py --help`. Reference:
+`docs/features/blender-lane.md`.
+
+A research drawer that commits the scene (§4) writes it as
+`renderSource: three.js+gltf`, with the model list naming each mesh and
+`blender` as its source.
 
 ## 2. Texture policy - "if the style permits, the object gets a texture"
 
@@ -379,7 +448,7 @@ fields (the scene drawer does not improvise them):
 
 ```markdown
 ## Committed 3D extras
-- renderSource:  three.js | three.js-webgpu | spline | three.js+gltf | hybrid   (+ scene URL / model list if not pure three.js; §1.4 if webgpu)
+- renderSource:  three.js | three.js-webgpu | spline | three.js+gltf | hybrid   (+ scene URL / model list if not pure three.js, each mesh marked meshy or blender; §1.4 if webgpu)
 - texturePolicy: none-flat | matcap-stylized | painted-plates | pbr-generated | pixel-lowres
 - effectsBudget: none | ambient | rich | showcase   (+ which §3 effects, named)
 ```

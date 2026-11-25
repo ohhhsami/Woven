@@ -77,18 +77,22 @@ def op_convert():
 def op_build():
     wb.reset()
     script = wb.job()["script"]
+    output = wb.job()["output"]
+    # A file already at the output path is the PREVIOUS build. Only a file the
+    # script wrote during this run counts as its own export.
+    before = os.stat(output).st_mtime_ns if os.path.isfile(output) else None
     sys.path.insert(0, os.path.dirname(os.path.abspath(script)))
     runpy.run_path(script, run_name="__main__")
-    output = wb.job()["output"]
-    if not os.path.isfile(output):
+    wrote = os.path.isfile(output) and os.stat(output).st_mtime_ns != before
+    if wrote:
+        wb.add_output(output)
+    else:
         if not wb.meshes():
             raise SystemExit("build: the script left no mesh in the scene and wrote no output")
         wb.export_glb(output)
-    else:
-        wb.add_output(output)
     preview = wb.opt("preview")
     if preview:
-        wb.render_views(preview, size=wb.opt("size", 640))
+        wb.render_views(preview, size=wb.opt("size", 640), background=wb.opt("background", "#ECECF1"))
 
 
 OPS = {"inspect": op_inspect, "optimize": op_optimize, "render": op_render,

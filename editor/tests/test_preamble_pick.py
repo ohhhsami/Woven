@@ -53,11 +53,15 @@ class ChecklistCoversThePreamble(unittest.TestCase):
         cls.tmp = tempfile.mkdtemp()
         cls.roots = _projects(cls.tmp)
         cls.built = {}
-        for name, root in cls.roots.items():
-            for tier in TIERS:
-                for i, g in enumerate(GUARDS):
-                    for j, jev in enumerate(JEV):
-                        cls.built[(name, tier, i, j)] = caps.capabilities_preamble(root, tier=tier, guards=g, jev=jev)
+        # Blocks that ride only when an optional local tool is installed (the
+        # Blender one) must be in the sample whatever this machine has.
+        real_tools = caps._local_tool_availability
+        with patch.object(caps, "_local_tool_availability", lambda: {**real_tools(), "blender": True}):
+            for name, root in cls.roots.items():
+                for tier in TIERS:
+                    for i, g in enumerate(GUARDS):
+                        for j, jev in enumerate(JEV):
+                            cls.built[(name, tier, i, j)] = caps.capabilities_preamble(root, tier=tier, guards=g, jev=jev)
         routing = caps.orchestrator_routing_text(cls.roots["empty"])
         cls.tier_owned = {ln for ln in routing.split("\n") if ln.startswith("## ")} | {caps._END_OF_WORK_HEADER}
 

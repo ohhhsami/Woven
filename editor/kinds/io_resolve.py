@@ -91,6 +91,24 @@ def _table_cell_rect(t, ctx, r, c):
     return x, y, w, h, ar, ac, rs, cs
 
 
+def _authoring_text(accept) -> str:
+    """An accept entry's authoring contract, plus each `authoringIf` add-on whose
+    local tool is installed on this machine ({"blender": "..."}). A tool that is
+    absent adds nothing, so its instructions never reach the agent."""
+    text = (accept or {}).get("authoring") or ""
+    extras = (accept or {}).get("authoringIf") or {}
+    if text and extras:
+        try:
+            from . import capabilities
+            tools = capabilities._local_tool_availability()
+        except Exception:
+            tools = {}
+        for tool, extra in extras.items():
+            if tools.get(tool):
+                text += "\n" + extra
+    return text
+
+
 def _resolve_tpl(tpl: str, node, proto_slug: str) -> str:
     return (tpl or "").replace("{prototype}", proto_slug) \
                       .replace("{branch}", proto_slug) \
@@ -503,7 +521,7 @@ def resolve_downstream(wf, node_id, node, ctx) -> str:
         edit = next((a for a in accepts if a.get("ingest") == "editTarget"), None)
         if edit:
             resolved = _resolve_tpl(edit.get("canonical") or "", dn, proto_slug)
-            authoring = edit.get("authoring")
+            authoring = _authoring_text(edit)
             if authoring:
                 # The contract carries the target's schema + production modes, so the
                 # agent produces VALID content for this node instead of a generic asset.

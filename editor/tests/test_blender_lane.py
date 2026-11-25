@@ -193,6 +193,46 @@ class EndpointRules(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.root, "source", "sample-portal", "out.glb")))
 
 
+class OnlyWhenInstalled(unittest.TestCase):
+    """Agents hear about Blender only on a machine that has it."""
+
+    def setUp(self):
+        from kinds import capabilities, io_resolve, registry
+        self.caps, self.io, self.registry = capabilities, io_resolve, registry
+        self.real = capabilities._local_tool_availability
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.root, True))
+
+    def tools(self, installed):
+        return patch.object(self.caps, "_local_tool_availability",
+                            lambda: {**self.real(), "blender": installed})
+
+    def test_preamble_says_nothing_without_blender(self):
+        with self.tools(False):
+            without = self.caps.capabilities_preamble(self.root)
+        with self.tools(True):
+            with_it = self.caps.capabilities_preamble(self.root)
+        self.assertNotIn("lender", without)
+        self.assertIn("**Blender-built 3D models", with_it)
+        self.assertIn("Blender        ✓ INSTALLED", with_it)
+
+    def test_the_block_is_asked_like_the_other_3d_blocks(self):
+        from kinds import preamble_checklist
+        self.assertEqual(preamble_checklist.BLOCKS["Blender-built 3D models"], "three_d")
+
+    def test_node_contract_gains_the_blender_route_only_when_installed(self):
+        accept = next(a for a in self.registry.KIND_IO["spline-3d"]["accepts"] if a["port"] == "in")
+        with self.tools(False):
+            self.assertEqual(self.io._authoring_text(accept), self.registry._SPLINE_AUTHORING)
+        with self.tools(True):
+            text = self.io._authoring_text(accept)
+        self.assertTrue(text.startswith(self.registry._SPLINE_AUTHORING))
+        self.assertIn("blender_lane.py\" build", text)
+
+    def test_capabilities_report_the_tool(self):
+        self.assertIn("blender", self.caps._local_tool_availability())
+
+
 @unittest.skipUnless(blender_lane.status()["installed"], "no Blender on this machine")
 class RealBlender(unittest.TestCase):
     """One true round trip, so a Blender release that renames an operator is caught."""
@@ -212,6 +252,17 @@ class RealBlender(unittest.TestCase):
             small = os.path.join(tmp, "small.glb")
             shrunk = blender_lane.run("optimize", input=glb, output=small, options={"ratio": 0.25})
             self.assertLess(shrunk["stats"]["triangles"], shrunk["before"]["triangles"] / 2)
+            # A rebuild onto the same path replaces the file, with the helpers in use.
+            Path(script).write_text(
+                "import bpy, woven_bpy as wb\n"
+                "wb.reset()\n"
+                "bpy.ops.mesh.primitive_cube_add()\n"
+                "o = bpy.context.object\n"
+                "o.data.materials.append(wb.material('m', (0.8, 0.1, 0.1), emission=(1, 0.5, 0.1)))\n"
+                "wb.smooth(o)\n")
+            rebuilt = blender_lane.run("build", script=script, output=glb)
+            self.assertEqual(rebuilt["stats"]["triangles"], 12)
+            self.assertEqual(blender_lane.run("inspect", input=glb)["stats"]["triangles"], 12)
             blend = os.path.join(tmp, "ball.blend")
             blender_lane.run("convert", input=small, output=blend)
             self.assertGreater(os.path.getsize(blend), 1000)

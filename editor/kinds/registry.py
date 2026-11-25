@@ -2957,26 +2957,33 @@ _SPLINE_AUTHORING = (
     "(use for planting a foot/hand). Everything plays live AND bakes into glTF clips on Export.\n"
     "  (B) A textured .glb under `source/{branch}/spline-imports/`, whose source-relative path you "
     "then register on this node: POST /__workflow/node/{id}/status {\"imports\":[\"source/{branch}/spline-imports/<file>.glb\"]} "
-    "(only a .glb you actually created).\n"
+    "(only a .glb you actually created)."
+)
+
+# Appended to the 3D editor node's contract ONLY when headless Blender is installed
+# (io_resolve reads `authoringIf`), so a machine without it never carries this text.
+_SPLINE_BLENDER_AUTHORING = (
     "  (B, built in Blender) When the subject needs REAL modelled geometry the primitives in (A) cannot "
-    "reach (bevelled or subdivided forms, lathes, swept curves, booleans, 3D text, modifier stacks), and "
-    "`python3 \"$TH_PROTOCOL_ROOT/editor/blender_lane.py\" status` reports `\"installed\": true`: write a "
-    "Blender Python script and run it headless: "
-    "`python3 \"$TH_PROTOCOL_ROOT/editor/blender_lane.py\" build <script.py> --out source/{branch}/spline-imports/<name>.glb "
-    "--preview <temp dir>/<name>`. Keep the script and the previews in a temp folder, not under `source/`.\n"
-    "      The script: starts `import bpy, woven_bpy as wb; wb.reset()` (an empty scene; `woven_bpy` only "
-    "resets, exports and renders, so model with plain `bpy` / `bmesh`). +Z is up and the front faces -Y; "
-    "the model arrives upright. Any size works: the node fits an import to about 2 units and centres it. "
-    "Keep each part a separate named object (each arrives as its own selectable part). Give every part a "
-    "Principled BSDF material; flat colours are enough (no textures or UVs needed) and Base Color values "
-    "are LINEAR, so darken a colour picked by eye. Mark faces smooth yourself or the mesh arrives faceted. "
-    "Modifiers are applied on export. The runner exports the scene when the script ends.\n"
-    "      `--preview` writes `<name>-front.png`, `-right`, `-back`, `-left` and `-top` (each turned a little "
-    "so depth reads): have a visual-verifier subagent look at all five and fix the script until every part "
-    "meets its neighbour and the model reads correctly from each side, then register the .glb as in (B). "
+    "reach (bevelled or subdivided forms, lathes, swept curves, booleans, 3D text, modifier stacks): write a "
+    "Blender Python script and run it headless (Blender is installed on this machine): "
+    "`python3 \"$TH_PROTOCOL_ROOT/editor/blender_lane.py\" build source/{branch}/spline-imports/<name>.build.py "
+    "--out source/{branch}/spline-imports/<name>.glb --preview <system temp dir>/<name>`. Keep the script "
+    "beside the .glb (it is the editable source; a rebuild replaces the .glb) and the previews in the "
+    "system temp folder.\n"
+    "      The script: starts `import bpy, woven_bpy as wb; wb.reset()` (an empty scene) and models with "
+    "plain `bpy` / `bmesh`. +Z is up and the front faces -Y; the model arrives upright. Any size works: "
+    "the node fits an import to about 2 units and centres it. Keep each part a separate named object "
+    "(each arrives as its own selectable part). Give every part a material with "
+    "`obj.data.materials.append(wb.material(name, (r, g, b), roughness=0.5, metallic=0.0))` (flat colours are enough, no textures or "
+    "UVs needed; colours are LINEAR, so darken one picked by eye) and call `wb.smooth(obj)` on it (round "
+    "surfaces smooth, edges over 30 degrees stay hard), or the mesh arrives faceted. Modifiers are "
+    "applied on export. The runner exports the scene when the script ends.\n"
+    "      `--preview` writes `<name>-front.png`, `-right`, `-back`, `-left` and `-top` (three-quarter views "
+    "from each side and from above): have a visual-verifier subagent look at all five and fix the script "
+    "until every part meets its neighbour and the model reads correctly from each side, then register "
+    "the .glb as in (B). "
     "Stay under about 30,000 triangles; the same tool shrinks a heavy mesh: `... blender_lane.py optimize "
-    "<in.glb> --out <out.glb> --opt targetTriangles=30000`. If Blender is not installed, use (A) and do not "
-    "tell the user to install anything."
+    "<in.glb> --out <out.glb> --opt targetTriangles=30000`."
 )
 
 _COMPOSER_AUTHORING = (
@@ -3900,11 +3907,11 @@ KIND_IO = {
             # .glb asset → import and the node consumes node.imports the agent sets.
             {"port": "in", "label": "Model / author scene", "tags": ["asset", "3d", "text-gen", "asset-gen"],
               "ingest": "editTarget", "canonical": "source/{branch}/spline-{id}.scene.json",
-              "authoring": _SPLINE_AUTHORING},
+              "authoring": _SPLINE_AUTHORING, "authoringIf": {"blender": _SPLINE_BLENDER_AUTHORING}},
             {"port": "pos", "label": "Position (3D)", "tags": ["position"], "ingest": "context"},
             {"port": "edit", "label": "Edit 3D scene", "tags": ["text-gen", "asset-gen", "3d"],
               "ingest": "editTarget", "canonical": "source/{branch}/spline-{id}.scene.json",
-              "authoring": _SPLINE_AUTHORING},
+              "authoring": _SPLINE_AUTHORING, "authoringIf": {"blender": _SPLINE_BLENDER_AUTHORING}},
         ],
     },
     "font-editor": {

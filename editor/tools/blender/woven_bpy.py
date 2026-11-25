@@ -10,7 +10,8 @@ An agent-authored build script uses the same helpers:
     import bpy, woven_bpy as wb
     wb.reset()
     ...build the model with bpy...
-    wb.export_glb(wb.job()["output"])
+    obj.data.materials.append(wb.material("glaze", (0.02, 0.2, 0.2), roughness=0.2))
+    wb.smooth(obj)
 
 Units are metres, +Z is up inside Blender; the glTF exporter converts to the
 +Y-up convention three.js reads, so a model built upright here is upright in
@@ -48,6 +49,43 @@ def opt(key, default=None):
 def reset():
     """Empty scene: no default cube, camera or light."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
+
+
+def material(name, color, roughness=0.5, metallic=0.0, emission=None, emission_strength=1.0):
+    """A Principled BSDF material. `color` and `emission` are LINEAR (r, g, b)
+    in 0..1. Assign it with `obj.data.materials.append(m)`."""
+    mat = bpy.data.materials.new(name)
+    try:
+        mat.use_nodes = True
+    except Exception:
+        pass
+    bsdf = next(n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+
+    def put(names, value):
+        for key in names:
+            if key in bsdf.inputs:
+                bsdf.inputs[key].default_value = value
+                return
+
+    put(["Base Color"], (color[0], color[1], color[2], 1.0))
+    put(["Roughness"], float(roughness))
+    put(["Metallic"], float(metallic))
+    if emission is not None:
+        put(["Emission Color", "Emission"], (emission[0], emission[1], emission[2], 1.0))
+        put(["Emission Strength"], float(emission_strength))
+    return mat
+
+
+def smooth(obj, angle=30.0):
+    """Smooth shading that keeps edges sharper than `angle` degrees hard, so
+    curved surfaces are round and bevels, caps and creases stay crisp."""
+    mesh = obj.data
+    for poly in mesh.polygons:
+        poly.use_smooth = True
+    try:
+        mesh.set_sharp_from_angle(angle=math.radians(angle))
+    except Exception:
+        pass
 
 
 def _enable(addon):

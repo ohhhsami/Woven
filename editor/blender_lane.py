@@ -347,9 +347,12 @@ def _cli(argv):
                "  optimize  ratio=0.25 | targetTriangles=30000, weld=0.0001, maxTexture=1024, draco=true\n"
                "  render    size=768, engine=eevee|cycles, transparent=true, background=#ECECF1, samples=32,\n"
                "            views=[{\"name\":\"hero\",\"azimuth\":30,\"elevation\":20}]\n"
-               "  build     size=640 (preview image size)\n"
-               "render and --preview write <stem>-<view>.png; the default views are\n"
-               "front, right, back, left, top. Output folders are created.")
+               "  build     size=640 (preview image size), background=#ECECF1 (preview backdrop)\n"
+               "render:    --out shot.png writes shot-<view>.png per view.\n"
+               "--preview: a path stem; writes <stem>-<view>.png. A rebuild replaces --out.\n"
+               "views:     default front, right, back, left, top (three-quarter views).\n"
+               "           azimuth 0 looks at the front (-Y side), 90 at the +X side.\n"
+               "The result is JSON on stdout: outputs, stats, blender. Output folders are created.")
     ap.add_argument("op", choices=["status", "install"] + sorted(OPS))
     ap.add_argument("source", nargs="?", help="input model, or the bpy script for build")
     ap.add_argument("--out", help="output file")

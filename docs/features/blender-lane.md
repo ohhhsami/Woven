@@ -6,7 +6,7 @@ Woven can run Blender without a window, as a subprocess, to model real geometry 
 
 - `editor/blender_lane.py` finds a Blender, installs the pinned build, and runs one job. It never imports Blender; Blender is its own process with its own Python, so this file stays Python 3.9-safe. It is also a CLI, which is how agents use it.
 - `editor/tools/blender/ops.py` is the one script Blender runs. The job file names the operation.
-- `editor/tools/blender/woven_bpy.py` holds the helpers those operations (and agent-written scripts) share: reset, import, export, counts, framing and the preview renders.
+- `editor/tools/blender/woven_bpy.py` holds the helpers those operations (and agent-written scripts) share: reset, import, export, counts, framing and the preview renders, plus `material` and `smooth` for build scripts.
 - `POST /__blender/run` in `editor/serve.py` exposes the fixed operations to the editor.
 
 ## Operations
@@ -51,7 +51,7 @@ The managed install is the pinned official build in `PIN` (version, URL, sha256 
 
 The node keeps two files per scene: `source/<prototype>/spline-<id>.scene.json` (the editable scene) and `source/<prototype>/spline-<id>.glb` (what its exporter last published).
 
-- **Blender to node.** A model built or shrunk by Blender is a `.glb` under `source/<prototype>/spline-imports/`, registered on the node's `imports`. The node loads it upright (Blender's +Z up becomes the node's +Y up), each Blender object arrives as its own selectable part, and Principled BSDF materials carry over. The node's authoring contract (`_SPLINE_AUTHORING` in `editor/kinds/registry.py`) offers this as a way to make its registered-model form: an agent wired to the node writes a bpy script, runs `blender_lane.py build <script> --out ... --preview ...`, has a visual-verifier look at the five preview images (front, right, back, left, top), and fixes the script until the model reads from every angle.
+- **Blender to node.** A model built or shrunk by Blender is a `.glb` under `source/<prototype>/spline-imports/`, registered on the node's `imports`. The node loads it upright (Blender's +Z up becomes the node's +Y up), each Blender object arrives as its own selectable part, and Principled BSDF materials carry over. The node's authoring contract offers this as a way to make its registered-model form (see Where agents learn about it): an agent wired to the node writes a bpy script, runs `blender_lane.py build <script> --out ... --preview ...`, has a visual-verifier look at the five preview images (front, right, back, left, top), and fixes the script until the model reads from every angle.
 - **Node to Blender.** The node's published `.glb` is a valid input for every operation: `convert` to `.blend` hands the scene to someone working in Blender, `render` gives stills, `inspect` gives counts. The node's toon, matcap, normal and fresnel looks do not survive the export; Blender receives plain PBR materials.
 
 A build script starts from an empty scene and can lean on the helpers:
@@ -59,10 +59,22 @@ A build script starts from an empty scene and can lean on the helpers:
 ```python
 import bpy, woven_bpy as wb
 wb.reset()
-# model in metres, +Z up; give every part a Principled BSDF material
-wb.export_glb(wb.job()["output"])   # optional: the runner exports when the script does not
+# model in metres, +Z up, one named object per part
+obj.data.materials.append(wb.material("glaze", (0.02, 0.2, 0.2), roughness=0.2))
+wb.smooth(obj)                      # round surfaces smooth, edges over 30 degrees stay hard
 ```
+
+The runner exports the scene when the script ends. A file already at the output path is the previous build and is replaced; only a file the script itself wrote during the run is kept as its own export. The script is the editable source of the mesh, so it is kept beside the `.glb` as `<name>.build.py`.
+
+## Where agents learn about it
+
+An agent hears about Blender only on a machine that has it, and only when the work is 3D.
+
+- **Local tools.** `_local_tool_availability()` in `editor/kinds/capabilities.py` reports `blender` (file checks, no subprocess). It feeds `localTools.blender` in `GET /__capabilities` and the preamble's local tool list, where the Blender line appears only when it is installed.
+- **Preamble block.** "Blender-built 3D models" in the App capabilities section is added only when Blender is installed, and rides behind the `three_d` question like the other 3D blocks (`editor/kinds/preamble_checklist.py`). Without Blender the preamble does not mention it at all.
+- **3D editor node contract.** The Blender route is `_SPLINE_BLENDER_AUTHORING`, attached through `authoringIf: {"blender": ...}` on the node's `in` and `edit` ports. `_authoring_text` in `editor/kinds/io_resolve.py` appends an `authoringIf` add-on only when its tool is installed; otherwise the contract is unchanged. Any accept entry can use the same key for another optional tool.
+- **3D reference.** `editor/kinds/3D_CAPABILITIES.md` section 1.6 holds the script rules and when to choose Blender over a generated mesh. The `3d`, `s3d-subsystem-author` and `visual-orchestrator` agent files each carry one sentence that points at it, conditional on `localTools.blender`.
 
 ## Tests
 
-`editor/tests/test_blender_lane.py`: job checks and the endpoint's path rules against a stand-in executable, plus one real build, shrink and convert that runs only when a Blender is installed.
+`editor/tests/test_blender_lane.py`: job checks and the endpoint's path rules against a stand-in executable, the installed-only rules for the preamble and the node contract, plus one real build, shrink and convert that runs only when a Blender is installed.
