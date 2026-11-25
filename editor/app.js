@@ -111065,6 +111065,75 @@ function aabBuildKind(tag, hint) {
   if (/^(p|li|label|a|blockquote|td|th|dt|dd|summary|legend|figcaption|caption|pre)$/.test(tag)) return "text";
   return "box";
 }
+// What the markup is meant to draw, read from its tags alone: one row per
+// element a person would see (heading, field, button, check, picture, text),
+// under the groups that hold them (form, fieldset, section, list, table,
+// dialog). For markup that draws nothing yet: a part of the page its script
+// shows later (a hidden step, a closed dialog), or a block still open.
+const AAB_SKEL_GROUP = new Set(["form", "fieldset", "section", "article", "aside", "nav", "header", "footer", "main", "dialog", "ul", "ol", "table", "details"]);
+const AAB_SKEL_MAX = 9;
+function aabSkeleton(body) {
+  let root = null;
+  try { root = new DOMParser().parseFromString("<body>" + (body || "") + "</body>", "text/html").body; } catch { return []; }
+  if (!root) return [];
+  const rows = [];
+  const say = (s) => String(s || "").replace(/\s+/g, " ").trim().slice(0, 48);
+  const walk = (el, depth) => {
+    for (const c of el.children) {
+      const tag = c.tagName.toLowerCase();
+      if (tag === "script" || tag === "style" || tag === "template" || tag === "noscript") continue;
+      const type = (c.getAttribute("type") || "").toLowerCase();
+      if (AAB_SKEL_GROUP.has(tag)) {
+        const legend = tag === "fieldset" ? c.querySelector(":scope > legend") : null;
+        const title = c.getAttribute("aria-label") || (legend && legend.textContent) || (tag === "details" && c.querySelector("summary") ? c.querySelector("summary").textContent : "");
+        rows.push({ tag, kind: "group", text: say(title), depth });
+        walk(c, depth + 1);
+        continue;
+      }
+      if (tag === "legend" || (tag === "summary" && c.parentElement && c.parentElement.tagName.toLowerCase() === "details")) continue;
+      // A label around its control is the control's caption, not a row.
+      const ctl = tag === "label" ? c.querySelector("input, select, textarea") : null;
+      if (ctl) {
+        const ct = (ctl.getAttribute("type") || "").toLowerCase();
+        const k = aabBuildKind(ctl.tagName.toLowerCase(), ct);
+        rows.push({ tag: ctl.tagName.toLowerCase() + (ct && ct !== "text" ? ":" + ct : ""), kind: k, text: say(c.textContent || ctl.getAttribute("placeholder")), depth });
+        continue;
+      }
+      let kind = aabBuildKind(tag, type);
+      if (tag === "a" && /\b(btn|button)\b/.test(c.className || "")) kind = "button";
+      if (kind === "box") {
+        // A block with no element inside it that still holds words reads as text.
+        if (c.children.length && [...c.children].some(x => !WF_OUTLINE_SKIP.has(x.tagName.toLowerCase()))) { walk(c, depth); continue; }
+        if (!say(c.textContent)) continue;
+        kind = "text";
+      }
+      if (tag === "input" && type === "hidden") continue;
+      let text = "";
+      if (kind === "field") text = c.getAttribute("placeholder") || c.getAttribute("aria-label") || c.getAttribute("name") || "";
+      else if (kind === "media") text = c.getAttribute("alt") || "";
+      else if (kind === "check") text = c.getAttribute("aria-label") || (c.nextSibling && c.nextSibling.textContent) || "";
+      else text = c.textContent || c.getAttribute("aria-label") || c.getAttribute("value") || "";
+      rows.push({ tag: tag + (tag === "input" && type && type !== "text" ? ":" + type : ""), kind, text: say(text), depth });
+    }
+  };
+  walk(root, 0);
+  // Groups with nothing under them yet are still worth a row only at the end
+  // (the block being opened now); the rows written last are the ones shown.
+  const out = rows.filter((r, i) => r.kind !== "group" || i === rows.length - 1 || (rows[i + 1] && rows[i + 1].depth > r.depth));
+  const tail = out.slice(-AAB_SKEL_MAX);
+  const base = tail.reduce((m, r) => Math.min(m, r.depth), Infinity);
+  return tail.map(r => ({ ...r, depth: Math.min(4, r.depth - (base === Infinity ? 0 : base)) }));
+}
+function AabSkeleton({ body, v }) {
+  const rows = useMemo(() => aabSkeleton(body), [v]);
+  if (!rows.length) return html`<div className="aab-skel"><div className="aab-build-row aab-skel-row is-last" data-shape="box"><span className="aab-build-tag">...</span><span className="aab-build-shape"></span></div></div>`;
+  return html`<div className="aab-skel">${rows.map((r, i) => html`<div key=${i}
+      className=${"aab-build-row aab-skel-row" + (i === rows.length - 1 ? " is-last" : "")}
+      data-shape=${r.kind} style=${{ paddingLeft: (r.depth * 8) + "px" }}>
+    <span className="aab-build-tag">${r.tag}</span>
+    <span className="aab-build-shape">${r.kind === "media" || r.kind === "group" ? "" : r.text}</span>
+  </div>`)}</div>`;
+}
 /* The avatar's preview: a card above the diamond for the write the agent is
    making. With the real markup (a page, or a script read from the rendered
    page) the card draws it, and names the element that is half typed under
@@ -111100,6 +111169,9 @@ function AabLive({ live, path }) {
   const frameRef = useRef(null);
   const headRef = useRef(null);
   const [view, setView] = useState({ s: AAB_LIVE_W / AAB_LIVE_PAGE_W, x: 0, y: 0, w: 120, h: 40, fh: 900 });
+  // Nothing in the markup paints (its script shows it later, or it is still
+  // open): the card reads what it is meant to be from its tags instead.
+  const [blank, setBlank] = useState(false);
   useEffect(() => {
     const f = frameRef.current;
     let dead = false;
@@ -111117,6 +111189,7 @@ function AabLive({ live, path }) {
         const r = el.getBoundingClientRect();
         if (r.width > 0 && r.height > 0) cur = el;
       }
+      setBlank(!cur);
       if (!cur) return;
       // A small leaf (a label inside a button inside a row) reads better as its block.
       let t = cur;
@@ -111194,10 +111267,13 @@ function AabLive({ live, path }) {
     if (live.head) fill(live.head); else aabPageHead(path).then(fill);
     return () => { dead = true; for (const t of timers) clearTimeout(t); };
   }, [live.v]);
-  return html`<div className="aab-live" style=${{ width: view.w + "px", height: view.h + "px" }}>
+  // The frame stays mounted (laid out, not shown) while blank, so the next
+  // update that does paint is measured and replaces the skeleton.
+  return html`<${React.Fragment}><div className=${"aab-live" + (blank ? " is-blank" : "")} style=${blank ? null : { width: view.w + "px", height: view.h + "px" }}>
     <iframe ref=${frameRef} className="aab-live-frame" sandbox="allow-same-origin" tabIndex="-1" title=""
       style=${{ width: AAB_LIVE_PAGE_W + "px", height: view.fh + "px", transform: "scale(" + view.s + ") translate(" + (-view.x) + "px," + (-view.y) + "px)" }}/>
-  </div>`;
+  </div>
+  ${blank ? html`<${AabSkeleton} body=${live.body} v=${live.v}/>` : null}</${React.Fragment}>`;
 }
 function AabBuild({ writing, working }) {
   if (!working || !writing) return null;
