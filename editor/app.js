@@ -12523,6 +12523,65 @@ function useScreenCaptureIntake(take, fail) {
            hint: screenCaptureHint(), shortcut: screenCapture.shortcut, focus };
 }
 
+/* Folder upload into source/<branch>/uploads/. A folder picked with
+   webkitdirectory arrives as its files, each named by webkitRelativePath
+   ("brief/moodboard/a.png"); /__upload?dirs=1 keeps that structure. Dot
+   entries and dependency folders are left out, a file over the daemon's
+   50 MB cap is skipped here, and the rest go in batches under its
+   per-request cap: the first batch settles the folder's name in uploads/
+   (suffixed when taken), the later ones merge into it. Resolves to
+   { folders: [{ name, path, folder, files, bytes, mime }], skipped }, one
+   entry per picked folder, staged as ONE chip rather than a chip a file. */
+const UPLOAD_FOLDER_SKIP = /^(\..*|node_modules|__pycache__)$/;
+async function uploadProjectFolder(fileList) {
+  const files = Array.from(fileList || []);
+  const skipped = [];
+  const keep = [];
+  for (const f of files) {
+    const rel = f.webkitRelativePath || f.name;
+    if (rel.split("/").some(seg => UPLOAD_FOLDER_SKIP.test(seg))) continue;
+    if (f.size > 50 * 1024 * 1024) { skipped.push({ name: rel, reason: "over 50 MB" }); continue; }
+    keep.push(f);
+  }
+  const batches = [];
+  let cur = [], size = 0;
+  for (const f of keep) {
+    if (cur.length && size + f.size > 150 * 1024 * 1024) { batches.push(cur); cur = []; size = 0; }
+    cur.push(f); size += f.size;
+  }
+  if (cur.length) batches.push(cur);
+  const renamed = {};
+  const folders = new Map();
+  for (let b = 0; b < batches.length; b++) {
+    const fd = new FormData();
+    batches[b].forEach((f, i) => {
+      const segs = (f.webkitRelativePath || f.name).split("/");
+      if (renamed[segs[0]]) segs[0] = renamed[segs[0]];
+      fd.append("file" + i, f, segs.join("/"));
+    });
+    const resp = await fetch(apiUrl("/__upload?dirs=1" + (b ? "&merge=1" : "")), { method: "POST", body: fd });
+    const j = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(j.error || `HTTP ${resp.status}`);
+    for (const d of j.folders || []) {
+      if (d.from && d.from !== d.name) renamed[d.from] = d.name;
+      const prev = folders.get(d.name);
+      folders.set(d.name, prev
+        ? { ...prev, files: prev.files + d.files, bytes: prev.bytes + d.bytes }
+        : { name: d.name, path: d.path, folder: true, files: d.files, bytes: d.bytes, mime: "folder" });
+    }
+    if (Array.isArray(j.skipped)) skipped.push(...j.skipped);
+  }
+  return { folders: [...folders.values()], skipped };
+}
+
+/* An upload chip's tooltip and its × delete: a folder upload is removed
+   whole (dir=1), a file upload by name. */
+const uploadChipTitle = (u) => u.folder ? `${u.path}/ · ${u.files} file${u.files === 1 ? "" : "s"}` : `${u.path} · ${u.bytes} bytes`;
+const uploadDeleteUrl = (u) => apiUrl(`/__upload/delete?name=${encodeURIComponent(u.name)}${u.folder ? "&dir=1" : ""}`);
+const uploadPromptLine = (u) => u.folder
+  ? "  • " + u.path + "/ (folder, " + u.files + " file" + (u.files === 1 ? "" : "s") + ", " + u.bytes + " bytes)"
+  : "  • " + u.path + " (" + (u.mime || "binary") + ", " + u.bytes + " bytes)";
+
 /* Composer "+" menu - the ways to give the agent a file. They were bare
    icons in a row (image / clip / folder) that nobody could tell apart, and
    the difference between them (this turn vs copied into the project) is
@@ -12536,7 +12595,7 @@ function useScreenCaptureIntake(take, fail) {
    Screen capture switch (composers that pass `capture`, on a Mac) is a
    standing setting rather than a one-off action, so clicking it flips it
    and leaves the menu open; while it is on the "+" stays lit. */
-function ChatComposerAddMenu({ busy, attachBusy, pickBusy, uploadBusy, onAttach, onUpload, onScratchpad, capture }) {
+function ChatComposerAddMenu({ busy, attachBusy, pickBusy, uploadBusy, onAttach, onUpload, onUploadFolder, onScratchpad, capture }) {
   const [open, setOpen] = useState(false);
   const { ref, menuRef, pos, style } = useFixedMenu(open, setOpen, { openUp: true, width: 340 });
   // A shortcut changed in System Settings shows the next time the menu opens.
@@ -12546,9 +12605,12 @@ function ChatComposerAddMenu({ busy, attachBusy, pickBusy, uploadBusy, onAttach,
     { key: "attach", icon: Icon.Clip,   busy: attachBusy || pickBusy, label: "Attach files",
       hint: "Images go in as pictures the agent looks at this turn. Other files are read where they live, nothing is copied.",
       run: onAttach },
-    { key: "upload", icon: Icon.Folder, busy: uploadBusy, label: "Upload into the project",
+    { key: "upload", icon: Icon.ImportBox, busy: uploadBusy, label: "Upload files into the project",
       hint: "Multi-file, any type. Copies into source/uploads/ so the build can use it, not just this thread.",
       run: onUpload },
+    ...(onUploadFolder ? [{ key: "folder", icon: Icon.FolderUp, busy: uploadBusy, label: "Upload a folder into the project",
+      hint: "Copies the whole folder, subfolders kept, into source/uploads/. Hidden files and node_modules stay out.",
+      run: onUploadFolder }] : []),
     ...(onScratchpad ? [{ key: "scratch", icon: Icon.NotesDoc, busy: false, label: "Scratchpad",
       hint: "Sketch on a board above the message box, then attach it. Pick a scratchpad or start a new one.",
       run: onScratchpad }] : []),
@@ -21644,7 +21706,7 @@ function wfPointDropAtt(tk, n, kind, item) {
    attachment in the message box. Placed on events and a slow timer, never
    per frame. */
 const POINT_NOTE_W = 300;
-function PointNoteBox({ point, threadKey, addBusy, onAttach, onUpload, onScratchpad, onPasteImage, onRamble, onSide, onSend, canSend, enterSends, onDone, flushRef }) {
+function PointNoteBox({ point, threadKey, addBusy, onAttach, onUpload, onUploadFolder, onScratchpad, onPasteImage, onRamble, onSide, onSend, canSend, enterSends, onDone, flushRef }) {
   const WP = window.WovenPoints;
   const [draft, setDraft] = useState(point.note || "");
   const draftRef = useRef(draft);
@@ -21836,7 +21898,7 @@ function PointNoteBox({ point, threadKey, addBusy, onAttach, onUpload, onScratch
       `}
       <div className="wf-point-note-bar">
         <${ChatComposerAddMenu} busy=${false} attachBusy=${addBusy} pickBusy=${false} uploadBusy=${false}
-          onAttach=${onAttach} onUpload=${onUpload} onScratchpad=${onScratchpad}/>
+          onAttach=${onAttach} onUpload=${onUpload} onUploadFolder=${onUploadFolder} onScratchpad=${onScratchpad}/>
         <span className="chat-composer-toolbar-spacer"/>
         ${onSide && html`
           <button type="button" className="chat-composer-side" title="Ask in a side chat  ⌥/Alt+Enter" aria-label="Ask about this point in a side chat"
@@ -22264,6 +22326,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
     } catch { return false; }
   }, []);
   const fileInputRef = useRef(null);
+  const uploadFolderInputRef = useRef(null);
   const uploadInputRef = useRef(null);
   const taRef = useRef(null);
 
@@ -22363,6 +22426,23 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
       if (Array.isArray(j.skipped) && j.skipped.length) {
         setError(`${j.skipped.length} file(s) skipped: ${j.skipped.map(s => s.name + " (" + s.reason + ")").join(", ")}`);
       }
+    } catch (e) {
+      setError("Upload failed: " + (e.message || e));
+    } finally {
+      setUploadBusy(false);
+    }
+  }, []);
+  // The "+" menu's folder row: the whole folder lands in uploads/ and
+  // stages as ONE chip (see uploadProjectFolder).
+  const uploadProjectFolderFiles = useCallback(async (files, opts) => {
+    const forPoint = opts && typeof opts === "object" && opts.point ? opts.point : null;
+    if (!files || !files.length) return;
+    setUploadBusy(true); setError(null);
+    try {
+      const { folders, skipped } = await uploadProjectFolder(files);
+      if (folders.length && (!forPoint || !wfPointAddAtts(pointTkRef.current, forPoint, "uploads", folders))) setUploads(prev => [...prev, ...folders]);
+      if (!folders.length && !skipped.length) setError("Nothing to upload: the folder holds only hidden files or dependency folders.");
+      if (skipped.length) setError(`${skipped.length} file(s) skipped: ${skipped.slice(0, 5).map(x => x.name + " (" + x.reason + ")").join(", ")}${skipped.length > 5 ? ", ..." : ""}`);
     } catch (e) {
       setError("Upload failed: " + (e.message || e));
     } finally {
@@ -22593,9 +22673,9 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
     }
     if (ups.length) {
       if (lines.length) lines.push("");
-      lines.push("User uploaded " + ups.length + " project file" + (ups.length === 1 ? "" : "s") + " (long-lived assets under source/uploads/):");
-      for (const u of ups) lines.push("  • " + u.path + " (" + (u.mime || "binary") + ", " + u.bytes + " bytes)");
-      lines.push("These are project-scoped. Reference them by path in skill recipes (e.g. `--image " + ups[0].path + "` for img2img) or Read them if you need their contents.");
+      lines.push("User uploaded " + ups.length + " project file" + (ups.length === 1 ? "" : "s") + " or folder" + (ups.length === 1 ? "" : "s") + " (long-lived assets under source/uploads/):");
+      for (const u of ups) lines.push(uploadPromptLine(u));
+      lines.push("These are project-scoped. Reference them by path in skill recipes (e.g. `--image " + ups[0].path + "` for img2img) or Read them if you need their contents. List a folder before reading it.");
     }
     // Two flavours of reference share one chip row. `scope: "project"` ones
     // come from the `@` picker (and `/library`): the message text names them
@@ -23933,8 +24013,8 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
               onRemove=${() => setAttachments(prev => prev.filter((_, j) => j !== i))}/>
           `)}
           ${uploads.map((u, i) => html`
-            <span key=${"u"+i} className="chat-composer-attachment chat-composer-upload" title=${`${u.path} · ${u.bytes} bytes`}>
-              <span className="chat-composer-attachment-icon"><${Icon.Folder}/></span>
+            <span key=${"u"+i} className="chat-composer-attachment chat-composer-upload" title=${uploadChipTitle(u)}>
+              <span className="chat-composer-attachment-icon">${u.folder ? html`<${Icon.Folder}/>` : html`<${Icon.ImportBox}/>`}</span>
               <span className="chat-composer-attachment-name">${u.name}</span>
               <button
                 className="chat-composer-attachment-rm"
@@ -23942,7 +24022,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
                   // Optimistic chip removal; daemon-side delete is best-effort.
                   setUploads(prev => prev.filter((_, j) => j !== i));
                   try {
-                    await fetch(apiUrl(`/__upload/delete?name=${encodeURIComponent(u.name)}`), { method: "POST" });
+                    await fetch(uploadDeleteUrl(u), { method: "POST" });
                   } catch { /* leaving the file on disk is fine; the chip is the user-facing thing */ }
                 }}
                 title="Remove and delete from uploads/"
@@ -24003,6 +24083,19 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
           const point = pickForPointRef.current;
           pickForPointRef.current = null;
           if (fs.length) uploadProjectFiles(fs, { point });
+          e.target.value = "";
+        }}
+      />
+      <input
+        ref=${uploadFolderInputRef}
+        type="file"
+        webkitdirectory=${true}
+        style=${{ display: "none" }}
+        onChange=${(e) => {
+          const fs = Array.from(e.target.files || []);
+          const point = pickForPointRef.current;
+          pickForPointRef.current = null;
+          if (fs.length) uploadProjectFolderFiles(fs, { point });
           e.target.value = "";
         }}
       />
@@ -24326,6 +24419,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
           uploadBusy=${uploadBusy}
           onAttach=${() => pickLocalFiles()}
           onUpload=${() => { pickForPointRef.current = null; uploadInputRef.current && uploadInputRef.current.click(); }}
+          onUploadFolder=${() => { pickForPointRef.current = null; uploadFolderInputRef.current && uploadFolderInputRef.current.click(); }}
           onScratchpad=${() => openScratchPick()}
           capture=${capture}
         />
@@ -24350,6 +24444,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
           addBusy=${attachBusy || pickBusy || uploadBusy}
           onAttach=${() => pickLocalFiles({ point: editingPoint.n })}
           onUpload=${() => { pickForPointRef.current = editingPoint.n; uploadInputRef.current && uploadInputRef.current.click(); }}
+          onUploadFolder=${() => { pickForPointRef.current = editingPoint.n; uploadFolderInputRef.current && uploadFolderInputRef.current.click(); }}
           onScratchpad=${() => openScratchPick({ point: editingPoint.n })}
           onPasteImage=${(f) => uploadAttachment(f, { point: editingPoint.n })}
           onRamble=${side ? null : ramblePoint}
@@ -51006,6 +51101,7 @@ function WorkflowEmptyComposer({ onStartChatWithPrompt }) {
   const [error, setError] = useState(null);
   const taRef = useRef(null);
   const fileInputRef = useRef(null);
+  const uploadFolderInputRef = useRef(null);
   const uploadInputRef = useRef(null);
   useEffect(() => {
     // Autofocus when the composer first mounts so the user can just start typing.
@@ -51061,6 +51157,21 @@ function WorkflowEmptyComposer({ onStartChatWithPrompt }) {
       setUploadBusy(false);
     }
   }, []);
+  // The folder button: the whole folder lands in uploads/ as one chip.
+  const uploadProjectFolderFiles = useCallback(async (files) => {
+    if (!files || !files.length) return;
+    setUploadBusy(true); setError(null);
+    try {
+      const { folders, skipped } = await uploadProjectFolder(files);
+      if (folders.length) setUploads(prev => [...prev, ...folders]);
+      if (!folders.length && !skipped.length) setError("Nothing to upload: the folder holds only hidden files or dependency folders.");
+      if (skipped.length) setError(`${skipped.length} file(s) skipped: ${skipped.slice(0, 5).map(x => x.name + " (" + x.reason + ")").join(", ")}${skipped.length > 5 ? ", ..." : ""}`);
+    } catch (e) {
+      setError("Upload failed: " + (e.message || e));
+    } finally {
+      setUploadBusy(false);
+    }
+  }, []);
 
   // Mirrors ChatComposer.pickLocalFiles: OS-native picker; an image comes
   // back copied into attachments/ and stages as an image pill, any other
@@ -51104,9 +51215,9 @@ function WorkflowEmptyComposer({ onStartChatWithPrompt }) {
     }
     if (uploads.length) {
       if (lines.length) lines.push("");
-      lines.push("User uploaded " + uploads.length + " project file" + (uploads.length === 1 ? "" : "s") + " (long-lived assets under source/uploads/):");
-      for (const u of uploads) lines.push("  • " + u.path + " (" + (u.mime || "binary") + ", " + u.bytes + " bytes)");
-      lines.push("These are project-scoped. Reference them by path in skill recipes (e.g. `--image " + uploads[0].path + "` for img2img) or Read them if you need their contents.");
+      lines.push("User uploaded " + uploads.length + " project file" + (uploads.length === 1 ? "" : "s") + " or folder" + (uploads.length === 1 ? "" : "s") + " (long-lived assets under source/uploads/):");
+      for (const u of uploads) lines.push(uploadPromptLine(u));
+      lines.push("These are project-scoped. Reference them by path in skill recipes (e.g. `--image " + uploads[0].path + "` for img2img) or Read them if you need their contents. List a folder before reading it.");
     }
     if (fileRefs.length) {
       if (lines.length) lines.push("");
@@ -51179,15 +51290,15 @@ function WorkflowEmptyComposer({ onStartChatWithPrompt }) {
               onRemove=${() => setAttachments(prev => prev.filter((_, j) => j !== i))}/>
           `)}
           ${uploads.map((u, i) => html`
-            <span key=${"u"+i} className="workflow-empty-composer-attachment is-upload" title=${`${u.path} · ${u.bytes} bytes`}>
-              <span className="workflow-empty-composer-attachment-icon"><${Icon.Folder}/></span>
+            <span key=${"u"+i} className="workflow-empty-composer-attachment is-upload" title=${uploadChipTitle(u)}>
+              <span className="workflow-empty-composer-attachment-icon">${u.folder ? html`<${Icon.Folder}/>` : html`<${Icon.ImportBox}/>`}</span>
               <span className="workflow-empty-composer-attachment-name">${u.name}</span>
               <button
                 className="workflow-empty-composer-attachment-rm"
                 onClick=${async () => {
                   setUploads(prev => prev.filter((_, j) => j !== i));
                   try {
-                    await fetch(apiUrl(`/__upload/delete?name=${encodeURIComponent(u.name)}`), { method: "POST" });
+                    await fetch(uploadDeleteUrl(u), { method: "POST" });
                   } catch { /* best-effort */ }
                 }}
                 title="Remove and delete from uploads/"
@@ -51231,6 +51342,17 @@ function WorkflowEmptyComposer({ onStartChatWithPrompt }) {
           e.target.value = "";
         }}
       />
+      <input
+        ref=${uploadFolderInputRef}
+        type="file"
+        webkitdirectory=${true}
+        style=${{ display: "none" }}
+        onChange=${(e) => {
+          const fs = Array.from(e.target.files || []);
+          if (fs.length) uploadProjectFolderFiles(fs);
+          e.target.value = "";
+        }}
+      />
       <div className="workflow-empty-composer-field">
         <textarea
           ref=${taRef}
@@ -51257,8 +51379,17 @@ function WorkflowEmptyComposer({ onStartChatWithPrompt }) {
             type="button"
             disabled=${uploadBusy || busy}
             onClick=${() => uploadInputRef.current && uploadInputRef.current.click()}
-            title="Upload project files - multi-file, any type, lives in source/uploads/"
-          >${uploadBusy ? "…" : html`<${Icon.Folder}/>`}</button>
+            title="Upload files into the project"
+            aria-label="Upload files into the project"
+          >${uploadBusy ? "…" : html`<${Icon.ImportBox}/>`}</button>
+          <button
+            className="workflow-empty-composer-attach"
+            type="button"
+            disabled=${uploadBusy || busy}
+            onClick=${() => uploadFolderInputRef.current && uploadFolderInputRef.current.click()}
+            title="Upload a folder into the project"
+            aria-label="Upload a folder into the project"
+          >${uploadBusy ? "…" : html`<${Icon.FolderUp}/>`}</button>
           <button
             className="workflow-empty-composer-send"
             disabled=${!canSend}

@@ -39798,6 +39798,25 @@ class H(http.server.SimpleHTTPRequestHandler):
                 base = base[:200]
         return base
 
+    @classmethod
+    def _upload_sanitize_relpath(cls, raw: str) -> list:
+        """A folder upload names each file by its path inside the picked
+        folder ("brief/moodboard/a.png"). Returns the cleaned segments, or
+        [] when any segment is unsafe (traversal, empty after cleaning) or
+        the path is deeper than 16 levels."""
+        segs = []
+        for part in (raw or "").replace("\\", "/").split("/"):
+            part = part.strip()
+            if part in ("", "."):
+                continue
+            if part == "..":
+                return []
+            part = cls._upload_sanitize_filename(part)
+            if not part:
+                return []
+            segs.append(part)
+        return segs if len(segs) <= 16 else []
+
     @staticmethod
     def _upload_parse_multipart(body: bytes, boundary: bytes) -> list:
         """Minimal multipart/form-data parser. Returns list of
@@ -39860,11 +39879,16 @@ class H(http.server.SimpleHTTPRequestHandler):
         return ""
 
     def _upload_files(self, qs):
-        """POST /__upload?branch=<slug>[&project=<id>]
+        """POST /__upload?branch=<slug>[&project=<id>][&dirs=1[&merge=1]]
         Body: multipart/form-data with one or more file parts (field name
         ignored; we accept any number of files in any field).
         Writes each file under `source/<branch>/uploads/<sanitized-filename>`
-        and returns `{ ok, files: [{ name, path, bytes, mime }, ...] }`."""
+        and returns `{ ok, files: [{ name, path, bytes, mime }, ...] }`.
+        With dirs=1 (a folder upload) each filename is a path inside the
+        picked folder and the structure is kept: a folder whose name is
+        taken in uploads/ gets a `-<ts>` suffix, reported in `folders`
+        ({ from, name, path, files, bytes }). merge=1 (the later batches of
+        one folder) writes into the named folder as is."""
         try:
             project_root = resolve_project_root(qs)
         except ValueError as e:
@@ -39908,11 +39932,43 @@ class H(http.server.SimpleHTTPRequestHandler):
         except OSError as e:
             return self._reply(500, {"error": f"mkdir failed: {e}"})
 
+        dirs = (_qs_get(qs, "dirs") or "") == "1"
+        merge = (_qs_get(qs, "merge") or "") == "1"
+        tops = {}   # folder upload: picked folder name -> its name in uploads/
         written = []
         skipped = []
         for headers, payload in parts:
             cd = headers.get("content-disposition", "")
             raw_name = self._upload_extract_filename(cd)
+            segs = self._upload_sanitize_relpath(raw_name) if dirs else []
+            if dirs and len(segs) >= 2:
+                top = segs[0]
+                if top not in tops:
+                    final = top
+                    if not merge and os.path.exists(os.path.join(uploads_dir, top)):
+                        final = f"{top}-{int(time.time() * 1000)}"
+                    tops[top] = {"from": top, "name": final, "path": f"uploads/{final}", "files": 0, "bytes": 0}
+                rel = "/".join([tops[top]["name"]] + segs[1:])
+                if len(payload) > self._UPLOAD_MAX_PER_FILE:
+                    skipped.append({"name": rel, "reason": f"too large: {len(payload)} > {self._UPLOAD_MAX_PER_FILE}"})
+                    continue
+                try:
+                    abs_path = _safe_join(uploads_dir, *rel.split("/"))
+                    os.makedirs(os.path.dirname(abs_path), exist_ok=True)
+                    with open(abs_path, "wb") as f:
+                        f.write(payload)
+                except (ValueError, OSError) as e:
+                    skipped.append({"name": rel, "reason": f"write failed: {e}"})
+                    continue
+                tops[top]["files"] += 1
+                tops[top]["bytes"] += len(payload)
+                written.append({
+                    "name":  rel,
+                    "path":  f"uploads/{rel}",
+                    "bytes": len(payload),
+                    "mime":  headers.get("content-type", "") or "application/octet-stream",
+                })
+                continue
             name = self._upload_sanitize_filename(raw_name)
             if not name:
                 # form-data field without filename → not a file upload, ignore
@@ -39952,14 +40008,17 @@ class H(http.server.SimpleHTTPRequestHandler):
             "ok":      bool(written),
             "branch":  branch,
             "files":   written,
+            "folders": [t for t in tops.values() if t["files"]],
             "skipped": skipped,
         })
 
     def _upload_delete(self, qs):
-        """POST /__upload/delete?branch=<slug>&name=<filename>[&project=<id>]
-        Removes one file from `source/<branch>/uploads/`. The UI's per-file
-        × button targets this - agents that need to clean up should use the
-        regular `Bash rm` tool instead. 404 if the file is already gone."""
+        """POST /__upload/delete?branch=<slug>&name=<filename>[&project=<id>][&dir=1]
+        Removes one file from `source/<branch>/uploads/`, or with dir=1 one
+        uploaded folder (a top-level folder of uploads/, removed whole). The
+        UI's per-chip × button targets this - agents that need to clean up
+        should use the regular `Bash rm` tool instead. 404 if it is already
+        gone."""
         try:
             project_root = resolve_project_root(qs)
         except ValueError as e:
@@ -39979,6 +40038,15 @@ class H(http.server.SimpleHTTPRequestHandler):
             abs_path = _safe_join(uploads_dir, name)
         except ValueError as e:
             return self._reply(400, {"error": f"path resolution failed: {e}"})
+
+        if (_qs_get(qs, "dir") or "") == "1":
+            if not os.path.isdir(abs_path) or os.path.realpath(abs_path) == os.path.realpath(uploads_dir):
+                return self._reply(404, {"error": "not found", "name": name})
+            try:
+                shutil.rmtree(abs_path)
+            except OSError as e:
+                return self._reply(500, {"error": f"delete failed: {e}"})
+            return self._reply(200, {"ok": True, "name": name})
 
         if not os.path.isfile(abs_path):
             return self._reply(404, {"error": "not found", "name": name})
