@@ -172,5 +172,40 @@ class EditorWritesLightNoNode(unittest.TestCase):
         self.assertEqual(r.touched_paths, [self.rel])
 
 
+class AvatarFollowsTheCurrentTurn(unittest.TestCase):
+    """A chat thread is one run for all its turns, so touched_paths names
+    every file it ever wrote. The avatar used to stay linked to a node an
+    earlier turn edited. /__runs sends turnTouchedPaths: the files written
+    in the turn the run is in now."""
+
+    def setUp(self):
+        self.root = os.path.join(tempfile.mkdtemp(), "sample-portal")
+        os.makedirs(self.root)
+
+    def test_earlier_turn_file_drops_out(self):
+        r = _run(self.root, touch_turns={}, turns_completed=0)
+        serve._run_touch(r, "source/sample/old.html")
+        self.assertEqual(serve._runs_turn_paths(r), ["source/sample/old.html"])
+        r.turns_completed = 1
+        serve._run_touch(r, "source/sample/new.html")
+        self.assertEqual(serve._runs_turn_paths(r), ["source/sample/new.html"])
+        self.assertEqual(r.touched_paths, ["source/sample/old.html", "source/sample/new.html"])
+
+    def test_rewrite_in_a_later_turn_links_again(self):
+        r = _run(self.root, touch_turns={}, turns_completed=0)
+        serve._run_touch(r, "source/sample/page.html")
+        r.turns_completed = 2
+        self.assertEqual(serve._runs_turn_paths(r), [])
+        with patch.dict(serve.RUNS, {"a": r}, clear=True):
+            serve._file_watcher_attribute_to_runs(self.root, ["source/sample/page.html"])
+        self.assertEqual(serve._runs_turn_paths(r), ["source/sample/page.html"])
+        self.assertEqual(r.touched_paths, ["source/sample/page.html"])
+
+    def test_state_without_turn_map(self):
+        r = _run(self.root, turns_completed=0)
+        serve._run_touch(r, "source/sample/page.html")
+        self.assertEqual(serve._runs_turn_paths(r), ["source/sample/page.html"])
+
+
 if __name__ == "__main__":
     unittest.main()

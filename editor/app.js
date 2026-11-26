@@ -112065,8 +112065,8 @@ function AabBuild({ writing, working }) {
   </div>`;
 }
 
-// Polls /__runs and returns the union of touched (written) paths across live,
-// this-project runs - the signal the worker badge uses to tether onto the node
+// Polls /__runs and returns the union of the paths live, this-project runs
+// wrote in their current turn (turnTouchedPaths) - the signal the worker badge uses to tether onto the node
 // an agent is editing. Updates in place only when the set actually changes so
 // the badge layer doesn't churn every poll.
 //
@@ -112134,8 +112134,13 @@ function useWorkflowWorkingPaths(onTurnEnd, inPreview) {
         for (const run of (j.runs || [])) {
           if (run.historical || run.done || run.turnDone) continue;
           if (proj && run.project && run.project !== proj) continue;
-          for (const p of (run.touchedPaths || [])) if (p) set.add(p);
-          if (run.runId) runPaths.push({ runId: run.runId, paths: (run.touchedPaths || []).filter(Boolean) });
+          // Only the files this turn wrote: a long thread is one run, and its
+          // touchedPaths still names files an earlier turn wrote, which would
+          // keep the avatar linked to work it has moved on from. An older
+          // daemon sends no turnTouchedPaths.
+          const now = (Array.isArray(run.turnTouchedPaths) ? run.turnTouchedPaths : (run.touchedPaths || [])).filter(Boolean);
+          for (const p of now) set.add(p);
+          if (run.runId) runPaths.push({ runId: run.runId, paths: now });
           if (run.runId) acts.set(run.runId, { kind: (run.activity && run.activity.kind) || "", subs: (run.activity && Array.isArray(run.activity.subs)) ? run.activity.subs : [] });
           const w = run.writing;
           const one = wfWritingEntry(run.runId, w);

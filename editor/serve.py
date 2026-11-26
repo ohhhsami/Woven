@@ -10834,13 +10834,39 @@ def _file_watcher_attribute_to_runs(project_root: str, rels) -> None:
                 for rel in rels:
                     if own is not None:
                         own.add(rel)
-                    if rel in s.touched_paths:
-                        continue
-                    if len(s.touched_paths) >= _FILE_WATCHER_TOUCHED_CAP:
-                        continue
-                    s.touched_paths.append(rel)
+                    _run_touch(s, rel, cap=_FILE_WATCHER_TOUCHED_CAP)
         except Exception:
             continue
+
+def _run_touch(state, rel, cap=None) -> None:
+    """Record that `state` wrote `rel` in its current turn. touched_paths
+    keeps every file of the run in first-touch order (the turn-end screens,
+    the shader check); touch_turns keeps the turn of the latest write, so the
+    canvas avatar can let go of a file an earlier turn wrote."""
+    if rel not in state.touched_paths:
+        if cap is not None and len(state.touched_paths) >= cap:
+            return
+        state.touched_paths.append(rel)
+    turns = getattr(state, "touch_turns", None)
+    if turns is None:
+        turns = {}
+        try:
+            state.touch_turns = turns
+        except Exception:
+            return
+    turns[rel] = getattr(state, "turns_completed", 0) or 0
+
+def _runs_turn_paths(state) -> list:
+    """The touched_paths the run wrote in the turn it is in now. A long chat
+    thread is one run, so touched_paths holds every file it ever wrote; the
+    canvas avatar and edit outline follow only these, so a file an earlier
+    turn wrote stops being linked once the work moves on."""
+    try:
+        turns = getattr(state, "touch_turns", None) or {}
+        cur = getattr(state, "turns_completed", 0) or 0
+        return [p for p in list(state.touched_paths) if turns.get(p) == cur]
+    except Exception:
+        return []
 
 # Tool names that can change a file, across the runtimes' own spellings
 # (Bash, exec, shell, apply_patch, write, edit, MultiEdit, NotebookEdit).
@@ -13133,6 +13159,10 @@ class RunState:
                  # MultiEdit/NotebookEdit, plus what the file watcher sees
                  # change mid-turn). Drives the canvas worker badge.
                  "touched_paths",
+                 # touched_paths entry -> turns_completed when it was last
+                 # written (_run_touch). The avatar links only the current
+                 # turn's files (_runs_turn_paths).
+                 "touch_turns",
                  # The subset of touched_paths this run wrote with its own
                  # tool calls. A path only the watcher gave it may be another
                  # run's write (see _runs_watched_paths).
@@ -13366,6 +13396,7 @@ class RunState:
         # whitelist as `modifying`; _file_watcher_attribute_to_runs adds the
         # files a shell edit changed, which no tool call names.
         self.touched_paths: list = []
+        self.touch_turns: dict = {}
         self.own_paths: set = set()
         self.writer_turn = None
         # Set by /__workflow/node/<id>/run?parent=<runId> (and carried down an
@@ -16007,9 +16038,8 @@ def _drain_stdout_body(state: "RunState") -> None:
                             _rel = os.path.relpath(_fp, state.project_root)
                         except Exception:
                             _rel = None
-                        if _rel and not _rel.startswith("..") and _rel not in state.touched_paths:
-                            state.touched_paths.append(_rel)
                         if _rel and not _rel.startswith(".."):
+                            _run_touch(state, _rel)
                             state.own_paths.add(_rel)
                         # What that write holds, for the avatar's preview.
                         try:
@@ -39162,6 +39192,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                 "activitySeq": activity_seq,
                 "modifying": s.modifying,
                 "touchedPaths": list(s.touched_paths),
+                "turnTouchedPaths": _runs_turn_paths(s),
                 "watchedPaths": _runs_watched_paths(s),
                 "updatedScreens": list((getattr(s, "updated_screens", None) or {}).get("screens") or []),
                 "openedScreens": updated_screens.opened(getattr(s, "updated_screens", None)),
