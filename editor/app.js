@@ -25255,6 +25255,36 @@ function ensureGoogleFontFamily(family) {
   } catch (_) { /* SSR / non-DOM fallback */ }
 }
 
+// A direction card names a face from the font library as often as a Google
+// family: library faces load from the library's own @font-face sheet (one per
+// scope), everything else goes to Google. The library list is read once.
+let __thCardFontLib = null;
+const __thCardFontSheets = new Set();
+function ensureCardFontFamily(family) {
+  const key = String(family || "").trim().toLowerCase();
+  if (!key) return;
+  if (!__thCardFontLib) {
+    __thCardFontLib = fetch(apiUrl("/__fonts"))
+      .then(r => r.ok ? r.json() : { items: [] })
+      .then(d => new Map((d.items || []).filter(f => f.family && f.cssUrl)
+        .map(f => [String(f.family).toLowerCase(), f.cssUrl])))
+      .catch(() => new Map());
+  }
+  __thCardFontLib.then(lib => {
+    const css = lib.get(key);
+    if (!css) { ensureGoogleFontFamily(family); return; }
+    if (__thCardFontSheets.has(css)) return;
+    __thCardFontSheets.add(css);
+    try {
+      const link = document.createElement("link");
+      link.rel = "stylesheet";
+      link.href = apiUrl(css);
+      link.setAttribute("data-th-fontlib", css);
+      document.head.appendChild(link);
+    } catch (_) { /* SSR / non-DOM fallback */ }
+  });
+}
+
 function focusFileByPath(path) {
   if (!path) return;
   window.dispatchEvent(new CustomEvent("th:focus-file", { detail: { path: String(path) } }));
@@ -28471,8 +28501,8 @@ function DirectionOptionsCard({ direction, runId, answered, onAnswered, processE
   // Lazy-load Google Fonts referenced by every option's <display> / <body>.
   useEffect(() => {
     (direction.options || []).forEach(opt => {
-      if (opt.display?.font) ensureGoogleFontFamily(opt.display.font);
-      if (opt.body?.font)    ensureGoogleFontFamily(opt.body.font);
+      if (opt.display?.font) ensureCardFontFamily(opt.display.font);
+      if (opt.body?.font)    ensureCardFontFamily(opt.body.font);
     });
   }, [direction]);
   const submit = async (opt) => {

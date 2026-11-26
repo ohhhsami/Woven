@@ -6120,12 +6120,15 @@ _PIPELINE_TEMPLATES = {
         _pstep("assets",    "Per-medium asset drawers"),
         _pstep("qa-render", "Asset render QA", "qa"),
     ]},
+    # Enrichers write the per-slot style nodes the visual pass reads, so their
+    # one step is a `gate` row: a build cannot read complete with the
+    # enrichment never run. Not qa/lens - no independent judge applies.
     "photography-orchestrator": {"title": "Photography enrich", "steps": [
-        _pstep("enrich", "Per-slot photo-style enrichment")]},
+        _pstep("enrich", "Per-slot photo-style enrichment (before visual assets)", "gate")]},
     "illustration-orchestrator": {"title": "Illustration enrich", "steps": [
-        _pstep("enrich", "Per-slot illustration enrichment")]},
+        _pstep("enrich", "Per-slot illustration enrichment (before visual assets)", "gate")]},
     "shader-orchestrator": {"title": "Shader enrich", "steps": [
-        _pstep("enrich", "Per-slot shader-stack enrichment")]},
+        _pstep("enrich", "Per-slot shader-stack enrichment (before visual assets)", "gate")]},
     "creative-visual-orchestrator": {"title": "Creative promotion", "steps": [
         _pstep("promote",   "Promote flat slots -> compositions"),
         _pstep("qa-render", "Render QA", "qa"),
@@ -6356,6 +6359,25 @@ def _pipeline_reconcile(picks, resolution=None):
             "choices": _reconcile_choices(primary or owns, multi, folded), "note": note}
 
 
+# Style enrichers write the pe_* nodes visual-orchestrator reads when it
+# dispatches each asset, so they must run BEFORE it whatever order the user
+# ticked them in on the plan card.
+_PIPELINE_PRE_VISUAL = ("photography-orchestrator", "illustration-orchestrator",
+                        "shader-orchestrator")
+
+
+def _pipeline_enrichers_first(phases):
+    """Move the style-enricher phases to just before the visual-orchestrator
+    phase, keeping every other phase (and the enrichers' own order) as is."""
+    ids = [p.get("id") for p in phases]
+    if "visual-orchestrator" not in ids:
+        return phases
+    pre  = [p for p in phases if p.get("id") in _PIPELINE_PRE_VISUAL]
+    rest = [p for p in phases if p.get("id") not in _PIPELINE_PRE_VISUAL]
+    i = [p.get("id") for p in rest].index("visual-orchestrator")
+    return rest[:i] + pre + rest[i:]
+
+
 def _pipeline_assemble(orchestrators, resolution=None):
     """Build phases[] from the picked orchestrator ids, RECONCILED by archetype.
 
@@ -6424,6 +6446,7 @@ def _pipeline_assemble(orchestrators, resolution=None):
                               "orchestrator; never dispatch it as its own surface"),
             } for s in subs]
         phases.append(ph)
+    phases = _pipeline_enrichers_first(phases)
 
     # `section` needs the contract to bind to - flag when art-director is absent.
     if res == "section" and "art-director-orchestrator" not in picks:

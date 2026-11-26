@@ -14,7 +14,7 @@ The Woven chat ships a dedicated rich primitive for this Step - `<direction-opti
 ## Turn shape - what the agent does in order
 
 0. **Research any named real-world reference FIRST.** If the brief (or a steer reply) names a real game / film / brand / product / place as the look reference, WebSearch/WebFetch how the real thing ACTUALLY presents (dimensionality, camera, materials, layout register, palette, era) before composing options or characterizing it anywhere. Training-data recall about a named reference is banned as the sole source - it is routinely outdated or plain wrong, and a wrong rider written into an option label or ledger detail becomes the committed vision downstream. This applies to the steer menus you offer too: never offer a choice set built from recall (e.g. one that omits the reference's real presentation). Do the research silently as normal grounding work - no meta commentary about rules or traps.
-1. **Compose the three direction picks** (shell / style / aesthetic / palette / type-family / candidate brief strings / why / trade-off / register / raster-risk flag). First read the user's taste: `curl -s "$TH_DAEMON_URL/__taste/digest?project=$TH_PROJECT_ID"` (liked and disliked catalog cards, tags, named regions, each mark scoped to a family; when the project follows a brand it leads with the brand's taste, which wins where it speaks, and the user's own taste fills the rest) and `curl -s "$TH_DAEMON_URL/__fonts?scope=global&pol=liked&project=$TH_PROJECT_ID"` for type. When nothing in the brief rules it out, lean at least one option into what they like and name that in its "why"; never build an option on a card they marked not their taste unless the brief asks for it. The diversity rule below still holds: one option may sit just outside their taste on purpose.
+1. **Compose the three direction picks** (shell / style / aesthetic / palette / type-family / candidate brief strings / why / trade-off / register / raster-risk flag). First read the user's taste: `curl -s "$TH_DAEMON_URL/__taste/digest?project=$TH_PROJECT_ID"` (liked and disliked catalog cards, tags, named regions, each mark scoped to a family; when the project follows a brand it leads with the brand's taste, which wins where it speaks, and the user's own taste fills the rest) and `curl -s "$TH_DAEMON_URL/__fonts?project=$TH_PROJECT_ID"` for type (the whole local library: family, role, note; see *Type for each option* below). When the project follows a real brand with a website, research its visual language too (photography, graphic motifs, layout energy), not only its colours and fonts: the first options must already carry that language. When nothing in the brief rules it out, lean at least one option into what they like and name that in its "why"; never build an option on a card they marked not their taste unless the brief asks for it. The diversity rule below still holds: one option may sit just outside their taste on purpose.
 2. **Pick a per-turn unique slug** for the preview files: `TURN_SLUG="$(date +%s)-$(openssl rand -hex 2)"`. The slug protects chat history - without it, a re-ask overwrites prior PNGs and old messages silently swap their preview image.
 3. **Recolour the library image per option** (see *Recoloring the library image* section below) → `.prototype-options/<TURN_SLUG>/option-<N>.png`. **One PNG per option.** No preview HTML, no font CSS - the chat owns rendering.
 4. **Emit ONE chat message** in the shape below, containing markdown text + a single `<direction-options>` block, with every `<image src="..."/>` carrying the slug.
@@ -29,7 +29,7 @@ I want to lock direction before drawing - taste decisions belong to you, not me.
 > ⚠ **No image-generation model is wired into this session.** The palette, type
 > samples, and preview image below are produced **mechanically** - the recolour
 > is deterministic OKLab math (`scripts/prototype-recolor.py`), the type sample
-> is just the brief's candidate strings rendered in real Google Fonts, nothing
+> is just the brief's candidate strings rendered in the real fonts, nothing
 > is drawn by an LLM. Options that depend on raster imagery (photo, illustration,
 > raster cutouts, pixel sprites, anime portraits) **cannot be fully realised in
 > the final build** without an image-gen route - they are flagged ⚠ raster-risk
@@ -52,8 +52,8 @@ I want to lock direction before drawing - taste decisions belong to you, not me.
     <vibe><one-word vibe, e.g. "confident-Swiss"></vibe>
     <why><one sentence why this is the safest pick - tied to brief tags></why>
     <palette>#bg,#surface,#fg,#muted,#border,#accent</palette>
-    <display font="<Google-Fonts family name, e.g. Inter>"><real candidate display headline from brief - NOT "Lorem"></display>
-    <body font="<Google-Fonts family name>"><real candidate body sentence from brief - 1-2 sentences></body>
+    <display font="<library family, else Google family>"><real candidate display headline from brief - NOT "Lorem"></display>
+    <body font="<library family, else Google family>"><real candidate body sentence from brief - 1-2 sentences></body>
     <!-- aesthetic + style + shell ALWAYS emit, in this order. When the option's aesthetic is "(none)",
          the aesthetic IMAGE still emits using the representative-fallback rule above; only the
          committed <axes> text says "(none)". -->
@@ -119,8 +119,8 @@ Per-`<opt>` child tags (all optional, but `<label>` is effectively required beca
 - `<vibe>...</vibe>` - one word.
 - `<why>...</why>` - one sentence rationale (for Option 1) OR trade-off vs Option 1 (for Options 2/3).
 - `<palette>#hex,#hex,#hex,#hex,#hex,#hex</palette>` - exactly 6 hex tokens, comma-separated. Order: `bg,surface,fg,muted,border,accent`. The LAST chip is rendered as the accent (highlighted ring).
-- `<display font="<Google-Fonts family>">text</display>` - display sample. The chat lazy-loads the family via Google Fonts CSS link and renders the text in that family with a tasteful display weight (700-800) and tight tracking. Use a REAL candidate headline from the brief, not "Aa Bb" placeholder.
-- `<body font="<Google-Fonts family>">text</body>` - body sample. Same shape as `<display>` but rendered at body size with normal weight. Use a REAL candidate body sentence from the brief.
+- `<display font="<family>">text</display>` - display sample. The chat loads a font-library family from the library's own sheet, any other name from Google Fonts, and renders the text in that family with a tasteful display weight (700-800) and tight tracking. Use a REAL candidate headline from the brief, not "Aa Bb" placeholder.
+- `<body font="<family>">text</body>` - body sample. Same shape as `<display>` but rendered at body size with normal weight. Use a REAL candidate body sentence from the brief.
 - `<image axis="aesthetic|style|shell|photo|illust" src="..." alt="..."/>` - per-axis recoloured library preview. **Emit one `<image>` tag per always-emit + registered axis** (3 to 5 per option: aesthetic + style + shell always; photo / illust only when the corresponding decisionTree hits AND the orchestrator gate is open AND the source PNG exists). The chat renders them as a horizontal strip with the axis name as caption under each thumbnail; the strip wraps to a second row when there are more than 3 cells. The `axis="..."` attribute is REQUIRED - it drives the caption and the layout order (**aesthetic · style · shell · photo · illust**, left to right, top to bottom - aesthetic and style first because they're the visually decisive pair). The chat resolves `src` via `apiUrl()`, so project context is preserved automatically. Click-to-zoom wired by default.
 - `<badge>...</badge>` - short footer line, typically `auto-preview · no LLM · N axes recoloured from catalog/` where N is the actual count of `<image>` tags this option emits (3-5). The chat prepends an `◉` glyph in the accent colour.
 
@@ -128,41 +128,23 @@ What the agent does NOT need to emit:
 
 - No `<style>` block, no CSS, no font URLs - the chat owns layout + font loading.
 - No `<!doctype html>`, no `<html>`, no iframes, no preview-HTML files.
-- No `<link rel="stylesheet">` - `ensureGoogleFontFamily` injects the link automatically per family.
+- No `<link rel="stylesheet">` - the chat injects the font link automatically per family.
 - No image `width`/`height` - sized by CSS.
 
-## Google Fonts family hints by style
+## Type for each option
 
-Pick from this small canonical map per picked style so the rendered sample matches the genre. The agent supplies `font="<family>"` per option; the chat lazy-loads:
+Pick each option's display and body faces from the local font library (`GET /__fonts`) first. Read each face's role and note, and pick for the brief's register and the option's aesthetic. Faces the user liked (taste digest) win when they fit.
 
-| Picked style | `display font=` | `body font=` |
-|---|---|---|
-| `oversized-neo-grotesque` | `Inter` | `Inter` |
-| `restrained-hairline` | `Inter` | `Inter` |
-| `bold-display` | `Inter` | `Inter` |
-| `cream-humanist` | `Fraunces` | `Inter` |
-| `serif-warm-paper` | `EB Garamond` | `EB Garamond` |
-| `agate-broadsheet` | `Source Serif 4` | `IBM Plex Serif` |
-| `web-brutalism` | `Times New Roman` (system fallback OK) | `JetBrains Mono` |
-| `brutalist-raw` | `Times New Roman` | `IBM Plex Mono` |
-| `dense-mono-dark` | `JetBrains Mono` | `JetBrains Mono` |
-| `terminal-mono` | `JetBrains Mono` | `JetBrains Mono` |
-| `material-m3` / `material-m1m2` | `Roboto` | `Roboto` |
-| `sf-pro-ios` | `Inter` (closest free SF stand-in) | `Inter` |
-| `pixel-bitmap` | `Press Start 2P` | `Press Start 2P` |
-| `flat-design` | `Inter` | `Inter` |
-| `claymorphism` | `DM Sans` | `DM Sans` |
-| `aurorism` / `holographic` | `Space Grotesk` | `Inter` |
-| any other / no preference | `Inter` | `Inter` |
+Stock defaults read as generic: never propose Inter, Inter Tight, Roboto, Archivo, IBM Plex, JetBrains Mono, Open Sans or Lato unless the user or the brand asks for one, or the library has nothing that fits the role. When you do fall back to a Google family, say why in the option's "why".
 
-If a style's preferred face isn't on Google Fonts, fall back to the closest free alternative - system fallback handles non-loaded faces gracefully.
+The three options use three different type pairings. A brand typeface the build cannot license gets the closest library face, not a stock Google sans.
 
 ## The `◉ auto-preview · no LLM` badge
 
 Each `<opt>` emits a `<badge>` child whose text the chat prepends with a `◉` glyph in the accent colour. The badge is honest about provenance:
 
 - **Palette swatches** - the 6 hex tokens are committed by the agent's axis pick. The chat renders them as 24px CSS chips.
-- **Type sample** - the candidate strings come from the brief; the chat's `ensureGoogleFontFamily` lazy-loads the family via a `<link>` and renders in the real face.
+- **Type sample** - the candidate strings come from the brief; the chat loads the family (library sheet first, else Google Fonts) and renders in the real face.
 - **Library preview images** - `scripts/prototype-recolor.py` is pure OKLab/RBF math, no model. A deterministic colour swap of baked references (one per axis), NOT a fresh generation.
 
 Recommended badge text per option: `auto-preview · no LLM · N axes recoloured from catalog/` where N is the actual `<image>` tag count for that option (3-5: always aesthetic + style + shell; +1 each for photo / illust when those gates open). Under 80 chars. The `◉` glyph is added automatically; do NOT include it yourself.
@@ -296,6 +278,14 @@ When only one axis varies, two things change:
 2. **The `<axes>` and `<why>` lines collapse to the varying axis only.** No need to repeat the shared shell / style across all three options.
 
 The palette + display + body + image inside each `<opt>` still show the full visual differentiators along the varying axis. When the three options differ on **two or three axes**, keep the full `<axes>` line spelling out all picks.
+
+## Lessons from rejected directions
+
+Users rejected these on sight. Do not offer them unless the brief asks:
+- **Flat, hairline admin chrome with no imagery.** It reads as old-fashioned. Even a work tool carries the brand's imagery and motifs, as app chrome (a header band, an icon-rail vignette, empty states), never as a marketing page.
+- **Poster layouts inside an app.** Keep one type scale, a clear hierarchy, an aligned grid and readable table density. The main screen fits the viewport without much scrolling.
+- **Hidden AI work.** When the product's value is AI (matching, extraction, checks), show it in the layout: confidence, reasons and system-made labels.
+- **Busy screens.** Use an icon-only rail with tooltips, short labels, few KPIs, and details on hover, in an expand row or in a drawer.
 
 ## Diversity rule for the three options
 
