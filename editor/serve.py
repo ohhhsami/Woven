@@ -15942,15 +15942,39 @@ def _switch_chat_execution(state, choice):
     return True
 
 
+def _close_child_pipes(proc, names) -> None:
+    """Close our ends of an exited child's pipes. A finished run stays in RUNS
+    with its Popen, and Popen never closes them itself, so without this every
+    finished run held up to three file descriptors until the daemon restarted
+    (the daemon runs under macOS's 256-descriptor default; a long session ran
+    out). Each drain closes the stream it alone reads once it stops; stdin
+    only once the process has exited, since a live run is written through it.
+    Only real Popen objects: a runtime driver's streams are in-process."""
+    if not isinstance(proc, subprocess.Popen):
+        return
+    for name in names:
+        if name == "stdin" and proc.poll() is None:
+            continue
+        f = getattr(proc, name, None)
+        if f is not None:
+            try:
+                f.close()
+            except Exception:
+                pass
+
+
 def _drain_stdout(state: "RunState") -> None:
     """Thread target for every spawn: _drain_stdout_body plus the
     exit_settled bracket /resume waits on (see RunState.__slots__)."""
+    proc = state.proc   # this drain's own process; a resume swaps state.proc later
     settled = getattr(state, "exit_settled", None)
     if settled is not None:
         settled.clear()
     try:
         _drain_stdout_body(state)
     finally:
+        # The body waited the process out; stdin closed makes is_live False.
+        _close_child_pipes(proc, ("stdin", "stdout"))
         # No answer is coming from a process that has gone: wake its waiters.
         with state.lock:
             waiters = list(state._ctx_usage_waiters.values())
@@ -16331,10 +16355,13 @@ def _drain_stdout_body(state: "RunState") -> None:
 
 
 def _drain_stderr(state: "RunState") -> None:
+    proc = state.proc
     state.stderr_settled.clear()
     try:
         _drain_stderr_body(state)
     finally:
+        # This drain is the only reader of stderr, and it has stopped.
+        _close_child_pipes(proc, ("stderr",))
         state.stderr_settled.set()
 
 
@@ -42920,7 +42947,33 @@ def _idle_watch_loop() -> None:
             print(f"[park] idle round failed: {e}", flush=True)
 
 
+def _raise_fd_limit() -> None:
+    """macOS starts a process with a soft limit of 256 open files. The daemon
+    holds sockets and pipes for every agent it runs, so that cap is reached in
+    normal use (screen capture then could not start osascript). Raise the soft
+    limit toward the hard one; best-effort, a failure keeps the old limit."""
+    try:
+        import resource
+    except ImportError:
+        return
+    try:
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    except (OSError, ValueError):
+        return
+    for want in (65536, 10240, 4096, 1024):
+        if hard != resource.RLIM_INFINITY:
+            want = min(want, hard)
+        if want <= soft:
+            return
+        try:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (want, hard))
+            return
+        except (OSError, ValueError):
+            continue
+
+
 if __name__ == "__main__":
+    _raise_fd_limit()
     # ── Highlighted startup URL banner ──
     # ANSI escapes when stdout is a TTY and NO_COLOR isn't set; plain ASCII
     # box otherwise (CI logs, piped output). Pads to a fixed inner width so

@@ -135,6 +135,10 @@ def _reader(proc, d):
                           "at": time.time(), "raw": raw})
             del _held[:-HOLD_MAX]
             _lock.notify_all()
+    try:
+        proc.stdout.close()   # EOF: the watcher is gone; free the pipe now, not at GC
+    except Exception:
+        pass
     # Exited: keep its last stderr line so the poll can say why.
     err = ""
     try:

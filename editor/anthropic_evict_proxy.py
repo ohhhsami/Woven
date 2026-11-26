@@ -364,13 +364,23 @@ def keepalive_forget(run_id: str) -> None:
         except OSError: pass
 
 
+CLIENT_IDLE_S = 60  # drop a kept-alive CLI connection idle this long between requests
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    # Without a timeout an idle keep-alive connection is held forever (one
+    # socket + one thread each). A few busy agents left 100+ of them on the
+    # daemon and it ran out of file descriptors. The timeout only bites while
+    # the handler waits to READ the next request: the body is read up front
+    # and a streaming response only writes, so a long turn is not cut.
+    timeout = CLIENT_IDLE_S
 
     def log_message(self, *a):  # quiet; daemon captures its own logs
         pass
 
     def _proxy(self):
+        conn = None
         try:
             length = int(self.headers.get("Content-Length") or 0)
             body = self.rfile.read(length) if length else b""
@@ -414,6 +424,9 @@ class Handler(BaseHTTPRequestHandler):
                     continue
                 self.send_header(k, v)
             self.send_header("Transfer-Encoding", "chunked")
+            # Tell the client when we drop an idle connection, so it retires
+            # it first instead of reusing one we are closing.
+            self.send_header("Keep-Alive", "timeout=%d" % max(1, CLIENT_IDLE_S - 5))
             if evicted:
                 self.send_header("X-Evicted-Images", str(evicted))
             self.end_headers()
@@ -426,7 +439,6 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.flush()
             self.wfile.write(b"0\r\n\r\n")
             self.wfile.flush()
-            conn.close()
         except BrokenPipeError:
             pass  # client (CLI) hung up mid-stream
         except Exception as e:
@@ -434,6 +446,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_error(502, "evict-proxy upstream error: %s" % e)
             except Exception:
                 pass
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
 
     do_GET = do_POST = do_PUT = do_DELETE = do_PATCH = _proxy
 
