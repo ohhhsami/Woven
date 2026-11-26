@@ -126,6 +126,9 @@ def _parse_media_models() -> dict:
             caps = [c.strip().strip('"') for c in caps_str.split(",") if c.strip()]
             # `default: true` marks the catalog's own default for that family.
             is_default = bool(re.search(r"default:\s*true", m.group(0)))
+            # `light: true` marks a provider's fastest, cheapest image model
+            # (quick previews such as the direction card's mockups).
+            is_light = bool(re.search(r"light:\s*true", m.group(0)))
             _vo = re.search(r"variantOf:\s*\"([^\"]+)\"", m.group(0))
             out[out_key].append({
                 "id":         mid,
@@ -134,6 +137,7 @@ def _parse_media_models() -> dict:
                 "caps":       caps,
                 "integrated": (integ == "true") if integ else None,
                 "default":    is_default,
+                "light":      is_light,
                 "variantOf":  _vo.group(1) if _vo else None,
             })
             # Surface the image default so agents read it here instead of
@@ -216,6 +220,7 @@ def _scan_subagents() -> list:
 
 def _daemon_endpoints() -> list:
     return [
+        {"method": "GET",  "path": "/__direction_previews", "purpose": "How the direction card previews each option: {mode: generate, provider, model} (the light image model to use) or {mode: recolor, reason}"},
         {"method": "GET",  "path": "/__healthz",            "purpose": "Liveness probe - lockless, <5ms"},
         {"method": "GET",  "path": "/__workspace",          "purpose": "Workspace mode + default project id"},
         {"method": "GET",  "path": "/__projects",           "purpose": "Enumerate every project"},

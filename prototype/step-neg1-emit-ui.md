@@ -16,7 +16,10 @@ The Woven chat ships a dedicated rich primitive for this Step - `<direction-opti
 0. **Research any named real-world reference FIRST.** If the brief (or a steer reply) names a real game / film / brand / product / place as the look reference, WebSearch/WebFetch how the real thing ACTUALLY presents (dimensionality, camera, materials, layout register, palette, era) before composing options or characterizing it anywhere. Training-data recall about a named reference is banned as the sole source - it is routinely outdated or plain wrong, and a wrong rider written into an option label or ledger detail becomes the committed vision downstream. This applies to the steer menus you offer too: never offer a choice set built from recall (e.g. one that omits the reference's real presentation). Do the research silently as normal grounding work - no meta commentary about rules or traps.
 1. **Compose the three direction picks** (shell / style / aesthetic / palette / type-family / candidate brief strings / why / trade-off / register / raster-risk flag). First read the user's taste: `curl -s "$TH_DAEMON_URL/__taste/digest?project=$TH_PROJECT_ID"` (liked and disliked catalog cards, tags, named regions, each mark scoped to a family; when the project follows a brand it leads with the brand's taste, which wins where it speaks, and the user's own taste fills the rest) and `curl -s "$TH_DAEMON_URL/__fonts?project=$TH_PROJECT_ID"` for type (the whole local library: family, role, note; see *Type for each option* below). When the project follows a real brand with a website, research its visual language too (photography, graphic motifs, layout energy), not only its colours and fonts: the first options must already carry that language. When nothing in the brief rules it out, lean at least one option into what they like and name that in its "why"; never build an option on a card they marked not their taste unless the brief asks for it. The diversity rule below still holds: one option may sit just outside their taste on purpose.
 2. **Pick a per-turn unique slug** for the preview files: `TURN_SLUG="$(date +%s)-$(openssl rand -hex 2)"`. The slug protects chat history - without it, a re-ask overwrites prior PNGs and old messages silently swap their preview image.
-3. **Recolour the library image per option** (see *Recoloring the library image* section below) → `.prototype-options/<TURN_SLUG>/option-<N>.png`. **One PNG per option.** No preview HTML, no font CSS - the chat owns rendering.
+3. **Make each option's preview.** Ask the daemon how: `curl -s "$TH_DAEMON_URL/__direction_previews?project=$TH_PROJECT_ID"`.
+   - `{"mode":"generate","provider":P,"model":M}` (the default when an image model has a key): generate ONE mockup PNG per option, all three at once, exactly as *Generated previews* below says. No recolouring for an option whose mockup landed.
+   - `{"mode":"recolor"}`: recolour the library images per option (see *Recoloring the library image* below) → `.prototype-options/<TURN_SLUG>/option-<N>-<axis>.png`.
+   No preview HTML, no font CSS - the chat owns rendering.
 4. **Emit ONE chat message** in the shape below, containing markdown text + a single `<direction-options>` block, with every `<image src="..."/>` carrying the slug.
 5. **STOP** the turn. No detail-file reads for the picked option, no genre commit, no `<artifact>`, no TodoWrite. Wait for the user's reply.
 
@@ -44,7 +47,7 @@ I want to lock direction before drawing - taste decisions belong to you, not me.
 [INCLUDE ONLY IF Trigger C fired:]
 **Tension I'm seeing:** <one short paragraph - e.g. "You named brutalist but the audience is six-year-olds; brutalist is high-friction at that age. Keep brutalist as a deliberate move, or swap to a kids-friendly direction?">
 
-<direction-options id="prototype-direction" prompt="Pick a direction - palette, typography, and a recoloured library preview shown per option">
+<direction-options id="prototype-direction" prompt="Pick a direction - palette, typography, and a <generated mockup | recoloured library preview> shown per option">
 
   <opt value="1" recommended>
     <label><recipe-or-combo human label, e.g. "Neo-grotesque agency portfolio"></label>
@@ -91,7 +94,7 @@ I want to lock direction before drawing - taste decisions belong to you, not me.
 
 </direction-options>
 
-[INCLUDE ONLY IF imageGen = wired:]
+[INCLUDE ONLY IF the previews were recoloured AND imageGen = wired:]
 **Want a real preview image first?** Type `1 + draft` (or `2 + draft` / `3 + draft`) into chat instead of clicking the card, and I'll spend one extra turn generating a single preview PNG with the wired image-gen model (no HTML, no source files - just the image), then re-show the option with the real preview replacing the recoloured one. The direction still isn't locked until you confirm after seeing the preview.
 
 [INCLUDE ALWAYS as a final line:]
@@ -139,7 +142,18 @@ Stock defaults read as generic: never propose Inter, Inter Tight, Roboto, Archiv
 
 The three options use three different type pairings. A brand typeface the build cannot license gets the closest library face, not a stock Google sans.
 
-## The `◉ auto-preview · no LLM` badge
+## Generated previews (mode = generate)
+
+One quick mockup per option replaces that option's whole recoloured strip.
+
+1. Compose each option's prompt the way `step-neg1-draft.md` *Step-by-step* item 2 and *Typography in image-gen prompts* say: the screen drawn as a real product screen (shell, style, aesthetic, palette hexes, type described by its look, the brief's real words), the app filling the frame edge to edge (not a card floating on a page), no device mockup, no browser chrome.
+2. Fire the three `POST $TH_DAEMON_URL/__asset_generate?project=$TH_PROJECT_ID` calls in parallel (`&` then `wait`), each with `{"skill":"generate-image","provider":P,"model":M,"aspect":"3:2","output":".prototype-options/<TURN_SLUG>/option-<N>-mockup.png","prompt":...}` using the P and M the daemon returned. Never swap in a bigger model: the point is a fast first look.
+3. Emit each option with ONE image: `<image axis="mockup" src=".prototype-options/<TURN_SLUG>/option-<N>-mockup.png" alt="<short description>"/>` and `<badge>quick mockup · <M></badge>`. The card captions it as generated and notes the lettering is the model's take.
+4. If an option's call fails, recolour that option's library images instead (its usual strip and badge), and say so in one line under the card.
+
+Do not look at the mockups yourself before emitting (images in the main thread break the prompt cache); the user judges them.
+
+## The `◉ auto-preview · no LLM` badge (mode = recolor)
 
 Each `<opt>` emits a `<badge>` child whose text the chat prepends with a `◉` glyph in the accent colour. The badge is honest about provenance:
 
@@ -173,7 +187,7 @@ Pick the representative aesthetic from this style → aesthetic-id table (extend
 
 | Committed style | Representative aesthetic (when option's aesthetic is `(none)`) |
 |---|---|
-| `restrained-hairline` | `aesthetic-anti-design` (industrial styling orthodoxy - "(none)" closest to zero-ornament adult-pro) |
+| `restrained-hairline` | `aesthetic-anti-design` (Dieter Rams orthodoxy - "(none)" closest to zero-ornament adult-pro) |
 | `oversized-neo-grotesque` | `aesthetic-swiss-modernist` (Müller-Brockmann / Vignelli - the canonical typographic register) |
 | `cream-humanist` | `aesthetic-maximalism` (Gentlewoman-considered, when warmth wants a cultural anchor) |
 | `serif-warm-paper-editorial` | `aesthetic-maximalism` |

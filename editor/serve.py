@@ -994,6 +994,11 @@ COMPACT_DEFAULTS         = {"autoCompact": False, "thresholdTokens": 400_000,
                             # there is "continue". Send it for them.
                             "autoContinue": True, "summaryModel": "fast",
                             "referenceReuse": True, "compactQa": True,
+                            # The direction card's three options each get a
+                            # quick generated mockup on the lightest image
+                            # model that has a key, instead of recoloured
+                            # catalog images (_direction_preview_plan).
+                            "directionPreviewImages": True,
                             # ONE global switch for the Jev typed-judgment fast
                             # path (docs/features/typed-judgment.md). NOT a
                             # fourth checkbox in the composer's Checks chip:
@@ -1039,6 +1044,32 @@ def _runtime_driver(runtime, env=None):
     return RUNTIME_DRIVER_DEFAULT.get(runtime)
 
 
+def _direction_preview_plan() -> dict:
+    """How the direction card's three options get their preview images:
+    `generate` (one quick mockup per option on the first `light` image model in
+    the catalog whose provider has a key) or `recolor` (catalog images recoloured
+    to each option's palette, no model). The Settings toggle
+    directionPreviewImages turns generation off."""
+    if not _compact_config().get("directionPreviewImages"):
+        return {"mode": "recolor", "reason": "turned off in Settings"}
+    try:
+        from kinds.capabilities import _parse_media_models
+        models = (_parse_media_models() or {}).get("imageModels") or []
+    except Exception:
+        models = []
+    for m in models:
+        if not m.get("light") or m.get("integrated") is False:
+            continue
+        try:
+            has_key = bool(_resolve_provider_key(m.get("provider")))
+        except Exception:
+            has_key = False
+        if has_key:
+            return {"mode": "generate", "provider": m["provider"], "model": m["id"],
+                    "label": m.get("label") or m["id"]}
+    return {"mode": "recolor", "reason": "no fast image model has a key"}
+
+
 def _compact_config() -> dict:
     cfg = dict(COMPACT_DEFAULTS)
     try:
@@ -1057,7 +1088,7 @@ def _compact_config() -> dict:
         if isinstance(overrides, dict):
             cfg["contractWriterOverrides"] = {key: value for key, value in overrides.items()
                 if re.fullmatch(r"[a-z0-9-]+-orchestrator", key) and contract_writer.valid_model(value)}
-        for key in ("referenceReuse", "compactQa", "jevJudge"):
+        for key in ("referenceReuse", "compactQa", "jevJudge", "directionPreviewImages"):
             if isinstance(saved.get(key), bool):
                 cfg[key] = saved[key]
         for key in ("typedJudgeVisual", "typedJudgeTextProvider",
@@ -19719,6 +19750,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                                      "discovery": _persist_json_load(MODEL_DISCOVERY_PATH)})
         if url_path == "/__compact_config":
             return self._compact_config_get()
+        if url_path == "/__direction_previews":
+            return self._reply(200, _direction_preview_plan())
         if url_path == "/__judge/status":
             return self._reply(200, typed_judge.status(resolve_key=_resolve_provider_key))
         if url_path == "/__judge/health":
@@ -26668,7 +26701,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             cfg["summaryModel"] = body["summaryModel"]
         _judge_before = {k: cfg.get(k) for k in ("jevJudge", "typedJudgeVisual", "typedJudgeTextProvider",
                                                  "typedJudgeImageProvider")}
-        for key in ("referenceReuse", "compactQa", "jevJudge"):
+        for key in ("referenceReuse", "compactQa", "jevJudge", "directionPreviewImages"):
             if key in body:
                 if not isinstance(body[key], bool):
                     return self._reply(400, {"error": key + " must be a boolean"})
@@ -27530,8 +27563,11 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self._reply(400, {"error": "output path required"})
         if ".." in output.split("/") or output.startswith("/"):
             return self._reply(400, {"error": "output path must be relative and stay under source/"})
-        if not output.startswith("source/"):
-            return self._reply(400, {"error": "output path must be under source/"})
+        # .prototype-options/ holds the direction card's pre-build previews
+        # (generated mockups, +draft images): nothing is built yet, so there
+        # is no source/ folder for them to live in.
+        if not output.startswith(("source/", ".prototype-options/")):
+            return self._reply(400, {"error": "output path must be under source/ or .prototype-options/"})
 
         # Pick the renderer family - generation vs transform.
         gen_key = (skill, provider)

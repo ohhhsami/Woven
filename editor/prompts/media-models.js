@@ -218,10 +218,10 @@
     { id: "gpt-image-2",       provider: "openai", label: "gpt-image-2",       hint: "OpenAI · current flagship",     caps: ["t2i", "i2i", "inpaint"], integrated: true, default: true },
     { id: "gpt-image-1.5",     provider: "openai", label: "gpt-image-1.5",     hint: "OpenAI · mid-tier",             caps: ["t2i", "i2i", "inpaint"], integrated: true },
     { id: "gpt-image-1",       provider: "openai", label: "gpt-image-1",       hint: "OpenAI · deprecates Oct 2026",  caps: ["t2i", "i2i", "inpaint"], integrated: true },
-    { id: "gpt-image-1-mini",  provider: "openai", label: "gpt-image-1-mini",  hint: "OpenAI · low-cost",             caps: ["t2i", "i2i"],            integrated: true },
+    { id: "gpt-image-1-mini",  provider: "openai", label: "gpt-image-1-mini",  hint: "OpenAI · low-cost",             caps: ["t2i", "i2i"],            integrated: true, light: true },
 
     // fal.ai - sync endpoints at fal.run/<model-id>
-    { id: "fal-ai/flux/schnell",      provider: "fal", label: "flux/schnell",      hint: "fal · FLUX fast (4-step)", caps: ["t2i"], integrated: true },
+    { id: "fal-ai/flux/schnell",      provider: "fal", label: "flux/schnell",      hint: "fal · FLUX fast (4-step)", caps: ["t2i"], integrated: true, light: true },
     { id: "fal-ai/flux/dev",          provider: "fal", label: "flux/dev",          hint: "fal · FLUX dev",           caps: ["t2i"], integrated: true },
     { id: "fal-ai/flux-pro/v1.1",     provider: "fal", label: "flux-pro/v1.1",     hint: "fal · FLUX 1.1 Pro",       caps: ["t2i"], integrated: true },
     { id: "fal-ai/flux-pro/v1.1-ultra", provider: "fal", label: "flux-pro/ultra",  hint: "fal · FLUX 1.1 Ultra (high-res)", caps: ["t2i"], integrated: true },
@@ -252,7 +252,7 @@
     // Nano Banana / Gemini. POST v1beta/interactions, falling back to the
     // older :generateContent route (see _gemini_generate_image).
     { id: "gemini-3.1-flash-image",      provider: "nanobanana", label: "nano-banana",       hint: "Google · Gemini 3.1 Flash Image (4K workhorse)", caps: ["t2i"], integrated: true },
-    { id: "gemini-3.1-flash-lite-image", provider: "nanobanana", label: "nano-banana-lite",  hint: "Google · fastest / cheapest tier",               caps: ["t2i"], integrated: true },
+    { id: "gemini-3.1-flash-lite-image", provider: "nanobanana", label: "nano-banana-lite",  hint: "Google · fastest / cheapest tier",               caps: ["t2i"], integrated: true, light: true },
     { id: "gemini-3-pro-image",          provider: "nanobanana", label: "nano-banana-pro",   hint: "Google · premium tier for complex composition",  caps: ["t2i"], integrated: true },
 
     // Higgsfield Soul - the text→image half of the Higgsfield key (DoP, in
@@ -264,7 +264,7 @@
     // rows carry readable aliases that serve.py resolves live against
     // /platformModels by name. A raw UUID in the model field also works.
     { id: "leonardo/phoenix",      provider: "leonardo", label: "Leonardo Phoenix",      hint: "Leonardo · Phoenix (flagship)",           caps: ["t2i"], integrated: true },
-    { id: "leonardo/lightning-xl", provider: "leonardo", label: "Leonardo Lightning XL", hint: "Leonardo · Lightning XL (fast)",          caps: ["t2i"], integrated: true },
+    { id: "leonardo/lightning-xl", provider: "leonardo", label: "Leonardo Lightning XL", hint: "Leonardo · Lightning XL (fast)",          caps: ["t2i"], integrated: true, light: true },
     { id: "leonardo/kino-xl",      provider: "leonardo", label: "Leonardo Kino XL",      hint: "Leonardo · Kino XL (cinematic)",          caps: ["t2i"], integrated: true },
     { id: "leonardo/vision-xl",    provider: "leonardo", label: "Leonardo Vision XL",    hint: "Leonardo · Vision XL (photographic)",     caps: ["t2i"], integrated: true },
 

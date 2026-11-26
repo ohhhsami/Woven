@@ -28552,7 +28552,10 @@ function DirectionOptionsCard({ direction, runId, answered, onAnswered, processE
           // tag, the rest the note. The footer badge stays only for non-strip
           // (single-image / no-image) options.
           const stripImgs = Array.isArray(opt.images) ? opt.images.filter(im => im && im.src) : [];
-          const stripMode = stripImgs.length > 1 && stripImgs.some(im => im.axis);
+          // A generated mockup (axis "mockup") is the whole preview: shown
+          // alone, captioned as generated, never as a recoloured catalog strip.
+          const mockup = stripImgs.find(im => im.axis === "mockup") || null;
+          const stripMode = !mockup && stripImgs.length > 1 && stripImgs.some(im => im.axis);
           const badgeParts = String(opt.badge || "").split("·").map(s => s.trim()).filter(Boolean);
           // aria-disabled, not disabled: see DecisionRequestCard (the images
           // still open the lightbox once the card is answered).
@@ -28661,18 +28664,21 @@ function DirectionOptionsCard({ direction, runId, answered, onAnswered, processE
                 }
                 // Back-compat: pre-existing single-image emissions still render
                 // the way they always did.
-                if (opt.image?.src) {
+                const one = mockup || opt.image;
+                if (one?.src) {
                   return html`
                     <div className="chat-direction-image-wrap">
                       <img
                         className="chat-direction-image"
-                        src=${apiUrl("/" + opt.image.src.replace(/^\/+/, ""))}
-                        alt=${opt.image.alt || opt.label}
+                        src=${apiUrl("/" + one.src.replace(/^\/+/, ""))}
+                        alt=${one.alt || opt.label}
                         loading="lazy"
-                        onClick=${(e) => { e.stopPropagation(); dispatchChatImageZoom(apiUrl("/" + opt.image.src.replace(/^\/+/, "")), opt.image.alt || opt.label); }}
+                        onClick=${(e) => { e.stopPropagation(); dispatchChatImageZoom(apiUrl("/" + one.src.replace(/^\/+/, "")), one.alt || opt.label); }}
                       />
                       <div className="chat-direction-image-caption">
-                        Layout reference · type inside the image is from the library source, not the chosen face above
+                        ${mockup
+                          ? "Generated mockup · lettering in the image is the model's take, the build uses the fonts above"
+                          : "Layout reference · type inside the image is from the library source, not the chosen face above"}
                       </div>
                     </div>
                   `;
@@ -116163,6 +116169,8 @@ function WorkflowContextCostSection({ mediaConfig }) {
         <div className="workflow-settings-section-group-head">Reuse and evidence</div>
         ${toggle("referenceReuse", "Reuse unchanged reference extractions",
           "Image descriptions reuse matching image content, request, and model. Figma readers can reuse saved notes after verifying the same node revision and request.")}
+        ${toggle("directionPreviewImages", "Generate direction previews",
+          "Each of the three direction options gets a quick mockup from the fastest image model with a key. Off, or with no key, the options show catalog images recoloured to each palette.")}
         ${toggle("compactQa", "Concise QA results",
           "Keeps failures, measurements, and image evidence available. Passing cases use short receipts; the complete report stays on disk. All required checks still run.")}
       </div>
