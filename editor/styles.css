@@ -28030,6 +28030,10 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
   font-style: italic;
   white-space: pre-wrap;
 }
+.chat-plain-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 /* v3.1 - Rolling thinking-tokens progress chip. Replaces the flood of
    raw {type: system, subtype: thinking_tokens} frames with one row that
    updates in place and disappears when the model emits its first reply. */

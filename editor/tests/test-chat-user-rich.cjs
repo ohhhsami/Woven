@@ -24,6 +24,8 @@ function ChatTestHarness() {
   const reply = ${JSON.stringify(REPLY)};
   return html\`<div className="chat-body" style=\${{ width: '460px', display: 'flex', flexDirection: 'column', gap: '8px', padding: '8px' }}>
     <\${ChatBlock} block=\${{ kind: 'text', text: reply, key: 't1', seq: 1 }} runId="run1" answers=\${{}} onAnswered=\${() => {}} processEnded=\${false}/>
+    <\${ChatBlock} block=\${{ kind: 'text', text: '## Streaming **reply**', key: 't2', seq: 5, complete: false }} runId="run1" answers=\${{}} onAnswered=\${() => {}} processEnded=\${false}/>
+    <\${ChatBlock} block=\${{ kind: 'text', text: '## Completed **reply**', key: 't3', seq: 6, complete: true }} runId="run1" answers=\${{}} onAnswered=\${() => {}} processEnded=\${false}/>
     <\${ChatBlock} block=\${{ kind: 'user_message', data: { text: reply }, seq: 2 }} runId="run1" answers=\${{}} onAnswered=\${() => {}} processEnded=\${false}/>
     <\${ChatBlock} block=\${{ kind: 'user_message', data: { text: 'Looks **good**, ship it.\\nThen tell me.' }, seq: 3 }} runId="run1" answers=\${{}} onAnswered=\${() => {}} processEnded=\${false}/>
     <\${ChatBlock} block=\${{ kind: 'user_message', data: { text: ${JSON.stringify(POINTED)} + 'Fix these:\\n- the header [1]\\n- the footer' }, seq: 4 }} runId="run1" answers=\${{}} onAnswered=\${() => {}} processEnded=\${false}/>
@@ -51,6 +53,8 @@ function ChatTestHarness() {
     const r = await page.evaluate(() => {
       const reply = document.querySelector('.chat-text > .md');
       const [pasted, plain, pointed] = document.querySelectorAll('.chat-bubble-user');
+      const streaming = document.querySelector('[data-chat-seq="5"]');
+      const completed = document.querySelector('[data-chat-seq="6"]');
       const shape = (el) => el ? [...el.children].map(c => c.tagName + (c.className ? '.' + String(c.className).split(' ')[0] : '')) : [];
       const cs = (el) => el ? getComputedStyle(el) : null;
       const bodyBg = getComputedStyle(document.body).backgroundColor;
@@ -76,6 +80,8 @@ function ChatTestHarness() {
         pointedRaw: pointed.innerText.includes('[1]') && !pointed.querySelector('.wf-point-num'),
         pointedPreamble: pointed.innerText.includes('pointed-targets'),
         bodyBg,
+        streamingIsLiteral: !!streaming.querySelector('.chat-plain-text') && !streaming.querySelector('.md'),
+        completedIsRich: !!completed.querySelector('.md-h'),
       };
     });
     console.log(JSON.stringify(r, null, 1));
@@ -91,6 +97,8 @@ function ChatTestHarness() {
     assert.ok(r.plainText.includes('good') && r.plainText.includes('\n'), 'plain text keeps its line break');
     assert.ok(r.pointedRich && r.pointedBadge && !r.pointedRaw, 'point number badges inside a list item');
     assert.ok(!r.pointedPreamble, 'pointed-targets block stays hidden');
+    assert.ok(r.streamingIsLiteral, 'streaming assistant text is shown as ordinary text');
+    assert.ok(r.completedIsRich, 'completed assistant text receives Markdown rendering');
     if (shots) {
       await page.waitForTimeout(300);
       await page.locator('.chat-body').screenshot({ path: path.join(shots, 'rich-light.png') });

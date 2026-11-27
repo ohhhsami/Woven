@@ -25014,6 +25014,16 @@ function buildBlocks(events) {
   const closeThinking = () => { if (openThinking) { blocks.push(openThinking); openThinking = null; } };
   const closeGrid     = () => { if (openGrid)     { blocks.push(openGrid);     openGrid = null; } };
   const closeAll      = () => { closeText(); closeThinking(); closeGrid(); };
+  // Rich formatting is a completion step, not a streaming renderer. Keep
+  // references to this turn's text blocks and release them only when the
+  // runtime emits a successful turn completion. Interrupted output remains
+  // visible as literal text, including any unfinished Markdown delimiters.
+  let turnTextBlocks = [];
+  const completeTurnText = () => {
+    for (const block of turnTextBlocks) block.complete = true;
+    turnTextBlocks = [];
+  };
+  const retireTurnText = () => { turnTextBlocks = []; };
 
   for (let i = 0; i < events.length; i++) {
     const ev = events[i];
@@ -25022,17 +25032,23 @@ function buildBlocks(events) {
     // and text are its work, not the thread's: they live in its Tasks &
     // subagents entry, never inline in the transcript.
     if (ev.event === "agent" && d && d.sidechain
-        && ["tool_use", "tool_result", "text_delta", "thinking_delta"].includes(d.type)) continue;
+        && ["tool_use", "tool_result", "text_delta", "thinking_delta", "status", "error"].includes(d.type)) continue;
     if (ev.event === "agent" && d) {
       if (d.type === "text_delta") {
         closeThinking(); closeGrid();
-        if (!openText) openText = { kind: "text", text: "", key: `t-${i}`, seq: ev.id };
+        if (!openText) {
+          openText = { kind: "text", text: "", key: `t-${i}`, seq: ev.id, complete: false };
+          turnTextBlocks.push(openText);
+        }
         openText.text += (d.delta || "");
         continue;
       }
       if (d.type === "thinking_delta") {
         closeText(); closeGrid();
-        if (!openThinking) openThinking = { kind: "thinking", text: "", key: `th-${i}` };
+        if (!openThinking) {
+          openThinking = { kind: "thinking", text: "", key: `th-${i}`, complete: false };
+          turnTextBlocks.push(openThinking);
+        }
         openThinking.text += (d.delta || "");
         continue;
       }
@@ -25056,6 +25072,8 @@ function buildBlocks(events) {
         // turn-final status frame (label === "done"/"error" with durationMs
         // and costUsd) carries useful info; render that as the footer.
         if (d.label === "starting") continue;
+        if (d.label === "done" && !d.isError) completeTurnText();
+        else if (d.label === "error" || d.isError) retireTurnText();
         closeAll();
         blocks.push({ kind: "status", data: d, key: `st-${i}` });
         continue;
@@ -25086,6 +25104,7 @@ function buildBlocks(events) {
         continue;
       }
       if (d.type === "error") {
+        retireTurnText();
         closeAll();
         blocks.push({ kind: "error", data: d, key: `e-${i}` });
         continue;
@@ -25116,8 +25135,15 @@ function buildBlocks(events) {
       // appended at the end of buildBlocks (latestUnknownIdx).
       continue;
     }
+    if (ev.event === "error") {
+      retireTurnText();
+      continue;
+    }
     if (ev.event === "user_message" && d) {
       closeAll();
+      // A later user message starts a new response. Any prior blocks without
+      // a successful completion marker stay plain, which covers stopped runs.
+      turnTextBlocks = [];
       blocks.push({ kind: "user_message", data: d, key: `um-${i}`, seq: ev.id });
       continue;
     }
@@ -25132,6 +25158,10 @@ function buildBlocks(events) {
       continue;
     }
     if (ev.event === "end" && d) {
+      const stopped = ["user-stop", "cancelled", "parked", "compacted", "model-switch",
+        "daemon-shutdown", "completed-orchestrator"].includes(d.stopReason);
+      if (!stopped && (d.exitCode === 0 || d.effectiveExitCode === 0)) completeTurnText();
+      else retireTurnText();
       closeAll();
       blocks.push({ kind: "end", data: d, key: `end-${i}` });
       continue;
@@ -25557,7 +25587,13 @@ function blockTokenize(text) {
       para.push(lines[i]);
       i++;
     }
-    tokens.push({ kind: "paragraph", content: para.join("\n") });
+    // Every branch above must advance `i`, but keep a defensive fallback so
+    // malformed or newly introduced block syntax cannot pin this loop.
+    if (para.length) tokens.push({ kind: "paragraph", content: para.join("\n") });
+    else {
+      tokens.push({ kind: "paragraph", content: line });
+      i++;
+    }
   }
   return tokens;
 }
@@ -29753,6 +29789,9 @@ function UsageLimitCard({ limit, runtime, runId, processEnded, canSwitch }) {
 function ChatBlock({ block, runId, answers, onAnswered, processEnded }) {
   switch (block.kind) {
     case "text": {
+      if (block.complete === false) {
+        return html`<${ChatAssistantText} copyText=${block.text} seq=${block.seq}><div className="chat-plain-text">${block.text}</div><//>`;
+      }
       const { segments } = parseQuestionForms(block.text);
       // Hot path - most text has no form; render the simple way to keep
       // the markdown root stable across renders.
@@ -29837,7 +29876,7 @@ function ChatBlock({ block, runId, answers, onAnswered, processEnded }) {
       <//>`;
     }
     case "thinking":
-      return html`<div className="chat-row chat-assistant chat-thinking"><span className="chat-row-tag">thinking</span><div className="thinking-body"><${Markdown} text=${block.text}/></div></div>`;
+      return html`<div className="chat-row chat-assistant chat-thinking"><span className="chat-row-tag">thinking</span><div className="thinking-body">${block.complete === false ? html`<div className="chat-plain-text">${block.text}</div>` : html`<${Markdown} text=${block.text}/>`}</div></div>`;
     case "thinking_progress": {
       // Rolling progress chip for `system/thinking_tokens` stream.
       // Replaces all prior thinking_tokens events into ONE row; auto-vanishes

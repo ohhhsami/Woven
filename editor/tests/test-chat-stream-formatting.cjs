@@ -1,0 +1,83 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const app = fs.readFileSync(process.env.APP_JS || path.join(__dirname, '../app.js'), 'utf8');
+const extractFunction = (name) => {
+  const start = app.indexOf(`function ${name}(`);
+  assert.notEqual(start, -1, `${name} exists`);
+  return app.slice(start, app.indexOf('\n}\n', start) + 2);
+};
+const buildBlocks = new Function(extractFunction('buildBlocks') + '\nreturn buildBlocks;')();
+const blockTokenize = new Function(extractFunction('blockTokenize') + '\nreturn blockTokenize;')();
+const agent = data => ({ event: 'agent', data });
+
+const live = buildBlocks([
+  agent({ type: 'text_delta', delta: 'A **half-written' }),
+  agent({ type: 'thinking_delta', delta: 'thinking _also unfinished' }),
+]);
+assert.deepEqual(live.filter(b => b.kind === 'text' || b.kind === 'thinking').map(b => b.complete), [false, false]);
+
+const completedEvents = [
+  { event: 'user_message', data: { text: 'go' } },
+  agent({ type: 'text_delta', delta: 'A **finished** reply' }),
+  agent({ type: 'thinking_delta', delta: 'finished _thinking_' }),
+  agent({ type: 'status', label: 'done' }),
+];
+const completed = buildBlocks(completedEvents);
+assert.deepEqual(completed.filter(b => b.kind === 'text' || b.kind === 'thinking').map(b => b.complete), [true, true]);
+
+const sidechainDone = buildBlocks([
+  { event: 'user_message', data: { text: 'go' } },
+  agent({ type: 'text_delta', delta: 'Parent reply **pending' }),
+  agent({ type: 'status', label: 'done', isError: true, sidechain: true }),
+]);
+assert.equal(sidechainDone.find(b => b.kind === 'text').complete, false, 'child completion cannot release parent text');
+
+const failedStatus = buildBlocks([
+  { event: 'user_message', data: { text: 'go' } },
+  agent({ type: 'text_delta', delta: 'Failed reply **pending' }),
+  agent({ type: 'status', label: 'done', isError: true }),
+  { event: 'end', data: { exitCode: 0 } },
+]);
+assert.equal(failedStatus.find(b => b.kind === 'text').complete, false, 'an error status retires text before a clean process exit');
+
+const failedEvent = buildBlocks([
+  { event: 'user_message', data: { text: 'first turn' } },
+  agent({ type: 'text_delta', delta: 'First **failed' }),
+  agent({ type: 'error', message: 'provider failure' }),
+  { event: 'end', data: { exitCode: 0 } },
+  { event: 'user_message', data: { text: 'follow up' } },
+  agent({ type: 'text_delta', delta: 'Second **successful**' }),
+  agent({ type: 'status', label: 'done' }),
+]);
+assert.deepEqual(failedEvent.filter(b => b.kind === 'text').map(b => b.complete), [false, true], 'a later success formats only its own follow-up turn');
+
+const cleanExit = buildBlocks([
+  { event: 'user_message', data: { text: 'go' } },
+  agent({ type: 'text_delta', delta: 'Clean exit **reply**' }),
+  { event: 'end', data: { exitCode: 0 } },
+]);
+assert.equal(cleanExit.find(b => b.kind === 'text').complete, true, 'clean process exit remains a completion signal');
+
+const interrupted = buildBlocks([
+  { event: 'user_message', data: { text: 'go' } },
+  agent({ type: 'text_delta', delta: 'Readable **interrupted output' }),
+  { event: 'end', data: { exitCode: 0, stopReason: 'user-stop' } },
+]);
+assert.equal(interrupted.find(b => b.kind === 'text').complete, false);
+assert.equal(interrupted.find(b => b.kind === 'text').text, 'Readable **interrupted output');
+
+const replayed = buildBlocks(completedEvents);
+assert.equal(replayed.find(b => b.kind === 'text').complete, true, 'replayed completed history receives rich rendering');
+
+const malformed = blockTokenize('``` invalid fence syntax\nordinary text');
+assert.deepEqual(malformed, [
+  { kind: 'paragraph', content: '``` invalid fence syntax' },
+  { kind: 'paragraph', content: 'ordinary text' },
+], 'invalid fence syntax reaches the paragraph fallback, advances, and preserves following text');
+
+const afterList = blockTokenize('- item\n``` invalid fence syntax\n- next item');
+assert.deepEqual(afterList.map(t => t.kind), ['list', 'paragraph', 'list'], 'the list item loop leaves unrecognized lines for the advancing fallback');
+
+console.log('PASS: streaming text stays plain, completed turns format, interrupted and replayed replies behave safely.');
