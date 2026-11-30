@@ -343,6 +343,18 @@ class GeminiAuthTests(unittest.TestCase):
         self.assertIsNone(logged)
         self.assertNotIn("GEMINI_API_KEY", env)
 
+    def test_api_key_choice_without_a_key_gets_wovens(self):
+        settings = '{"security":{"auth":{"selectedType":"gemini-api-key"}}}'
+        logged, env = self.run_in_home({".gemini/settings.json": settings}, key="woven-key")
+        self.assertTrue(logged)
+        self.assertEqual(env["GEMINI_API_KEY"], "woven-key")
+        logged, env = self.run_in_home({".gemini/settings.json": settings})
+        self.assertFalse(logged, "an API-key choice with no key anywhere is signed out, not unknown")
+        # A key in the CLI's own .env file is the user's: Woven adds nothing.
+        _, env = self.run_in_home({".gemini/settings.json": settings, ".gemini/.env": "GEMINI_API_KEY=mine"},
+                                  key="woven-key")
+        self.assertNotIn("GEMINI_API_KEY", env)
+
     def test_woven_gemini_key_is_the_fallback(self):
         logged, env = self.run_in_home(key="woven-key")
         self.assertTrue(logged)
