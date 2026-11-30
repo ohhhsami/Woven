@@ -25,4 +25,13 @@ assert.ok(!blocks.some(b => b.kind === 'tool' && b.toolUse && b.toolUse.name ===
 assert.ok(!JSON.stringify(blocks).includes('subagent thinking out loud'), 'no subagent text in the thread');
 assert.ok(blocks.some(b => b.kind === 'tool' && b.toolUse.name === 'Bash'), "the thread's own tools still show");
 assert.ok(kinds.includes('agent_grid'), 'the dispatch itself is still there');
+const tasksStart = app.indexOf('function extractRunSubagents(');
+const tasksSource = app.slice(tasksStart, app.indexOf('\n}\n', tasksStart) + 2);
+const taskRows = new Function(tasksSource + '\nreturn extractRunSubagents;')();
+const check = { type: 'job', source: 'bridge', jobId: 'check', description: 'Visual QA' };
+const tasks = taskRows([ev({ ...check, status: 'running' }),
+  ev({ ...check, status: 'completed', result: 'PASS report 20261013-161310-ab12cd' })]);
+assert.equal(tasks.length, 1);
+assert.equal(tasks[0].result, 'PASS report 20261013-161310-ab12cd');
+assert.equal(tasks[0].done, true);
 console.log('PASS: a subagent\'s reads and text stay out of the thread.');

@@ -111,7 +111,7 @@ class CodexDriver(ProcessDriver):
     mode = "app-server"
     steerable = True
 
-    def __init__(self, binary, config_args, cwd, env, model=None, session_id=None, discovery=False):
+    def __init__(self, binary, config_args, cwd, env, model=None, session_id=None, discovery=False, ephemeral=False):
         super().__init__()
         self.model, self.cwd = model, cwd
         self.responses, self.response_lock, self.write_lock = {}, threading.Lock(), threading.Lock()
@@ -130,13 +130,15 @@ class CodexDriver(ProcessDriver):
             params = {"cwd": cwd, "sandbox": "danger-full-access", "approvalPolicy": "never"}
             if model:
                 params["model"] = model
+            if ephemeral and not session_id:
+                params["ephemeral"] = True
             if session_id:
                 params["threadId"] = session_id
             result = self.request("thread/resume" if session_id else "thread/start", params)
             self.session_id = result["thread"]["id"]
             self.emit({"type": "status", "label": "starting", "sessionId": self.session_id,
                 "model": result.get("model"), "runtimeMode": self.mode,
-                "runtimeVersion": info.get("userAgent"), "capabilities": {"steerable": True, "resume": True}})
+                "runtimeVersion": info.get("userAgent"), "capabilities": {"steerable": True, "resume": not ephemeral}})
         except Exception:
             self.terminate()
             raise

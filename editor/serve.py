@@ -9349,7 +9349,7 @@ def _agent_model_spawn_args(agent_id, defs, model, resolved=False):
     return model_routing.spawn_model(agent_id, model, _compact_config())
 
 
-def _spawn_runtime_process(agent_id, argv, resume_id=None, driver_mode=None, restrict=None, **kwargs):
+def _spawn_runtime_process(agent_id, argv, resume_id=None, driver_mode=None, restrict=None, ephemeral=False, **kwargs):
     """Choose once before any prompt is sent. Never fall back after a send.
     `restrict`: see _RESTRICT_CODEX_FEATURES (codex, opencode and gemini)."""
     runtime = agent_id
@@ -9434,6 +9434,8 @@ def _spawn_runtime_process(agent_id, argv, resume_id=None, driver_mode=None, res
         if kwargs.get("stdin") is None:
             kwargs["stdin"] = subprocess.DEVNULL
         argv = _gemini_argv(argv)
+    if runtime == "codex" and ephemeral and mode == "exec":
+        argv = [*argv[:-1], "--ephemeral", argv[-1]]
     if runtime in ("claude", "gemini") or mode not in ("app-server", "http"):
         return subprocess.Popen(argv, **kwargs)
     model, config_args = None, []
@@ -9449,7 +9451,8 @@ def _spawn_runtime_process(agent_id, argv, resume_id=None, driver_mode=None, res
         else:
             index += 1
     if runtime == "codex":
-        driver = runtime_drivers.CodexDriver(argv[0], config_args, kwargs["cwd"], env, model, resume_id)
+        driver = runtime_drivers.CodexDriver(argv[0], config_args, kwargs["cwd"], env, model, resume_id,
+                                            ephemeral=ephemeral)
     else:
         driver = runtime_drivers.OpenCodeDriver(argv[0], kwargs["cwd"], env, model, resume_id)
     driver.start(argv[-1])
@@ -12230,6 +12233,32 @@ def _system_chat_scan(section: str = None) -> dict:
 _CHAT_INDEX: dict = {}
 _CHAT_INDEX_LOCK = threading.Lock()
 _CHAT_INDEX_MAX = 64
+_LEGACY_QA_SCANNED = set()
+_LEGACY_QA_LOCK = threading.Lock()
+
+
+def _clean_legacy_qa_chats(project_root, historical):
+    """Check pre-upgrade workers once when their project's chat list is opened."""
+    if not any(row.get("delegatedCodexQa") and row.get("done") and not row.get("temporaryQa")
+               for row in historical.values()):
+        return
+    with _LEGACY_QA_LOCK:
+        if project_root in _LEGACY_QA_SCANNED:
+            return
+        _LEGACY_QA_SCANNED.add(project_root)
+
+    def clean():
+        # Keep the history scan and the Codex RPCs off the runs-list request.
+        script = os.path.join(_EDITOR_DIR, "tools", "cleanup_codex_qa.py")
+        try:
+            subprocess.run([sys.executable, script, project_root, "--delete"],
+                           stdin=subprocess.DEVNULL, check=True)
+        except (OSError, subprocess.CalledProcessError) as error:
+            print(f"[qa history] Cleanup incomplete for {project_root}: {error}", flush=True)
+
+    threading.Thread(target=clean, name="legacy-codex-qa", daemon=True).start()
+
+
 # Row types _chat_tail_budget refuses to drop no matter how old they are: the
 # drawer replays past `[decision:<id>]` user messages to keep answered gate
 # cards answered. The index records their byte offsets so a tail-seek can go
@@ -12356,6 +12385,12 @@ class _ChatFileIndex:
                 meta["agentId"] = rec["agentId"]
             if isinstance(rec.get("data"), dict) and rec["data"].get("executionProfile"):
                 meta["executionProfile"] = rec["data"]["executionProfile"]
+            if rec.get("type") == "status" and isinstance(rec.get("data"), dict):
+                dispatch = rec["data"]
+                if dispatch.get("label") == "planner-dispatched" and dispatch.get("parentRunId"):
+                    meta["delegatedCodexQa"] = bool(rec.get("agentId") == "codex" and
+                        (dispatch.get("qaCheck") or run_jobs.qa_check(dispatch.get("type"))))
+                    meta["temporaryQa"] = bool(dispatch.get("temporaryQa"))
             ts_v = rec.get("ts")
             if isinstance(ts_v, (int, float)) and ts_v > (meta.get("updatedAt") or 0):
                 meta["updatedAt"] = ts_v
@@ -12961,6 +12996,8 @@ def _rehydrate_run_from_jsonl(run_id: str, project_root: str,
                 state.execution_profile["resolvedModel"] = data["model"]
             if data.get("parentRunId"):
                 state.parent_run_id = data["parentRunId"]
+            if event.get("type") == "status" and data.get("label") == "planner-dispatched":
+                state.qa_check = data.get("qaCheck") or run_jobs.qa_check(data.get("type"))
             if data.get("label") == "spawned" and isinstance(data.get("split"), dict):
                 state.split = data["split"]
             if data.get("label") == "spawned" and isinstance(data.get("splitCheck"), dict):
@@ -14967,7 +15004,12 @@ def _notify_bridge_parent(child, status):
         parent = RUNS.get(child.parent_run_id)
     if parent is None or os.path.realpath(parent.project_root) != os.path.realpath(child.project_root):
         return
-    parent.append("agent", {"type": "job", "jobId": child.run_id, "source": "bridge",
+    result = {}
+    if child.agent_id == "codex" and child.qa_check and status in run_jobs.TERMINAL:
+        payload = _planner_done_payload(child, child.run_id, child.kind.split(":", 1)[-1], child.agent_id)
+        verdict = payload["output"] or payload["error"] or "The QA worker returned no verdict."
+        result = {"qaCheck": child.qa_check, "result": verdict}
+    parent.append("agent", {**result, "type": "job", "jobId": child.run_id, "source": "bridge",
         "childRunId": child.run_id, "status": status, "description": child.title,
         "profile": child.execution_profile, "required": True})
 
@@ -14987,7 +15029,11 @@ def _settle_run_jobs(state):
         last = next((e["data"] for e in reversed(state.events)
             if isinstance(e.get("data"), dict) and e["data"].get("type") == "status"
             and not e["data"].get("sidechain") and e["data"].get("label") in ("starting", "done", "error")), {})
-        if last.get("label") != "done" or getattr(state, "_node_completion_fired", False) or state.stop_reason:
+        # A failed app-server turn is final for a delegated QA worker. Other
+        # runtimes can emit transient errors and recover within the same turn.
+        qa_error = (state.qa_check and state.parent_run_id and isinstance(state.proc, runtime_drivers.CodexDriver)
+                    and last.get("label") == "error" and last.get("turnId") and last.get("isError"))
+        if (last.get("label") != "done" and not qa_error) or getattr(state, "_node_completion_fired", False) or state.stop_reason:
             return
         failure = _turn_result_failure(last)
         failed = bool(failure or run_jobs.failed(state.jobs))
@@ -15979,6 +16025,15 @@ def _close_child_pipes(proc, names) -> None:
                 pass
 
 
+def _start_chat_readers(state):
+    # Publish both pending drains before a short-lived process can report EOF.
+    state.exit_settled.clear()
+    state.stderr_settled.clear()
+    for drain, name in ((_drain_stderr, "stderr"), (_drain_stdout, "stdout")):
+        threading.Thread(target=drain, args=(state,), daemon=True,
+                         name=f"run-{state.run_id}-{name}").start()
+
+
 def _drain_stdout(state: "RunState") -> None:
     """Thread target for every spawn: _drain_stdout_body plus the
     exit_settled bracket /resume waits on (see RunState.__slots__)."""
@@ -16218,7 +16273,7 @@ def _drain_stdout_body(state: "RunState") -> None:
                                 })
                         else:
                             _turn_fail = None
-                        if ev.get("label") == "done" and not _stale:
+                        if not _stale and (ev.get("label") == "done" or (state.qa_check and ev.get("turnId"))):
                             _settle_run_jobs(state)
                     elif ev.get("label") == "starting":
                         state.turn_done = False
@@ -16265,7 +16320,9 @@ def _drain_stdout_body(state: "RunState") -> None:
         # INTENTIONAL_STOPS in app.js.
         # "parked": _idle_watch_loop released an idle thread's process; the
         # next message resumes it, so the SIGTERM is ours, not a failure.
-        if state.stop_reason in ("completed-orchestrator", "user-stop", "compacted",
+        if state.stop_reason == "turn-failed":
+            effective_exit = exit_code or 1
+        elif state.stop_reason in ("completed-orchestrator", "user-stop", "compacted",
                                  "daemon-shutdown", "parked", "model-switch") and exit_code in (143, -15, None):
             effective_exit = 0
         else:
@@ -16277,6 +16334,11 @@ def _drain_stdout_body(state: "RunState") -> None:
         if _pending_run_jobs(state) and not state.stop_reason:
             effective_exit = 1
             exit_code = exit_code or 1
+        if (state.agent_id == "codex" and state.parent_run_id and state.qa_check
+                and not isinstance(state.proc, runtime_drivers.ProcessDriver)
+                and not state.stderr_settled.wait(timeout=5)):
+            state.append("error", {"message": "Codex exited before its QA output finished draining."})
+            exit_code = effective_exit = 1
         state.append("end", {"exitCode": exit_code, "effectiveExitCode": effective_exit, "stopReason": state.stop_reason})
         state.finish(effective_exit if state.stop_reason else exit_code)
         # The process is gone, so a summary parked mid-turn can land now - and
@@ -28345,6 +28407,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                 "error": "no LLM runtime available - install Claude Code, Codex CLI, opencode, or Gemini CLI",
                 "hint": "npm install -g @anthropic-ai/claude-code  OR  npm install -g @openai/codex  OR  npm install -g opencode-ai  OR  npm install -g @google/gemini-cli",
             })
+        qa_check = run_jobs.qa_check(planner_type, brief)
+        temporary_qa = bool(agent_id == "codex" and _planner_context.get("parent") and qa_check)
         # Spawn the planner subprocess.
         run_id = uuid.uuid4().hex[:16]
         env = _build_child_env(agent_id, run_id,
@@ -28359,7 +28423,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             argv.append(prompt_argv)
         try:
             proc = _spawn_runtime_process(agent_id,
-                argv,
+                argv, ephemeral=temporary_qa,
                 cwd=project_root,
                 stdin=stdin_pipe,
                 stdout=subprocess.PIPE,
@@ -28380,13 +28444,14 @@ class H(http.server.SimpleHTTPRequestHandler):
         state.prototype = _planner_context.get("prototype")
         state.guards = _planner_context.get("guards")
         state.parent_run_id = _planner_context.get("parent")
-        state.qa_check = run_jobs.qa_check(planner_type, brief)
+        state.qa_check = qa_check
         state.model = _omodel or None
         state.execution_profile = profile
         with RUNS_LOCK:
             RUNS[run_id] = state
         state.append("status", {"label": "planner-dispatched",
-                                "type": planner_type, "runtime": agent_id,
+                                "type": planner_type, "runtime": agent_id, "qaCheck": qa_check,
+                                "temporaryQa": temporary_qa,
                                 **context_policy.handoff_metadata(state)})
         _notify_bridge_parent(state, "running")
         # Feed the prompt if the runtime takes stdin (Claude stream-json).
@@ -28399,10 +28464,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         # Start the drains - same machinery the chat path uses, so codex's
         # stderr protocol gets parsed by _CodexStderrParser and Claude's
         # stream-json frames get normalised by _normalize_frame.
-        threading.Thread(target=_drain_stdout, args=(state,), daemon=True,
-                         name=f"planner-{run_id}-stdout").start()
-        threading.Thread(target=_drain_stderr, args=(state,), daemon=True,
-                         name=f"planner-{run_id}-stderr").start()
+        _start_chat_readers(state)
         # SSE response setup.
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -28420,10 +28482,9 @@ class H(http.server.SimpleHTTPRequestHandler):
             except Exception:
                 return False
         # Initial metadata event so the caller can immediately log the runId.
-        if not _write_sse("planner-dispatched", {
+        client_gone = not _write_sse("planner-dispatched", {
             "runId": run_id, "type": planner_type, "runtime": agent_id,
-        }):
-            return
+        })
         # Subscribe to the run's event log and stream as new events land.
         waker = threading.Event()
         with state.lock:
@@ -28434,7 +28495,6 @@ class H(http.server.SimpleHTTPRequestHandler):
         # (planner_output event -> chat.jsonl) even when the socket is gone.
         # The caller re-fetches via GET /__dispatch_planner/result?runId=
         # instead of re-running a multi-minute planner from scratch.
-        client_gone = False
         try:
             while True:
                 with state.lock:
@@ -39286,6 +39346,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                 "turnDone": s.turn_done,
                 "gatePending": gate_pending,
                 "jobs": list(s.jobs.values()), "pendingJobs": len(_pending_run_jobs(s)),
+                "delegatedCodexQa": bool(s.agent_id == "codex" and s.parent_run_id and s.qa_check),
                 "executionProfile": s.execution_profile, "processRunning": s.process_running,
                 "turnsCompleted": s.turns_completed,
                 "exitCode": s.exit_code,
@@ -39312,6 +39373,8 @@ class H(http.server.SimpleHTTPRequestHandler):
         # active project - the chat JSONLs live under the project root so this
         # is naturally project-scoped.
         historical = _chat_jsonl_scan_historical(project_root)
+        if _qs_get(qs, "view") == "chats":
+            _clean_legacy_qa_chats(project_root, historical)
         for rid, meta in historical.items():
             if rid in live_ids:
                 continue
@@ -39325,6 +39388,8 @@ class H(http.server.SimpleHTTPRequestHandler):
             if renames.get(rid):
                 meta["title"] = renames[rid]
             live.append(meta)
+        if _qs_get(qs, "view") == "chats":
+            live = [row for row in live if not row.get("delegatedCodexQa")]
         # Most-recently-ACTIVE first (last reply / last event), not
         # most-recently-created - an old thread you just came back to belongs
         # at the top. startedAt is the tiebreak for runs with no activity ts.
@@ -41975,6 +42040,10 @@ class H(http.server.SimpleHTTPRequestHandler):
         restrict = (_caretaker.spawn_restrict(getattr(state, "section", None) or "")
                     if getattr(state, "scope", None) == "system" else None)
         rkw = {"restrict": restrict} if restrict else {}   # every other resume spawns as before
+        if state.agent_id == "codex" and state.parent_run_id and state.qa_check:
+            # Reopening a temporary worker reconstructs its Woven transcript.
+            state.session_id = None
+            rkw["ephemeral"] = True
         if frozen_mode in ("app-server", "http", "acp"):
             if (state.agent_id == "gemini" and state.session_id
                     and (os.environ.get("WOVEN_GEMINI_RESUME", "").lower() in ("0", "off", "false")

@@ -13507,7 +13507,7 @@ function RightDock({ windows, renderThread, onOpenRun, onOpenSubagent, onOpenTas
     let cancelled = false;
     const load = async () => {
       try {
-        const r = await fetch(apiUrl("/__runs"));
+        const r = await fetch(apiUrl("/__runs?view=chats"));
         const j = r.ok ? await r.json() : { runs: [] };
         const proj = activeProjectId();
         const list = (j.runs || []).filter(rn => !proj || !rn.project || rn.project === proj);
@@ -13760,7 +13760,7 @@ function LeftChatRunsList({ onOpenRun, onStartNewChat, onAfterPick }) {
   const [read, setRead] = useState(loadRunsRead);
   const reload = useCallback(async () => {
     try {
-      const r = await fetch(apiUrl("/__runs"));
+      const r = await fetch(apiUrl("/__runs?view=chats"));
       if (!r.ok) throw new Error("runs endpoint unavailable");
       const j = await r.json();
       // Filter to the active project - the daemon returns runs from every one.
@@ -15352,7 +15352,7 @@ function RightRailDock({ mode }) {
     let cancelled = false;
     (async () => {
       try {
-        const r = await fetch(apiUrl("/__runs"));
+        const r = await fetch(apiUrl("/__runs?view=chats"));
         if (!r.ok) { didAttachRef.current = true; return; }
         const j = await r.json();
         const proj = activeProjectId();
@@ -15567,7 +15567,7 @@ function extractRunSubagents(events) {
     if (out.some(a => a.id === job.toolUseId)) continue;
     if (subagentTool.has(job.toolUseId)) continue;
     out.push({ id: job.jobId, type: job.profile?.role || job.taskType || "subagent",
-      label: job.description || job.profile?.role || "Background job", prompt: "", result: "", actions: [],
+      label: job.description || job.profile?.role || "Background job", prompt: "", result: job.result || "", actions: [],
       background: true, jobStatus: job.status, lastTick: 0, tickTotal: ticks,
       done: ["completed", "failed", "stopped", "killed", "cancelled"].includes(job.status),
       error: ["failed", "stopped", "killed", "cancelled"].includes(job.status) });
@@ -38872,7 +38872,7 @@ function WorkflowCanvas() {
     let cancelled = false;
     (async () => {
       try {
-        const r = await fetch(apiUrl("/__runs"));
+        const r = await fetch(apiUrl("/__runs?view=chats"));
         if (!r.ok) return;
         const j = await r.json();
         const proj = activeProjectId();
