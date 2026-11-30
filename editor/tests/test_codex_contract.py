@@ -196,6 +196,8 @@ class Gate(unittest.TestCase):
         shot = {"tool_name": "view_image", "tool_input": {"path": "/tmp/shot.png"}}
         self.assertEqual(self.run_gate(shot)[0], 2)
         self.assertEqual(self.run_gate(shot, TH_SPAWN_KIND="planner", TH_PLANNER_TYPE="visual-verifier")[0], 0)
+        # A node run is a thread of its own on Claude: it delegates looking too.
+        self.assertEqual(self.run_gate(shot, TH_SPAWN_KIND="node-agent")[0], 2)
 
     def test_unknown_tool_and_bad_input_pass(self):
         self.assertEqual(self.run_gate({"tool_name": "update_plan", "tool_input": {}})[0], 0)
@@ -215,6 +217,7 @@ class DispatchHelper(unittest.TestCase):
         import http.server, threading
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler_cls)
         threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         return "http://127.0.0.1:%d" % server.server_address[1]
 
@@ -295,3 +298,97 @@ class DispatchHelper(unittest.TestCase):
 
         code, out = self.helper(self.serve(H), "brief")
         self.assertEqual((code, out.strip(), len(posts)), (0, "late verdict", 1))
+
+
+class CodexSpawnShape(unittest.TestCase):
+    """What every codex spawn gets from _spawn_runtime_process."""
+
+    def spawn(self, prompt, mode="exec"):
+        with patch.object(serve, "_mcp_servers_for_spawn", return_value={}), \
+             patch.object(serve.subprocess, "Popen") as popen:
+            serve._spawn_runtime_process("codex", ["/bin/codex", "exec", "--sandbox", "danger-full-access", prompt],
+                                         driver_mode=mode, env={}, cwd="/w")
+        return popen.call_args.args[0]
+
+    def test_preamble_becomes_developer_instructions(self):
+        argv = self.spawn(serve.HARNESS_PREAMBLE_OPEN + "RULES \"x\"" + serve.HARNESS_PREAMBLE_CLOSE
+                          + "===== USER REQUEST =====\nfix it")
+        self.assertEqual(argv[-1], "===== USER REQUEST =====\nfix it")
+        i = argv.index("developer_instructions=" + serve._toml_basic_string('RULES "x"'))
+        self.assertEqual(argv[i - 1], "-c")
+
+    def test_plain_prompt_untouched_and_user_extras_off(self):
+        argv = self.spawn("just the new message")
+        self.assertEqual(argv[-1], "just the new message")
+        self.assertFalse(any(a.startswith("developer_instructions=") for a in argv))
+        for flag in ("features.plugins=false", "features.apps=false", "features.computer_use=false"):
+            self.assertIn(flag, argv)
+
+    def test_split_needs_both_markers(self):
+        self.assertEqual(serve._split_harness_preamble(serve.HARNESS_PREAMBLE_OPEN + "no end"),
+                         (None, serve.HARNESS_PREAMBLE_OPEN + "no end"))
+
+    def test_economy_effort_only_on_codex(self):
+        fast = {"reasoning": "low"}
+        self.assertEqual(serve._codex_effort_args("codex", fast), ["-c", 'model_reasoning_effort="low"'])
+        self.assertEqual(serve._codex_effort_args("claude", fast), [])
+        self.assertEqual(serve._codex_effort_args("codex", {"reasoning": None}), [])
+        self.assertEqual(serve._codex_effort_args("codex", None), [])
+
+    def test_planner_contract_env(self):
+        env = serve._planner_contract_env({}, "visual-verifier")
+        self.assertEqual((env["TH_SPAWN_KIND"], env["TH_CAN_DISPATCH"], env["TH_REPORT_ONLY"]), ("planner", "0", "1"))
+        env = serve._planner_contract_env({}, "visual-orchestrator")
+        self.assertEqual((env["TH_CAN_DISPATCH"], env["TH_REPORT_ONLY"]), ("1", "0"))
+
+
+class CodexTurnResult(unittest.TestCase):
+    """A finished codex turn reports its final answer, as Claude's result does."""
+
+    def driver(self):
+        import runtime_drivers
+        d = runtime_drivers.CodexDriver.__new__(runtime_drivers.CodexDriver)
+        runtime_drivers.ProcessDriver.__init__(d)
+        d.session_id, d.streamed, d.completed_turns = "t", set(), set()
+        return d
+
+    def statuses(self, d):
+        out = []
+        while not d.stdout.queue.empty():
+            ev = json.loads(d.stdout.queue.get())["event"]
+            if ev.get("type") == "status":
+                out.append(ev)
+        return out
+
+    def test_done_carries_last_message_and_error_stays_error(self):
+        d = self.driver()
+        d.notification("turn/started", {"threadId": "t", "turn": {"id": "u1"}})
+        d.notification("item/completed", {"threadId": "t", "item": {"type": "agentMessage", "id": "a", "text": "first"}})
+        d.notification("item/completed", {"threadId": "t", "item": {"type": "agentMessage", "id": "b", "text": "final answer"}})
+        d.notification("turn/completed", {"threadId": "t", "turn": {"id": "u1", "status": "completed"}})
+        done = self.statuses(d)[-1]
+        self.assertEqual((done["label"], done["result"]), ("done", "final answer"))
+        d.notification("turn/started", {"threadId": "t", "turn": {"id": "u2"}})
+        d.notification("turn/completed", {"threadId": "t", "turn": {"id": "u2", "status": "failed", "error": {"message": "x"}}})
+        failed = self.statuses(d)[-1]
+        self.assertEqual((failed["label"], failed["result"]), ("error", {"message": "x"}))
+
+
+class ClaudePlannerHooks(unittest.TestCase):
+    def test_claude_planner_spawn_loads_harness_settings(self):
+        from types import SimpleNamespace
+        handler = SimpleNamespace(
+            _read_json_body=lambda **kwargs: {"type": "visual-verifier", "brief": "Check atlas"},
+            _reply=lambda status, body: (status, body))
+        with patch.object(serve, "resolve_project_root", return_value="/fixture"), \
+             patch.object(serve, "detect_agent_bin", side_effect=lambda name: "/mock/claude" if name == "claude" else None), \
+             patch.object(serve, "_agent_default_runtime", return_value="claude"), \
+             patch.object(serve, "_ensure_harness_settings", return_value="/fixture/settings-harness.json"), \
+             patch.object(serve, "_mcp_config_spawn_args", return_value=[]), \
+             patch.object(serve, "_agents_plugin_spawn_args", return_value=[]), \
+             patch.object(serve, "_build_child_env", return_value={}), \
+             patch.object(serve.subprocess, "Popen", side_effect=RuntimeError("captured, no spawn")) as spawn:
+            serve.H._dispatch_planner(handler, {})
+        argv = spawn.call_args.args[0]
+        self.assertEqual(argv[argv.index("--settings") + 1], "/fixture/settings-harness.json")
+        self.assertEqual(spawn.call_args.kwargs["env"]["TH_SPAWN_KIND"], "planner")

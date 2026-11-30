@@ -48,8 +48,10 @@ def main():
         print("{}")
         return
 
-    # Inside a Task subagent: full visual rights.
-    if payload.get("agent_type"):
+    # Inside a Task subagent: full visual rights. A planner run from
+    # /__dispatch_planner is that subagent as its own process (it gets these
+    # hooks through --settings, with no agent_type), so it has them too.
+    if payload.get("agent_type") or (os.environ.get("TH_SPAWN_KIND") or "") == "planner":
         print("{}")
         return
 

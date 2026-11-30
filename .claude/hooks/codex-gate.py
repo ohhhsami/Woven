@@ -21,9 +21,9 @@ which codex has no equivalent for (serve.py sets the env per spawn):
     TH_CAN_DISPATCH=0  the agent has no Task tool: no /__dispatch_planner POST
     TH_REPORT_ONLY=1   the agent has no Write or Edit: no file patches
 
-Delegated spawns (TH_SPAWN_KIND planner / node-agent) are marked with
-agent_type, the field Claude Code sets inside a Task subagent, so the hooks
-give them subagent rights. Fails open on any error: a broken gate must never
+Planner spawns (TH_SPAWN_KIND=planner) are marked with agent_type, the field
+Claude Code sets inside a Task subagent, so the hooks give them subagent
+rights. Node runs are not marked: on Claude they are threads of their own. Fails open on any error: a broken gate must never
 brick a session.
 """
 import json
@@ -167,7 +167,9 @@ def main():
         sys.stderr.write(reason)
         return 2
     base = dict(payload)
-    if os.environ.get("TH_SPAWN_KIND") in ("planner", "node-agent"):
+    if os.environ.get("TH_SPAWN_KIND") == "planner":
+        # A planner is the codex form of a Task subagent. Node runs are not:
+        # on Claude they too delegate looking, so they stay unmarked.
         base["agent_type"] = os.environ.get("TH_PLANNER_TYPE") or "woven-worker"
     shim = transcript_shim(payload)
     if shim:

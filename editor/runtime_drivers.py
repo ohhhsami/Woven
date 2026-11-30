@@ -234,13 +234,19 @@ class CodexDriver(ProcessDriver):
             return
         if method == "turn/started":
             self.turn_id = params["turn"]["id"]
+            self.last_message = ""
             self.emit({"type": "status", "label": "starting", "turnId": self.turn_id})
         elif method == "turn/completed":
             turn = params.get("turn") or {}
             self.completed_turns.add(turn.get("id"))
             self.turn_id = None
-            self.emit({"type": "status", "label": "done" if turn.get("status") == "completed" else "error",
-                "isError": turn.get("status") != "completed", "result": turn.get("error"), "turnId": turn.get("id")})
+            ok = turn.get("status") == "completed"
+            # Claude's result frame carries the turn's final answer; readers
+            # such as a plan-split member's report rely on it. On failure the
+            # error stays the result.
+            self.emit({"type": "status", "label": "done" if ok else "error", "isError": not ok,
+                "result": (getattr(self, "last_message", "") or None) if ok else turn.get("error"),
+                "turnId": turn.get("id")})
         elif method == "item/agentMessage/delta":
             self.streamed.add(params.get("itemId"))
             self.emit({"type": "text_delta", "delta": params.get("delta", "")})
@@ -255,6 +261,8 @@ class CodexDriver(ProcessDriver):
             if kind == "agentMessage":
                 if completed and identity not in self.streamed:
                     self.emit({"type": "text_delta", "delta": item.get("text", "")})
+                if completed and item.get("text"):
+                    self.last_message = item["text"]
                 return
             if kind in ("userMessage", "reasoning"):
                 return

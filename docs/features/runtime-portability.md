@@ -140,9 +140,26 @@ holds them to the same contract:
   quoted heredoc. The brief needs no JSON or shell escaping. The helper reads
   the stream to `planner-done`, polls `/__dispatch_planner/result` if the
   stream drops (it never sends a second dispatch), and prints only the output.
-- **Spec authority.** A codex planner gets its spec, the runtime note and the
-  live context as `-c developer_instructions=...` (`_toml_basic_string`), and
-  the brief as the only user message, the way Claude gets a system prompt.
+- **Spec authority.** Codex gets Woven's instructions as
+  `-c developer_instructions=...` (`_toml_basic_string`), the way Claude gets
+  a system prompt. A planner gets its spec, the runtime note and the live
+  context there, and the brief as the only user message. Every other codex
+  spawn (chat, node run, fresh-session resume, Caretaker) frames its preamble
+  as `HARNESS_PREAMBLE_OPEN ... HARNESS_PREAMBLE_CLOSE` in front of the
+  message, and `_spawn_runtime_process` moves that block into the same key.
+  A recorded session keeps the instructions it started with, so a
+  same-session resume sends only the new message.
+- **The user's own codex extras.** Every Woven codex spawn runs with
+  `features.plugins`, `features.apps` and `features.computer_use` off, the way
+  the codex home leaves out user skills. Woven's own MCP servers, browsing and
+  image generation stay on.
+- **Economy effort.** An execution profile's `reasoning` (low for economy)
+  reaches codex chat, node, planner and resume spawns as
+  `-c model_reasoning_effort` (`_codex_effort_args`); it used to reach only
+  helper completions.
+- **Final answer.** A finished codex turn's `done` status carries the turn's
+  last agent message as `result`, as Claude's result frame does (a plan-split
+  member's report reads it). A failed turn keeps the error there.
 - **Hooks.** Codex runs a hook only once it is trusted. Hooks passed with `-c`,
   and the `bypass_hook_trust` key, are listed but skipped. Woven's codex home
   therefore gets a generated `config.toml` instead of a link to the user's
@@ -156,10 +173,16 @@ holds them to the same contract:
   (Bash, `apply_patch` to one Write or Edit per file, `view_image` to Read, MCP
   tools unchanged). It runs every hook `settings-harness.json` registers for
   that event and tool, so the two runtimes share one list (`guard-task-wait.py`
-  is Claude-only and skipped). Planner and node spawns are marked with
-  `agent_type` so they keep subagent rights. Two rules come from the spawn env
+  is Claude-only and skipped). Planner spawns are marked with `agent_type` so
+  they keep subagent rights; node runs are not, matching Claude, where a node
+  run is a thread of its own. Two rules come from the spawn env
   (`TH_CAN_DISPATCH=0`: no dispatch; `TH_REPORT_ONLY=1`, no write tool in
   `tools:`: no patches).
+
+Claude planners from `/__dispatch_planner` load the same hooks with
+`--settings` (dispatch and resume). `require-visual-delegation.py` treats
+`TH_SPAWN_KIND=planner` as a subagent. `_planner_contract_env` stamps the
+planner env at dispatch and on every resume.
 
 Node agents take their spec from the caller rather than an agent file, so they
 keep the dispatch note. What they start is still held to the contract above.

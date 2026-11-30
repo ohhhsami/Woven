@@ -150,7 +150,11 @@ class RestrictedSpawnTests(unittest.TestCase):
                              env={"TH_RUN_ID": "r1", "WOVEN_CODEX_DRIVER": "exec"})
         self.assertNotIn("--skip-git-repo-check", argv)
         self.assertIn('mcp_servers.chrome.env.TH_RUN_ID="r1"', argv)
-        self.assertNotIn("features.plugins=false", " ".join(argv))
+        # None of the restricted limits. The user's own plugins and apps are
+        # off on every Woven codex spawn (serve._spawn_runtime_process).
+        self.assertNotIn('web_search="disabled"', " ".join(argv))
+        self.assertNotIn("features.multi_agent=false", " ".join(argv))
+        self.assertIn("features.plugins=false", argv)
 
 
 class CodexOutputTests(unittest.TestCase):

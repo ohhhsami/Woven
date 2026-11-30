@@ -9350,6 +9350,19 @@ def _agent_model_spawn_args(agent_id, defs, model, resolved=False):
     return model_routing.spawn_model(agent_id, model, _compact_config())
 
 
+def _codex_effort_args(agent_id, profile):
+    """The reasoning effort an execution profile asks for, as codex `-c`.
+
+    Economy ("fast") profiles ask for low effort. Helper completions already
+    passed it; chat, node and planner spawns passed only the model, so an
+    economy codex thread ran the cheap model at full effort. `-c` reaches the
+    app-server driver too. Other runtimes: no per-spawn effort flag."""
+    effort = (profile or {}).get("reasoning")
+    if agent_id != "codex" or not effort:
+        return []
+    return ["-c", "model_reasoning_effort=" + json.dumps(effort)]
+
+
 def _spawn_runtime_process(agent_id, argv, resume_id=None, driver_mode=None, restrict=None, ephemeral=False, **kwargs):
     """Choose once before any prompt is sent. Never fall back after a send.
     `restrict`: see _RESTRICT_CODEX_FEATURES (codex, opencode and gemini)."""
@@ -9360,6 +9373,17 @@ def _spawn_runtime_process(agent_id, argv, resume_id=None, driver_mode=None, res
         mode = "exec"   # a restricted spawn runs the CLI command, its flags intact
     if runtime == "codex" and "resume" in argv[1:3]:
         resume_id = resume_id or argv[-2]
+    if runtime == "codex" and argv and isinstance(argv[-1], str):
+        # The harness preamble is developer instructions on codex, the way it
+        # is a system prompt on Claude: as part of the first user message it
+        # carried only user authority. Every caller builds the same framed
+        # block (chat, node run, fresh-session resume, Caretaker), so it is
+        # moved here once. A recorded session keeps the instructions it
+        # started with (verified on codex 0.166), so a same-session resume,
+        # whose prompt is only the new message, adds nothing.
+        instructions, rest = _split_harness_preamble(argv[-1])
+        if instructions:
+            argv = argv[:-1] + ["-c", "developer_instructions=" + _toml_basic_string(instructions), rest]
     # Correct project/run scope and guard policy reach every managed MCP process.
     if runtime == "codex" and restrict is not None:
         # Its cwd is the workspace, not a project repo codex already trusts.
@@ -9374,6 +9398,11 @@ def _spawn_runtime_process(agent_id, argv, resume_id=None, driver_mode=None, res
                 values["TH_VISUAL_DENY"] = "0"
             for key, value in values.items():
                 additions += ["-c", "mcp_servers.%s.env.%s=%s" % (_codex_key(sid), key, json.dumps(value))]
+        # The user's own codex plugins and apps (desktop and browser control,
+        # document tools, connectors) stay out of Woven threads, the way user
+        # skills do (_ensure_sanitised_codex_home): Woven brings its own tools.
+        additions += ["-c", "features.plugins=false", "-c", "features.apps=false",
+                      "-c", "features.computer_use=false"]
         argv = argv[:-1] + additions + argv[-1:]
     elif runtime == "opencode":
         patch = {}
@@ -9587,6 +9616,21 @@ def _provider_for_agent(agent_id):
     override: an override model only applies when its stored provider matches
     the runtime, so an opus id is never handed to codex nor a gpt id to claude."""
     return _AGENT_TO_PROVIDER.get((agent_id or "").strip().lower(), "anthropic")
+
+
+HARNESS_PREAMBLE_OPEN = "===== HARNESS PREAMBLE =====\n"
+HARNESS_PREAMBLE_CLOSE = "\n===== END HARNESS PREAMBLE =====\n\n"
+
+
+def _split_harness_preamble(prompt):
+    """(preamble, the rest) for a prompt framed as HARNESS PREAMBLE + rest,
+    else (None, prompt)."""
+    if not prompt.startswith(HARNESS_PREAMBLE_OPEN):
+        return None, prompt
+    end = prompt.find(HARNESS_PREAMBLE_CLOSE, len(HARNESS_PREAMBLE_OPEN))
+    if end < 0:
+        return None, prompt
+    return prompt[len(HARNESS_PREAMBLE_OPEN):end], prompt[end + len(HARNESS_PREAMBLE_CLOSE):]
 
 
 def _toml_basic_string(text):
@@ -17911,6 +17955,24 @@ def _delegated_context(project_root, body, qs):
 PLANNER_MAX_DEPTH = 4
 
 
+def _planner_contract_env(env, planner_type, planner_md=None):
+    """Stamp what a planner's `tools:` line allows onto its spawn env, for
+    the hooks (codex-gate.py on codex, the Claude hooks through --settings).
+    Shared by the dispatch and every planner resume, which rebuild the env."""
+    from agent_catalog import can_dispatch, report_only
+    if planner_md is None:
+        try:
+            with open(os.path.join(INSTALL_ROOT, ".claude", "agents", planner_type + ".md"), encoding="utf-8") as f:
+                planner_md = f.read()
+        except OSError:
+            planner_md = ""
+    env["TH_SPAWN_KIND"] = "planner"
+    env["TH_PLANNER_TYPE"] = planner_type
+    env["TH_CAN_DISPATCH"] = "1" if can_dispatch(planner_md) else "0"
+    env["TH_REPORT_ONLY"] = "1" if report_only(planner_md) else "0"
+    return env
+
+
 def _nested_dispatch_refusal(parent_id, planner_type):
     """Why a dispatch from this parent must not start, or None.
 
@@ -22004,6 +22066,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         # + opencode-skip are identical everywhere - nothing hardcodes a model.
         _omodel = profile["model"]
         spawn_args += _agent_model_spawn_args(agent_id, defs, _omodel, resolved=True)
+        spawn_args += _codex_effort_args(agent_id, profile)
         # Claude-only: --mcp-config + the hook-gate --settings (PreToolUse blocks
         # *.html writes until visual-orchestrator is dispatched). codex/opencode
         # manage MCP via their own config and have no --settings flag.
@@ -28568,7 +28631,8 @@ class H(http.server.SimpleHTTPRequestHandler):
         agent_id, bin_path, defs = chosen, avail[chosen], AGENT_DEFS[chosen]
         # Spawn from the resolved profile without looking up the catalog again.
         _omodel = profile["model"]
-        _planner_model_args = _agent_model_spawn_args(agent_id, defs, _omodel, resolved=True)
+        _planner_model_args = (_agent_model_spawn_args(agent_id, defs, _omodel, resolved=True)
+                               + _codex_effort_args(agent_id, profile))
         if agent_id == "claude":
             # Build the full system prompt: planner body PLUS capabilities
             # preamble PLUS question-form protocol. Order matters - the
@@ -28598,6 +28662,11 @@ class H(http.server.SimpleHTTPRequestHandler):
             ]
             spawn_args += _mcp_config_spawn_args(project_root)
             spawn_args += _agents_plugin_spawn_args(project_root, [planner_type])
+            # The harness hooks, as on node runs and chats; planners carry
+            # TH_SPAWN_KIND=planner, which gives them subagent rights there.
+            _harness_settings = _ensure_harness_settings()
+            if _harness_settings:
+                spawn_args += ["--settings", _harness_settings]
             spawn_args += _planner_model_args
             stdin_pipe = subprocess.PIPE
             prompt_stdin = _claude_user_frame(brief)
@@ -28672,13 +28741,8 @@ class H(http.server.SimpleHTTPRequestHandler):
         # Planner dispatches (visual-verifier, codex drawers, ...) are
         # delegated throwaway workers, not the main chat - exempt them from
         # the leaf-territory hard gate the same way node agents are.
-        env["TH_SPAWN_KIND"] = "planner"
-        # What the agent's `tools:` line allows, for codex-gate.py: Claude
-        # Code enforces the line itself, codex needs the hook to.
-        from agent_catalog import can_dispatch, report_only
-        env["TH_PLANNER_TYPE"] = planner_type
-        env["TH_CAN_DISPATCH"] = "1" if can_dispatch(planner_md) else "0"
-        env["TH_REPORT_ONLY"] = "1" if report_only(planner_md) else "0"
+        # What the agent's `tools:` line allows, for the hooks.
+        _planner_contract_env(env, planner_type, planner_md)
         _apply_guard_env(env, _planner_context.get("guards"))
         argv = [bin_path, *spawn_args]
         if prompt_argv is not None:
@@ -41066,6 +41130,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             # visual-verifier / __qa/run instead.
             spawn_args += _codex_mcp_spawn_args(visual_deny=True, project_root=project_root)
             spawn_args += _agent_model_spawn_args(agent_id, defs, agent_model, resolved=True)
+            spawn_args += _codex_effort_args(agent_id, profile)
         elif agent_id == "gemini":
             # Unattended approval is in AGENT_DEFS args; MCP servers arrive via
             # the managed system-defaults file (_spawn_runtime_process), and the
@@ -42239,6 +42304,9 @@ class H(http.server.SimpleHTTPRequestHandler):
         ]
         spawn_args += _mcp_config_spawn_args(state.project_root)
         spawn_args += _agents_plugin_spawn_args(state.project_root, [planner_type])
+        _harness_settings = _ensure_harness_settings()
+        if _harness_settings:
+            spawn_args += ["--settings", _harness_settings]
         spawn_args += _model_args
         transcript = _transcript_from_run_events(state)
         if transcript:
@@ -42256,8 +42324,8 @@ class H(http.server.SimpleHTTPRequestHandler):
             first_msg = send or text
         env = _build_child_env("claude", run_id,
                                project_root=state.project_root, project_id=state.project_id)
-        # Same leaf-delegation exemption as the initial planner spawn.
-        env["TH_SPAWN_KIND"] = "planner"
+        # Same leaf-delegation exemption and tool contract as the initial spawn.
+        _planner_contract_env(env, planner_type, planner_md)
         try:
             proc = subprocess.Popen(
                 [bin_path, *spawn_args],
@@ -42325,8 +42393,10 @@ class H(http.server.SimpleHTTPRequestHandler):
                                project_root=state.project_root, project_id=state.project_id,
                                main_thread=_main_thread)
         _apply_guard_env(env, _normalize_chat_guards(getattr(state, "guards", None)))
-        if not _main_thread:
-            env["TH_SPAWN_KIND"] = "node-agent" if state.kind == "node-agent" else "planner"
+        if state.kind == "node-agent":
+            env["TH_SPAWN_KIND"] = "node-agent"
+        elif not _main_thread:
+            _planner_contract_env(env, state.kind.split(":", 1)[1].split(":")[-1])
         frozen_mode = (state.execution_profile or {}).get("driver")
         if frozen_mode:
             env["WOVEN_" + state.agent_id.upper() + "_DRIVER"] = frozen_mode
@@ -42348,7 +42418,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                 # session/load needs the recorded chat. Without it, rebuild from
                 # the transcript in a new session and record that one's id.
                 state.session_id = None
-            spawn_args = list(defs["args"]) + _agent_model_spawn_args(state.agent_id, defs, state.model, resolved=bool(state.execution_profile))
+            spawn_args = list(defs["args"]) + (_agent_model_spawn_args(state.agent_id, defs, state.model, resolved=bool(state.execution_profile))
+                             + _codex_effort_args(state.agent_id, state.execution_profile))
             if state.agent_id == "codex" and restrict is None:
                 spawn_args += _codex_mcp_spawn_args(visual_deny=_main_thread, project_root=state.project_root)
             # A recorded session already holds the preamble; a new one gets it
@@ -42393,7 +42464,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                            "-c", 'sandbox_mode="danger-full-access"']
                           + (_codex_mcp_spawn_args(visual_deny=_main_thread, project_root=state.project_root)
                              if restrict is None else [])
-                          + _agent_model_spawn_args(state.agent_id, defs, state.model, resolved=bool(state.execution_profile))
+                          + (_agent_model_spawn_args(state.agent_id, defs, state.model, resolved=bool(state.execution_profile))
+                             + _codex_effort_args(state.agent_id, state.execution_profile))
                           + [resume_sid, send or text])
             try:
                 proc = _spawn_runtime_process(state.agent_id,
@@ -42431,7 +42503,8 @@ class H(http.server.SimpleHTTPRequestHandler):
             # prompt is only the new message. Same cwd as the original spawn:
             # Gemini keys its session store on the project directory.
             spawn_args = (list(defs["args"]) + ["--resume", state.session_id]
-                          + _agent_model_spawn_args(state.agent_id, defs, state.model, resolved=bool(state.execution_profile))
+                          + (_agent_model_spawn_args(state.agent_id, defs, state.model, resolved=bool(state.execution_profile))
+                             + _codex_effort_args(state.agent_id, state.execution_profile))
                           + [send or text])
             try:
                 proc = _spawn_runtime_process(state.agent_id, [bin_path, *spawn_args], **rkw,
@@ -42465,7 +42538,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                        if state.agent_id == "codex" and restrict is None else [])
         spawn_args = (list(defs["args"])
                       + _resume_mcp
-                      + _agent_model_spawn_args(state.agent_id, defs, state.model, resolved=bool(state.execution_profile))
+                      + (_agent_model_spawn_args(state.agent_id, defs, state.model, resolved=bool(state.execution_profile))
+                             + _codex_effort_args(state.agent_id, state.execution_profile))
                       + [new_prompt])
         try:
             proc = _spawn_runtime_process(state.agent_id,
@@ -42714,7 +42788,8 @@ class H(http.server.SimpleHTTPRequestHandler):
         # (compacted run: no --resume - fresh session, seeded below)
         # Re-apply the chosen default model so a resume keeps (or, if the setting
         # changed, switches to) it rather than falling back to the CLI default.
-        spawn_args += _agent_model_spawn_args(state.agent_id, defs, state.model, resolved=bool(state.execution_profile))
+        spawn_args += (_agent_model_spawn_args(state.agent_id, defs, state.model, resolved=bool(state.execution_profile))
+                             + _codex_effort_args(state.agent_id, state.execution_profile))
         # The agent's workspace is the PROJECT only - INSTALL_ROOT is NOT
         # added to --add-dir on resume either, mirroring the policy applied
         # on the initial spawn (see _run_create's _spawn_node_agent path).
