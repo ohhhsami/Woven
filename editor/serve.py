@@ -4342,14 +4342,10 @@ def _codex_cli_complete(messages, model=None, timeout=600, extra_args=None, cwd=
         elif role in ("user", "assistant"):
             tag = "USER" if role == "user" else "ASSISTANT"
             convo_parts.append(f"[{tag}]\n{content}")
-    # Codex exec doesn't expose an explicit --append-system-prompt flag the
-    # way Claude does, so fold system text into the prompt prefix.
-    prompt_parts = []
-    if system_parts:
-        prompt_parts.append("[SYSTEM]\n" + "\n\n".join(system_parts))
-    if convo_parts:
-        prompt_parts.append("\n\n".join(convo_parts))
-    flat = "\n\n".join(prompt_parts).strip() or "Hello"
+    # System text rides as developer instructions, the codex form of the
+    # system prompt Claude's helper gets (it used to be folded into the user
+    # prompt as a [SYSTEM] prefix).
+    flat = "\n\n".join(convo_parts).strip() or "Hello"
     # --sandbox danger-full-access: codex's API calls need outbound
     # network (OAuth → OpenAI chat completions) which workspace-write
     # blocks. Text completion is read-only on the filesystem but still
@@ -4357,15 +4353,29 @@ def _codex_cli_complete(messages, model=None, timeout=600, extra_args=None, cwd=
     # spawn + planner spawn + image-gen helper use, so behaviour is
     # consistent across every codex subprocess the daemon launches.
     args = [bin_path, "exec", "--sandbox", "danger-full-access"]
+    if system_parts:
+        args.extend(["-c", "developer_instructions=" + _toml_basic_string("\n\n".join(system_parts))])
     if extra_args:
         args.extend(extra_args)
     if model:
         args.extend(["--model", model])
-    args.append(flat)
     # Live Session - a guest must spend their OWN OpenAI credential, never the
     # host's `codex login`. Guest request → env with the guest's OpenAI key (or
     # refuse); host request → inherited env (host's Codex auth).
     _cli_env = _guest_cli_env("codex")
+    if "--ignore-user-config" not in args:
+        # A helper with tools (persona tester, an llm node) matches its Claude
+        # twin: no user skills (Woven's codex home, like
+        # --disable-slash-commands), none of the user's plugins, apps or
+        # desktop control, and no harness hooks (the Claude helper loads no
+        # --settings). A guest's own home holds nothing of the host's.
+        args.extend(["-c", "features.hooks=false", "-c", "features.plugins=false",
+                     "-c", "features.apps=false", "-c", "features.computer_use=false"])
+        if _cli_env is None:
+            home = _ensure_sanitised_codex_home()
+            if home:
+                _cli_env = dict(os.environ, CODEX_HOME=home)
+    args.append(flat)
     result = helper_jobs.run(
         args,
         capture_output=True,
@@ -13338,7 +13348,7 @@ class RunState:
                  # for an agent-kind node, this tags the originating node so the
                  # completion hook in _drain_stdout can flip the canvas node to
                  # done/error. None for plain freeform / other run kinds.
-                 "workflow_node_id",
+                 "workflow_node_id", "agent_type",
                  # runId of the chat/agent run that DISPATCHED this one, when
                  # known (`?parent=` on /run, carried down an auto-chain). A
                  # child that hangs is invisible to its parent - the parent
@@ -13580,6 +13590,7 @@ class RunState:
         # agent-kind workflow node. Consumed by _drain_stdout's auto-completion
         # hook to flip the canvas node to done/error on subprocess exit.
         self.workflow_node_id = None
+        self.agent_type = None   # the Woven agent a node run names (node `name`)
         # daemon-side build-chain. Ordered node ids to auto-dispatch
         # after THIS node completes cleanly (set from the /run `chain` query
         # param). Empty = no chaining (a plain single-node run). This is what
@@ -17955,22 +17966,36 @@ def _delegated_context(project_root, body, qs):
 PLANNER_MAX_DEPTH = 4
 
 
-def _planner_contract_env(env, planner_type, planner_md=None):
-    """Stamp what a planner's `tools:` line allows onto its spawn env, for
-    the hooks (codex-gate.py on codex, the Claude hooks through --settings).
-    Shared by the dispatch and every planner resume, which rebuild the env."""
+def _agent_spec(agent_type):
+    """The agent file's text for a registered Woven agent type, else ""."""
+    if not agent_type or not re.fullmatch(r"[A-Za-z0-9_-]+", agent_type):
+        return ""
+    try:
+        with open(os.path.join(INSTALL_ROOT, ".claude", "agents", agent_type + ".md"), encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def _contract_env(env, agent_type, spec=None):
+    """Stamp what an agent's `tools:` line allows onto a spawn env, for the
+    hooks (codex-gate.py on codex). An unknown type (a user's own agent node)
+    stamps nothing and keeps every right."""
     from agent_catalog import can_dispatch, report_only
-    if planner_md is None:
-        try:
-            with open(os.path.join(INSTALL_ROOT, ".claude", "agents", planner_type + ".md"), encoding="utf-8") as f:
-                planner_md = f.read()
-        except OSError:
-            planner_md = ""
-    env["TH_SPAWN_KIND"] = "planner"
-    env["TH_PLANNER_TYPE"] = planner_type
-    env["TH_CAN_DISPATCH"] = "1" if can_dispatch(planner_md) else "0"
-    env["TH_REPORT_ONLY"] = "1" if report_only(planner_md) else "0"
+    spec = _agent_spec(agent_type) if spec is None else spec
+    if not spec:
+        return env
+    env["TH_PLANNER_TYPE"] = agent_type
+    env["TH_CAN_DISPATCH"] = "1" if can_dispatch(spec) else "0"
+    env["TH_REPORT_ONLY"] = "1" if report_only(spec) else "0"
     return env
+
+
+def _planner_contract_env(env, planner_type, planner_md=None):
+    """A planner's spawn env: the planner marker plus its tool contract.
+    Shared by the dispatch and every planner resume, which rebuild the env."""
+    env["TH_SPAWN_KIND"] = "planner"
+    return _contract_env(env, planner_type, planner_md)
 
 
 def _nested_dispatch_refusal(parent_id, planner_type):
@@ -17993,16 +18018,18 @@ def _nested_dispatch_refusal(parent_id, planner_type):
                 break
             chain.append(state)
             rid = getattr(state, "parent_run_id", None)
-    kinds = [getattr(s, "kind", None) or "" for s in chain]
-    types = [k.split(":", 1)[1].split(":")[-1] for k in kinds if k.startswith("planner:")]
+    types = []
+    for s in chain:
+        kind = getattr(s, "kind", None) or ""
+        if kind.startswith("planner:"):
+            types.append(kind.split(":", 1)[1].split(":")[-1])
+        elif kind == "node-agent" and getattr(s, "agent_type", None):
+            # A canvas node run names its agent in the node's `name`.
+            types.append(s.agent_type)
     if not types:
         return None
     caller = types[0]
-    try:
-        with open(os.path.join(INSTALL_ROOT, ".claude", "agents", caller + ".md"), encoding="utf-8") as f:
-            caller_md = f.read()
-    except OSError:
-        caller_md = ""
+    caller_md = _agent_spec(caller)
     if caller_md and not can_dispatch(caller_md):
         return (f"{caller} is a worker that does its job itself and cannot start other "
                 f"agents. Do the {planner_type} work in this run, or report what is missing "
@@ -21996,7 +22023,12 @@ class H(http.server.SimpleHTTPRequestHandler):
     # failure - caller passes error_dict to self._reply.
     def _spawn_node_agent(self, *, project_root, project_id, branch,
                           node_id, system_prompt, prompt_text, title,
-                          chain_rest=None, agent_id=None, bare=False, model=None):
+                          chain_rest=None, agent_id=None, bare=False, model=None, agent_type=None):
+        # `agent_type`: the Woven agent the node names (its `name`), which
+        # holds the run to that agent's `tools:` line like a planner.
+        _node_spec = _agent_spec(agent_type)
+        from agent_catalog import can_dispatch as _can_dispatch
+        _node_dispatches = _can_dispatch(_node_spec) if _node_spec else True
         # The build fan-out follows the user's selected AGENT runtime unless the
         # caller passes an explicit one, so codex/opencode drawers run their own
         # CLI (with GPT/model overrides) instead of always spawning Claude.
@@ -22081,6 +22113,9 @@ class H(http.server.SimpleHTTPRequestHandler):
             # needs no argv - _build_child_env points OPENCODE_CONFIG at the
             # managed translation.
             spawn_args += _codex_mcp_spawn_args(project_root=project_root)
+            if not _node_dispatches:
+                # Codex's own subagents would bypass the worker contract.
+                spawn_args += ["-c", "features.multi_agent=false"]
         # The per-node preamble IS the full system prompt for this run. Plus
         # the question-form protocol so <decision-request> / <question-form>
         # still parses if the subagent emits one. Workspace layout block too
@@ -22139,7 +22174,8 @@ class H(http.server.SimpleHTTPRequestHandler):
             prompt_text = (
                 "===== HARNESS PREAMBLE =====\n"
                 + sys_prompt
-                + "\n\n" + _codex_task_translation_note(project_id)
+                + "\n\n" + (_codex_task_translation_note(project_id) if _node_dispatches
+                            else LEAF_WORKER_NOTE)
                 + "\n===== END HARNESS PREAMBLE =====\n\n"
                 + "===== YOUR TASK =====\n"
                 + prompt_text
@@ -22157,6 +22193,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         # transcript-marker fallback ("Begin the task for node `"), but the
         # env stamp is the deterministic primary signal.
         env["TH_SPAWN_KIND"] = "node-agent"
+        _contract_env(env, agent_type, _node_spec)
         _apply_guard_env(env, _node_context.get("guards"))
         env["TH_NODE_ID"] = node_id or ""
         try:
@@ -22188,6 +22225,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         # Tag for the auto-completion hook in _drain_stdout - when this
         # subprocess exits, the daemon flips the workflow node to done/error.
         state.workflow_node_id = node_id
+        state.agent_type = agent_type if _node_spec else None
         # Who dispatched us (see RunState.parent_run_id). Read off the handler
         # rather than threaded through six call sites; _workflow_node_run sets
         # it per request, so it is never stale.
@@ -22745,6 +22783,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                     prompt_text  = prompt_text,
                     title        = preamble_title,
                     chain_rest   = chain_rest,
+                    agent_type   = node.get("name"),
                 )
                 if err_reply:
                     raise RuntimeError(err_reply[1].get("error") or "spawn failed")
@@ -42395,6 +42434,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         _apply_guard_env(env, _normalize_chat_guards(getattr(state, "guards", None)))
         if state.kind == "node-agent":
             env["TH_SPAWN_KIND"] = "node-agent"
+            _contract_env(env, getattr(state, "agent_type", None))
         elif not _main_thread:
             _planner_contract_env(env, state.kind.split(":", 1)[1].split(":")[-1])
         frozen_mode = (state.execution_profile or {}).get("driver")
@@ -42809,6 +42849,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         if getattr(state, "workflow_node_id", None):
             env["TH_SPAWN_KIND"] = "node-agent"
             env["TH_NODE_ID"] = state.workflow_node_id
+            _contract_env(env, getattr(state, "agent_type", None))
 
         # log just the permission-related flags so a future
         # regression in this code path is immediately visible in the

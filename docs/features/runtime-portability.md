@@ -184,10 +184,20 @@ Claude planners from `/__dispatch_planner` load the same hooks with
 `TH_SPAWN_KIND=planner` as a subagent. `_planner_contract_env` stamps the
 planner env at dispatch and on every resume.
 
-Node agents take their spec from the caller rather than an agent file, so they
-keep the dispatch note. What they start is still held to the contract above.
-Live-session guests use their own codex home and get no hooks. Tests:
-`editor/tests/test_codex_contract.py`.
+A canvas node run is held to the agent its node names (`name`, as
+orchestrators scaffold it): `_spawn_node_agent(agent_type=...)` gives a worker
+the worker note, `features.multi_agent=false` and the contract env
+(`_contract_env`, restamped on resume), and `_nested_dispatch_refusal` reads a
+node parent's `agent_type`. A node with no registered agent (a user's own
+agent node) keeps the dispatch note and every right.
+
+Chats, node runs and planners of every user, live-session guests included,
+use Woven's codex home and its hooks. One-shot helpers with tools (the persona
+tester, an llm node) match their Claude twin, which loads no `--settings` and
+hides slash commands: `_codex_cli_complete` runs them on Woven's codex home
+(a guest keeps its own empty one) with hooks, plugins, apps and computer use
+off, and sends system text as developer instructions. Text-only helpers keep
+`--ignore-user-config`. Tests: `editor/tests/test_codex_contract.py`.
 
 ## Connections
 

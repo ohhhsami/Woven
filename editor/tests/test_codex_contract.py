@@ -55,6 +55,20 @@ class NestedDispatch(unittest.TestCase):
             reason = serve._nested_dispatch_refusal("vv", "visual-verifier")
         self.assertIn("cannot start other agents", reason)
 
+    def test_node_run_naming_a_worker_cannot_dispatch(self):
+        node = self.state("n1", "node-agent")
+        node.agent_type = "photography-style-enricher"
+        free = self.state("n2", "node-agent")   # a user's own agent node: no type
+        with self.runs(node, free):
+            self.assertIn("cannot start other agents",
+                          serve._nested_dispatch_refusal("n1", "visual-verifier"))
+            self.assertIsNone(serve._nested_dispatch_refusal("n2", "visual-verifier"))
+
+    def test_contract_env_unknown_type_keeps_rights(self):
+        self.assertEqual(serve._contract_env({}, "not-an-agent"), {})
+        self.assertEqual(serve._contract_env({}, None), {})
+        self.assertEqual(serve._contract_env({}, "../x"), {})
+
     def test_main_chat_and_orchestrator_can(self):
         with self.runs(self.state("chat", "freeform"),
                        self.state("vo", "planner:visual-orchestrator", "chat")):
@@ -392,3 +406,68 @@ class ClaudePlannerHooks(unittest.TestCase):
         argv = spawn.call_args.args[0]
         self.assertEqual(argv[argv.index("--settings") + 1], "/fixture/settings-harness.json")
         self.assertEqual(spawn.call_args.kwargs["env"]["TH_SPAWN_KIND"], "planner")
+
+
+class CodexNodeRun(unittest.TestCase):
+    def spawn(self, agent_type):
+        from types import SimpleNamespace
+        handler = SimpleNamespace(_parent_run_id=None)
+        with patch.object(serve, "detect_agent_bin", side_effect=lambda name: "/mock/codex" if name == "codex" else None), \
+             patch.object(serve, "_agent_default_runtime", return_value="codex"), \
+             patch.object(serve, "_codex_mcp_spawn_args", return_value=[]), \
+             patch.object(serve, "_mcp_servers_for_spawn", return_value={}), \
+             patch.object(serve, "_build_child_env", return_value={"WOVEN_CODEX_DRIVER": "exec"}), \
+             patch.object(serve, "_preamble_pick_for", return_value=None), \
+             patch.object(serve.subprocess, "Popen", side_effect=RuntimeError("captured, no spawn")) as popen:
+            try:
+                serve.H._spawn_node_agent(handler, project_root="/fixture", project_id="p", branch="main",
+                                          node_id="pe_photo_x", system_prompt="Do the slot.", prompt_text="go",
+                                          title="t", bare=True, agent_type=agent_type)
+            except Exception:
+                pass
+        return popen.call_args.args[0], popen.call_args.kwargs["env"]
+
+    def test_worker_node_gets_worker_contract(self):
+        argv, env = self.spawn("photography-style-enricher")
+        joined = "\n".join(argv)
+        self.assertIn("You are a worker subagent", joined)
+        self.assertNotIn("woven_dispatch.py", joined)
+        self.assertIn("features.multi_agent=false", argv)
+        self.assertEqual((env["TH_SPAWN_KIND"], env["TH_CAN_DISPATCH"]), ("node-agent", "0"))
+
+    def test_untyped_node_keeps_dispatch(self):
+        argv, env = self.spawn(None)
+        joined = "\n".join(argv)
+        self.assertIn("woven_dispatch.py", joined)
+        self.assertNotIn("features.multi_agent=false", argv)
+        self.assertNotIn("TH_CAN_DISPATCH", env)
+
+
+class CodexHelperCompletion(unittest.TestCase):
+    def run_helper(self, extra=None, guest_env=None):
+        from types import SimpleNamespace
+        with patch.object(serve, "detect_agent_bin", return_value="/mock/codex"), \
+             patch.object(serve, "_guest_cli_env", return_value=guest_env), \
+             patch.object(serve, "_ensure_sanitised_codex_home", return_value="/woven/.codex-home"), \
+             patch.object(serve.helper_jobs, "run", return_value=SimpleNamespace(returncode=0, stdout="ok\n", stderr="")) as run:
+            serve._codex_cli_complete([{"role": "system", "content": "Be a tester."},
+                                       {"role": "user", "content": "Open the page."}], extra_args=extra)
+        return run.call_args.args[0], run.call_args.kwargs["env"]
+
+    def test_tool_helper_isolated_like_its_claude_twin(self):
+        argv, env = self.run_helper()
+        self.assertIn("developer_instructions=" + serve._toml_basic_string("Be a tester."), argv)
+        self.assertEqual(argv[-1], "[USER]\nOpen the page.")
+        for flag in ("features.hooks=false", "features.plugins=false", "features.apps=false",
+                     "features.computer_use=false"):
+            self.assertIn(flag, argv)
+        self.assertEqual(env["CODEX_HOME"], "/woven/.codex-home")
+
+    def test_guest_keeps_its_own_home(self):
+        _, env = self.run_helper(guest_env={"CODEX_HOME": "/tmp/guest", "OPENAI_API_KEY": "k"})
+        self.assertEqual(env["CODEX_HOME"], "/tmp/guest")
+
+    def test_text_only_helper_unchanged(self):
+        argv, env = self.run_helper(extra=["--ignore-user-config"])
+        self.assertNotIn("features.hooks=false", argv)
+        self.assertIsNone(env)
