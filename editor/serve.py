@@ -9053,21 +9053,10 @@ def _gemini_cli_auth_env(env):
     """Let Gemini CLI run on the Gemini API key already saved in Woven (the
     nano-banana key) when the CLI has no sign-in of its own. A configured CLI
     auth always wins: settings.selectedType is read before env by the CLI, and
-    we only fill GEMINI_API_KEY when neither exists.
-
-    One exception: a CLI set to `gemini-api-key` with no key of its own (no
-    env key, no ~/.gemini/.env) cannot sign in at all, and that choice means
-    "read GEMINI_API_KEY", so it gets Woven's key too. Before, such a CLI got
-    nothing and every turn failed."""
-    if any((env.get(k) or "").strip() for k in _GEMINI_AUTH_ENV):
+    we only fill GEMINI_API_KEY when neither exists."""
+    if any((env.get(k) or "").strip() for k in _GEMINI_AUTH_ENV) or _gemini_selected_auth():
         return env
-    selected = _gemini_selected_auth()
-    if selected and selected != "gemini-api-key":
-        return env
-    gemini_dir = os.path.join(os.path.expanduser("~"), ".gemini")
-    if selected and os.path.isfile(os.path.join(gemini_dir, ".env")):
-        return env
-    if not selected and os.path.isfile(os.path.join(gemini_dir, "oauth_creds.json")):
+    if os.path.isfile(os.path.join(os.path.expanduser("~"), ".gemini", "oauth_creds.json")):
         return env
     key = _resolve_provider_key("nanobanana")
     if key:
@@ -14014,12 +14003,7 @@ def _agent_logged_in(agent_id: str):
             return True
         if os.path.isfile(os.path.join(home, ".gemini", "oauth_creds.json")):
             return True
-        selected = _gemini_selected_auth()
-        if selected == "gemini-api-key":
-            # The key the CLI will read: its own .env file, else Woven's.
-            return bool(os.path.isfile(os.path.join(home, ".gemini", ".env"))
-                        or _resolve_provider_key("nanobanana"))
-        if selected:
+        if _gemini_selected_auth():
             return None
         return True if _resolve_provider_key("nanobanana") else False
     return None
