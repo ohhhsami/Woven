@@ -8891,6 +8891,9 @@ def _opencode_apply_anthropic_cache(merged: dict, model_ids) -> None:
     merged["provider"] = {**prov, "anthropic": anth}
 
 
+OPENCODE_WOVEN_PLUGIN = os.path.join(_EDITOR_DIR, "opencode", "woven-plugin.js")
+
+
 def _ensure_opencode_mcp_config(visual_deny=False, restrict=None):
     """Build the managed opencode config that carries AGENT_MCP_CONFIG's
     servers in opencode's `"mcp"` shape PLUS the harness permission grants,
@@ -8964,6 +8967,11 @@ def _ensure_opencode_mcp_config(visual_deny=False, restrict=None):
             if key in _RESTRICT_OPENCODE_PERMISSIONS:
                 perm[_RESTRICT_OPENCODE_PERMISSIONS[key]] = "deny"   # --auto approves all but a deny
         merged["permission"] = perm
+    # Woven's plugin (editor/opencode/woven-plugin.js): the harness hooks
+    # through cli-gate.py and the run's instructions in the system prompt. It
+    # replaces the user's own plugins in Woven threads, the way codex spawns
+    # run without the user's codex plugins.
+    merged["plugin"] = ["file://" + OPENCODE_WOVEN_PLUGIN]
     try:
         _opencode_apply_anthropic_cache(merged, _opencode_anthropic_models())
     except Exception:
@@ -9153,6 +9161,7 @@ def _ensure_gemini_home(restrict=None):
             exclude += [t for t in _RESTRICT_GEMINI_TOOLS.get(key, ()) if t not in exclude]
         tools_cfg["exclude"] = exclude
     merged["tools"] = tools_cfg
+    merged["hooks"] = _gemini_hooks(merged.get("hooks"))
     if allowed:
         sec = dict(merged.get("security") or {})
         red = dict(sec.get("environmentVariableRedaction") or {})
@@ -9185,6 +9194,31 @@ def _ensure_gemini_home(restrict=None):
             print(f"  [mcp] failed to build the Gemini home {root}: {e}", flush=True)
             return None
     return root
+
+
+# Gemini CLI tools the gate translates (cli-gate.py). Matchers are regexes;
+# MCP tools keep their own names, so the screenshot tool is matched by suffix.
+GEMINI_GATE_BEFORE = ("run_shell_command|write_file|replace|read_file|read_many_files"
+                      "|invoke_agent|codebase_investigator|.*preview_screenshot")
+GEMINI_GATE_AFTER = "write_file|replace"
+
+
+def _gemini_hooks(user_hooks):
+    """The user's own Gemini hooks plus Woven's gate, the Gemini form of the
+    harness hooks Claude spawns get through --settings (settings-harness.json,
+    run by .claude/hooks/cli-gate.py). Hooks in the user's own settings need
+    no trust; timeouts are milliseconds."""
+    hooks = {k: list(v) for k, v in (user_hooks or {}).items() if isinstance(v, list)}
+
+    def ours(group):
+        return any(isinstance(h, dict) and h.get("command") == CLI_GATE_HOOK
+                   for h in (group.get("hooks") or []) if isinstance(group, dict))
+
+    for event, matcher, timeout in (("BeforeTool", GEMINI_GATE_BEFORE, 90000),
+                                    ("AfterTool", GEMINI_GATE_AFTER, 120000)):
+        hooks[event] = [g for g in hooks.get(event, []) if not ours(g)] + [
+            {"matcher": matcher, "hooks": [{"type": "command", "command": CLI_GATE_HOOK, "timeout": timeout}]}]
+    return hooks
 
 
 def _gemini_spawn_env(env):
@@ -9368,9 +9402,122 @@ def _codex_effort_args(agent_id, profile):
     economy codex thread ran the cheap model at full effort. `-c` reaches the
     app-server driver too. Other runtimes: no per-spawn effort flag."""
     effort = (profile or {}).get("reasoning")
-    if agent_id != "codex" or not effort:
+    if not effort:
         return []
-    return ["-c", "model_reasoning_effort=" + json.dumps(effort)]
+    if agent_id == "codex":
+        return ["-c", "model_reasoning_effort=" + json.dumps(effort)]
+    if agent_id == "opencode":
+        # OpenCode names effort levels per model ("variants"); pass one only
+        # when the model has it, or `run` fails on an unknown variant.
+        model = (profile or {}).get("model")
+        return ["--variant", effort] if model and effort in _opencode_model_variants().get(model, ()) else []
+    return []
+
+
+_OPENCODE_VARIANTS = {}
+
+
+def _opencode_model_variants():
+    """{provider/model: variant names} from `opencode models --verbose`, read
+    once per daemon life (about 3 s). Empty when it cannot be read."""
+    if "rows" in _OPENCODE_VARIANTS:
+        return _OPENCODE_VARIANTS["rows"]
+    rows = {}
+    binary = detect_agent_bin("opencode")
+    if binary:
+        try:
+            out = subprocess.run([binary, "models", "--verbose"], capture_output=True, text=True,
+                                 timeout=30, stdin=subprocess.DEVNULL).stdout
+            name, buf = None, []
+            for line in out.splitlines() + [""]:
+                if re.fullmatch(r"[\w.-]+/[\w./:@-]+", line.strip()) or not line:
+                    if name and buf:
+                        try:
+                            rows[name] = sorted((json.loads("\n".join(buf)).get("variants") or {}).keys())
+                        except ValueError:
+                            pass
+                    name, buf = (line.strip() or None), []
+                else:
+                    buf.append(line)
+        except (OSError, subprocess.SubprocessError):
+            rows = {}
+    _OPENCODE_VARIANTS["rows"] = rows
+    return rows
+
+
+CLI_RUNS_DIR = os.path.join(INSTALL_ROOT, ".cli-runs")
+_CLI_RUNS_PRUNED = [0.0]
+
+
+def _cli_run_files(run_id, instructions=None):
+    """Per-run files for the CLIs whose instructions are not kept by their
+    session (Gemini rebuilds its system prompt at every start; OpenCode's
+    plugin adds it on every request): `.cli-runs/<run id>/instructions.md`,
+    written when `instructions` is given and kept for the run's resumes, and
+    `transcript.txt` for OpenCode's plugin. None when there is no run id or
+    the folder cannot be written (the caller then leaves the prompt as is)."""
+    if not run_id or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", str(run_id)):
+        return None
+    folder = os.path.join(CLI_RUNS_DIR, str(run_id))
+    files = {"dir": folder, "instructions": os.path.join(folder, "instructions.md"),
+             "transcript": os.path.join(folder, "transcript.txt")}
+    try:
+        os.makedirs(folder, exist_ok=True)
+        if instructions is not None:
+            tmp = files["instructions"] + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(instructions)
+            os.replace(tmp, files["instructions"])
+    except OSError:
+        return None
+    if time.time() - _CLI_RUNS_PRUNED[0] > 3600:
+        _CLI_RUNS_PRUNED[0] = time.time()
+        cutoff = time.time() - 30 * 86400
+        try:
+            for name in os.listdir(CLI_RUNS_DIR):
+                path = os.path.join(CLI_RUNS_DIR, name)
+                if os.path.isdir(path) and os.path.getmtime(path) < cutoff:
+                    shutil.rmtree(path, ignore_errors=True)
+        except OSError:
+            pass
+    return files
+
+
+def _gemini_run_home(shared_root, files):
+    """A Gemini home for one run: links to Woven's Gemini home (settings,
+    sign-in, history) plus a GEMINI.md holding the run's instructions, then
+    the user's own global GEMINI.md. Gemini puts context files in the system
+    prompt as instructions; hook context it marks as read-only data, and
+    GEMINI_SYSTEM_MD would replace its whole built-in prompt. None on error."""
+    try:
+        with open(files["instructions"], encoding="utf-8") as f:
+            instructions = f.read()
+    except OSError:
+        return None
+    root = os.path.join(files["dir"], "gemini-home")
+    managed, shared = os.path.join(root, ".gemini"), os.path.join(shared_root, ".gemini")
+    try:
+        os.makedirs(managed, exist_ok=True)
+        for name in os.listdir(shared):
+            dst = os.path.join(managed, name)
+            if name != "GEMINI.md" and not os.path.lexists(dst):
+                os.symlink(os.path.join(shared, name), dst)
+        agents = os.path.join(shared_root, ".agents")
+        if os.path.lexists(agents) and not os.path.lexists(os.path.join(root, ".agents")):
+            os.symlink(agents, os.path.join(root, ".agents"))
+        text = instructions
+        try:
+            with open(os.path.join(shared, "GEMINI.md"), encoding="utf-8") as f:
+                own = f.read().strip()
+            if own:
+                text += "\n\n" + own
+        except OSError:
+            pass
+        with open(os.path.join(managed, "GEMINI.md"), "w", encoding="utf-8") as f:
+            f.write(text)
+    except OSError:
+        return None
+    return root
 
 
 def _spawn_runtime_process(agent_id, argv, resume_id=None, driver_mode=None, restrict=None, ephemeral=False, **kwargs):
@@ -9394,6 +9541,16 @@ def _spawn_runtime_process(agent_id, argv, resume_id=None, driver_mode=None, res
         instructions, rest = _split_harness_preamble(argv[-1])
         if instructions:
             argv = argv[:-1] + ["-c", "developer_instructions=" + _toml_basic_string(instructions), rest]
+    run_files = None
+    if runtime in ("gemini", "opencode") and argv and isinstance(argv[-1], str):
+        # Same block, the system prompt of these CLIs: a per-run file Gemini
+        # loads as a context file and OpenCode's plugin adds to the system
+        # prompt. Neither keeps it in its session, so a resume (whose prompt
+        # is only the new message) reuses the run's file.
+        instructions, rest = _split_harness_preamble(argv[-1])
+        run_files = _cli_run_files(env.get("TH_RUN_ID"), instructions)
+        if run_files and instructions is not None:
+            argv = argv[:-1] + [rest]
     # Correct project/run scope and guard policy reach every managed MCP process.
     if runtime == "codex" and restrict is not None:
         # Its cwd is the workspace, not a project repo codex already trusts.
@@ -9440,6 +9597,15 @@ def _spawn_runtime_process(agent_id, argv, resume_id=None, driver_mode=None, res
                 base = {**base, "environment": {**base.get("environment", {}), **values}}
             patch[sid] = base
         env["OPENCODE_CONFIG_CONTENT"] = json.dumps({**existing, "mcp": {**existing.get("mcp", {}), **patch}})
+        # Read by editor/opencode/woven-plugin.js (loaded by the managed config).
+        env["WOVEN_CLI_GATE"] = CLI_GATE_HOOK
+        if run_files:
+            env["WOVEN_TRANSCRIPT_FILE"] = run_files["transcript"]
+            if os.path.isfile(run_files["instructions"]):
+                env["WOVEN_SYSTEM_FILE"] = run_files["instructions"]
+        # OpenCode also reads Claude Code's own files (~/.claude CLAUDE.md and
+        # skills); Woven's harness is the only Claude-side source here.
+        env["OPENCODE_DISABLE_CLAUDE_CODE"] = "1"
         kwargs["env"] = env
         # Unattended like the other runtimes; see _opencode_run_supports_auto.
         if (len(argv) > 1 and argv[1] == "run" and "--auto" not in argv
@@ -9461,6 +9627,8 @@ def _spawn_runtime_process(agent_id, argv, resume_id=None, driver_mode=None, res
         home = _ensure_gemini_home(restrict)
         if home:
             env["GEMINI_CLI_HOME"] = home
+            if run_files and os.path.isfile(run_files["instructions"]):
+                env["GEMINI_CLI_HOME"] = _gemini_run_home(home, run_files) or home
         kwargs["env"] = env
         if restrict is not None:
             # Extensions bring servers and tools of their own; the allow-list
@@ -16297,6 +16465,37 @@ def _drain_stdout(state: "RunState") -> None:
             settled.set()
 
 
+def _close_single_shot_turn(state, effective_exit):
+    """The turn-end status a one-shot CLI run never sends itself.
+
+    OpenCode `run` and Gemini headless end their only turn with the process,
+    so no done/error status was recorded and readers of it (a plan-split
+    member's report, the turn's outcome) found nothing. Recorded at exit,
+    carrying the turn's text as `result` as Claude's result frame does. Only
+    when the turn has none yet and the run was not stopped on purpose."""
+    if state.stop_reason:
+        return
+    with state.lock:
+        events = list(state.events)
+    text = []
+    for ev in reversed(events):
+        data = ev.get("data") if isinstance(ev.get("data"), dict) else {}
+        if ev.get("type") == "user_message":
+            break
+        if ev.get("type") != "agent" or data.get("sidechain"):
+            continue
+        if data.get("type") == "status" and data.get("label") in ("done", "error"):
+            return
+        if data.get("type") == "status" and data.get("label") == "starting":
+            break
+        if data.get("type") == "text_delta":
+            text.append(data.get("delta") or "")
+    ok = effective_exit == 0
+    answer = "".join(reversed(text)).strip()
+    state.append("agent", {"type": "status", "label": "done" if ok else "error", "isError": not ok,
+                           "result": (answer or None) if ok else (answer or "exit %s" % effective_exit)})
+
+
 def _drain_stdout_body(state: "RunState") -> None:
     """Read newline-delimited JSON from the child, normalise, append events.
 
@@ -16591,6 +16790,8 @@ def _drain_stdout_body(state: "RunState") -> None:
             # Single-shot CLIs can emit their terminal diagnostic on stderr.
             state.stderr_settled.wait(timeout=5)
             quota_turn = _chat_quota_boundary(state)
+        if state.agent_id in ("opencode", "gemini") and not isinstance(state.proc, runtime_drivers.ProcessDriver):
+            _close_single_shot_turn(state, effective_exit)
         state.append("end", {"exitCode": exit_code, "effectiveExitCode": effective_exit, "stopReason": state.stop_reason})
         state.finish(effective_exit if state.stop_reason else exit_code)
         # The process is gone, so a summary parked mid-turn can land now - and
@@ -17979,7 +18180,7 @@ def _agent_spec(agent_type):
 
 def _contract_env(env, agent_type, spec=None):
     """Stamp what an agent's `tools:` line allows onto a spawn env, for the
-    hooks (codex-gate.py on codex). An unknown type (a user's own agent node)
+    hooks (cli-gate.py on codex). An unknown type (a user's own agent node)
     stamps nothing and keeps every right."""
     from agent_catalog import can_dispatch, report_only
     spec = _agent_spec(agent_type) if spec is None else spec
@@ -19064,13 +19265,13 @@ def _ensure_sanitised_codex_home():
     # The harness hooks (settings-harness.json for Claude) reach codex through
     # this home's config.toml; see codex_hooks.py. Fails open.
     import codex_hooks
-    _ensure_harness_settings()   # codex-gate.py runs the hooks this file lists
-    codex_hooks.ensure_config(sanitised, real_home, CODEX_GATE_HOOK,
+    _ensure_harness_settings()   # cli-gate.py runs the hooks this file lists
+    codex_hooks.ensure_config(sanitised, real_home, CLI_GATE_HOOK,
                               detect_agent_bin("codex"), INSTALL_ROOT)
     return sanitised
 
 
-CODEX_GATE_HOOK = os.path.join(INSTALL_ROOT, ".claude", "hooks", "codex-gate.py")
+CLI_GATE_HOOK = os.path.join(INSTALL_ROOT, ".claude", "hooks", "cli-gate.py")
 
 
 # ── Screenshot-eviction proxy ────────────────────────────────────────────────

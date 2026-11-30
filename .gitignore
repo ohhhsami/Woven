@@ -38,6 +38,7 @@ editor/qa-verdicts.jsonl
 .gemini-system-defaults*.json
 .gemini-home/
 .gemini-home-*/
+.cli-runs/
 
 # Vendored figma-cli (external MIT tool; install per editor/tools/figma-bridge/USING-FIGMA-CLI.md)
 editor/tools/figma-cli/

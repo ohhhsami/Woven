@@ -2,7 +2,7 @@
 
 An agent without Task in its `tools:` line cannot start agents; one without a
 write tool cannot edit; the harness hooks run for codex through a generated
-CODEX_HOME config (codex_hooks.py) and the gate (.claude/hooks/codex-gate.py).
+CODEX_HOME config (codex_hooks.py) and the gate (.claude/hooks/cli-gate.py).
 """
 import json
 import os
@@ -20,7 +20,7 @@ import agent_catalog
 import codex_hooks
 import serve
 
-GATE = ROOT / ".claude" / "hooks" / "codex-gate.py"
+GATE = ROOT / ".claude" / "hooks" / "cli-gate.py"
 
 
 def agent(name):
@@ -111,7 +111,7 @@ class GeneratedConfig(unittest.TestCase):
         return [(str(Path(home) / "config.toml") + ":pre_tool_use:0:0", "sha256:aa")]
 
     def ensure(self):
-        return codex_hooks.ensure_config(str(self.home), str(self.real), "/g/codex-gate.py",
+        return codex_hooks.ensure_config(str(self.home), str(self.real), "/g/cli-gate.py",
                                          "codex", "/w", prober=self.prober)
 
     def test_user_config_kept_hooks_added_link_replaced(self):
@@ -120,10 +120,10 @@ class GeneratedConfig(unittest.TestCase):
         self.assertFalse(dst.is_symlink())
         text = dst.read_text()
         self.assertTrue(text.startswith('model = "x"'))
-        self.assertIn('command = "/g/codex-gate.py"', text)
+        self.assertIn('command = "/g/cli-gate.py"', text)
         self.assertIn('trusted_hash = "sha256:aa"', text)
         # The user's own file is untouched.
-        self.assertNotIn("codex-gate", (self.real / "config.toml").read_text())
+        self.assertNotIn("cli-gate", (self.real / "config.toml").read_text())
 
     def test_probes_once_until_user_config_changes(self):
         self.ensure()
@@ -471,3 +471,140 @@ class CodexHelperCompletion(unittest.TestCase):
         argv, env = self.run_helper(extra=["--ignore-user-config"])
         self.assertNotIn("features.hooks=false", argv)
         self.assertIsNone(env)
+
+
+class GeminiAndOpenCodeGate(unittest.TestCase):
+    """cli-gate.py with Gemini's and OpenCode's tool names and events."""
+
+    def setUp(self):
+        Gate.setUpClass()
+        self.addCleanup(Gate.tearDownClass)
+        self.g = Gate()
+
+    def test_gemini_shell_dispatch_and_report_only(self):
+        cmd = {"command": "curl -X POST http://127.0.0.1:1/__dispatch_planner -d '{}'"}
+        self.assertEqual(self.g.run_gate({"hook_event_name": "BeforeTool", "tool_name": "run_shell_command",
+                                          "tool_input": cmd}, TH_CAN_DISPATCH="0")[0], 2)
+        write = {"hook_event_name": "BeforeTool", "tool_name": "write_file",
+                 "tool_input": {"file_path": "source/x.html", "content": "x"}}
+        self.assertEqual(self.g.run_gate(write, TH_REPORT_ONLY="1")[0], 2)
+        self.assertEqual(self.g.run_gate(write)[0], 0)
+
+    def test_native_subagent_tools_blocked_for_workers_only(self):
+        for tool in ("task", "invoke_agent", "codebase_investigator"):
+            call = {"tool_name": tool, "tool_input": {"prompt": "x"}}
+            self.assertEqual(self.g.run_gate(call, TH_CAN_DISPATCH="0")[0], 2, tool)
+            self.assertEqual(self.g.run_gate(call, TH_CAN_DISPATCH="1")[0], 0, tool)
+
+    def test_shared_hooks_run_for_each_cli(self):
+        for tool in ("run_shell_command", "bash"):
+            self.assertEqual(self.g.run_gate({"tool_name": tool, "tool_input": {"command": "git checkout -- ."}})[0], 2)
+        for tool, key in (("read_file", "file_path"), ("read", "filePath")):
+            shot = {"tool_name": tool, "tool_input": {key: "/tmp/shot.png"}}
+            self.assertEqual(self.g.run_gate(shot)[0], 2, tool)
+            self.assertEqual(self.g.run_gate(shot, TH_SPAWN_KIND="planner")[0], 0, tool)
+
+
+class GeminiAndOpenCodeSpawn(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.root = Path(d.name)
+        shared = self.root / "shared" / ".gemini"
+        shared.mkdir(parents=True)
+        (shared / "settings.json").write_text("{}")
+        (shared / "GEMINI.md").write_text("my own global note")
+        patch.object(serve, "CLI_RUNS_DIR", str(self.root / "runs")).start()
+        self.addCleanup(patch.stopall)
+
+    def prompt(self):
+        return serve.HARNESS_PREAMBLE_OPEN + "WOVEN RULES" + serve.HARNESS_PREAMBLE_CLOSE + "===== USER REQUEST =====\nhi"
+
+    def spawn(self, runtime, argv):
+        with patch.object(serve, "_mcp_servers_for_spawn", return_value={}), \
+             patch.object(serve, "_ensure_gemini_home", return_value=str(self.root / "shared")), \
+             patch.object(serve, "_opencode_run_supports_auto", return_value=True), \
+             patch.object(serve.subprocess, "Popen") as popen:
+            serve._spawn_runtime_process(runtime, argv, driver_mode="headless" if runtime == "gemini" else "run",
+                                         env={"TH_RUN_ID": "run1"}, cwd="/w")
+        return popen.call_args.args[0], popen.call_args.kwargs["env"]
+
+    def test_gemini_instructions_become_a_run_context_file(self):
+        argv, env = self.spawn("gemini", ["/bin/gemini", "--output-format", "stream-json", self.prompt()])
+        self.assertTrue(argv[-1].startswith("--prompt="))
+        self.assertTrue(argv[-1].endswith("===== USER REQUEST =====\nhi"))
+        self.assertNotIn("WOVEN RULES", argv[-1])
+        home = Path(env["GEMINI_CLI_HOME"])
+        memory = (home / ".gemini" / "GEMINI.md").read_text()
+        self.assertTrue(memory.startswith("WOVEN RULES"))
+        self.assertIn("my own global note", memory)
+        self.assertTrue((home / ".gemini" / "settings.json").is_symlink())
+        # A same-session resume sends only the message; the run's file stays.
+        argv, env = self.spawn("gemini", ["/bin/gemini", "--output-format", "stream-json", "next"])
+        self.assertEqual(Path(env["GEMINI_CLI_HOME"]), home)
+
+    def test_opencode_plugin_env(self):
+        argv, env = self.spawn("opencode", ["/bin/opencode", "run", "--format", "json", self.prompt()])
+        self.assertEqual(argv[-1], "===== USER REQUEST =====\nhi")
+        self.assertEqual(Path(env["WOVEN_SYSTEM_FILE"]).read_text(), "WOVEN RULES")
+        self.assertEqual(env["WOVEN_CLI_GATE"], serve.CLI_GATE_HOOK)
+        self.assertEqual(env["OPENCODE_DISABLE_CLAUDE_CODE"], "1")
+        self.assertIn("WOVEN_TRANSCRIPT_FILE", env)
+
+    def test_gemini_hooks_merge_once(self):
+        user = {"BeforeTool": [{"matcher": "x", "hooks": [{"type": "command", "command": "/mine"}]}]}
+        once = serve._gemini_hooks(user)
+        twice = serve._gemini_hooks(once)
+        self.assertEqual(once, twice)
+        self.assertEqual(once["BeforeTool"][0]["hooks"][0]["command"], "/mine")
+        self.assertEqual(once["BeforeTool"][-1]["hooks"][0]["command"], serve.CLI_GATE_HOOK)
+        self.assertIn("AfterTool", once)
+
+    def test_opencode_variants_only_when_the_model_has_them(self):
+        with patch.dict(serve._OPENCODE_VARIANTS, {"rows": {"p/m": ["high", "low"]}}, clear=True):
+            self.assertEqual(serve._codex_effort_args("opencode", {"reasoning": "low", "model": "p/m"}),
+                             ["--variant", "low"])
+            self.assertEqual(serve._codex_effort_args("opencode", {"reasoning": "low", "model": "p/other"}), [])
+            self.assertEqual(serve._codex_effort_args("opencode", {"reasoning": "low", "model": None}), [])
+
+
+class SingleShotTurnClose(unittest.TestCase):
+    def state(self, *events):
+        s = serve.RunState("r", None, "gemini", "main", "freeform", "t", project_root="/tmp")
+        for kind, data in events:
+            s.append(kind, data)
+        return s
+
+    def last_status(self, s):
+        return [e["data"] for e in s.events if e["type"] == "agent" and e["data"].get("type") == "status"][-1]
+
+    def test_done_carries_the_turn_text(self):
+        s = self.state(("user_message", {"text": "q"}), ("agent", {"type": "status", "label": "starting"}),
+                       ("agent", {"type": "text_delta", "delta": "the "}),
+                       ("agent", {"type": "text_delta", "delta": "answer"}))
+        serve._close_single_shot_turn(s, 0)
+        self.assertEqual((self.last_status(s)["label"], self.last_status(s)["result"]), ("done", "the answer"))
+
+    def test_failure_and_existing_close_and_stop(self):
+        s = self.state(("user_message", {"text": "q"}), ("agent", {"type": "status", "label": "starting"}))
+        serve._close_single_shot_turn(s, 1)
+        self.assertEqual(self.last_status(s)["label"], "error")
+        n = len(s.events)
+        serve._close_single_shot_turn(s, 0)
+        self.assertEqual(len(s.events), n, "a closed turn is not closed twice")
+        s = self.state(("user_message", {"text": "q"}))
+        s.stop_reason = "user-stop"
+        serve._close_single_shot_turn(s, 143)
+        self.assertEqual(len([e for e in s.events if e["type"] == "agent"]), 0)
+
+
+class OpenCodeManagedConfig(unittest.TestCase):
+    def test_plugin_is_loaded(self):
+        with patch.object(serve, "_mcp_servers_for_spawn", return_value={}), \
+             patch.object(serve, "_opencode_anthropic_models", return_value=[]), \
+             patch.object(serve, "INSTALL_ROOT", tempfile.mkdtemp()):
+            path = serve._ensure_opencode_mcp_config()
+        with open(path) as f:
+            cfg = json.load(f)
+        self.assertEqual(cfg["plugin"], ["file://" + serve.OPENCODE_WOVEN_PLUGIN])
+        self.assertTrue(os.path.isfile(serve.OPENCODE_WOVEN_PLUGIN))

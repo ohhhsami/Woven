@@ -1,30 +1,42 @@
 #!/usr/bin/env python3
-"""codex-gate.py - runs Woven's Claude Code hooks for Codex CLI spawns.
+"""cli-gate.py - runs Woven's Claude Code hooks for Codex, Gemini and OpenCode.
 
-Codex (0.166+) has PreToolUse / PostToolUse hooks with the same decision
-format as Claude Code (exit 2 + stderr, or hookSpecificOutput.permissionDecision
-"deny", or {"decision": "block"}), but different tool names and inputs. This
-script is the one hook Woven registers for codex (serve.py:_codex_hook_config).
-It translates the codex payload into the Claude shape, runs every hook that
+The three CLIs have pre/post tool hooks with Claude Code's decision format
+(exit 2 + stderr, hookSpecificOutput.permissionDecision "deny", or
+{"decision": "block"}) but their own tool names and inputs. This script is the
+one hook Woven registers for each of them:
+    codex     PreToolUse / PostToolUse in Woven's CODEX_HOME config.toml
+              (editor/codex_hooks.py)
+    gemini    BeforeTool / AfterTool in Woven's Gemini home settings.json
+              (serve.py:_ensure_gemini_home)
+    opencode  editor/opencode/woven-plugin.js, which calls this script from
+              tool.execute.before / tool.execute.after and throws on exit 2
+It translates the call into the Claude shape, runs every hook that
 settings-harness.json registers for the same event and tool, and returns the
-first deny (PreToolUse) or the block and context (PostToolUse). The Claude
-list stays the single source of truth, so the two runtimes cannot drift.
+first deny (before) or the block and context (after). The Claude list stays
+the single source of truth, so the runtimes cannot drift.
 
-Translation:
-    Bash                -> Bash {command}
-    apply_patch         -> one Write (added file) or Edit per patched path
-    view_image          -> Read {file_path}
-    mcp__<server>__<t>  -> unchanged
+Translation (tool name -> Claude tool):
+    Bash, run_shell_command, bash            -> Bash {command}
+    apply_patch, patch                       -> one Write (added) or Edit per file
+    write_file, write                        -> Write {file_path}
+    replace, edit, Edit, Write               -> Edit / Write {file_path}
+    view_image, read_file, read, read_many_files -> Read {file_path}
+    any tool whose name ends in preview_screenshot
+                                             -> mcp__claude_preview__preview_screenshot
+    mcp__<server>__<tool>                    -> unchanged
 
 It also enforces two rules Claude Code gets from an agent's `tools:` line,
-which codex has no equivalent for (serve.py sets the env per spawn):
-    TH_CAN_DISPATCH=0  the agent has no Task tool: no /__dispatch_planner POST
-    TH_REPORT_ONLY=1   the agent has no Write or Edit: no file patches
+which these CLIs have no equivalent for (serve.py sets the env per spawn):
+    TH_CAN_DISPATCH=0  the agent has no Task tool: no /__dispatch_planner POST,
+                       no woven_dispatch.py, and none of the CLI's own subagent
+                       tools (task, invoke_agent, spawn_agent, ...)
+    TH_REPORT_ONLY=1   the agent has no Write or Edit: no file changes
 
 Planner spawns (TH_SPAWN_KIND=planner) are marked with agent_type, the field
 Claude Code sets inside a Task subagent, so the hooks give them subagent
-rights. Node runs are not marked: on Claude they are threads of their own. Fails open on any error: a broken gate must never
-brick a session.
+rights. Node runs are not marked: on Claude they are threads of their own.
+Fails open on any error: a broken gate must never brick a session.
 """
 import json
 import os
@@ -36,21 +48,47 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # The daemon regenerates this file (serve.py:_ensure_harness_settings); tests
 # point WOVEN_HARNESS_SETTINGS at their own list.
 SETTINGS = os.environ.get("WOVEN_HARNESS_SETTINGS") or os.path.join(os.path.dirname(HERE), "settings-harness.json")
-# Hooks written for Claude Code's own tools that mean nothing on codex.
+# Hooks written for Claude Code's own tools that mean nothing elsewhere.
 SKIP = {"guard-task-wait.py"}
 PATCH_FILE = re.compile(r"^\*\*\* (Add|Update|Delete) File: (.+?)\s*$|^\*\*\* Move to: (.+?)\s*$", re.M)
 DISPATCH = re.compile(r"/__dispatch_planner(?!/result)")
+EVENTS = {"BeforeTool": "PreToolUse", "AfterTool": "PostToolUse"}
+SHELL = {"Bash", "run_shell_command", "bash", "shell"}
+READS = {"view_image", "read_file", "read", "Read"}
+# Each CLI's own way to start a subagent; codex also loses multi_agent.
+NATIVE_AGENTS = {"task", "Task", "Agent", "spawn_agent", "invoke_agent", "delegate_to_agent",
+                 "codebase_investigator"}
+
+
+def _abs(cwd, path):
+    return os.path.normpath(os.path.join(cwd, str(path))) if path else ""
 
 
 def claude_calls(payload):
-    """[(claude tool name, claude tool_input)] for one codex tool call."""
+    """[(claude tool name, claude tool_input)] for one CLI tool call."""
     tool = payload.get("tool_name") or ""
     ti = payload.get("tool_input") or {}
+    if not isinstance(ti, dict):
+        ti = {}
     cwd = payload.get("cwd") or os.getcwd()
-    if tool == "Bash":
+    path = ti.get("file_path") or ti.get("filePath") or ti.get("absolute_path") or ti.get("path")
+    if tool in SHELL:
         return [("Bash", {"command": str(ti.get("command") or "")})]
-    if tool in ("apply_patch", "Edit", "Write"):
-        text = str(ti.get("command") or ti.get("patch") or ti.get("input") or "")
+    if tool in NATIVE_AGENTS:
+        return [("Task", ti)]
+    if tool in ("write_file", "write"):
+        return [("Write", {"file_path": _abs(cwd, path)})] if path else []
+    if tool in ("replace", "edit", "multiedit"):
+        return [("Edit", {"file_path": _abs(cwd, path)})] if path else []
+    if tool in READS:
+        return [("Read", {"file_path": _abs(cwd, path)})] if path else []
+    if tool == "read_many_files":
+        return [("Read", {"file_path": _abs(cwd, p)}) for p in (ti.get("paths") or ti.get("include") or [])
+                if isinstance(p, str)]
+    if tool.endswith("preview_screenshot"):
+        return [("mcp__claude_preview__preview_screenshot", ti)]
+    if tool in ("apply_patch", "patch", "Edit", "Write"):
+        text = str(ti.get("command") or ti.get("patch") or ti.get("patchText") or ti.get("input") or "")
         calls = []
         for m in PATCH_FILE.finditer(text):
             if m.group(1) == "Delete":
@@ -58,25 +96,22 @@ def claude_calls(payload):
             path = m.group(2) or m.group(3)
             name = "Write" if m.group(1) == "Add" else "Edit"
             calls.append((name, {"file_path": os.path.normpath(os.path.join(cwd, path))}))
-        if not calls and ti.get("file_path"):
-            calls.append((tool if tool != "apply_patch" else "Edit", dict(ti)))
+        if not calls and path:
+            calls.append((tool if tool in ("Edit", "Write") else "Edit", {"file_path": _abs(cwd, path)}))
         return calls
-    if tool == "view_image":
-        path = ti.get("path") or ti.get("file_path") or ""
-        return [("Read", {"file_path": os.path.normpath(os.path.join(cwd, path))})] if path else []
     if tool.startswith("mcp__"):
         return [(tool, ti)]
     return []
 
 
 def own_rule(event, calls):
-    """The reason a codex-only rule blocks this call, or None."""
+    """The reason a rule from the agent's `tools:` line blocks this call, or None."""
     if event != "PreToolUse":
         return None
     if os.environ.get("TH_CAN_DISPATCH") == "0":
         for name, ti in calls:
             command = ti.get("command") or ""
-            if name == "Bash" and ("woven_dispatch" in command
+            if name == "Task" or name == "Bash" and ("woven_dispatch" in command
                                    or (DISPATCH.search(command) and "POST" in command.upper())):
                 return ("Blocked: this run is a worker subagent and cannot start other agents "
                         "(its spec has no Task tool). Do this part of the job yourself in this run, "
@@ -126,12 +161,13 @@ def run(cmd, payload):
 
 
 def transcript_shim(payload):
-    """A transcript the Claude hooks can read on codex.
+    """A transcript the Claude hooks can read.
 
     The territory gate looks in the transcript for the editor-mode marker and
-    for a Task call that dispatched the owning orchestrator. Codex dispatches
-    with curl, so each dispatched type is restated as the Task line the gate
-    looks for."""
+    for a Task call that dispatched the owning orchestrator. These CLIs
+    dispatch from a shell, so each dispatched type is restated as the Task
+    line the gate looks for. (OpenCode has no transcript file; its plugin
+    keeps one per run and passes it.)"""
     path = payload.get("transcript_path")
     if not path or not os.path.isfile(path):
         return None
@@ -141,8 +177,9 @@ def transcript_shim(payload):
     except OSError:
         return None
     types = set(re.findall(r'__dispatch_planner[^\n]{0,400}?\\*"type\\*"\s*:\s*\\*"([A-Za-z0-9_-]+)', text))
+    types |= set(re.findall(r'woven_dispatch\.py[^\n]{0,300}?\s([A-Za-z0-9_-]+-[A-Za-z0-9_-]+)\s+<<', text))
     shim = os.path.join(os.environ.get("TMPDIR") or "/tmp",
-                        "woven-codex-transcript-%s.jsonl" % (payload.get("session_id") or "x"))
+                        "woven-cli-transcript-%s.jsonl" % (payload.get("session_id") or "x"))
     try:
         with open(shim, "w", encoding="utf-8") as f:
             f.write(text)
@@ -159,6 +196,7 @@ def main():
     except Exception:
         return 0
     event = payload.get("hook_event_name") or "PreToolUse"
+    event = EVENTS.get(event, event)
     calls = claude_calls(payload)
     if not calls:
         return 0
@@ -168,7 +206,7 @@ def main():
         return 2
     base = dict(payload)
     if os.environ.get("TH_SPAWN_KIND") == "planner":
-        # A planner is the codex form of a Task subagent. Node runs are not:
+        # A planner is these CLIs' form of a Task subagent. Node runs are not:
         # on Claude they too delegate looking, so they stay unmarked.
         base["agent_type"] = os.environ.get("TH_PLANNER_TYPE") or "woven-worker"
     shim = transcript_shim(payload)

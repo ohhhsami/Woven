@@ -164,20 +164,63 @@ holds them to the same contract:
   and the `bypass_hook_trust` key, are listed but skipped. Woven's codex home
   therefore gets a generated `config.toml` instead of a link to the user's
   (`codex_hooks.ensure_config`): the user's config, one gate hook for
-  PreToolUse and PostToolUse (`.claude/hooks/codex-gate.py`), and the
+  PreToolUse and PostToolUse (`.claude/hooks/cli-gate.py`), and the
   `hooks.state."<key>".trusted_hash` entries read back from codex's
   `hooks/list`. The hash covers the hook definition, not the script, so editing
   the gate keeps it trusted. The probe reruns only when the generated text
   changes, and any failure leaves the spawn without hooks.
-- **The gate.** `codex-gate.py` translates codex tool calls to Claude's shape
-  (Bash, `apply_patch` to one Write or Edit per file, `view_image` to Read, MCP
-  tools unchanged). It runs every hook `settings-harness.json` registers for
+- **The gate.** `cli-gate.py` translates each CLI's tool calls to Claude's
+  shape (shell tools to Bash, patches to one Write or Edit per file, file
+  writes and edits, image and file reads to Read, a `preview_screenshot` tool
+  to the Claude MCP name; Gemini's `BeforeTool` / `AfterTool` events to
+  `PreToolUse` / `PostToolUse`). It runs every hook `settings-harness.json` registers for
   that event and tool, so the two runtimes share one list (`guard-task-wait.py`
   is Claude-only and skipped). Planner spawns are marked with `agent_type` so
   they keep subagent rights; node runs are not, matching Claude, where a node
   run is a thread of its own. Two rules come from the spawn env
   (`TH_CAN_DISPATCH=0`: no dispatch; `TH_REPORT_ONLY=1`, no write tool in
   `tools:`: no patches).
+
+**Gemini and OpenCode.** The same contract reaches both through their own
+mechanisms:
+
+- **Hooks.** Gemini: Woven's Gemini home settings carry the gate as
+  `BeforeTool` / `AfterTool` hooks (`_gemini_hooks`, matchers
+  `GEMINI_GATE_BEFORE` / `GEMINI_GATE_AFTER`, timeouts in ms), after any hooks
+  the user has. User-scope hooks need no trust. The format is the one
+  `gemini hooks migrate --from-claude` writes. OpenCode: the managed config
+  loads `editor/opencode/woven-plugin.js` (`OPENCODE_WOVEN_PLUGIN`) instead of
+  the user's plugins. Its `tool.execute.before` runs the gate and throws on
+  exit 2; `tool.execute.after` appends the gate's block or context to the
+  tool output. The plugin reads `WOVEN_CLI_GATE` from the spawn env.
+- **Instructions.** `_spawn_runtime_process` moves the framed preamble into
+  `.cli-runs/<run id>/instructions.md` (`_cli_run_files`, pruned after 30
+  days). Gemini gets a run home (`_gemini_run_home`): links to Woven's Gemini
+  home plus a `GEMINI.md` holding the instructions, then the user's own
+  global `GEMINI.md`. Gemini puts context files in its system prompt as
+  instructions; hook context it marks as read-only data, and
+  `GEMINI_SYSTEM_MD` would replace its whole built-in prompt. OpenCode's
+  plugin adds the file through `experimental.chat.system.transform`
+  (`WOVEN_SYSTEM_FILE`). Neither CLI keeps it in its session, so a resume
+  reuses the run's file.
+- **Workers.** `cli-gate.py` blocks each CLI's own subagent tools (`task`,
+  `invoke_agent`, `codebase_investigator`, `spawn_agent`) when
+  `TH_CAN_DISPATCH=0`.
+- **User extras.** OpenCode runs with `OPENCODE_DISABLE_CLAUDE_CODE=1` (it
+  otherwise reads `~/.claude` CLAUDE.md and skills) and Woven's plugin list.
+  Gemini already runs on Woven's own home.
+- **Territory transcript.** OpenCode keeps no transcript file, so the plugin
+  notes user text and shell commands in `.cli-runs/<run id>/transcript.txt`
+  (`WOVEN_TRANSCRIPT_FILE`), which the gate passes as the transcript.
+- **Final answer.** `opencode run` and Gemini headless end their only turn
+  with the process and sent no turn-end status; `_close_single_shot_turn`
+  records `done` (the turn's text as `result`) or `error` at exit, unless the
+  turn already has one or the run was stopped on purpose.
+- **Economy effort.** `_codex_effort_args` passes OpenCode `--variant <effort>`
+  when the profile's model lists that variant (`_opencode_model_variants`,
+  read once from `opencode models --verbose`). OpenCode chats pass no model
+  today, so this applies only where a model is set. Gemini has no per-run
+  effort setting (its thinking level is fixed by the CLI).
 
 Claude planners from `/__dispatch_planner` load the same hooks with
 `--settings` (dispatch and resume). `require-visual-delegation.py` treats

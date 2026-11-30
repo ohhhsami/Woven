@@ -9,7 +9,7 @@ then ignored. A hook in the CODEX_HOME config.toml runs once
 
 So Woven's own CODEX_HOME (serve.py:_ensure_sanitised_codex_home) gets a
 generated config.toml instead of a link to the user's: the user's config, then
-one gate hook per event (.claude/hooks/codex-gate.py, which runs the Claude
+one gate hook per event (.claude/hooks/cli-gate.py, which runs the Claude
 hooks), then the trust entries read back from codex's `hooks/list`. The hash
 covers the hook definition, not the script's content, so editing the gate
 keeps it trusted; it is probed again only when the generated text changes.
