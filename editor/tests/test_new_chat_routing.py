@@ -1,0 +1,85 @@
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import serve
+from kinds.registry import KINDS
+
+
+class NewChatRoutingTests(unittest.TestCase):
+    def setUp(self):
+        self.preference = {"agent": {"provider": "openai", "model": "gpt-custom"}}
+        for attr, value in (("_default_providers_get", self.preference), ("_compact_config", {})):
+            patcher = patch.object(serve, attr, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_new_chats_read_current_model_and_provider(self):
+        for provider, runtime, model in (("openai", "codex", "gpt-custom"),
+                                         ("gemini", "gemini", "pro"),
+                                         ("opencode", "opencode", "opencode-default"),
+                                         ("anthropic", "claude", "sonnet")):
+            with self.subTest(provider=provider):
+                self.preference["agent"].update(provider=provider, model=model)
+                profile = serve._new_chat_profile({})
+                self.assertEqual((profile["runtime"], profile["model"]),
+                                 (runtime, None if model.endswith("-default") else model))
+
+    def test_explicit_cli_avoids_the_saved_model_for_another_cli(self):
+        profile = serve._new_chat_profile({"agentId": "gemini"})
+        self.assertEqual((profile["runtime"], profile["model"]), ("gemini", None))
+        with self.assertRaises(ValueError):
+            serve._new_chat_profile({"agentId": "gemini", "model": "gpt-custom"})
+
+    def test_existing_parent_keeps_its_model_including_cli_default(self):
+        for model in (None, "pro"):
+            parent = SimpleNamespace(agent_id="gemini", model=model)
+            profile = serve._new_chat_profile({}, parent)
+            self.assertEqual((profile["runtime"], profile["model"]), ("gemini", model))
+
+    def test_project_launch_checks_only_the_selected_binary(self):
+        requests = [
+            ({"prompt": "new"}, None, "codex"),
+            ({"prompt": "check", "_splitId": "group"}, None, "codex"),
+            ({"prompt": "build", "parent": "plan",
+              "split": {"id": "group", "index": 0, "items": [{"title": "Build"}]}},
+             SimpleNamespace(run_id="plan", agent_id="gemini", model="pro", lock=threading.Lock(), events=[]),
+             "gemini"),
+        ]
+        with tempfile.TemporaryDirectory() as root:
+            for body, parent, expected in requests:
+                with self.subTest(body=body):
+                    handler = Mock()
+                    handler._default_prototype_slug.return_value = "main"
+                    handler._read_json_body.return_value = body
+                    with patch.object(serve, "resolve_project_root", return_value=root), \
+                         patch.object(serve, "_delegating_parent", return_value=parent), \
+                         patch.object(serve, "detect_agent_bin", return_value=None) as binary:
+                        serve.H._run_create(handler, {})
+                    binary.assert_called_once_with(expected)
+                    self.assertEqual(handler._reply.call_args.args[0], 400)
+
+    def test_assistant_without_an_override_uses_the_configured_cli(self):
+        with patch.object(serve, "_codex_cli_complete", return_value="done") as codex:
+            self.assertEqual(serve._assistant_agent_complete("system", "request"), "done")
+        self.assertEqual(codex.call_args.kwargs["model"], "gpt-custom")
+
+    def test_canvas_assistants_leave_model_unset_for_runtime_resolution(self):
+        for name in ("interview", "research", "testing", "deepresearch", "strategy", "strategy-orchestrator"):
+            with self.subTest(name=name):
+                self.assertEqual(KINDS["assistant-" + name]["inputs"]["model"]["default"], "")
+
+    def test_settings_and_elevated_chats_honor_the_selected_cli(self):
+        handler = Mock()
+        with patch.object(serve, "_list_available_agents", return_value=[]):
+            serve.H._agents_list(handler)
+        self.assertEqual(handler._reply.call_args.args[1]["default"], "codex")
+        with patch.object(serve, "detect_agent_bin") as binary:
+            serve.H._run_create_system(handler, {"section": "orchestrators", "prompt": "test"})
+            binary.assert_not_called()
+            self.assertEqual(handler._reply.call_args.args[0], 400)

@@ -16,7 +16,7 @@ const fnSrc = src.slice(start, src.indexOf("\n}\n", start) + 3);
 const RUN_START = 1790900000;   // the planning run's startedAt (epoch s)
 const httpDate = (s) => new Date(s * 1000).toUTCString();
 
-function harness({ perRun, legacy, legacyAt, refuse }) {
+function harness({ perRun, legacy, legacyAt, refuse, parent }) {
   const posts = [];
   const fetch = async (url, opts) => {
     if (url.startsWith("/plan-splits/plan1.json"))
@@ -24,12 +24,14 @@ function harness({ perRun, legacy, legacyAt, refuse }) {
     if (url.startsWith("/PLAN_SPLIT.json"))
       return legacy ? { ok: true, headers: { get: () => httpDate(legacyAt) },
                         text: async () => JSON.stringify(legacy) } : { ok: false, status: 404 };
-    if (url.startsWith("/__run/plan1")) return { ok: true, json: async () => ({ startedAt: RUN_START + 0.4 }) };
+    if (url.startsWith("/__run/plan1")) return { ok: true, json: async () => ({ startedAt: RUN_START + 0.4, ...parent }) };
     posts.push(JSON.parse(opts.body));
     if (refuse) return { ok: false, status: 409, json: async () => refuse };
     return { ok: true, json: async () => ({ runId: "r" + posts.length }) };
   };
-  const fn = new Function("apiUrl", "fetch", fnSrc + "\nreturn spawnPlanSplitRuns;")((p) => p + "?project=x", fetch);
+  const routeStart = src.indexOf("function newChatExecution(");
+  const route = src.slice(routeStart, src.indexOf("\n}\n", routeStart) + 3);
+  const fn = new Function("apiUrl", "fetch", "pickAgentIdForChat", "getDefaultForCapability", route + fnSrc + "\nreturn spawnPlanSplitRuns;")((p) => p + "?project=x", fetch, () => "codex", () => ({model: "gpt-custom"}));
   return fn("plan1").then((o) => ({ ok: true, o, posts }), (e) => ({ ok: false, e: e.message, busy: e.busy, posts }));
 }
 
@@ -41,6 +43,14 @@ const item = (title, owns) => ({ title, owns, brief: "b" });
                           legacy: { items: [item("Other plan", ["z.html"])] }, legacyAt: RUN_START + 99 });
   assert.ok(r.ok, r.e);
   assert.deepStrictEqual(r.posts.map((p) => p.title), ["Mine"]);
+
+  assert.deepStrictEqual([r.posts[0].agentId, r.posts[0].model], ["codex", "gpt-custom"]);
+  for (const model of ["pro", null]) {
+    const parent = { agentId: "gemini", executionProfile: { model } };
+    r = await harness({ parent, perRun: { items: [item("A", ["a"]), item("B", ["b"])] } });
+    assert.ok(r.ok, r.e);
+    assert.deepStrictEqual(r.posts.map(p => [p.agentId, p.model]), Array(2).fill(["gemini", model || undefined]));
+  }
 
   // 2. Legacy shared file: accepted only when written during this run.
   r = await harness({ legacy: { items: [item("Legacy", ["a.html"])] }, legacyAt: RUN_START + 30 });

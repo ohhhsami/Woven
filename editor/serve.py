@@ -4588,7 +4588,7 @@ def _assistant_agent_complete(system, prompt, model=None, tools="none", timeout=
         system = ((system or "").strip() + "\n\n" + no_files_note).strip()
     scratch = tempfile.mkdtemp(prefix="woven-assistant-")
     try:
-        profile = execution_profile or model_routing.resolve(model or "inherit", runtime=runtime or "claude", config=_compact_config())
+        profile = execution_profile or _new_chat_profile({"agentId": runtime, "model": model})
         runtime, model = profile["runtime"], profile["model"]
         if runtime == "opencode":
             return _opencode_text_complete(system, prompt, model=model, timeout=timeout, cwd=scratch, tools=tools)
@@ -9540,14 +9540,28 @@ _AGENT_TO_PROVIDER = {v: k for k, v in _PROVIDER_TO_AGENT.items()}
 
 
 def _agent_default_runtime():
-    """The CLI runtime the build fan-out should spawn on, from the synced
-    default-providers 'agent' capability. Returns 'claude' | 'codex' |
-    'opencode', defaulting to 'claude' when unset/unknown."""
-    try:
-        prov = ((_default_providers_get() or {}).get("agent") or {}).get("provider") or ""
-        return _PROVIDER_TO_AGENT.get(prov.strip().lower(), "claude")
-    except Exception:
-        return "claude"
+    """Return the configured Chat / agent CLI."""
+    saved = _default_providers_get().get("agent") or {}
+    return _PROVIDER_TO_AGENT.get((saved.get("provider") or "").strip().lower(), AGENT_DEFAULT)
+
+
+def _new_chat_profile(body, parent=None):
+    """Resolve a new chat once from its request, same-project parent, and saved preference."""
+    saved = _default_providers_get().get("agent") or {}
+    saved_runtime = _PROVIDER_TO_AGENT.get((saved.get("provider") or "").strip().lower())
+    parent_runtime = getattr(parent, "agent_id", None)
+    runtime = (body.get("agentId") or parent_runtime or saved_runtime or AGENT_DEFAULT).strip().lower()
+    model = (body.get("model") or "").strip()
+    inherited = None
+    if not model:
+        if parent_runtime and runtime == parent_runtime:
+            inherited = getattr(parent, "model", None)
+        elif runtime == saved_runtime and not body.get("modelChosen"):
+            model = (saved.get("model") or "").strip()
+    profile = model_routing.resolve(model or "inherit", runtime, inherited, _compact_config())
+    if profile["runtime"] != runtime and (body.get("agentId") or not body.get("model")):
+        raise ValueError(f"Selected model requires {profile['runtime']}, selected CLI is {runtime}")
+    return profile
 
 
 def _provider_for_agent(agent_id):
@@ -11837,6 +11851,8 @@ def _split_join_maybe(state) -> None:
             ref = members[0]
             body.update({"tier": ref.tier, "branch": ref.prototype, "prototype": ref.prototype,
                          "guards": dict(ref.guards or {}, plan=False)})
+            if getattr(ref, "agent_id", None):
+                body.update(agentId=ref.agent_id, model=ref.model or ref.agent_id + "-default")
         _split_open_check(body, state.project_id, parent)
     except Exception as e:
         print(f"[split] join failed run={getattr(state, 'run_id', '?')}: {e}", flush=True)
@@ -22682,7 +22698,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                         "part nodes listed in the task instead of creating duplicates):\n"
                         "curl -sS -X POST \"$TH_DAEMON_URL/__workflow?project=$TH_PROJECT_ID\" -H 'Content-Type: application/json' --data-binary @scaffold.json\n"
                         "where scaffold.json is {\"addNodes\": [{\"id\": \"strat_" + str(node_id) + "_p1\", \"kind\": \"assistant-strategy\", "
-                        "\"task\": \"<part 1 ask>\", \"model\": \"" + str(node.get("model") or "claude-opus-4-8") + "\", \"w\": 460, \"h\": 560, \"x\": 0, \"y\": 0}, "
+                        "\"task\": \"<part 1 ask>\", \"model\": \"" + str(node.get("model") or "") + "\", \"w\": 460, \"h\": 560, \"x\": 0, \"y\": 0}, "
                         "{\"id\": \"strat_" + str(node_id) + "_p2\", ... \"y\": 2600} ...], "
                         "\"addEdges\": [{\"from\": \"" + str(node_id) + ".out\", \"to\": \"strat_" + str(node_id) + "_p1.in\"}, "
                         "{\"from\": \"strat_" + str(node_id) + "_p1.out\", \"to\": \"strat_" + str(node_id) + "_p2.in\"} ...], "
@@ -27332,7 +27348,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         try:
             text = _assistant_agent_complete(
                 body.get("system") or "", prompt,
-                model=body.get("model") or None,
+                model=body.get("model") or None, runtime=body.get("agentId") or None,
                 tools=("browser" if bool(body.get("useBrowser")) else "none"),
                 timeout=timeout,
             )
@@ -27367,7 +27383,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         try:
             text = _assistant_agent_complete(
                 body.get("system") or "", prompt,
-                model=body.get("model") or None,
+                model=body.get("model") or None, runtime=body.get("agentId") or None,
                 tools="web",
                 timeout=timeout,
             )
@@ -39202,7 +39218,7 @@ class H(http.server.SimpleHTTPRequestHandler):
     def _agents_list(self):
         return self._reply(200, {
             "available": _list_available_agents(),
-            "default": AGENT_DEFAULT,
+            "default": _agent_default_runtime(),
         })
 
     def _usage_list(self, qs):
@@ -40233,12 +40249,13 @@ class H(http.server.SimpleHTTPRequestHandler):
         except Exception as e:
             raise ValueError(f"invalid JSON body: {e}")
 
-    def _run_create_system_argv(self, body, agent_id):
+    def _run_create_system_argv(self, body, profile):
         """The Caretaker's thread on codex, opencode or gemini. Those CLIs
         take the system prompt in front of the prompt text and the
         Caretaker's limits as a restricted spawn (no MCP servers, no file
         edits or web search where the CLI can switch them off); resumes go
         through _run_resume_codex like any argv thread."""
+        agent_id = profile["runtime"]
         defs = AGENT_DEFS[agent_id]
         bin_path = detect_agent_bin(agent_id)
         if not bin_path:
@@ -40248,13 +40265,6 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self._reply(400, {"error": "system threads require a prompt"})
         section = "caretaker"
         title = (body.get("title") or "Caretaker").strip()
-        try:
-            profile = model_routing.resolve((body.get("model") or "").strip() or "inherit", agent_id,
-                                            config=_compact_config())
-        except ValueError as error:
-            return self._reply(400, {"error": str(error)})
-        if profile["runtime"] != agent_id:
-            return self._reply(400, {"error": "the model belongs to another agent CLI"})
         prompt = ("===== HARNESS PREAMBLE =====\n" + _caretaker.argv_preamble(agent_id)
                   + "\n===== END HARNESS PREAMBLE =====\n\n===== USER REQUEST =====\n" + user_prompt)
         spawn_args = (list(defs["args"]) + _agent_model_spawn_args(agent_id, defs, profile["model"], resolved=True)
@@ -40292,12 +40302,16 @@ class H(http.server.SimpleHTTPRequestHandler):
         permissions and NONE of the project confinement. See
         SYSTEM_AGENT_PROMPT for the policy inversion rationale. Transcripts
         land in <workspace>/.system-chats/<section>.jsonl."""
-        agent_id = (body.get("agentId") or "claude").strip().lower()
+        try:
+            profile = _new_chat_profile(body)
+        except ValueError as error:
+            return self._reply(400, {"error": str(error)})
+        agent_id = profile["runtime"]
         if agent_id != "claude":
             # The Caretaker follows the user's agent CLI; it has no elevated
             # config to carry (see _run_create_system_argv).
             if (body.get("section") or "").strip().lower() == "caretaker" and agent_id in AGENT_DEFS:
-                return self._run_create_system_argv(body, agent_id)
+                return self._run_create_system_argv(body, profile)
             return self._reply(400, {"error": "system threads are claude-only",
                                       "hint": "the elevated spawn config (append-system-prompt, --resume) is Claude-CLI-specific"})
         bin_path = detect_agent_bin("claude")
@@ -40317,18 +40331,6 @@ class H(http.server.SimpleHTTPRequestHandler):
 
         defs = AGENT_DEFS["claude"]
         spawn_args = list(defs["args"])
-        # Default-model override (Settings > Default models per capability >
-        # Chat/agent), same contract as the project spawn path. Blank / a
-        # CLI-default sentinel appends no --model, so the CLI keeps its own
-        # default. Before this, the system agent - the one the landing page's
-        # "Add orchestrator" / "Add library entry" buttons spawn - ignored the
-        # user's model pick entirely and always ran on the CLI default.
-        try:
-            profile = model_routing.resolve((body.get("model") or "").strip() or "inherit", "claude", config=_compact_config())
-            if profile["runtime"] != "claude":
-                raise ValueError("system threads currently require a Claude model")
-        except ValueError as error:
-            return self._reply(400, {"error": str(error)})
         spawn_args += _agent_model_spawn_args("claude", defs, profile["model"], resolved=True)
         if permission_mode == "bypassPermissions":
             spawn_args += [
@@ -40491,15 +40493,9 @@ class H(http.server.SimpleHTTPRequestHandler):
         except ValueError as e:
             return self._reply(400, {"error": str(e)})
         project_id = (_qs_get(merged, "project") or "default").strip() or "default"
-        agent_id = (body.get("agentId") or AGENT_DEFAULT).strip().lower()
-        if agent_id not in AGENT_DEFS:
-            return self._reply(400, {"error": f"unknown agentId: {agent_id}",
-                                      "known": list(AGENT_DEFS.keys())})
-        # Optional default-model override (Settings > Agent model). Blank = the
-        # CLI's own configured default (no --model flag appended at spawn).
-        agent_model = (body.get("model") or "").strip()
+        _parent_inherit = _delegating_parent(body.get("parent"), project_root) if body.get("parent") else None
         try:
-            profile = model_routing.resolve(agent_model or "inherit", agent_id, config=_compact_config())
+            profile = _new_chat_profile(body, _parent_inherit)
             agent_id, agent_model = profile["runtime"], profile["model"]
         except ValueError as error:
             return self._reply(400, {"error": str(error)})
@@ -40527,7 +40523,6 @@ class H(http.server.SimpleHTTPRequestHandler):
         # split off a thread scoped to another prototype would otherwise open
         # its children pointed at the wrong source tree. Each field inherits
         # only when the caller did not ask for something specific.
-        _parent_inherit = _delegating_parent(body.get("parent"), project_root) if body.get("parent") else None
         if _parent_inherit is not None:
             if not body.get("tier"):
                 body["tier"] = _normalize_chat_tier(getattr(_parent_inherit, "tier", None))

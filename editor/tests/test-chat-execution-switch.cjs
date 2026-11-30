@@ -74,32 +74,32 @@ function ExecutionSwitchHarness() {
     await page.locator('.chat-footer-model').waitFor();
     assert.equal(await page.locator('.chat-footer-model').textContent(), 'claude-opus-5-5');
 
-    // Existing chat, new global choice: the next message carries that choice.
+    // Changing the default for new chats leaves this existing chat pinned.
     await page.evaluate(() => saveDefaultProviders({ agent: { provider: 'openai', model: 'codex-default' } }));
     await page.locator('.chat-composer-input').fill('Continue with the correction.');
     await page.getByRole('button', { name: 'Send message', exact: true }).click();
     await page.waitForTimeout(300);
     const sent = posts.find(p => p.path === '/__run/run1/resume');
     assert.ok(sent, 'same chat resumed');
-    assert.deepEqual(sent.body.execution, { runtime: 'codex', model: 'codex-default' });
+    assert.equal(sent.body.execution, undefined);
     assert.ok(sent.body.text.includes('Continue with the correction.'));
     await page.waitForFunction(() => document.querySelector('.chat-footer-model')?.textContent === 'gpt-6-astra');
 
-    // While work is active, the queued message remembers the choice at send time.
+    // A queued follow-up also uses its existing run.
     await page.evaluate(() => {
       saveDefaultProviders({ agent: { provider: 'gemini', model: 'pro' } });
       const host = document.createElement('div');
       host.id = 'queue-fixture';
       document.body.append(host);
       createRoot(host).render(html`<${ChatComposer} runId="run2" disabled=${true}
-        followModelDefault=${true} agentId="claude" runtimeDriver="stream-json"/>`);
+        agentId="claude" runtimeDriver="stream-json"/>`);
     });
     await page.locator('#queue-fixture .chat-composer-input').fill('Handle this next.');
     await page.locator('#queue-fixture').getByRole('button', { name: 'Queue message', exact: true }).click();
     await page.waitForTimeout(200);
     const queued = posts.find(p => p.path === '/__run/run2/enqueue');
     assert.ok(queued, 'busy chat queues its next turn');
-    assert.deepEqual(queued.body.execution, { runtime: 'gemini', model: 'pro' });
+    assert.equal(queued.body.execution, undefined);
 
     // Latest main-chat model wins over old banners and subagent models.
     const current = await page.evaluate(() => chatRunExecution([
@@ -112,7 +112,7 @@ function ExecutionSwitchHarness() {
     assert.equal(current.runtime, 'codex');
     assert.equal(current.model, 'gpt-6-astra');
     assert.deepEqual(errors, []);
-    console.log('PASS: existing chat sends the selected CLI and displays the latest main-chat model');
+    console.log('PASS: existing chat retains its CLI and displays the latest main-chat model');
   } finally {
     await browser.close();
     await new Promise(resolve => server.close(resolve));

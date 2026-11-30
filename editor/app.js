@@ -3700,14 +3700,7 @@ function DsReconcileDialog({ dsId, status, onClose, onResolved }) {
       body: JSON.stringify({
         scope: "system", section: "design-systems",
         title: "Merge DS " + dsId + " with global " + status.globalId,
-        prompt, agentId: "claude", kind: "freeform", permissionMode: "bypassPermissions",
-        model: (() => {   // honour Settings > Chat/agent default (anthropic only - system threads are claude-only)
-          try {
-            const d = getDefaultForCapability("agent") || {};
-            if ((d.provider || "").toLowerCase() !== "anthropic") return undefined;
-            return (d.model && !/-default$/.test(d.model)) ? d.model : undefined;
-          } catch { return undefined; }
-        })(),
+        prompt, ...newChatExecution(), kind: "freeform", permissionMode: "bypassPermissions",
       }),
     });
     const dispatched = await res.json().catch(() => ({}));
@@ -9511,12 +9504,12 @@ function pickAgentIdForChat() {
   } catch {}
   return "claude";
 }
-// Carry an explicit next-message selection, including CLI default (null).
-// No saved preference means keep the chat's existing execution choice.
-function chatExecutionChoice() {
-  const def = getDefaultForCapability("agent");
-  if (!def?.provider) return undefined;
-  return { runtime: pickAgentIdForChat(), model: def.model || null };
+// Capture Settings at launch. A parent with a CLI default intentionally has no exact model.
+function newChatExecution(parent) {
+  if (parent?.agentId) {
+    return { agentId: parent.agentId, model: parent.executionProfile?.model || parent.model || undefined };
+  }
+  return { agentId: pickAgentIdForChat(), model: getDefaultForCapability("agent")?.model || undefined };
 }
 function chatRunExecution(events, run) {
   let profile = run?.executionProfile || {};
@@ -10447,18 +10440,9 @@ function buildLottieSrcDoc(fileUrl, withDiagnostics) {
 
 async function triggerRun({ branch, agentId, kind, prompt, title, meta, model, tier, prototype, guards, mode, critic }) {
   const project = activeProjectId();
-  // Default the runtime from the user's agent-capability pick when the caller
-  // didn't pass one - the server would otherwise fall back to its own
-  // AGENT_DEFAULT ("claude") regardless of the selected CLI.
-  const effAgentId = agentId || pickAgentIdForChat();
-  // Default the model from the user's agent-capability pick (Settings > Default
-  // models per capability > Chat/agent) when the caller didn't pass one, so every
-  // chat path honours the setting - not just the two sites that thread it through.
-  let effModel = model;
-  if (!effModel) { try { effModel = (getDefaultForCapability("agent") || {}).model || undefined; } catch {} }
-  // Drop the CLI-default sentinels (claude-default / codex-default /
-  // opencode-default) so the daemon omits --model and the CLI uses its own default.
-  if (effModel && /-default$/.test(effModel)) effModel = undefined;
+  const saved = newChatExecution();
+  const effAgentId = agentId || saved.agentId;
+  const effModel = model || (effAgentId === saved.agentId ? saved.model : undefined);
   const res = await fetch(apiUrl("/__run"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -20600,7 +20584,6 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
         interceptSend=${guardsChanged ? handoffSend : null}
         agentId=${runExecution.runtime}
         runtimeDriver=${runExecution.driver}
-        followModelDefault=${variant !== "system" && run?.kind === "freeform"}
         userMsgCount=${userMsgCount}
         deliveredQueueIds=${deliveredQueueIds}
         disabled=${!isNew && (status === "streaming" || status === "connecting")}
@@ -22155,7 +22138,7 @@ function MdRefHoverCard({ text, kind, rect, onEnter, onLeave, onOpened }) {
     </div>
   `, document.body);
 }
-function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, onResumed, selectionCount, runStatus, onStop, toolbarLeft, toolbarRight, targetBar, agentId, runtimeDriver, followModelDefault = false, userMsgCount, deliveredQueueIds, interceptSend, chatMode, critic, pointTool, dropRef, onSide, side }) {
+function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, onResumed, selectionCount, runStatus, onStop, toolbarLeft, toolbarRight, targetBar, agentId, runtimeDriver, userMsgCount, deliveredQueueIds, interceptSend, chatMode, critic, pointTool, dropRef, onSide, side }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -23049,7 +23032,6 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
           // Same for the persona critique armed when it was typed.
           critic: critic || undefined,
           canvasNotes: canvasNotesWanted() || undefined,
-          execution: followModelDefault ? chatExecutionChoice() : undefined,
           meta: {
             attachments: env.attachments || [], uploads: env.uploads || [],
             fileRefs: env.fileRefs || [], scratchpads: env.scratchpads || [],
@@ -23077,7 +23059,6 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
   const dispatch = async (envelope, { steer = false } = {}) => {
     if (!runId) return false;
     const body = composeWithAttachments(envelope.text, envelope.attachments, envelope.uploads, envelope.fileRefs || [], envelope.scratchpads || [], envelope.points || []);
-    const execution = followModelDefault ? chatExecutionChoice() : undefined;
     setBusy(true); setError(null);
     try {
       // Two endpoints, each with its own "wrong endpoint" failure mode. We try
@@ -23101,8 +23082,8 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
         // `mode` = the footer's chat mode; the daemon folds its rules into
         // what the agent receives and stamps it on the echo (_mode_send).
         body: JSON.stringify(steer
-          ? { text: body, steer: true, mode: chatMode || undefined, critic: critic || undefined, canvasNotes: canvasNotesWanted() || undefined, execution }
-          : { text: body, mode: chatMode || undefined, critic: critic || undefined, canvasNotes: canvasNotesWanted() || undefined, execution }),
+          ? { text: body, steer: true, mode: chatMode || undefined, critic: critic || undefined, canvasNotes: canvasNotesWanted() || undefined }
+          : { text: body, mode: chatMode || undefined, critic: critic || undefined, canvasNotes: canvasNotesWanted() || undefined }),
       });
       // Converge, don't one-shot. While a stopped subprocess is mid
       // shutdown the daemon's two guards flip on DIFFERENT requests: /resume
@@ -28254,12 +28235,13 @@ async function spawnPlanSplitRuns(parentRunId) {
   // path, but only when it is newer than this run's start - after the
   // switch nothing writes it, so a stale one can never fan out.
   const bust = "&_=" + Date.now();
+  const run = await fetch(apiUrl(`/__run/${encodeURIComponent(parentRunId)}`))
+      .then((x) => (x.ok ? x.json() : null)).catch(() => null);
+  const execution = newChatExecution(run);
   let r = await fetch(apiUrl(`/plan-splits/${encodeURIComponent(parentRunId)}.json`) + bust, { cache: "no-store" });
   let name = `plan-splits/${parentRunId}.json`;
   if (!r.ok) {
     const legacy = await fetch(apiUrl("/PLAN_SPLIT.json") + bust, { cache: "no-store" }).catch(() => null);
-    const run = await fetch(apiUrl(`/__run/${encodeURIComponent(parentRunId)}`))
-      .then((x) => (x.ok ? x.json() : null)).catch(() => null);
     const written = Date.parse((legacy && legacy.headers.get("Last-Modified")) || "") / 1000;
     if (!legacy || !legacy.ok || !run || !(written >= Math.floor(run.startedAt || 0)))
       throw new Error(`no split manifest from this plan (${name}) - the plan did not write one`);
@@ -28319,6 +28301,7 @@ async function spawnPlanSplitRuns(parentRunId) {
         // No `guards` on purpose: passing `parent` makes the daemon inherit
         // THIS thread's real checks (serve.py _run_create -> _delegated_guards),
         // which is the live value, not the sticky preference this card can see.
+        ...execution,
         parent: parentRunId,
         split: { id: splitId, index, items: group },
       }),
@@ -37275,26 +37258,12 @@ function ProjectsLanding({ info, projects, onReload }) {
   // so the drawer opens on a LIVE run already streaming the agent's plan -
   // no isNew shell, no re-typing.
   const spawnSystemThread = useCallback(async ({ section, prompt, title }) => {
-    // Honour Settings > Default models per capability > Chat/agent, the same
-    // way triggerRun() does for project runs. Without this the system agent
-    // (Add orchestrator / Add library entry) silently ran on whatever the
-    // Claude CLI defaults to, ignoring the user's pick entirely.
-    // System threads are claude-only by daemon policy (the elevated spawn
-    // config is Claude-CLI-specific), so a non-anthropic default is dropped
-    // rather than passed through - handing a gpt id to the Claude CLI would
-    // just fail at spawn.
-    let sysModel;
-    try {
-      const d = getDefaultForCapability("agent") || {};
-      if ((d.provider || "").toLowerCase() === "anthropic") sysModel = d.model || undefined;
-    } catch {}
-    if (sysModel && /-default$/.test(sysModel)) sysModel = undefined;
+    // The daemon reports whether the selected CLI supports this system action.
     const res = await fetch("/__run", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        scope: "system", section, prompt, title, model: sysModel,
-        agentId: "claude", kind: "freeform", permissionMode: systemPermMode,
+        scope: "system", section, prompt, title, ...newChatExecution(), kind: "freeform", permissionMode: systemPermMode,
       }),
     });
     let body = null;
@@ -40866,7 +40835,7 @@ async function assistantFetchVisualDigest({ node, nodes, edges, entries, model }
     const r = await fetch(apiUrl("/__assistant/tester"), {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        model, useBrowser: true, timeout: 900, prompt,
+        ...(model ? { model } : newChatExecution()), useBrowser: true, timeout: 900, prompt,
         system: "You are a material analyst. You describe what you actually SEE and experience in the browser - concrete, visual, honest. Never invent content you did not open.",
       }),
     });
@@ -42923,7 +42892,7 @@ const WORKFLOW_NODE_FACTORY = {
       { from: "", to: "" },
       { from: "", to: "" },
     ],
-    model: p.model || "claude-opus-4-8",
+    model: p.model || "",
     messages: p.messages || [],   // [{role:"assistant"|"user", text}]
   }),
   // Research assistant: web research via Exa, distilled into a result table
@@ -42932,7 +42901,7 @@ const WORKFLOW_NODE_FACTORY = {
     kind: "assistant-research", w: 420, h: 480,
     goal:     p.goal     || "",   // what to research
     criteria: p.criteria || "",   // quality criteria a good result must meet
-    model:    p.model    || "claude-opus-4-8",
+    model:    p.model    || "",
     searchVia: p.searchVia || "",  // "" (inherit cascade) | "agent" (free) | "exa" (paid)
     numResults: p.numResults || 8,
     category: p.category || "",   // exa only: "" | company | people | research paper | news | financial report
@@ -42943,7 +42912,7 @@ const WORKFLOW_NODE_FACTORY = {
   "assistant-testing": (p) => ({
     kind: "assistant-testing", w: 440, h: 500,
     task:  p.task  || "",   // what to test / goal for the testers
-    model: p.model || "claude-haiku-4-5",   // cheap default - one run per tester
+    model: p.model || "",
     personaTypes:   p.personaTypes   || 3,  // distinct background archetypes
     testersPerType: p.testersPerType || 2,  // variant testers per type (vary personality)
     maxTesters: p.maxTesters || 12,         // hard cap on total rows
@@ -42957,7 +42926,7 @@ const WORKFLOW_NODE_FACTORY = {
   "assistant-deepresearch": (p) => ({
     kind: "assistant-deepresearch", w: 440, h: 540,
     task:  p.task  || "",   // what to research / validate
-    model: p.model || "claude-opus-4-8",
+    model: p.model || "",
     searchVia: p.searchVia || "",   // "" (inherit cascade) | "agent" (free) | "exa" (paid)
     maxAgents: p.maxAgents || 4,    // viewpoint agents (2-5)
     rounds: p.rounds || 2,          // debate rounds after the initial gather (1-3)
@@ -42976,7 +42945,7 @@ const WORKFLOW_NODE_FACTORY = {
   "assistant-strategy": (p) => ({
     kind: "assistant-strategy", w: 460, h: 560,
     task:  p.task  || "",   // the strategy ask
-    model: p.model || "claude-opus-4-8",
+    model: p.model || "",
     searchVia: p.searchVia || "",   // "" (inherit cascade) | "agent" | "exa"
     maxAgents: p.maxAgents || 4,    // per-point gather pool cap (2-6)
     clarify: p.clarify || null,     // { forTask, questions:[{q,options[]}], answers:{}, done }
@@ -42994,7 +42963,7 @@ const WORKFLOW_NODE_FACTORY = {
   "assistant-strategy-orchestrator": (p) => ({
     kind: "assistant-strategy-orchestrator", w: 460, h: 520,
     task:  p.task  || "",   // the overall (chain-worthy) strategy ask
-    model: p.model || "claude-opus-4-8",
+    model: p.model || "",
     searchVia: p.searchVia || "",
     chainPlan: p.chainPlan || null, // { forTask, why, parts:[{title,task,focus}], done }
     partIds: p.partIds || null,     // { forTask, ids: [...] } scaffolded sub-node ids
@@ -63568,10 +63537,16 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
   // text model (so the per-node model dropdown actually routes to the right
   // backend). Returns the reply text.
   const assistantLlm = useCallback(async (messages, opts = {}) => {
-    const model = _resolveLiveModel(opts.model) || "claude-opus-4-8";
+    const model = _resolveLiveModel(opts.model);
     const tm = (window.TH_MEDIA && window.TH_MEDIA.textModels) || [];
-    const provider = opts.provider || (tm.find(m => m.id === model) || {}).provider || "anthropic";
-    const maxTokens = opts.maxTokens || 2000;
+    const provider = opts.provider || (tm.find(m => m.id === model) || {}).provider;
+    const useChatDefault = !model && !opts.provider;
+    const endpoint = useChatDefault ? "/__assistant/tester" : "/__llm_run";
+    const request = useChatDefault ? {
+      ...newChatExecution(),
+      system: messages.filter(m => m.role === "system").map(m => m.content).join("\n\n"),
+      prompt: messages.filter(m => m.role !== "system").map(m => m.content).join("\n\n"),
+    } : { skill: "llm", provider, model, messages, options: { max_tokens: opts.maxTokens || 2000 } };
     const delays = [0, 1000, 2000, 5000, 10000];
     let lastErr = null;
     for (let attempt = 0; attempt < delays.length; attempt++) {
@@ -63579,9 +63554,9 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
       const ctl = new AbortController();
       const t = setTimeout(() => ctl.abort(), opts.timeoutMs || 600000);
       try {
-        const r = await fetch(apiUrl("/__llm_run"), {
+        const r = await fetch(apiUrl(endpoint), {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ skill: "llm", provider, model, messages, options: { max_tokens: maxTokens } }),
+          body: JSON.stringify(request),
           signal: ctl.signal,
         });
         const j = await r.json().catch(() => ({}));
@@ -64135,7 +64110,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
         try {
           const r = await fetch(apiUrl("/__assistant/research"), {
             method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ model: node.model, system: system + " Use your web tools to verify what matters.", prompt: gatherPrompt(p) }),
+            body: JSON.stringify({ ...(node.model ? { model: node.model } : newChatExecution()), system: system + " Use your web tools to verify what matters.", prompt: gatherPrompt(p) }),
           });
           const j = await r.json().catch(() => ({}));
           if (r.ok && j.ok) return _drExtractObj(j.text);
@@ -106007,7 +105982,7 @@ function AssistantModelSelect({ value, onChange, title }) {
       <span className="workflow-node-iter-field-label">Model</span>
       <select className="workflow-node-assistant-model" value=${value || ""}
               onChange=${(e) => onChange(e.target.value)}>
-        ${!models.length && html`<option value="">(no models)</option>`}
+        <option value="">Chat / agent default</option>
         ${Object.keys(groups).map(prov => html`
           <optgroup key=${prov} label=${prov}>
             ${groups[prov].map(m => html`<option key=${m.id} value=${m.id}>${m.label || m.id}</option>`)}
@@ -120957,7 +120932,7 @@ function FloatingSubmit({ editsCount, runActive, onSubmit }) {
   `;
 }
 
-function Toolbar({ view, setView, editsCount, onSubmit, defaultFrame, canvasGap, onSetFrameSize, agents, agentId, onAgentChange, runActive, lastRun, onReopenRun, onStartNewChat, workspaceInfo, projects, onReloadWorkspace, onUpdateFromSource, history, historyOpen, onOpenHistory, onCloseHistory }) {
+function Toolbar({ view, setView, editsCount, onSubmit, defaultFrame, canvasGap, onSetFrameSize, runActive, lastRun, onReopenRun, onStartNewChat, workspaceInfo, projects, onReloadWorkspace, onUpdateFromSource, history, historyOpen, onOpenHistory, onCloseHistory }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [sizeDialogOpen, setSizeDialogOpen] = useState(false);
   return html`
@@ -126511,22 +126486,12 @@ function App() {
   const [strokes, setStrokes] = useState({});               // { frameId: [{ points: [{x,y},...] }] }
   const [strokeNotes, setStrokeNotes] = useState({});       // { frameId: "free text" }
   const [capturing, setCapturing] = useState(false);
-  // Phase 1: agent picker + chat drawer state. agentId persists across reloads.
-  const { agents, loaded: agentsLoaded } = useAgents();
   const { info: workspaceInfo, projects: workspaceProjects, reload: reloadWorkspace } = useWorkspace();
-  const [agentId, setAgentId] = useState(() => loadSettings().agentId || "claude");
-  // Once the agent list arrives, fall back to the first available if the
-  // remembered choice isn't installed.
+  const [agentId, setAgentId] = useState(pickAgentIdForChat);
   useEffect(() => {
-    if (!agentsLoaded || !agents.length) return;
-    const picked = agents.find(a => a.id === agentId);
-    if (picked && picked.available) return;
-    const first = agents.find(a => a.available);
-    if (first && first.id !== agentId) setAgentId(first.id);
-  }, [agentsLoaded, agents]);
-  const onAgentChange = useCallback((id) => {
-    setAgentId(id);
-    saveSettings({ agentId: id });
+    const sync = () => setAgentId(pickAgentIdForChat());
+    window.addEventListener("th:default-providers-changed", sync);
+    return () => window.removeEventListener("th:default-providers-changed", sync);
   }, []);
   const [chatRun, setChatRun] = useState(null);    // currently-mounted run (drawer open)
   const [lastRun,  setLastRun]  = useState(null);  // sticky reference so user can reopen after close
@@ -127329,9 +127294,6 @@ function App() {
         defaultFrame=${model.defaultFrame}
         canvasGap=${model.canvasGap}
         onSetFrameSize=${(w, h, gap) => setLayoutEdits(es => [...es, { target: "meta", kind: "frameSize.set", w, h, gap }])}
-        agents=${agents}
-        agentId=${agentId}
-        onAgentChange=${onAgentChange}
         runActive=${runActive}
         onStartNewChat=${openNewChat}
         onUpdateFromSource=${updateFromSource}

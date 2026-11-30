@@ -1083,7 +1083,7 @@ KINDS = {
             "goal":         {"type": "markdown", "userEditable": True},
             "focus":        {"type": "markdown", "userEditable": True},
             "pushPast":     {"type": "array",    "userEditable": True},
-            "model":        {"type": "text",     "default": "claude-opus-4-8", "userEditable": True},
+            "model":        {"type": "text",     "default": "", "userEditable": True},
             "messages":     {"type": "array",    "userEditable": False},
             "systemPrompt": {"type": "text",     "userEditable": False},
         },
@@ -1105,7 +1105,7 @@ KINDS = {
         "inputs": {
             "goal":       {"type": "markdown", "userEditable": True},
             "criteria":   {"type": "markdown", "userEditable": True},
-            "model":      {"type": "text",     "default": "claude-opus-4-8", "userEditable": True},
+            "model":      {"type": "text",     "default": "", "userEditable": True},
             "searchVia":  {"type": "text",     "default": "", "userEditable": True},
             "numResults": {"type": "number",   "default": 8, "userEditable": True},
             "category":   {"type": "text",     "userEditable": True},
@@ -1128,7 +1128,7 @@ KINDS = {
         "category":     "assistant",
         "inputs": {
             "task":           {"type": "markdown", "userEditable": True},
-            "model":          {"type": "text",     "default": "claude-haiku-4-5", "userEditable": True},
+            "model":          {"type": "text",     "default": "", "userEditable": True},
             "personaTypes":   {"type": "number",   "default": 3, "userEditable": True},
             "testersPerType": {"type": "number",   "default": 2, "userEditable": True},
             "maxTesters":     {"type": "number",   "default": 12, "userEditable": True},
@@ -1152,7 +1152,7 @@ KINDS = {
         "category":     "assistant",
         "inputs": {
             "task":      {"type": "markdown", "userEditable": True},
-            "model":     {"type": "text",     "default": "claude-opus-4-8", "userEditable": True},
+            "model":     {"type": "text",     "default": "", "userEditable": True},
             "searchVia": {"type": "text",     "default": "", "userEditable": True},
             "maxAgents": {"type": "number",   "default": 4, "userEditable": True},
             "rounds":    {"type": "number",   "default": 2, "userEditable": True},
@@ -1178,7 +1178,7 @@ KINDS = {
         "category":     "assistant",
         "inputs": {
             "task":      {"type": "markdown", "userEditable": True},
-            "model":     {"type": "text",     "default": "claude-opus-4-8", "userEditable": True},
+            "model":     {"type": "text",     "default": "", "userEditable": True},
             "searchVia": {"type": "text",     "default": "", "userEditable": True},
             "maxAgents": {"type": "number",   "default": 4, "userEditable": True},
             "clarify":   {"type": "object",   "userEditable": False},
@@ -1205,7 +1205,7 @@ KINDS = {
         "category":     "assistant",
         "inputs": {
             "task":      {"type": "markdown", "userEditable": True},
-            "model":     {"type": "text",     "default": "claude-opus-4-8", "userEditable": True},
+            "model":     {"type": "text",     "default": "", "userEditable": True},
             "searchVia": {"type": "text",     "default": "", "userEditable": True},
             "chainPlan": {"type": "object",   "userEditable": False},
             "partIds":   {"type": "object",   "userEditable": False},

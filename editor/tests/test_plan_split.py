@@ -477,9 +477,11 @@ class JoinTests(unittest.TestCase):
 
     def test_missing_planning_thread_still_gets_a_check(self):
         del serve.RUNS["plan1"]
+        self.a.agent_id, self.a.model = "codex", "gpt-custom"
         self.finish_b()
         serve._split_join_maybe(self.b)
         body = self.opened[0][0]
+        self.assertEqual((body["agentId"], body["model"]), ("codex", "gpt-custom"))
         self.assertNotIn("parent", body)
         self.assertEqual((body["tier"], body["prototype"], body["guards"]["plan"]),
                          ("scoped", "prototype", False))
@@ -610,7 +612,7 @@ class PlanRoleBadgeTests(unittest.TestCase):
         os.makedirs(os.path.join(root, "editor"))
         live = fake_run("a", split(0))
         live.__dict__.update(agent_id="claude", branch="prototype", kind="freeform", started_at=1.0,
-                             updated_at=2.0, gate_pending=False, activity_seq=-1, execution_profile=None,
+                             updated_at=2.0, gate_pending=False, activity=serve.run_activity.new(), jobs={}, activity_seq=-1, execution_profile=None,
                              process_running=True, exit_code=None, modifying=False,
                              touched_paths=[], split_check=None)
         parent = fake_run("plan1")
