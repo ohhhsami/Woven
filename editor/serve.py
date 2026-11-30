@@ -45,6 +45,7 @@ if _sys.version_info < (3, 9):
 
 import atexit
 import context_policy
+import chat_quota
 import context_artifacts
 import contract_writer
 import model_routing
@@ -9543,9 +9544,13 @@ _AGENT_TO_PROVIDER = {v: k for k, v in _PROVIDER_TO_AGENT.items()}
 
 
 def _agent_default_runtime():
-    """Return the configured Chat / agent CLI."""
-    saved = _default_providers_get().get("agent") or {}
-    return _PROVIDER_TO_AGENT.get((saved.get("provider") or "").strip().lower(), AGENT_DEFAULT)
+    """An explicit provider is pinned. Auto uses the same picker as chat and Settings."""
+    provider = ((_default_providers_get().get("agent") or {}).get("provider") or "").lower()
+    return _PROVIDER_TO_AGENT.get(provider) or _auto_runtime()
+
+
+class AutoQuotaUnavailable(ValueError):
+    pass
 
 
 def _new_chat_profile(body, parent=None):
@@ -9553,8 +9558,15 @@ def _new_chat_profile(body, parent=None):
     saved = _default_providers_get().get("agent") or {}
     saved_runtime = _PROVIDER_TO_AGENT.get((saved.get("provider") or "").strip().lower())
     parent_runtime = getattr(parent, "agent_id", None)
-    runtime = (body.get("agentId") or parent_runtime or saved_runtime or AGENT_DEFAULT).strip().lower()
+    runtime = (body.get("agentId") or parent_runtime or saved_runtime or "auto").strip().lower()
     model = (body.get("model") or "").strip()
+    auto_chat = runtime == "auto" and not model
+    if auto_chat:
+        runtime = _auto_runtime()
+        if not runtime:
+            raise AutoQuotaUnavailable(_AUTO_UNAVAILABLE)
+    elif runtime == "auto":
+        runtime = AGENT_DEFAULT
     inherited = None
     if not model:
         if parent_runtime and runtime == parent_runtime:
@@ -9562,8 +9574,10 @@ def _new_chat_profile(body, parent=None):
         elif runtime == saved_runtime and not body.get("modelChosen"):
             model = (saved.get("model") or "").strip()
     profile = model_routing.resolve(model or "inherit", runtime, inherited, _compact_config())
-    if profile["runtime"] != runtime and (body.get("agentId") or not body.get("model")):
+    if profile["runtime"] != runtime and (body.get("agentId") not in (None, "", "auto") or not model):
         raise ValueError(f"Selected model requires {profile['runtime']}, selected CLI is {runtime}")
+    if auto_chat:
+        profile["autoRouted"] = True
     return profile
 
 
@@ -11543,7 +11557,7 @@ def _queue_deliverable(state, mode: str) -> bool:
         and this is the ONLY delivery route left, so a crash mid-turn still
         gets the follow-up out (matching what the old client-side drain did).
     """
-    if not getattr(state, "msg_queue", None):
+    if getattr(state, "quota_pending", None) is not None or not getattr(state, "msg_queue", None):
         return False
     if getattr(state, "stop_reason", None) in ("user-stop", "model-switch"):
         return False
@@ -11879,6 +11893,8 @@ def _run_respawn_expected(state) -> bool:
     tail lingers instead of closing, and the respawned process streams into the
     same connection the drawer is already reading."""
     try:
+        if getattr(state, "quota_pending", None) is not None:
+            return True
         if getattr(state, "_compact_pending", None) or getattr(state, "_compact_inflight", False):
             return True
         with _QUEUE_LOCK:
@@ -12977,6 +12993,10 @@ def _rehydrate_run_from_jsonl(run_id: str, project_root: str,
         state.exit_code = exit_code
         state.stop_reason = stop_reason
         state.events = events
+        last_turn = next((event for event in reversed(events)
+                          if event["type"] in ("user_message", "tool_answer")), None)
+        if last_turn and last_turn["data"].get("autoRouted"):
+            state.auto_attempts.add(agent_id)
         _gate_recompute(state)
         for ev in events:
             state.plan_check = plan_split.check_feed(state.plan_check, ev.get("type"), ev.get("data"))
@@ -13223,7 +13243,7 @@ class RunState:
                  # the project one. section names the System-tab home
                  # ("orchestrators" / "catalog"). Both None for
                  # ordinary project runs.
-                 "scope", "section",
+                 "scope", "section", "auto_attempts", "quota_handled", "quota_pending", "delivery_lock",
                  "started_at", "events", "lock", "waiters", "reply_lock",
                  # seq of the last event that is NOT lifecycle bookkeeping
                  # (see _is_lifecycle_event). The runs list's unread dot
@@ -13387,6 +13407,10 @@ class RunState:
 
     def __init__(self, run_id, proc, agent_id, branch, kind, title, project_id=None, project_root=None):
         self.run_id = run_id
+        self.auto_attempts = set()
+        self.delivery_lock = threading.Lock()
+        self.quota_handled = None
+        self.quota_pending = None
         self.proc = proc
         self.agent_id = agent_id
         self.branch = branch
@@ -13568,6 +13592,10 @@ class RunState:
                 self.execution_profile["driver"] = getattr(self.proc, "mode", "stream-json" if self.agent_id == "claude" else "exec" if self.agent_id == "codex" else "headless" if self.agent_id == "gemini" else "run")
                 data = {**data, "executionProfile": dict(self.execution_profile), "parentRunId": self.parent_run_id}
             seq = len(self.events)
+            if ev_type in ("user_message", "tool_answer"):
+                self.quota_pending = None
+                if self.auto_attempts:
+                    data = dict(data, autoRouted=True)
             self.events.append({"seq": seq, "type": ev_type, "data": data})
             self.updated_at = time.time()
             # Keep "is this thread waiting on a card pick" current. Cheap fold,
@@ -13767,6 +13795,27 @@ def _list_available_agents() -> list:
 _USAGE_TTL_S = 300           # 5 min, matching openusage's refresh cadence
 _usage_cache = {"at": 0.0, "rows": [], "refreshing": False}
 _usage_lock = threading.Lock()
+_usage_ready = threading.Condition(_usage_lock)
+_QUOTA_PATH = os.path.join(MEDIA_CONFIG_DIR, "cli-quota-resets.json")
+_quota_resets = _persist_json_load(_QUOTA_PATH)
+_AUTO_UNAVAILABLE = "No signed-in CLI has capacity for this turn. Sign in to another CLI or try again after reset."
+
+
+def _auto_runtime(exclude=(), current=None, model=None, refresh=True):
+    """Read local capacity evidence without waiting on a vendor usage request."""
+    if refresh:
+        _subscription_usage(background_only=True)
+    now = time.time()
+    with _usage_lock:
+        observed = dict(_quota_resets)
+        rows, sampled = _usage_cache["rows"], _usage_cache["at"]
+    for runtime in _AGENT_TO_PROVIDER:
+        if runtime in exclude or chat_quota.blocked(runtime, rows, observed, now, sampled,
+                _USAGE_TTL_S, model if runtime == current else None):
+            continue
+        if detect_agent_bin(runtime) and _agent_logged_in(runtime) is True:
+            return runtime
+    return None
 
 # Claude OAuth (prod). client_id + scope are the values Claude Code itself uses
 # so a refresh_token grant is accepted. Verified against openusage ClaudeAuthStore.
@@ -14229,42 +14278,43 @@ def _compute_subscription_rows() -> list:
     return [r for r in rows if r]
 
 
-def _subscription_usage(force: bool = False) -> dict:
+def _subscription_usage(force: bool = False, background_only: bool = False) -> dict:
     """Stale-while-revalidate: return cached rows immediately and kick a
     background refresh when stale, so the popover paints instantly and a chat
     run is never blocked on these network calls. `force` triggers a synchronous
     refresh (used by the client's explicit refresh button)."""
-    now = time.time()
-    with _usage_lock:
-        cached = list(_usage_cache["rows"])
-        age = now - _usage_cache["at"]
-        refreshing = _usage_cache["refreshing"]
-        fresh = age < _USAGE_TTL_S and _usage_cache["at"] > 0
+    def snapshot():
+        sampled = _usage_cache["at"]
+        stale = not sampled or time.time() - sampled >= _USAGE_TTL_S
+        return {"rows": list(_usage_cache["rows"]), "stale": stale,
+                "loading": stale and not _usage_cache["rows"]}
 
-    if force or (not fresh and not cached):
-        rows = _compute_subscription_rows()
-        with _usage_lock:
-            _usage_cache["rows"] = rows
-            _usage_cache["at"] = time.time()
-        return {"rows": rows, "stale": False, "loading": False}
+    with _usage_ready:
+        cached = snapshot()
+        if _usage_cache["refreshing"]:
+            if force:
+                _usage_ready.wait_for(lambda: not _usage_cache["refreshing"], timeout=60)
+                return snapshot()
+            return cached
+        if not force and not cached["stale"]:
+            return cached
+        _usage_cache["refreshing"] = True
 
-    if not fresh and not refreshing:
-        with _usage_lock:
-            _usage_cache["refreshing"] = True
+    def refresh():
+        try:
+            rows = _compute_subscription_rows()
+            with _usage_ready:
+                _usage_cache.update(rows=rows, at=time.time())
+                return snapshot()
+        finally:
+            with _usage_ready:
+                _usage_cache["refreshing"] = False
+                _usage_ready.notify_all()
 
-        def _bg():
-            try:
-                rows = _compute_subscription_rows()
-                with _usage_lock:
-                    _usage_cache["rows"] = rows
-                    _usage_cache["at"] = time.time()
-            finally:
-                with _usage_lock:
-                    _usage_cache["refreshing"] = False
-
-        threading.Thread(target=_bg, daemon=True).start()
-
-    return {"rows": cached, "stale": not fresh, "loading": bool(cached == [] and not fresh)}
+    if force or (not cached["rows"] and not background_only):
+        return refresh()
+    threading.Thread(target=refresh, daemon=True, name="subscription-usage").start()
+    return cached
 
 
 # ── BYOK credit / quota probes (the usage popover's "API keys" tab) ─────────
@@ -14628,6 +14678,8 @@ def _normalize_frame(agent_id: str, frame: dict) -> list:
         out.append({
             "type": "error",
             "message": frame.get("message") or frame.get("error") or str(frame),
+            **({"parentToolUseId": frame["parent_tool_use_id"], "sidechain": True}
+               if frame.get("parent_tool_use_id") else {}),
         })
         return out
 
@@ -14652,7 +14704,12 @@ def _normalize_frame(agent_id: str, frame: dict) -> list:
                 bits.append(f"resets in ~{mins // 60}h{mins % 60:02d}m")
             else:
                 bits.append(f"resets in ~{mins}m")
-        out.append({"type": "status", "label": " · ".join(bits)})
+        event = {"type": "status", "label": " · ".join(bits)}
+        if (status == "rejected" and kind in ("five_hour", "seven_day", "weekly", "daily")
+                and not frame.get("parent_tool_use_id") and info.get("overageStatus") != "allowed"):
+            event["quotaWindow"] = kind
+            event["quotaReset"] = resets
+        out.append(event)
         return out
 
     if ftype == "tool_progress":
@@ -15951,12 +16008,36 @@ def _switch_chat_execution(state, choice):
     changing their state, so an old reader cannot finish the new process.
     Cross-CLI switches replay the conversation, never another CLI's session ID.
     """
+    if choice is None and getattr(state, "auto_attempts", None):
+        choice = {"runtime": "auto"}
     if choice is None:
         return False
-    if not isinstance(choice, dict) or choice.get("runtime") not in model_routing.RUNTIMES:
-        raise ChatExecutionError(400, "invalid chat runtime selection")
     if state.kind != "freeform" or state.scope == "system":
         raise ChatExecutionError(400, "model switching is supported in project chats")
+    attempts = set()
+    pending = None
+    if isinstance(choice, dict) and choice.get("runtime") == "auto":
+        if choice.get("model"):
+            raise ChatExecutionError(400, "Auto requires an unpinned model")
+        if "afterLimit" in choice:
+            with state.lock:
+                latest = next((e["seq"] for e in reversed(state.events)
+                               if e["type"] in ("user_message", "tool_answer")), None)
+                pending = state.quota_pending
+                if (not pending or pending["claimed"] or pending["seq"] != latest or choice["afterLimit"] != latest
+                        or not state.auto_attempts or state.stop_reason):
+                    raise ChatExecutionError(409, "This quota continuation is no longer current")
+                pending["claimed"] = True
+            attempts = set(state.auto_attempts)
+        current_model = (state.execution_profile or {}).get("resolvedModel") or state.model
+        runtime = _auto_runtime(attempts, state.agent_id, current_model)
+        if not runtime:
+            raise ChatExecutionError(409, _AUTO_UNAVAILABLE)
+        attempts.add(runtime)
+        # Retain a healthy session and its per-part model.
+        choice = {"runtime": runtime, "model": state.model if runtime == state.agent_id else None}
+    if not isinstance(choice, dict) or choice.get("runtime") not in model_routing.RUNTIMES:
+        raise ChatExecutionError(400, "invalid chat runtime selection")
     try:
         profile = model_routing.resolve(choice.get("model") or "inherit", choice["runtime"],
                                         config=_compact_config(), role="agent")
@@ -15964,6 +16045,7 @@ def _switch_chat_execution(state, choice):
         raise ChatExecutionError(400, str(error)) from error
     runtime, model = profile["runtime"], profile["model"]
     if (runtime, model) == (state.agent_id, state.model):
+        state.auto_attempts = attempts
         return False
     bin_path = detect_agent_bin(runtime)
     if not bin_path:
@@ -15982,6 +16064,8 @@ def _switch_chat_execution(state, choice):
         raise ChatExecutionError(409, "the previous model is still stopping; try again shortly") from error
     if not state.exit_settled.wait(timeout=15) or not state.stderr_settled.wait(timeout=5):
         raise ChatExecutionError(409, "the previous model is still closing its session; try again shortly")
+    if pending and state.quota_pending is not pending:
+        raise ChatExecutionError(409, "The quota continuation was cancelled")
     previous = {"runtime": state.agent_id, "model": state.model,
                 "resolvedModel": (state.execution_profile or {}).get("resolvedModel")}
     handoff = runtime != state.agent_id
@@ -15994,6 +16078,7 @@ def _switch_chat_execution(state, choice):
         _ctx_usage_forget(state)
         state._compact_epoch += 1
         state.permission_mode = AGENT_DEFS[runtime].get("permission_default")
+    state.auto_attempts = attempts
     state.agent_id, state.model = runtime, model
     state.execution_profile, state.bin_path = profile, bin_path
     state.stop_reason = None
@@ -16001,6 +16086,75 @@ def _switch_chat_execution(state, choice):
                             "sessionId": state.session_id, "contextHandoff": handoff,
                             "permissionMode": state.permission_mode,
                             "previousExecution": previous, "executionProfile": dict(profile)})
+    return True
+
+
+def _chat_quota_boundary(state):
+    """Claim one terminal diagnostic. History reads cannot schedule a handoff."""
+    if state.kind != "freeform" or state.scope == "system" or state.stop_reason:
+        return
+    with state.lock:
+        limit = chat_quota.terminal_limit(state.events)
+        if not limit:
+            return
+        if limit[0] == state.quota_handled:
+            return bool(state.auto_attempts)
+        seq, message, reset = limit
+        state.quota_handled = seq
+        runtime = state.agent_id
+        attempts = set(state.auto_attempts)
+        if attempts:
+            pending = state.quota_pending = {"seq": seq, "claimed": False}
+    now = time.time()
+    until = chat_quota.reset_time(message, reset, now, _USAGE_TTL_S)
+    key = f"{runtime}:{state.model}" if state.model and "this model" in message.lower() else runtime
+    with _usage_lock:
+        for saved, expiry in list(_quota_resets.items()):
+            if not isinstance(expiry, (int, float)) or expiry <= now:
+                del _quota_resets[saved]
+        _quota_resets[key] = max(_quota_resets.get(key, 0), until)
+        _persist_json_save(_QUOTA_PATH, _quota_resets)
+    if not attempts:
+        return
+
+    def status(detail):
+        state.append("status", {"label": "Auto routing", "detail": detail, "quotaTurn": seq,
+                                "limit": message, "runtime": runtime})
+
+    def continue_turn():
+        try:
+            if state.quota_pending is not pending:
+                return
+            if not _auto_runtime(attempts):
+                status(_AUTO_UNAVAILABLE)
+                return
+            if _pending_run_jobs(state):
+                status("Waiting for background work to finish before switching CLIs.")
+                wake = threading.Event()
+                with state.lock:
+                    state.waiters.add(wake)
+                try:
+                    while state.quota_pending is pending and not state.stop_reason and _pending_run_jobs(state):
+                        wake.wait(timeout=5)
+                        wake.clear()
+                finally:
+                    with state.lock:
+                        state.waiters.discard(wake)
+                if state.quota_pending is not pending or state.stop_reason:
+                    return
+            sent = _queue_deliver_via_resume(
+                state, "Continue the outstanding request using the saved conversation and tool results. "
+                       "Check the current state before repeating any work.",
+                auto="quota-continue", execution={"runtime": "auto", "afterLimit": seq})
+            if not sent and state.quota_pending is pending and not state.stop_reason:
+                status("Auto could not continue this turn. Send a message to try again.")
+        finally:
+            with state.lock:
+                if state.quota_pending is pending:
+                    state.quota_pending = None
+
+    status("Checking capacity on the other signed-in CLIs.")
+    threading.Thread(target=continue_turn, daemon=True, name=f"quota-{state.run_id}").start()
     return True
 
 
@@ -16097,6 +16251,10 @@ def _drain_stdout_body(state: "RunState") -> None:
     _epoch = state._compact_epoch
     try:
         for raw in state.proc.stdout:
+            # A driver can publish a reply before its send call returns. Let the
+            # handler record the user message before folding those events.
+            with state.delivery_lock:
+                pass
             line = raw.decode("utf-8", errors="replace").strip()
             if not line:
                 continue
@@ -16201,6 +16359,9 @@ def _drain_stdout_body(state: "RunState") -> None:
                     if ev.get("label") in ("done", "error"):
                         state.turn_done = True
                         state.turns_completed += 1
+                        if not _stale and state.is_live and _chat_quota_boundary(state):
+                            # The next CLI owns completion of this same request.
+                            continue
                         # A summary parked mid-turn applies HERE - the one
                         # moment nothing is in flight to kill.
                         if not _stale:
@@ -16339,6 +16500,11 @@ def _drain_stdout_body(state: "RunState") -> None:
                 and not state.stderr_settled.wait(timeout=5)):
             state.append("error", {"message": "Codex exited before its QA output finished draining."})
             exit_code = effective_exit = 1
+        quota_turn = False
+        if state.kind == "freeform" and not state.stop_reason:
+            # Single-shot CLIs can emit their terminal diagnostic on stderr.
+            state.stderr_settled.wait(timeout=5)
+            quota_turn = _chat_quota_boundary(state)
         state.append("end", {"exitCode": exit_code, "effectiveExitCode": effective_exit, "stopReason": state.stop_reason})
         state.finish(effective_exit if state.stop_reason else exit_code)
         # The process is gone, so a summary parked mid-turn can land now - and
@@ -16354,12 +16520,13 @@ def _drain_stdout_body(state: "RunState") -> None:
         # recovery route for a claude chat that crashed or was stopped by
         # something other than the user.
         try:
-            _queue_drain_maybe(state, mode="resume")
+            if not quota_turn:
+                _queue_drain_maybe(state, mode="resume")
         except Exception:
             pass
         # A split thread that exited (crash, stop) still counts as finished
         # for its group's plan check.
-        if state.stop_reason != "model-switch":
+        if not quota_turn and state.stop_reason != "model-switch":
             _split_join_maybe(state)
         # Nothing queued and the compact is what ended this process: carry the
         # thread on rather than leaving the user to type "continue".
@@ -26888,6 +27055,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             "modelCatalog": _compact_config().get("modelCatalog", []) + [m for packet in _persist_json_load(MODEL_DISCOVERY_PATH).values()
                 if isinstance(packet, dict) for m in packet.get("models", [])],
             "providers": masked,
+            "auto_chat_runtime": _auto_runtime(refresh=False),
             "claude_cli_available": claude_avail,
             "codex_cli_available":  codex_avail,
             "opencode_cli_available": opencode_avail,
@@ -39288,6 +39456,8 @@ class H(http.server.SimpleHTTPRequestHandler):
         force = (_qs_get(qs, "force") or "").strip() in ("1", "true", "yes")
         try:
             payload = _subscription_usage(force=force)
+            if _qs_get(qs, "auto"):
+                payload["autoRuntime"] = _auto_runtime(refresh=False)
         except Exception as e:
             return self._reply(200, {"rows": [], "stale": False,
                                      "loading": False, "error": str(e)})
@@ -40559,19 +40729,16 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self._reply(400, {"error": str(e)})
         project_id = (_qs_get(merged, "project") or "default").strip() or "default"
         _parent_inherit = _delegating_parent(body.get("parent"), project_root) if body.get("parent") else None
+        kind = (body.get("kind") or "freeform").strip()
         try:
             profile = _new_chat_profile(body, _parent_inherit)
             agent_id, agent_model = profile["runtime"], profile["model"]
+            auto_chat = profile.get("autoRouted", False)
+            model_chosen = bool(agent_model or body.get("modelChosen"))
+        except AutoQuotaUnavailable as error:
+            return self._reply(409, {"error": str(error)})
         except ValueError as error:
             return self._reply(400, {"error": str(error)})
-        bin_path = detect_agent_bin(agent_id)
-        if not bin_path:
-            env_key = AGENT_BIN_ENV.get(agent_id, "")
-            return self._reply(400, {
-                "error": f"agent '{agent_id}' is not on PATH",
-                "hint": f"install it, or set ${env_key} to an absolute binary path",
-            })
-
         # Per-prototype editor scope: the editor passes ?branch=<slug> when
         # the user picks a starred prototype and the chat dispatcher forwards
         # it as `branch` in the body. Validate against the same alphabet
@@ -40599,7 +40766,6 @@ class H(http.server.SimpleHTTPRequestHandler):
             branch = _raw_branch
         else:
             branch = _default_branch
-        kind = (body.get("kind") or "freeform").strip()
         user_prompt = (body.get("prompt") or "").strip()
         if kind == "freeform" and not user_prompt:
             return self._reply(400, {"error": "freeform run requires a prompt"})
@@ -40636,11 +40802,6 @@ class H(http.server.SimpleHTTPRequestHandler):
             _split_check = {"group": body["_splitId"], "parent": _parent_inherit.run_id}
 
         prompt_text = _compose_initial_prompt(kind, user_prompt)
-        defs = AGENT_DEFS[agent_id]
-
-        # Resolve the permission mode (per-run override > daemon default).
-        # For Claude Code in -p mode this MUST be set or every tool auto-denies.
-        permission_mode = (body.get("permissionMode") or defs.get("permission_default") or "").strip()
         # Preamble tier for THIS interactive chat. Default "full" (the
         # setup/initialise thread - it carries all routing to decide direction).
         # The frontend passes tier="scoped" when the user continues in the
@@ -40699,7 +40860,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         # sets, decided now, once, so the thread never switches model later
         # and loses its prompt cache. Same runtime, so bin_path still holds.
         _model_pick = None
-        if kind == "freeform" and not body.get("modelChosen"):
+        if kind == "freeform" and not model_chosen:
             _chain = (["split"] if _split else ["check"] if _split_check
                       else model_policy.thread_chain("chat", _chat_mode, (body.get("surface") or "").strip().lower()))
             _model_pick = _model_policy_pick(_chain, agent_id, user_prompt, _chat_guards)
@@ -40712,8 +40873,39 @@ class H(http.server.SimpleHTTPRequestHandler):
                         _model_pick = dict(_model_pick, setting=None, why=_model_pick["why"] + "; that model is not on " + agent_id)
                 except ValueError as _e:
                     _model_pick = dict(_model_pick, setting=None, why=_model_pick["why"] + "; " + str(_e))
+            if auto_chat and agent_model:
+                # A per-part tier can select a model with a scoped weekly window.
+                # The tier decision is reusable across CLIs, including a paid judge's answer.
+                alternate = _auto_runtime(current=agent_id, model=agent_model)
+                if not alternate:
+                    return self._reply(409, {"error": _AUTO_UNAVAILABLE})
+                if alternate != agent_id:
+                    cfg = _compact_config()
+                    tier = _model_pick.get("tier")
+                    setting = ("fast" if tier == "economy" else
+                               (cfg.get("midModels") or {}).get(alternate) if tier == "mid" else None)
+                    try:
+                        profile = model_routing.resolve(setting or "inherit", alternate, config=cfg)
+                    except ValueError as error:
+                        return self._reply(400, {"error": str(error)})
+                    if profile["runtime"] != alternate:
+                        profile = model_routing.resolve("inherit", alternate, config=cfg)
+                    agent_id, agent_model = alternate, profile["model"]
             _model_pick = {k: v for k, v in _model_pick.items() if k != "setting"}
             _model_pick["model"] = agent_model or None
+        bin_path = detect_agent_bin(agent_id)
+        if not bin_path:
+            env_key = AGENT_BIN_ENV.get(agent_id, "")
+            return self._reply(400, {
+                "error": f"agent '{agent_id}' is not on PATH",
+                "hint": f"install it, or set ${env_key} to an absolute binary path",
+            })
+
+        defs = AGENT_DEFS[agent_id]
+
+        # Resolve the permission mode (per-run override > daemon default).
+        # For Claude Code in -p mode this MUST be set or every tool auto-denies.
+        permission_mode = (body.get("permissionMode") or defs.get("permission_default") or "").strip()
         # The persona critique armed in the composer rides the first message
         # the same way (see _mode_send), stamped on its echo.
         _chat_critic = _personas.norm_critic(body.get("critic")) if kind == "freeform" else None
@@ -40889,6 +41081,8 @@ class H(http.server.SimpleHTTPRequestHandler):
 
         state = RunState(run_id, proc, agent_id, branch, kind, title,
                          project_id=project_id, project_root=project_root)
+        if auto_chat and kind == "freeform":
+            state.auto_attempts.add(agent_id)
         state.bin_path = bin_path
         state.permission_mode = permission_mode or None
         state.tier = _chat_tier   # "setup" | "normal" | "scoped"
@@ -40966,10 +41160,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             except Exception as e:
                 state.append("error", {"message": f"failed to write prompt to stdin: {e}"})
 
-        threading.Thread(target=_drain_stdout, args=(state,), daemon=True,
-                         name=f"run-{run_id}-stdout").start()
-        threading.Thread(target=_drain_stderr, args=(state,), daemon=True,
-                         name=f"run-{run_id}-stderr").start()
+        _start_chat_readers(state)
 
         return self._reply(200, {
             "runId": run_id,
@@ -41173,6 +41364,12 @@ class H(http.server.SimpleHTTPRequestHandler):
             state = RUNS.get(run_id)
         if not state:
             return self._reply(404, {"error": "unknown runId", "runId": run_id})
+        if state.quota_pending is not None:
+            state.quota_pending = None
+            # A claimed handoff owns reply_lock until its spawn has settled.
+            # Stop whichever process is attached when that handoff returns.
+            with state.reply_lock:
+                pass
         if state.done and not _pending_run_jobs(state):
             return self._reply(200, {"ok": True, "alreadyDone": True})
         # tag intent BEFORE terminate(), so the drain-loop's finally
@@ -41737,7 +41934,9 @@ class H(http.server.SimpleHTTPRequestHandler):
                                      body.get("mode"), body.get("critic"), body.get("canvasNotes"))
         # Under _PARK_LOCK so the idle loop cannot park between our checks
         # and the write: it re-checks turn_done under the same lock.
-        with _PARK_LOCK:
+        echo = _user_echo(text, body.get("auto") or "", body.get("queueId") or "", chat_mode)
+        delivery_lock = getattr(state, "delivery_lock", None) if state.turn_done else None
+        with _PARK_LOCK, delivery_lock or contextlib.nullcontext():
             if state.stop_reason == "parked":
                 return self._reply(409, {
                     "error": "agent process is not running - resume to continue",
@@ -41751,13 +41950,20 @@ class H(http.server.SimpleHTTPRequestHandler):
                     _qa_cancel_note(cancelled) + send if cancelled else send))
                 state.proc.stdin.flush()
             except Exception as e:
+                if (state.turn_done and getattr(state, "kind", None) == "freeform"
+                        and state.scope != "system" and chat_quota.diagnostic(str(e), failure=True)):
+                    # An idle driver's send was explicitly rejected. Record this
+                    # turn once so the usual quota handoff has its full context.
+                    state.append("user_message", echo)
+                    state.append("agent", {"type": "status", "label": "error", "isError": True, "result": str(e)})
+                    _chat_quota_boundary(state)
+                    return self._reply(200, {"ok": True})
                 return self._reply(500, {"error": f"stdin write failed: {e}"})
             # Flip turn back to in-flight so the chip + Runs row reflect "agent
             # is processing the reply" instead of "done, waiting on you."
             state.turn_done = False
             state.stop_reason = None
-        # Echo into the event log so the UI shows the message in-thread.
-        state.append("user_message", _user_echo(text, body.get("auto") or "", body.get("queueId") or "", chat_mode))
+            state.append("user_message", echo)
         return self._reply(200, {"ok": True})
 
     # ── message queue ─────────────────────────────────────────────────
@@ -41987,10 +42193,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             proc.stdin.flush()
         except Exception as e:
             state.append("error", {"message": f"failed to write resume prompt to stdin: {e}"})
-        threading.Thread(target=_drain_stdout, args=(state,), daemon=True,
-                         name=f"run-{run_id}-stdout-resumed").start()
-        threading.Thread(target=_drain_stderr, args=(state,), daemon=True,
-                         name=f"run-{run_id}-stderr-resumed").start()
+        _start_chat_readers(state)
         return self._reply(200, {"ok": True, "agentId": "claude", "plannerFallback": True})
 
     def _run_resume_codex(self, state, run_id, text, auto: str = "", queue_id: str = "", send=None, mode=None):
@@ -42074,8 +42277,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             state.proc, state.done, state.exit_code, state.turn_done, state.stop_reason = proc, False, None, False, None
             state.append("status", {"label": "resumed", "runtimeMode": frozen_mode, "resume": "session" if state.session_id else "handoff"})
             state.append("user_message", _user_echo(text, auto, queue_id, mode))
-            threading.Thread(target=_drain_stdout, args=(state,), daemon=True).start()
-            threading.Thread(target=_drain_stderr, args=(state,), daemon=True).start()
+            _start_chat_readers(state)
             return self._reply(200, {"ok": True, "runId": run_id, "sessionId": state.session_id})
         resume_sid = None
         if (state.agent_id == "codex"
@@ -42123,10 +42325,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             state.append("status", {"label": "resumed", "agentId": "codex",
                                     "resume": "session"})
             state.append("user_message", _user_echo(text, auto, queue_id, mode))
-            threading.Thread(target=_drain_stdout, args=(state,), daemon=True,
-                             name=f"run-{run_id}-stdout-resumed").start()
-            threading.Thread(target=_drain_stderr, args=(state,), daemon=True,
-                             name=f"run-{run_id}-stderr-resumed").start()
+            _start_chat_readers(state)
             return self._reply(200, {"ok": True, "agentId": "codex",
                                      "resume": "session"})
         if (state.agent_id == "gemini"
@@ -42149,10 +42348,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             state.proc, state.done, state.exit_code, state.turn_done, state.stop_reason = proc, False, None, False, None
             state.append("status", {"label": "resumed", "agentId": "gemini", "resume": "session"})
             state.append("user_message", _user_echo(text, auto, queue_id, mode))
-            threading.Thread(target=_drain_stdout, args=(state,), daemon=True,
-                             name=f"run-{run_id}-stdout-resumed").start()
-            threading.Thread(target=_drain_stderr, args=(state,), daemon=True,
-                             name=f"run-{run_id}-stderr-resumed").start()
+            _start_chat_readers(state)
             return self._reply(200, {"ok": True, "agentId": "gemini", "resume": "session"})
         if state.agent_id == "gemini":
             # The rebuilt run below opens a NEW Gemini session; clear the old id
@@ -42198,10 +42394,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         state.stop_reason = None
         state.append("status", {"label": "resumed", "agentId": state.agent_id})
         state.append("user_message", _user_echo(text, auto, queue_id, mode))
-        threading.Thread(target=_drain_stdout, args=(state,), daemon=True,
-                         name=f"run-{run_id}-stdout-resumed").start()
-        threading.Thread(target=_drain_stderr, args=(state,), daemon=True,
-                         name=f"run-{run_id}-stderr-resumed").start()
+        _start_chat_readers(state)
         return self._reply(200, {"ok": True, "agentId": state.agent_id})
 
 
@@ -42497,10 +42690,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         except Exception as e:
             state.append("error", {"message": f"failed to write resume message to stdin: {e}"})
 
-        threading.Thread(target=_drain_stdout, args=(state,), daemon=True,
-                         name=f"run-{run_id}-stdout-resumed").start()
-        threading.Thread(target=_drain_stderr, args=(state,), daemon=True,
-                         name=f"run-{run_id}-stderr-resumed").start()
+        _start_chat_readers(state)
 
         return self._reply(200, {"ok": True, "sessionId": state.session_id})
 

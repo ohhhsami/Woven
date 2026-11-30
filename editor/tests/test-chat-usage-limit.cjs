@@ -85,6 +85,7 @@ function UsageLimitHarness() {
     assert.ok(app.includes(boot));
     app = app.replace(boot, 'createRoot(document.getElementById("root")).render(html`<${React.Fragment}><${UsageLimitHarness}/><${DialogHost}/><//>`);');
     await page.addScriptTag({ content: app + harness });
+    await page.evaluate(() => saveDefaultProviders({ agent: { provider: 'anthropic', model: 'sonnet' } }));
 
     // The card names the CLI that ran out and quotes its own words.
     const card = page.locator('.chat-phase-limit');
@@ -108,6 +109,38 @@ function UsageLimitHarness() {
     assert.ok(sent.body.text.startsWith('Continue where the last turn stopped.'));
     assert.deepEqual(await page.evaluate(() => getDefaultForCapability('agent')), { provider: 'gemini', model: '' });
     await page.waitForFunction(() => document.querySelector('.chat-footer-model')?.textContent === 'gemini-3-pro');
+
+    // On Auto the daemon owns delivery. Hydrating two drawers cannot submit a retry.
+    const paused = 'No signed-in CLI has capacity for this turn.';
+    history.push({ seq: 6, type: 'status', data: { label: 'Auto routing', quotaTurn: 0,
+      runtime: 'claude', limit: LIMIT, detail: paused } });
+    posts.length = 0;
+    const choice = await page.evaluate(() => {
+      saveDefaultProviders({ agent: null });
+      for (const id of ['auto-a', 'auto-b']) {
+        const host = document.createElement('div');
+        host.id = id;
+        document.body.appendChild(host);
+        createRoot(host).render(html`<${ChatDrawer} run=${{ runId: 'run-auto', title: 'Auto', kind: 'freeform', agentId: 'claude', done: true }}
+          variant="tile" embedded=${true} onClose=${() => {}}/>`);
+      }
+      return newChatExecution();
+    });
+    assert.equal(choice.agentId, 'auto');
+    assert.equal(choice.model, undefined);
+    for (const id of ['auto-a', 'auto-b']) {
+      const autoCard = page.locator('#' + id + ' .chat-phase-limit');
+      await autoCard.getByText(paused, { exact: true }).waitFor();
+      assert.equal(await autoCard.getByRole('button').count(), 0);
+    }
+    assert.equal(posts.filter(p => p.path.startsWith('/__run/')).length, 0);
+    assert.equal(await page.evaluate(() => getDefaultForCapability('agent')), null);
+    await page.evaluate(() => triggerRun({ kind: 'freeform', prompt: 'New Auto chat' }));
+    assert.equal(posts.find(p => p.path === '/__run').body.agentId, 'auto');
+    const previews = await page.evaluate(() => ['claude', 'codex', null].map(runtime =>
+      _pickAutoForCapability('agent', [], { auto_chat_runtime: runtime, claude_cli_available: true,
+        providers: { openai: { has_key: true } } })?.provider || null));
+    assert.deepEqual(previews, ['anthropic', 'openai', null]);
 
     // Only an exhausted allowance the turn ended on counts. Warnings, retries,
     // throttles, prose about limits and limits that have since reset do not.

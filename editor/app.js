@@ -9490,19 +9490,10 @@ if (typeof window !== "undefined") {
   } catch {}
 }
 
-/* Which CLI (`claude` / `codex` / `opencode`) the chat spawn should use,
-   based on the user's agent-capability default. Falls back to "claude" so the
-   historical default keeps working when no preference is saved. The daemon
-   side of this is keyed on the same agentId - see AGENT_DEFS in serve.py. */
+// Keep Auto unresolved until the daemon can check capacity at delivery time.
 function pickAgentIdForChat() {
-  try {
-    const def = getDefaultForCapability("agent");
-    if (def && def.provider === "openai")    return "codex";
-    if (def && def.provider === "anthropic") return "claude";
-    if (def && def.provider === "opencode")  return "opencode";
-    if (def && def.provider === "gemini")    return "gemini";
-  } catch {}
-  return "claude";
+  const provider = getDefaultForCapability("agent")?.provider;
+  return Object.keys(CHAT_RUNTIME_PROVIDER).find(id => CHAT_RUNTIME_PROVIDER[id] === provider) || "auto";
 }
 // Capture Settings at launch. A parent with a CLI default intentionally has no exact model.
 function newChatExecution(parent) {
@@ -10443,6 +10434,7 @@ async function triggerRun({ branch, agentId, kind, prompt, title, meta, model, t
   const saved = newChatExecution();
   const effAgentId = agentId || saved.agentId;
   const effModel = model || (effAgentId === saved.agentId ? saved.model : undefined);
+  const modelChosen = !!effModel;
   const res = await fetch(apiUrl("/__run"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -10452,7 +10444,7 @@ async function triggerRun({ branch, agentId, kind, prompt, title, meta, model, t
     body: JSON.stringify({ branch, agentId: effAgentId, kind, prompt, title, meta, project, model: effModel, tier, prototype, guards, mode, critic,
       // Annotate (Canvas post-update): ask for a note per change (loadCanvasPost).
       canvasNotes: (kind === "freeform" && canvasNotesWanted()) || undefined,
-      modelChosen: !!model, surface: (() => { try { return new URLSearchParams(location.search).get("view") === "workflow" ? "canvas" : "preview"; } catch { return undefined; } })() }),
+      modelChosen, surface: (() => { try { return new URLSearchParams(location.search).get("view") === "workflow" ? "canvas" : "preview"; } catch { return undefined; } })() }),
   });
   let body = null;
   try { body = await res.json(); } catch {}
@@ -11012,18 +11004,21 @@ function useAgents() {
    (the user opens the usage popover), then we refresh on a slow interval so an
    idle editor isn't calling Anthropic/OpenAI every minute. `refresh(true)`
    forces a synchronous daemon-side re-fetch for the popover's refresh button. */
-function useUsage(enable) {
+function useUsage(enable, previewAuto = false) {
   const [state, setState] = useState({ rows: [], stale: false, loading: false, loaded: false });
   const reload = useCallback(async (force) => {
     try {
-      const r = await fetch(apiUrl("/__usage" + (force ? "?force=1" : "")));
+      const params = new URLSearchParams();
+      if (force) params.set("force", "1");
+      if (previewAuto) params.set("auto", "1");
+      const r = await fetch(apiUrl("/__usage" + (params.size ? "?" + params : "")));
       if (!r.ok) throw new Error("usage endpoint unavailable");
       const j = await r.json();
-      setState({ rows: j.rows || [], stale: !!j.stale, loading: !!j.loading, loaded: true });
+      setState({ rows: j.rows || [], stale: !!j.stale, loading: !!j.loading, loaded: true, autoRuntime: j.autoRuntime });
     } catch {
       setState(s => ({ ...s, loaded: true }));
     }
-  }, []);
+  }, [previewAuto]);
   useEffect(() => {
     if (!enable) return;
     reload();
@@ -19744,7 +19739,20 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
     return lastEnd > lastOther;
   }, [events]);
   // The usage limit the latest turn stopped on (UsageLimitCard), or null.
-  const usageLimit = useMemo(() => turnUsageLimit(events), [events]);
+  const usageLimit = useMemo(() => {
+    let status = null;
+    for (let i = events.length - 1; i >= 0; i--) {
+      const ev = events[i];
+      if (ev.event === "user_message" || ev.event === "tool_answer") {
+        if (status?.quotaTurn === Number(ev.id)) return status;
+        if (ev.data?.autoRouted) return null;
+        break;
+      }
+      if (!status && ev.event === "status" && ev.data?.quotaTurn != null) status = ev.data;
+    }
+    const limit = turnUsageLimit(events);
+    return limit ? { limit } : null;
+  }, [events]);
 
   // Phase 2 block builder. Coalesces consecutive text/thinking deltas, pairs
   // tool_use ↔ tool_result by id, groups parallel-Agent dispatches.
@@ -20485,8 +20493,9 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
           `}
           ${usageLimit && !isNew && !readOnly && status !== "streaming" && status !== "connecting" && html`
             <${UsageLimitCard}
-              limit=${usageLimit}
-              runtime=${runExecution.runtime}
+              limit=${usageLimit.limit}
+              autoDetail=${usageLimit.detail}
+              runtime=${usageLimit.runtime || runExecution.runtime}
               runId=${run?.runId}
               processEnded=${processEnded}
               canSwitch=${variant !== "system" && run?.kind === "freeform" && !run?.historical}/>
@@ -29007,14 +29016,14 @@ function chatErrorReason(ev) {
    "allowed_warning" rows, a retry the CLI is about to make, and per-minute
    rate limits all clear on the same CLI, so none of them is offered a switch. */
 const USAGE_LIMIT_SIGNALS = [
-  /\byou(?:'|’)?ve hit your (?:[\w-]+ )?limit\b|\byou have hit your (?:[\w-]+ )?limit\b/i,
+  /\byou(?:['’]ve| have) hit your (?:usage |session |weekly |daily |monthly |5-hour )?limit\b/i,
   /\b(?:usage|session|weekly|daily|monthly|5-hour|five[- ]hour) limit (?:reached|exceeded)\b/i,
-  /\bexhausted your (?:[\w-]+ )?(?:quota|capacity)\b|\bquota (?:exceeded|exhausted)\b|\bexceeded your current quota\b|\binsufficient[_ ]quota\b|\bresource[_ ]exhausted\b/i,
+  /\bexhausted your (?:[\w-]+ )?quota\b|\bexhausted your capacity on this model\b|\b(?:daily|weekly|monthly) quota (?:exceeded|exhausted)\b|\bexceeded your current quota\b|\binsufficient[_ ]quota\b/i,
   /\bcredit balance is too low\b/i,
 ];
 // Throttles the CLI itself calls temporary, e.g. claude's "Server is
 // temporarily limiting requests (not your usage limit)" or a per-minute quota.
-const USAGE_LIMIT_TRANSIENT = /not your usage limit|\btemporarily\b|\bper[ -]minute\b/i;
+const USAGE_LIMIT_TRANSIENT = /not your usage limit|\btemporarily\b|\bper[ _-](?:minute|second)\b|\bretrying\b|\breconnecting\b/i;
 // The limit line in `text` (or in an error object's message), or null.
 // `strict` = the text is something a model could also have written (a reply, a
 // stream chunk): only its first line counts, and the wording must open it
@@ -29041,7 +29050,7 @@ function usageLimitLine(text, strict) {
 function eventUsageLimit(ev) {
   if (!ev) return null;
   const d = ev.data || {};
-  if (d.sidechain || d.parentToolUseId) return null;
+  if (d.sidechain || d.parentToolUseId || d.stale) return null;
   if (ev.event === "error")  return usageLimitLine(d.message, false);
   if (ev.event === "stderr") return usageLimitLine(d.text, true);
   if (ev.event === "status") return usageLimitLine(d.detail, true);
@@ -29721,9 +29730,9 @@ const USAGE_LIMIT_CONTINUE = "Continue where the last turn stopped. The previous
    (the daemon replays the conversation to it) and makes it the Chat/agent
    default: project threads follow that default on every send, so leaving it
    would switch the next message straight back to the CLI that is out. */
-function UsageLimitCard({ limit, runtime, runId, processEnded, canSwitch }) {
+function UsageLimitCard({ limit, runtime, runId, processEnded, canSwitch, autoDetail }) {
   const { agents, loaded } = useAgents();
-  const usage = useUsage(canSwitch);
+  const usage = useUsage(canSwitch && !autoDetail);
   const [busy, setBusy] = useState(null);
   const [err, setErr] = useState(null);
   const spent = (id) => (usage.rows || []).some(r => r.runtime === id
@@ -29750,7 +29759,7 @@ function UsageLimitCard({ limit, runtime, runId, processEnded, canSwitch }) {
     <div className="chat-phase-body">
       <div className="chat-phase-head">${CHAT_RUNTIME_LABEL[runtime] || "The model"} hit its usage limit</div>
       <div className="chat-phase-msg">${limit}</div>
-      ${!canSwitch ? html`
+      ${autoDetail ? html`<div className="chat-phase-msg">${autoDetail}</div>` : !canSwitch ? html`
         <div className="chat-phase-msg">Pick another CLI in Settings, Default models, Chat/agent, then run this again.</div>
       ` : !loaded ? null : alts.length ? html`
         <div className="chat-phase-msg">Continue on another signed-in CLI. It picks up this conversation and becomes the default for new chats and builds.</div>
@@ -33457,6 +33466,7 @@ function OnboardingAssetProvidersSection({ mediaCfg, headless }) {
    The summary line names how many capabilities are still on Auto. */
 function OnboardingDefaultModelsSection({ mediaCfg }) {
   const [open, setOpen] = useState(false);
+  const usage = useUsage(open, true);
   const [state, setState] = useState(() => loadDefaultProviders());
   useEffect(() => {
     const on = () => setState(loadDefaultProviders());
@@ -33495,7 +33505,7 @@ function OnboardingDefaultModelsSection({ mediaCfg }) {
               key=${cap}
               capability=${cap}
               value=${state[cap] || null}
-              mediaConfig=${config}
+              mediaConfig=${cap === "agent" && usage.autoRuntime !== undefined ? { ...config, auto_chat_runtime: usage.autoRuntime } : config}
               onChange=${(v) => setCap(cap, v)}/>
           `)}
         </div>
@@ -116196,6 +116206,7 @@ function WorkflowContextCostSection({ mediaConfig }) {
 }
 
 function WorkflowDefaultProvidersSection({ mediaConfig }) {
+  const usage = useUsage(true, true);
   const [state, setState] = useState(() => loadDefaultProviders());
   useEffect(() => {
     const on = () => setState(loadDefaultProviders());
@@ -116219,7 +116230,7 @@ function WorkflowDefaultProvidersSection({ mediaConfig }) {
           key=${cap}
           capability=${cap}
           value=${state[cap] || null}
-          mediaConfig=${mediaConfig}
+          mediaConfig=${cap === "agent" && usage.autoRuntime !== undefined ? { ...mediaConfig, auto_chat_runtime: usage.autoRuntime } : mediaConfig}
           onChange=${(v) => setCap(cap, v)}/>
       `)}
       <${WorkflowSpeechToTextRow}/>
@@ -116346,52 +116357,16 @@ function _providerAvailability(mediaConfig, providerId) {
   return { ok: false, source: "none" };
 }
 function _pickAutoForCapability(cap, models, mediaConfig) {
-  // What "Auto" picks depends on the capability's transport.
-  //
-  //   • cap="agent" - chat spawn shells out to a CLI binary. An API key
-  //     CAN'T spawn an agent (no HTTP agent path exists), so a CLI on
-  //     PATH wins over any key. Tie-break for "both CLIs installed" is
-  //     Claude (historical default; also the only CLI the daemon's
-  //     `resume` path + orchestrator subagents support today). When NO CLI is
-  //     installed, fall through to the API-key path so the row labels
-  //     SOMETHING instead of "(none)"; the actual chat spawn errors
-  //     helpfully ("install claude or codex") when launched.
-  //
-  //   • everything else (image / video / svg / 3d / lottie / skill calls)
-  //     - HTTP-only transport. The API key is what makes it work. CLI
-  //     fallback for these is either degraded (llm/describe via
-  //     _claude_cli_complete) or doesn't exist at all (image-gen has no
-  //     CLI path). For Auto we ignore CLI here entirely.
-  //
-  // cliOnly sentinels ("Codex CLI default", "Claude CLI default") are
-  // skipped on the API-key path - they're CLI-mode-only by definition;
-  // letting them win on the key path produced "Auto · OpenAI · Codex CLI
-  // default (API)" which was misleading when no Codex CLI was installed.
   const pickForProvider = (providerId) => {
     const sentinel = models.find(m => m.provider === providerId && m.cliOnly);
     if (sentinel) return sentinel;
     return models.find(m => m.provider === providerId && !m.cliOnly);
   };
-  if (cap === "agent" && mediaConfig) {
-    if (mediaConfig.claude_cli_available) {
-      const m = pickForProvider("anthropic");
-      if (m) return { provider: m.provider, model: m.id, source: "cli" };
-    }
-    if (mediaConfig.codex_cli_available) {
-      const m = pickForProvider("openai");
-      if (m) return { provider: m.provider, model: m.id, source: "cli" };
-    }
-    // opencode is the last CLI tie-break (after the two native CLIs) so an
-    // opencode-only install still labels the agent row instead of "(none)".
-    if (mediaConfig.opencode_cli_available) {
-      const m = pickForProvider("opencode");
-      if (m) return { provider: m.provider, model: m.id, source: "cli" };
-    }
-    if (mediaConfig.gemini_cli_available) {
-      const m = pickForProvider("gemini");
-      if (m) return { provider: m.provider, model: m.id, source: "cli" };
-    }
-    // No native CLI → fall through to API-key loop below.
+  if (cap === "agent") {
+    const runtime = mediaConfig?.auto_chat_runtime;
+    const provider = CHAT_RUNTIME_PROVIDER[runtime];
+    const model = provider && pickForProvider(provider);
+    return provider ? { provider, model: model?.id || runtime + "-default", source: "cli" } : null;
   }
   // First pass: any provider with a key wins.
   for (const m of models) {
@@ -116441,6 +116416,7 @@ function WorkflowDefaultProviderRow({ capability, value, mediaConfig, onChange }
   // CAPABILITY_MODEL_PER_CONTENT).
   const perContent = CAPABILITY_MODEL_PER_CONTENT[capability] || "";
   const autoLabel = (() => {
+    if (!auto && capability === "agent") return mediaConfig ? "Auto (no eligible signed-in CLI)" : "Auto";
     if (!auto) return "Auto (no provider available - see API keys tab)";
     const pc = providerCatalog[auto.provider] || {};
     const m  = models.find(mm => mm.id === auto.model);
@@ -126888,7 +126864,7 @@ function App() {
     }
     const run = await triggerRun({
       branch: opts?.branch || activeBranchIdForChat,
-      agentId: opts?.agentId || agentId,
+      agentId: opts?.agentId || pickAgentIdForChat(),
       model: opts?.model, tier: opts?.tier, prototype: opts?.prototype,
       kind: "freeform",
       prompt: wrappedPrompt,
