@@ -26,6 +26,37 @@ def declared_model(text):
     return value.group(1).strip("\"'") if value else ""
 
 
+TOOLS_LINE = re.compile(r"^tools:[ \t]*([^\r\n]*)$", re.M)
+
+
+def declared_tools(text):
+    """The tool names an agent file's `tools:` line lists, or None when the
+    file has no such line (Claude Code then gives the agent every tool)."""
+    match = FRONTMATTER.match(text or "")
+    line = TOOLS_LINE.search(match.group(1)) if match else None
+    if not line:
+        return None
+    return [t.strip() for t in line.group(1).split(",") if t.strip()]
+
+
+def can_dispatch(text):
+    """True when the agent may start subagents of its own.
+
+    On Claude Code an agent without Task (or Agent) in its `tools:` line has
+    no way to start a subagent. Other runtimes reach subagents over a shell
+    command, so the daemon reads this same line to hold them to the contract.
+    """
+    tools = declared_tools(text)
+    return tools is None or any(t in ("Task", "Agent", "*") for t in tools)
+
+
+def report_only(text):
+    """True when the agent's `tools:` line has no file-writing tool."""
+    tools = declared_tools(text)
+    return tools is not None and not any(
+        t in ("Write", "Edit", "MultiEdit", "NotebookEdit", "*") for t in tools)
+
+
 def model_settings(plugin_dir):
     """{agent file path relative to agents/: declared setting} for the plugin."""
     root = Path(plugin_dir or "") / "agents"

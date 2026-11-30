@@ -119,6 +119,53 @@ Use a persistent transport for native background worker testing. Unknown jobs
 require investigation or an explicit stop; they are not silently cleared after
 a daemon restart.
 
+## Agent contract on CLIs without Task
+
+Claude Code enforces each agent's `tools:` line and the harness hooks itself.
+Codex, OpenCode and Gemini start Woven subagents from a shell, so the daemon
+holds them to the same contract:
+
+- **Who may dispatch.** An agent whose `tools:` line has no `Task` (or `Agent`)
+  is a worker (`agent_catalog.can_dispatch`). `/__dispatch_planner` answers 409
+  `refused: nested-dispatch` when the caller is such a worker, when the type
+  already runs above the caller, or when the chain already holds
+  `PLANNER_MAX_DEPTH` planners (`_nested_dispatch_refusal`). This holds for
+  every runtime.
+- **What a worker is told.** A worker planner gets `LEAF_WORKER_NOTE` (do the
+  job yourself) instead of the dispatch note. A codex worker also runs with
+  `features.multi_agent=false`, so codex's own subagents cannot route around
+  the rule.
+- **How an agent dispatches.** The dispatch notes give
+  `editor/tools/woven_dispatch.py <type>` with the brief on stdin through a
+  quoted heredoc. The brief needs no JSON or shell escaping. The helper reads
+  the stream to `planner-done`, polls `/__dispatch_planner/result` if the
+  stream drops (it never sends a second dispatch), and prints only the output.
+- **Spec authority.** A codex planner gets its spec, the runtime note and the
+  live context as `-c developer_instructions=...` (`_toml_basic_string`), and
+  the brief as the only user message, the way Claude gets a system prompt.
+- **Hooks.** Codex runs a hook only once it is trusted. Hooks passed with `-c`,
+  and the `bypass_hook_trust` key, are listed but skipped. Woven's codex home
+  therefore gets a generated `config.toml` instead of a link to the user's
+  (`codex_hooks.ensure_config`): the user's config, one gate hook for
+  PreToolUse and PostToolUse (`.claude/hooks/codex-gate.py`), and the
+  `hooks.state."<key>".trusted_hash` entries read back from codex's
+  `hooks/list`. The hash covers the hook definition, not the script, so editing
+  the gate keeps it trusted. The probe reruns only when the generated text
+  changes, and any failure leaves the spawn without hooks.
+- **The gate.** `codex-gate.py` translates codex tool calls to Claude's shape
+  (Bash, `apply_patch` to one Write or Edit per file, `view_image` to Read, MCP
+  tools unchanged). It runs every hook `settings-harness.json` registers for
+  that event and tool, so the two runtimes share one list (`guard-task-wait.py`
+  is Claude-only and skipped). Planner and node spawns are marked with
+  `agent_type` so they keep subagent rights. Two rules come from the spawn env
+  (`TH_CAN_DISPATCH=0`: no dispatch; `TH_REPORT_ONLY=1`, no write tool in
+  `tools:`: no patches).
+
+Node agents take their spec from the caller rather than an agent file, so they
+keep the dispatch note. What they start is still held to the contract above.
+Live-session guests use their own codex home and get no hooks. Tests:
+`editor/tests/test_codex_contract.py`.
+
 ## Connections
 
 `RUNTIME_DRIVER_DEFAULT` in `serve.py` names the connection a new run gets.

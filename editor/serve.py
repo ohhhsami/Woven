@@ -9589,6 +9589,28 @@ def _provider_for_agent(agent_id):
     return _AGENT_TO_PROVIDER.get((agent_id or "").strip().lower(), "anthropic")
 
 
+def _toml_basic_string(text):
+    """`text` as a TOML basic string for a codex `-c key=value` override.
+
+    JSON string syntax is TOML basic-string syntax once non-ASCII stays raw
+    (TOML rejects the surrogate pairs json.dumps would write for emoji) and
+    DEL, which TOML forbids unescaped, is escaped."""
+    return json.dumps(text, ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
+LEAF_WORKER_NOTE = (
+    "===== RUNTIME NOTE =====\n"
+    "You are a worker subagent. Do the whole job in this run with your own "
+    "tools and return the result as your final answer. You cannot start other "
+    "agents: the daemon refuses /__dispatch_planner from this run, and any "
+    "rule elsewhere in this prompt that says to delegate to a subagent (for "
+    "example a visual-verifier) is for the main chat, not for you. If you are "
+    "told to keep images out of your context, that is the main chat's rule; "
+    "looking at screenshots is your job when your spec says so.\n"
+    "===== END RUNTIME NOTE =====\n"
+)
+
+
 def _codex_task_translation_note(project_id):
     """The note that tells a codex/opencode subagent to dispatch nested Woven
     named Woven specialists by POSTing /__dispatch_planner. Native CLI workers
@@ -9599,23 +9621,14 @@ def _codex_task_translation_note(project_id):
         "The spec may name Claude Code's `Task` or `Agent` tool. Named Woven "
         "specialists must load their registered playbook through the daemon "
         "on this runtime. For a spec instruction such as "
-        "`Task(subagent_type: \"<type>\", prompt: \"<brief>\")`, "
-        "run this shell command:\n\n"
-        "  curl -s -X POST "
-        f'"http://127.0.0.1:{PORT}/__dispatch_planner?project={project_id}&parent=$TH_RUN_ID" '
-        "-H 'content-type: application/json' "
-        "-d '{\"type\": \"<type>\", \"brief\": \"<brief>\"}'\n\n"
-        "The daemon preserves your runtime and model unless that specialist "
-        "has an explicit model override, "
-        "and streams its events back as SSE. Parse the final `planner-done` "
-        "event's `output` field and treat it the way the spec would have "
-        "treated a Task tool return value. If the connection drops before "
-        "`planner-done`, do NOT re-dispatch - the planner keeps running; poll "
-        "`GET /__dispatch_planner/result?project=<id>&runId=<runId>` until "
-        "`done` is true and use its `output`. Native CLI workers may be used "
-        "for self-contained subtasks when available, but their launch result "
-        "does not prove completion. Wait for every required worker result "
-        "before claiming the parent task is finished.\n"
+        "`Task(subagent_type: \"<type>\", prompt: \"<brief>\")`, run:\n\n"
+        + _dispatch_command_text(project_id) +
+        "\nIt prints the specialist's result, which you treat the way the "
+        "spec would have treated a Task tool return value. Start each "
+        "specialist once: if the call fails, read its message rather than "
+        "sending it again. Use this for every subagent the spec names; "
+        "this CLI's own subagents do not get Woven's specs. Wait for every "
+        "required result before claiming the parent task is finished.\n"
         "Visual verification look-loops (screenshots, reading rendered frame "
         "PNGs, judging generated images) follow the same pattern: dispatch "
         "type \"visual-verifier\" with a self-contained brief instead of "
@@ -9624,6 +9637,24 @@ def _codex_task_translation_note(project_id):
         "`mcp__<server>__<tool>` form specs use (e.g. the `claude_preview` "
         "server's `preview_start`); use the names your own tool list shows.\n"
         "===== END RUNTIME NOTE =====\n"
+    )
+
+
+def _dispatch_command_text(project_id):
+    """How a codex / opencode / gemini agent starts a Woven subagent: the
+    brief goes on stdin through a quoted heredoc, so it needs no JSON or
+    shell escaping (hand-built `curl -d` bodies broke on apostrophes)."""
+    helper = os.path.join(_EDITOR_DIR, "tools", "woven_dispatch.py")
+    return (
+        "```\n"
+        f"python3 {shlex.quote(helper)} --daemon http://127.0.0.1:{PORT} "
+        f"--project {shlex.quote(project_id)} <type> <<'BRIEF'\n"
+        "<plain-text brief: any quotes or apostrophes are fine>\n"
+        "BRIEF\n"
+        "```\n"
+        "It waits for the run (minutes to tens of minutes is normal; do not "
+        "wrap it in `timeout`), follows the run again if the connection drops, "
+        "and exits 1 with the daemon's reason if the run is refused or fails.\n"
     )
 
 
@@ -17735,40 +17766,22 @@ def _codex_chat_preamble(agent_id: str, project_root: str, project_id: str,
         f"You are running on the {_runtime_label}, which has no native "
         "`Task` tool. Wherever the capabilities preamble or any subagent "
         "spec instructs you to dispatch a planner subagent via the Task "
-        "tool, instead run this shell command:\n\n"
-        "```\n"
-        "curl -N -s -X POST "
-        f'"http://127.0.0.1:{PORT}/__dispatch_planner?project={project_id}&parent=$TH_RUN_ID" '
-        "-H 'content-type: application/json' "
-        "-d '{\"type\":\"<orchestrator-id>\",\"brief\":\"<plain text brief>\"}'\n"
-        "```\n\n"
-        "The daemon streams the planner's progress as Server-Sent "
-        "Events. The connection stays open (with heartbeats) for the "
-        "full duration of the planner run - minutes to tens of "
-        "minutes is normal. Events you'll see:\n"
-        "  • `event: planner-dispatched` - first; carries `runId`\n"
-        "  • `event: agent` - agent text / tool calls / tool results\n"
-        "  • `event: planner-done` - last; carries the synthesized "
-        "    `output` you treat as the Task return value\n\n"
-        "Wait for the `planner-done` event to arrive, then parse its "
-        "`data:` JSON and use the `output` field. If your connection "
-        "drops before `planner-done` arrives, do NOT re-dispatch: the "
-        "planner keeps running; re-fetch its result with\n"
-        f"`curl -s 'http://127.0.0.1:{PORT}/__dispatch_planner/result"
-        f"?project={project_id}&runId=<runId>'`\n"
-        "(poll it until `done` is true). The endpoint is "
-        "reentrant - a planner that needs nested subagent dispatch "
-        "will use the same curl pattern, and the daemon picks the "
-        "best runtime for each level.\n\n"
+        "tool, instead run:\n\n"
+        + _dispatch_command_text(project_id) +
+        "\nIt prints the subagent's result: treat it as the Task return "
+        "value. The run shows on the canvas while it works. Start each "
+        "subagent once; if the call fails, read its message rather than "
+        "sending it again. A subagent that is itself a worker cannot start "
+        "further agents (the daemon refuses), so brief it to do its job "
+        "itself.\n\n"
         "Visual verification on this runtime: the delegation rule in "
         "the capabilities preamble (never screenshot / Read an image "
         "in THIS chat) is mandatory here too. `preview_screenshot` "
         "enforces it structurally in this chat: it saves the file and "
         "returns its path WITHOUT the pixels - that is intentional, "
-        "not a bug; do not retry or work around it. Reading image "
-        "files directly has no such guard, so you must self-enforce "
-        "there. For any look-loop, dispatch type "
-        "\"visual-verifier\" via the curl pattern above with a "
+        "not a bug; do not retry or work around it. Viewing an image "
+        "file in this chat is blocked the same way. For any look-loop, "
+        "dispatch type \"visual-verifier\" with the command above and a "
         "self-contained brief (exact URLs or file paths, what must be "
         "true visually, which interactions to try); it looks in its "
         "own throwaway context and returns a text verdict. For quick "
@@ -17893,6 +17906,52 @@ def _delegated_context(project_root, body, qs):
             "guards": dict(_delegated_guards(body.get("guards", getattr(parent, "guards", None))),
                            impactQa=False),
             "parent": parent.run_id if parent else None}
+
+
+PLANNER_MAX_DEPTH = 4
+
+
+def _nested_dispatch_refusal(parent_id, planner_type):
+    """Why a dispatch from this parent must not start, or None.
+
+    Claude Code holds an agent to its `tools:` line: without Task it cannot
+    start a subagent. Other runtimes start subagents by calling this endpoint
+    from a shell, so nothing stopped a codex visual-verifier from starting a
+    visual-verifier, which started another (about 30 runs from one change).
+    The same contract is enforced here for every runtime: a leaf agent never
+    dispatches, a type never appears twice in its own chain, and a chain stops
+    at PLANNER_MAX_DEPTH planners.
+    """
+    from agent_catalog import can_dispatch
+    chain, rid = [], parent_id
+    with RUNS_LOCK:
+        while rid and len(chain) <= PLANNER_MAX_DEPTH:
+            state = RUNS.get(rid)
+            if state is None:
+                break
+            chain.append(state)
+            rid = getattr(state, "parent_run_id", None)
+    kinds = [getattr(s, "kind", None) or "" for s in chain]
+    types = [k.split(":", 1)[1].split(":")[-1] for k in kinds if k.startswith("planner:")]
+    if not types:
+        return None
+    caller = types[0]
+    try:
+        with open(os.path.join(INSTALL_ROOT, ".claude", "agents", caller + ".md"), encoding="utf-8") as f:
+            caller_md = f.read()
+    except OSError:
+        caller_md = ""
+    if caller_md and not can_dispatch(caller_md):
+        return (f"{caller} is a worker that does its job itself and cannot start other "
+                f"agents. Do the {planner_type} work in this run, or report what is missing "
+                "in your final answer.")
+    if planner_type in types:
+        return (f"{planner_type} is already running above this run, so starting it again "
+                "would loop. Finish this run's job and return its result.")
+    if len(types) >= PLANNER_MAX_DEPTH:
+        return (f"Agents are already {len(types)} levels deep. Do the remaining work in this "
+                "run and return its result.")
+    return None
 
 
 def _delegated_guards(raw) -> dict:
@@ -18885,6 +18944,9 @@ def _ensure_sanitised_codex_home():
             if name == "skills":
                 # The whole point - never link skills/.
                 continue
+            if name == "config.toml":
+                # Generated below: the user's config plus Woven's hooks.
+                continue
             src = os.path.join(real_home, name)
             dst = os.path.join(sanitised, name)
             # If dst exists and is a symlink, validate it points to src.
@@ -18910,7 +18972,16 @@ def _ensure_sanitised_codex_home():
         # CODEX_HOME unset; codex will use its default and we accept the
         # user-skill leak rather than crashing the spawn.
         return None
+    # The harness hooks (settings-harness.json for Claude) reach codex through
+    # this home's config.toml; see codex_hooks.py. Fails open.
+    import codex_hooks
+    _ensure_harness_settings()   # codex-gate.py runs the hooks this file lists
+    codex_hooks.ensure_config(sanitised, real_home, CODEX_GATE_HOOK,
+                              detect_agent_bin("codex"), INSTALL_ROOT)
     return sanitised
+
+
+CODEX_GATE_HOOK = os.path.join(INSTALL_ROOT, ".claude", "hooks", "codex-gate.py")
 
 
 # ── Screenshot-eviction proxy ────────────────────────────────────────────────
@@ -28445,6 +28516,9 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self._reply(500, {"error": f"could not read planner: {e}"})
         planner_body = re.sub(r"^---\n.*?\n---\n", "", planner_md, count=1, flags=re.S).strip()
         _planner_context = _delegated_context(project_root, body, qs)
+        refusal = _nested_dispatch_refusal(_planner_context.get("parent"), planner_type)
+        if refusal:
+            return self._reply(409, {"error": refusal, "refused": "nested-dispatch"})
         # Pick runtime + build spawn shape.
         claude_bin   = detect_agent_bin("claude")
         codex_bin    = detect_agent_bin("codex")
@@ -28532,7 +28606,12 @@ class H(http.server.SimpleHTTPRequestHandler):
             # Shared argv-prompt shape: neither CLI has an
             # --append-system-prompt flag, so the planner spec + translation
             # note + capabilities ride in the prompt text itself.
-            translation_note = _codex_task_translation_note(project_id)
+            from agent_catalog import can_dispatch
+            planner_dispatches = can_dispatch(planner_md)
+            # A leaf agent has no Task tool on Claude Code; here it gets no
+            # dispatch note either, only the line saying it works alone.
+            translation_note = (_codex_task_translation_note(project_id) if planner_dispatches
+                                else LEAF_WORKER_NOTE)
             caps_block = ""
             if caps_text:
                 caps_block = (
@@ -28557,6 +28636,15 @@ class H(http.server.SimpleHTTPRequestHandler):
                 # for nested subagent dispatch (workspace-write blocks network).
                 spawn_args = (["exec", "--sandbox", "danger-full-access"]
                               + _codex_mcp_spawn_args(project_root=project_root) + _planner_model_args)
+                # The spec rides as developer instructions, the way Claude
+                # gets it as a system prompt, so the brief is the only user
+                # message and the spec keeps its authority over it.
+                instructions = full_prompt[:full_prompt.index("\n===== YOUR BRIEF =====\n")]
+                spawn_args += ["-c", "developer_instructions=" + _toml_basic_string(instructions)]
+                full_prompt = brief
+                if not planner_dispatches:
+                    # Codex's own subagents would bypass the leaf contract.
+                    spawn_args += ["-c", "features.multi_agent=false"]
             elif agent_id == "gemini":
                 # MCP via the managed system-defaults file and --prompt= via
                 # _spawn_runtime_process; only the base args + model here.
@@ -28585,6 +28673,12 @@ class H(http.server.SimpleHTTPRequestHandler):
         # delegated throwaway workers, not the main chat - exempt them from
         # the leaf-territory hard gate the same way node agents are.
         env["TH_SPAWN_KIND"] = "planner"
+        # What the agent's `tools:` line allows, for codex-gate.py: Claude
+        # Code enforces the line itself, codex needs the hook to.
+        from agent_catalog import can_dispatch, report_only
+        env["TH_PLANNER_TYPE"] = planner_type
+        env["TH_CAN_DISPATCH"] = "1" if can_dispatch(planner_md) else "0"
+        env["TH_REPORT_ONLY"] = "1" if report_only(planner_md) else "0"
         _apply_guard_env(env, _planner_context.get("guards"))
         argv = [bin_path, *spawn_args]
         if prompt_argv is not None:
