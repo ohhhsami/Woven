@@ -113708,6 +113708,30 @@ function WorkflowAgentBadgeLayer({ nodes, zoom, pan, wrapRef, camera, tetherHost
       grp.title = grp.members.length > 1 ? `An agent is working on these ${grp.members.length} nodes` : "An agent is working on this node";
     });
   }
+  // A chat thread whose turn has written nothing on the board (it still reads
+  // or thinks, or writes a folder no node shows, as a fork whose node was
+  // removed) has no node above. Its avatar stays on its own prototype's nodes,
+  // or, for a fork with no node, on the prototype it was forked from
+  // (`<slug>-fork-<stamp>`, the quick fork), so it is seen working, unless an
+  // avatar already holds them. No edit outline: these nodes are not being edited.
+  const placed = new Set(editing.map(r => r.id));
+  const protoNodes = (slug) => list.filter(n => n.kind === "prototype" && nodePrototype(n).trim() === slug);
+  for (const r of _wfRunPaths) {
+    const key = "run:" + r.runId;
+    if (!r.prototype || groups.has(key)) continue;
+    let home = protoNodes(r.prototype);
+    const forkOf = r.prototype.replace(/-fork-[a-z0-9]+$/, "");
+    if (!home.length && forkOf !== r.prototype) home = protoNodes(forkOf);
+    if (!home.length || home.some(n => placed.has(n.id))) continue;
+    const members = home.map(n => {
+      const size = workflowNodeDrawnSize(n);
+      return { nx: n.x || 0, ny: n.y || 0, w: size.w || 200, h: size.h || 200 };
+    });
+    home.forEach(n => placed.add(n.id));
+    const grp = { id: key, ...members[0], count: 0, writing: null, members,
+      title: members.length > 1 ? `An agent is working on these ${members.length} nodes` : "An agent is working on this node" };
+    groups.set(key, grp); liveEntries.push(grp);
+  }
   // What each avatar's thread does now (its animation, its subagents). An
   // avatar no thread accounts for takes the one live thread's, when the
   // project has exactly one and no avatar is that thread's own.
