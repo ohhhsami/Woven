@@ -52,6 +52,7 @@ import model_routing
 import model_policy
 import run_activity
 import run_jobs
+import run_plan
 import qa_verdicts
 import chat_images
 import mcp_routing
@@ -13262,6 +13263,8 @@ def _rehydrate_run_from_jsonl(run_id: str, project_root: str,
         for event in events:
             data = event.get("data") or {}
             run_jobs.reduce_job(state.jobs, data)
+            if data.get("type") == "plan" and not data.get("sidechain"):
+                run_plan.observe(state.plan, data, agent_id)
             if data.get("executionProfile"):
                 state.execution_profile = data["executionProfile"]
             if (data.get("type") == "status" and data.get("model") and state.execution_profile
@@ -13607,7 +13610,7 @@ class RunState:
                  # per turn boundary by _queue_drain_maybe, plus its re-entry
                  # guard. Daemon-owned so the queue drains whether or not the
                  # chat drawer is open.
-                 "msg_queue", "_queue_draining", "jobs", "execution_profile",
+                 "msg_queue", "_queue_draining", "jobs", "plan", "execution_profile",
                  # what the run does now (run_activity): the avatar's animation
                  "activity",
                  # Plan-mode split group this thread belongs to (see
@@ -13691,6 +13694,9 @@ class RunState:
         # Chosen default model (Settings > Agent model); set by _run_create.
         self.model = None
         self.jobs = {}
+        # The thread's step list, folded from whichever runtime runs it
+        # (run_plan.py); each change publishes one `plan` snapshot event.
+        self.plan = run_plan.new_state()
         self.execution_profile = None
         self.gate_pending = False
         self.gate_tail = ""
@@ -13823,6 +13829,7 @@ class RunState:
 
     def append(self, ev_type: str, data) -> None:
         derived = None
+        plan_ev = None
         acted = False
         with self.lock:
             if (ev_type == "agent" and isinstance(data, dict)
@@ -13831,6 +13838,7 @@ class RunState:
             if ev_type == "agent" and isinstance(data, dict) and not data.get("stale"):
                 derived = run_jobs.observe(self.jobs, data, self.agent_id)
                 run_jobs.reduce_job(self.jobs, data)
+                plan_ev = run_plan.observe(self.plan, data, self.agent_id)
                 # A job that ends takes its subagent off the avatar.
                 acted = run_activity.feed(self.activity, data) or (
                     data.get("type") == "job" and data.get("status") in run_jobs.TERMINAL)
@@ -13880,6 +13888,8 @@ class RunState:
             _run_activity_push(self)
         if derived:
             self.append("agent", derived)
+        if plan_ev:
+            self.append("agent", plan_ev)
         if ev_type == "agent" and isinstance(data, dict) and data.get("type") == "job" and data.get("status") in run_jobs.TERMINAL:
             _settle_run_jobs(self)
 

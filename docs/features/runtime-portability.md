@@ -119,6 +119,33 @@ Use a persistent transport for native background worker testing. Unknown jobs
 require investigation or an explicit stop; they are not silently cleared after
 a daemon restart.
 
+An agent can type a `<task-notification>` block into its own reply before the
+job has ended, which reads as a false "done". The chat never shows a typed one
+(`dropTypedTaskNotices` in `app.js`): a job's status comes only from its job
+events, shown in the chat strip's Agents tab.
+
+## Step list
+
+Each CLI keeps its own step list. `run_plan.py` folds it into one `plan` event
+that carries the whole list (`{id, subject, activeForm, status}`, status
+pending / in_progress / completed / cancelled). `RunState.append` publishes a
+new one only when the list changes. A subagent's own list (sidechain) is skipped.
+
+| Runtime | Source |
+|---|---|
+| Claude | `TaskCreate` / `TaskUpdate`; `TodoWrite` replaces the whole list |
+| Codex | app-server `turn/plan/updated` (`update_plan`), emitted by `CodexDriver` |
+| Gemini | `write_todos` in headless mode. The ACP driver gets no tool arguments and 0.64.0 sends no ACP `plan` update, so an ACP thread has no step list |
+| OpenCode | `todowrite`; on the server transport, `todo.updated` from `OpenCodeDriver` |
+
+The chat strip's Tasks tab shows the latest `plan` event (`extractRunTasks`).
+Threads recorded before these events fall back to folding Claude's Task calls.
+A cleared step is remembered by number and title, because codex and OpenCode
+number every new list from 1. The preamble hard rule "Your step list and
+background work" tells every runtime how to keep the list (whole plan with the
+first tool call, one step in progress) and never to claim a background job done
+before its result arrives.
+
 ## Agent contract on CLIs without Task
 
 Claude Code enforces each agent's `tools:` line and the harness hooks itself.

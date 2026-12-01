@@ -155,6 +155,7 @@ SECTIONS = {
     "## The user's taste board": "direction",
     "## Never use em dashes": ALWAYS,
     "## The user's hand edits on a page": ALWAYS,
+    "## Your step list and background work": ALWAYS,
     "## Explain in ASD-STE100 Simplified Technical English": ALWAYS,
     "## Product voice, never builder voice": ALWAYS,
     "## Exa web search": "web",

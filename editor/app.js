@@ -15721,7 +15721,18 @@ function extractRunOrchestrators(subagents, index, live) {
   });
 }
 
+/* The thread's step list. The daemon folds every runtime's own list (Claude
+   TaskCreate/TaskUpdate or TodoWrite, codex update_plan, Gemini write_todos,
+   OpenCode todowrite) into `plan` snapshot events (editor/run_plan.py); the
+   latest one is the plan. Threads recorded before those events existed fall
+   back to folding Claude's Task calls here. */
 function extractRunTasks(events) {
+  for (let i = (events || []).length - 1; i >= 0; i--) {
+    const d = events[i]?.event === "agent" ? events[i].data : null;
+    if (d?.type === "plan" && !d.sidechain && Array.isArray(d.items)) {
+      return d.items.filter(t => t && t.status !== "deleted");
+    }
+  }
   const resultById = new Map();
   for (const ev of events || []) {
     const d = ev?.data;
@@ -15742,7 +15753,7 @@ function extractRunTasks(events) {
   for (const ev of events || []) {
     if (ev?.event !== "agent") continue;
     const d = ev.data;
-    if (d?.type !== "tool_use") continue;
+    if (d?.type !== "tool_use" || d.sidechain) continue;
     if (d.name === "TaskCreate") {
       seq += 1;
       const inp = d.input || {};
@@ -15762,6 +15773,10 @@ function extractRunTasks(events) {
   // Drop tasks the agent deleted outright - they were created in error.
   return order.map(id => byId.get(id)).filter(t => t.status !== "deleted");
 }
+
+/* A cleared step is remembered by number AND title: codex and OpenCode number
+   every new list from 1, so a number alone would hide the next plan's step. */
+function taskClearKey(t) { return `${t.id}:${t.subject || ""}`; }
 
 /* Persona critiques in a run's events, oldest first. The daemon re-announces
    a critique on every stage change (editor/personas.py _update), so the
@@ -20046,59 +20061,20 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
     } catch { setClearedTaskIds(new Set()); }
   }, [clearedTasksKey]);
 
-  // Companion to activeAgents: the harness Task list (TaskCreate / TaskUpdate).
-  // Unlike subagents, a task carries a persistent status across the whole turn,
-  // so we surface tasks whenever ANY exist - not just while streaming. The id
-  // comes back in the TaskCreate result ("Task #N created…"); fall back to
-  // creation order (which mirrors the harness's sequential numbering) when the
-  // result hasn't landed yet. TaskUpdate({taskId,status}) patches status.
-  // Tasks the user already cleared are filtered out (see clearedTaskIds).
-  const tasks = useMemo(() => {
-    const resultById = new Map();
-    for (const ev of events) {
-      const d = ev?.data;
-      if (ev?.event === "agent" && d?.type === "tool_result" && d.toolUseId) {
-        resultById.set(d.toolUseId, d);
-      }
-    }
-    const resultText = (r) => {
-      if (!r) return "";
-      const c = r.content;
-      if (typeof c === "string") return c;
-      if (Array.isArray(c)) return c.map(p => typeof p === "string" ? p : (p?.text || "")).join(" ");
-      return "";
-    };
-    const byId = new Map();
-    const order = [];
-    let seq = 0;
-    for (const ev of events) {
-      if (ev?.event !== "agent") continue;
-      const d = ev.data;
-      if (d?.type !== "tool_use") continue;
-      if (d.name === "TaskCreate") {
-        seq += 1;
-        const inp = d.input || {};
-        const m = resultText(resultById.get(d.id)).match(/Task #(\d+)/);
-        const id = m ? m[1] : String(seq);
-        const t = { id, subject: inp.subject || inp.description || "Task",
-                    activeForm: inp.activeForm || "", status: "pending", seq };
-        if (!byId.has(id)) order.push(id);
-        byId.set(id, t);
-      } else if (d.name === "TaskUpdate") {
-        const inp = d.input || {};
-        const id = inp.taskId != null ? String(inp.taskId) : null;
-        if (id && byId.has(id) && inp.status) byId.get(id).status = inp.status;
-      }
-    }
-    return order.map(id => byId.get(id)).filter(t => !clearedTaskIds.has(t.id));
-  }, [events, clearedTaskIds]);
+  // Companion to activeAgents: the thread's step list, from any runtime
+  // (extractRunTasks). Unlike subagents, a step keeps its status across the
+  // whole turn, so the strip shows the list whenever one exists, not just
+  // while streaming. Steps the user already cleared are filtered out.
+  const tasks = useMemo(
+    () => extractRunTasks(events).filter(t => !clearedTaskIds.has(taskClearKey(t))),
+    [events, clearedTaskIds]);
 
   // Close → archive the COMPLETED tasks durably (workflow/tasks-archive.jsonl,
   // for the user to collate later) and add them to the cleared set so they
   // drop off the strip on reopen. Pending / in-progress tasks are left alone.
   // The archive POST is fire-and-forget; the local clear happens regardless.
   const handleClose = useCallback(() => {
-    const done = tasks.filter(t => t.status === "completed" && !clearedTaskIds.has(t.id));
+    const done = tasks.filter(t => t.status === "completed" && !clearedTaskIds.has(taskClearKey(t)));
     if (done.length && clearedTasksKey) {
       fetch(apiUrl("/__tasks/archive"), {
         method: "POST",
@@ -20112,7 +20088,7 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
         }),
       }).catch(() => {});
       const next = new Set(clearedTaskIds);
-      done.forEach(t => next.add(t.id));
+      done.forEach(t => next.add(taskClearKey(t)));
       setClearedTaskIds(next);
       try { localStorage.setItem(clearedTasksKey, JSON.stringify([...next])); } catch {}
     }
@@ -25192,7 +25168,23 @@ function buildBlocks(events) {
       key: `unk-prog-${latestUnknownIdx}`,
     });
   }
-  return blocks;
+  return dropTypedTaskNotices(blocks);
+}
+
+/* A runtime reports a finished background job by sending a <task-notification>
+   block INTO the thread as an input. An agent sometimes types one into its own
+   reply before the job has ended, which reads as a false "done". The real
+   status lives on the job events (run_jobs.py, the Agents tab), so a typed
+   copy is never shown; an unclosed one mid-stream is cut to the end too. */
+const TYPED_TASK_NOTICE_RX = /<task-notification>[\s\S]*?(?:<\/task-notification>|$)/g;
+function dropTypedTaskNotices(blocks) {
+  let dropped = false;
+  for (const bl of blocks) {
+    if (bl.kind !== "text" || !bl.text || !bl.text.includes("<task-notification")) continue;
+    bl.text = bl.text.replace(TYPED_TASK_NOTICE_RX, "").replace(/\n{3,}/g, "\n\n");
+    dropped = true;
+  }
+  return dropped ? blocks.filter(bl => bl.kind !== "text" || bl.text.trim()) : blocks;
 }
 
 /* ────────── Markdown - hand-rolled, htm-flavoured ──────────
@@ -26681,7 +26673,9 @@ function TodoWriteCard({ toolUse }) {
         ${todos.map((t, i) => {
           const st = t.status || "pending";
           const mark = st === "completed" ? "✓" : st === "in_progress" ? "▸" : "○";
-          const label = st === "in_progress" ? (t.activeForm || t.content) : t.content;
+          // Claude names a step `content`, Gemini `description`.
+          const text = t.content || t.description;
+          const label = st === "in_progress" ? (t.activeForm || text) : text;
           return html`<li className="todo-item" data-status=${st} key=${i}>
             <span className="todo-mark" data-status=${st}>${mark}</span>
             <span className="todo-text">${label || ""}</span>
@@ -28860,7 +28854,7 @@ function ToolCard({ block, runId, answers, onAnswered }) {
       onAnswered=${onAnswered}
     />`;
   }
-  if (name === "TodoWrite")  return html`<${TodoWriteCard}  toolUse=${toolUse} toolResult=${toolResult}/>`;
+  if (name === "TodoWrite" || name === "todowrite")  return html`<${TodoWriteCard}  toolUse=${toolUse} toolResult=${toolResult}/>`;
   if (name === "Write")      return html`<${WriteCard}      toolUse=${toolUse} toolResult=${toolResult}/>`;
   if (name === "Edit")       return html`<${EditCard}       toolUse=${toolUse} toolResult=${toolResult}/>`;
   if (name === "MultiEdit")  return html`<${MultiEditCard}  toolUse=${toolUse} toolResult=${toolResult}/>`;
@@ -111660,7 +111654,7 @@ function workflowNodeIsWorking(n, chatBusy, activeProto, workingPaths) {
    poll (all runtimes, and the catch-up after a reconnect). Both publish
    here; the avatar layer redraws on the event. */
 let _wfWriting = [];
-let _wfRunPaths = [];   // per live run of this project: { runId, paths } it has written
+let _wfRunPaths = [];   // per live run of this project: { runId, paths, prototype } (paths it has written)
 function wfWritingEntry(runId, w) {
   if (!runId || !w || !w.path || !Array.isArray(w.tags) || (!w.tags.length && !w.partial)) return null;
   const n = typeof w.n === "number" ? w.n : w.tags.length;
@@ -112200,7 +112194,9 @@ function useWorkflowWorkingPaths(onTurnEnd, inPreview) {
           // daemon sends no turnTouchedPaths.
           const now = (Array.isArray(run.turnTouchedPaths) ? run.turnTouchedPaths : (run.touchedPaths || [])).filter(Boolean);
           for (const p of now) set.add(p);
-          if (run.runId) runPaths.push({ runId: run.runId, paths: now });
+          // A chat thread names its prototype: its avatar's home while the
+          // turn has written nothing that is on the board.
+          if (run.runId) runPaths.push({ runId: run.runId, paths: now, prototype: run.kind === "freeform" ? String(run.prototype || "") : "" });
           if (run.runId) acts.set(run.runId, { kind: (run.activity && run.activity.kind) || "", subs: (run.activity && Array.isArray(run.activity.subs)) ? run.activity.subs : [] });
           const w = run.writing;
           const one = wfWritingEntry(run.runId, w);

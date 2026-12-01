@@ -16,6 +16,8 @@ import urllib.parse
 import urllib.request
 import uuid
 
+import run_plan
+
 
 class EventStream:
     def __init__(self):
@@ -247,6 +249,9 @@ class CodexDriver(ProcessDriver):
             self.emit({"type": "status", "label": "done" if ok else "error", "isError": not ok,
                 "result": (getattr(self, "last_message", "") or None) if ok else turn.get("error"),
                 "turnId": turn.get("id")})
+        elif method == "turn/plan/updated":
+            # update_plan: the whole list every call (run_plan.py).
+            self.emit(run_plan.event("codex", run_plan.from_codex(params.get("plan")), params.get("explanation")))
         elif method == "item/agentMessage/delta":
             self.streamed.add(params.get("itemId"))
             self.emit({"type": "text_delta", "delta": params.get("delta", "")})
@@ -404,7 +409,10 @@ class OpenCodeDriver(ProcessDriver):
                 "status": "running", "description": info.get("title"), "required": True, "background": True})
         if sid != self.session_id and sid not in self.children:
             return
-        if kind == "message.updated":
+        if kind == "todo.updated" and sid == self.session_id:
+            # The todowrite list as the server stores it (run_plan.py).
+            self.emit(run_plan.event("opencode", run_plan.from_todos(data.get("todos"))))
+        elif kind == "message.updated":
             self.message_roles[info.get("id")] = info.get("role")
         elif kind == "permission.asked":
             def answer():
