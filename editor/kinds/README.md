@@ -168,7 +168,7 @@ Each asset node carries (as GET `/__workflow` serves it; `versions[]` + `activeV
 - `consumedVersions` (version-level) - non-asset upstream lineage as `{nodeId: {outputHash}}`.
 - `consumedSubVersions` (composition-level) - asset upstream lineage as `{nodeId: versionId}`.
 
-The daemon snapshots an asset's files into `workflow/runs/<nodeId>/<vid>/` after every successful upstream producer run. View dirs are materialised into `workflow/views/<nodeId>/<vid>/<compId>/` via hardlinks (copy fallback) so iframes can load a per-composition tree without rewriting HTML. The live `source/` tree always mirrors the active version + active composition.
+The daemon snapshots an asset's files into `workflow/runs/<nodeId>/<vid>/` after every successful upstream producer run: changed files are copied, and a file unchanged since the previous version is a hardlink to that version's copy. The folders of a node deleted from the canvas are swept after a grace period (`docs/features/asset-versioning.md` §4.3). View dirs are materialised into `workflow/views/<nodeId>/<vid>/<compId>/` via hardlinks (copy fallback) so iframes can load a per-composition tree without rewriting HTML. The live `source/` tree always mirrors the active version + active composition.
 
 Endpoint contract: see `docs/features/asset-versioning.md §7.2` for the complete list. Pattern is `/__workflow/node/<id>/version/<vid>/<action>` and `/__workflow/node/<id>/version/<vid>/composition/<cid>/<action>`.
 

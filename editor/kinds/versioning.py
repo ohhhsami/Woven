@@ -16,7 +16,10 @@ Storage layout per project:
   workflow/runs/<nodeId>/<versionId>/
       meta.json
       thumb.png
-      <files…>                              ← this asset's own files only
+      <files…>                              ← this asset's own files only;
+                                             a file unchanged since the
+                                             previous version is a hardlink
+                                             to that version's copy
       compositions/<compositionId>/
           meta.json
           thumb.png
@@ -515,6 +518,95 @@ def copy_tree_into(src_dir: str, dst_dir: str, *, use_link: bool = True) -> int:
     return n
 
 
+# ── Snapshot storage: copy what changed, share what did not ────────────────
+# A version dir holds the node's whole file scope, but most of a scope does
+# not change between two versions (a prototype's images, fonts, vendored
+# scripts). A file whose bytes equal the same path in an earlier version of
+# the same node is stored as a hardlink to that earlier snapshot file; only a
+# changed or new file is copied from the live tree.
+#
+# This keeps snapshots immutable. A link to the LIVE file would not: an
+# in-place write (`open(p, "w")` truncates and rewrites the same inode) would
+# rewrite the snapshot with it. A link to another SNAPSHOT file is safe,
+# because nothing writes to a snapshot file after it is stored: revert copies
+# out of it, views link to it, eviction unlinks it. Removing one version dir
+# only drops that dir's links; every other version keeps the bytes.
+
+# Names the daemon writes into a version dir after the snapshot is stored
+# (the thumb upload rewrites thumb.png in place). A scope file that lands on
+# one of them is always copied, so that write can never reach another version
+# through a shared inode.
+_SNAPSHOT_RESERVED_NAMES = ("meta.json", "thumb.png")
+_SNAPSHOT_RESERVED_DIRS = ("compositions",)
+
+
+def _files_equal(a: str, b: str, chunk: int = 1 << 20) -> bool:
+    """True when both files hold the same bytes. Always reads the content:
+    size and mtime alone can match across an in-place rewrite."""
+    try:
+        if os.path.getsize(a) != os.path.getsize(b):
+            return False
+        with open(a, "rb") as fa, open(b, "rb") as fb:
+            while True:
+                ba = fa.read(chunk)
+                if ba != fb.read(chunk):
+                    return False
+                if not ba:
+                    return True
+    except OSError:
+        return False
+
+
+def _snapshot_base_dirs(project_root: str, node: Dict[str, Any]) -> List[str]:
+    """Snapshot dirs a new version of `node` may share unchanged files with:
+    the active version first (the one the live tree was last in sync with,
+    which after a revert is not the newest), then the newest."""
+    node_id = node.get("id")
+    ids: List[str] = []
+    versions = [v for v in (node.get("versions") or [])
+                if isinstance(v, dict) and isinstance(v.get("id"), str) and v.get("id")]
+    active = node.get("activeVersionId")
+    if isinstance(active, str) and any(v["id"] == active for v in versions):
+        ids.append(active)
+    if versions and versions[-1]["id"] not in ids:
+        ids.append(versions[-1]["id"])
+    out = []
+    for vid in ids:
+        d = runs_dir(project_root, node_id, vid)
+        if os.path.isdir(d):
+            out.append(d)
+    return out
+
+
+def _store_snapshot_file(src: str, dst: str, rel_in_version: str,
+                         base_dirs: Iterable[str]) -> str:
+    """Store the live file `src` at `dst` inside a new version dir. Returns
+    'link' when it now shares an inode with an earlier snapshot of the same
+    bytes, 'copy' when it is a fresh copy of the live file."""
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    # Never write through an existing entry: it may already be a link into
+    # another version (a file listed twice), and copy2 rewrites in place.
+    if os.path.lexists(dst):
+        os.remove(dst)
+    parts = rel_in_version.replace(os.sep, "/").split("/")
+    shareable = not (rel_in_version in _SNAPSHOT_RESERVED_NAMES
+                     or parts[0] in _SNAPSHOT_RESERVED_DIRS)
+    if shareable:
+        for base in base_dirs:
+            prev = os.path.join(base, rel_in_version)
+            if os.path.islink(prev) or not os.path.isfile(prev):
+                continue
+            if not _files_equal(src, prev):
+                continue
+            try:
+                os.link(prev, dst)
+                return "link"
+            except (OSError, NotImplementedError):
+                break  # no hardlinks here (or the link count is full): copy
+    shutil.copy2(src, dst)
+    return "copy"
+
+
 # ── Snapshot ───────────────────────────────────────────────────────────────
 
 def snapshot_asset(project_root: str, node: Dict[str, Any], *,
@@ -595,15 +687,17 @@ def snapshot_asset(project_root: str, node: Dict[str, Any], *,
     os.makedirs(snap_dir, exist_ok=True)
     snap_files: List[Dict[str, str]] = []
     canonical_paths: List[str] = []
-    # Snapshots must be IMMUTABLE - use full copies, never hardlinks, so an
-    # in-place write to the source file (e.g. `open(p, "w")` truncates and
-    # rewrites the same inode) cannot mutate the snapshot. View dirs are
-    # safe to hardlink because they derive from snapshots, which are copies.
+    # Snapshots must be IMMUTABLE - never a hardlink to the live file, so an
+    # in-place write to it (e.g. `open(p, "w")` truncates and rewrites the
+    # same inode) cannot mutate the snapshot. A file unchanged since an
+    # earlier version links to THAT snapshot's copy instead of being copied
+    # again (see _store_snapshot_file). View dirs are safe to hardlink for
+    # the same reason: they derive from snapshot files, which nothing writes.
+    base_dirs = _snapshot_base_dirs(project_root, node)
     for rel, src in abs_files:
         rel_in_version = in_version_path(rel)
         dst = os.path.join(snap_dir, rel_in_version)
-        os.makedirs(os.path.dirname(dst), exist_ok=True)
-        shutil.copy2(src, dst)
+        _store_snapshot_file(src, dst, rel_in_version, base_dirs)
         snap_files.append({"path": rel_in_version, "canonical": rel})
         canonical_paths.append(rel)
 
@@ -862,6 +956,223 @@ def _purge_composition_dirs(project_root: str, node_id: str,
                   ignore_errors=True)
     shutil.rmtree(view_dir(project_root, node_id, version_id, composition_id),
                   ignore_errors=True)
+
+
+# ── Orphan sweep: history of nodes that are gone ───────────────────────────
+# The caps above only fire when a node takes a new snapshot, so the folders
+# of a node that was deleted from the canvas would stay on disk for ever.
+# sweep_orphan_history() removes workflow/runs/<id>/ and workflow/views/<id>/
+# when no canvas document owns <id> any more.
+#
+# Who owns an id (history_owner_ids):
+#   - every node in workflow/workflow.json, at any depth (a node that embeds
+#     a captured subgraph keeps its inner ids);
+#   - every node on a scratchpad board (workflow/scratch/*.json).
+# Parallel branches are separate worktrees with their own workflow/runs/, so
+# each one sweeps against its own canvas.
+#
+# The rule is one day. Undo (or a git rollback) can bring a deleted node
+# back, so nothing is removed when the node goes. An unowned folder is first
+# written to a ledger (workflow/runs/.orphans.json) with the time a sweep
+# first saw it unowned, and removed only when it is still unowned
+# ORPHAN_GRACE_SEC later. A node that comes back inside the day leaves the
+# ledger and keeps everything; one restored later comes back with its files
+# but starts a new history.
+#
+# The clock is that ledger time, not the folder's mtime: mtime says when the
+# node last took a snapshot, so a node that sat idle for a week and was
+# deleted a minute ago would look a week gone.
+#
+# Pins do not keep a deleted node's folder. A pin exempts a version from the
+# per-node cap; with the node gone no picker or endpoint can reach it.
+#
+# Removal is rename-then-delete: the folder moves into <root>/.trash/ (one
+# rename, done under the caller's workflow lock) and purge_orphan_trash()
+# deletes it afterwards, so a long delete never holds the lock.
+
+ORPHAN_GRACE_SEC = 24 * 3600
+ORPHAN_LEDGER_FILENAME = ".orphans.json"
+ORPHAN_TRASH_DIRNAME = ".trash"
+SCRATCH_DIRNAME = "scratch"
+
+
+def _read_json(path: str) -> Any:
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def _collect_node_ids(doc: Any, out: set) -> None:
+    """Add the id of every node in every `nodes` list of `doc`, at any depth."""
+    stack = [doc]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, dict):
+            nodes = cur.get("nodes")
+            if isinstance(nodes, list):
+                for n in nodes:
+                    nid = n.get("id") if isinstance(n, dict) else None
+                    if isinstance(nid, str) and nid:
+                        out.add(nid)
+            stack.extend(v for v in cur.values() if isinstance(v, (dict, list)))
+        elif isinstance(cur, list):
+            stack.extend(v for v in cur if isinstance(v, (dict, list)))
+
+
+def history_owner_ids(project_root: str) -> Optional[set]:
+    """Every id that may own a folder under workflow/runs/ or workflow/views/:
+    the nodes on the main canvas and on every scratchpad board. None when
+    workflow.json is missing or will not parse (mid-write, merge conflict):
+    nothing can be called an orphan then."""
+    wf_dir = os.path.join(project_root, WORKFLOW_DIRNAME)
+    doc = _read_json(os.path.join(wf_dir, "workflow.json"))
+    if not isinstance(doc, dict):
+        return None
+    owners: set = set()
+    _collect_node_ids(doc, owners)
+    scratch = os.path.join(wf_dir, SCRATCH_DIRNAME)
+    try:
+        names = os.listdir(scratch)
+    except OSError:
+        names = []
+    for name in names:
+        if name.endswith(".json"):
+            _collect_node_ids(_read_json(os.path.join(scratch, name)), owners)
+    return owners
+
+
+def _history_roots(project_root: str) -> List[str]:
+    wf_dir = os.path.join(project_root, WORKFLOW_DIRNAME)
+    return [os.path.join(wf_dir, RUNS_DIRNAME), os.path.join(wf_dir, VIEWS_DIRNAME)]
+
+
+def _history_folder_ids(project_root: str) -> set:
+    """Names of the per-node folders under workflow/runs/ and workflow/views/.
+    Dot-names (the ledger, the trash) and plain files are not node folders."""
+    ids: set = set()
+    for root in _history_roots(project_root):
+        try:
+            with os.scandir(root) as it:
+                for entry in it:
+                    if entry.name.startswith("."):
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        ids.add(entry.name)
+        except OSError:
+            continue
+    return ids
+
+
+def _orphan_ledger_path(project_root: str) -> str:
+    return os.path.join(runs_dir(project_root), ORPHAN_LEDGER_FILENAME)
+
+
+def _load_orphan_ledger(project_root: str) -> Dict[str, float]:
+    data = _read_json(_orphan_ledger_path(project_root))
+    seen = data.get("firstSeen") if isinstance(data, dict) else None
+    out: Dict[str, float] = {}
+    if isinstance(seen, dict):
+        for k, v in seen.items():
+            if isinstance(k, str) and isinstance(v, (int, float)) and not isinstance(v, bool):
+                out[k] = float(v)
+    return out
+
+
+def _save_orphan_ledger(project_root: str, ledger: Dict[str, float]) -> None:
+    path = _orphan_ledger_path(project_root)
+    if not ledger:
+        try: os.remove(path)
+        except OSError: pass
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.{secrets.token_hex(4)}.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"firstSeen": ledger}, f, indent=2, sort_keys=True)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            try: os.remove(tmp)
+            except OSError: pass
+
+
+def purge_orphan_trash(project_root: str) -> int:
+    """Delete whatever sweep_orphan_history() moved into the trash dirs (and
+    anything an interrupted purge left there). Returns the folder count.
+    Needs no lock: nothing reads the trash."""
+    n = 0
+    for root in _history_roots(project_root):
+        trash = os.path.join(root, ORPHAN_TRASH_DIRNAME)
+        try:
+            names = os.listdir(trash)
+        except OSError:
+            continue
+        for name in names:
+            p = os.path.join(trash, name)
+            if os.path.isdir(p) and not os.path.islink(p):
+                shutil.rmtree(p, ignore_errors=True)
+            else:
+                try: os.remove(p)
+                except OSError: pass
+            n += 1
+        try: os.rmdir(trash)
+        except OSError: pass
+    return n
+
+
+def sweep_orphan_history(project_root: str, *,
+                         grace_sec: float = ORPHAN_GRACE_SEC,
+                         now: Optional[float] = None,
+                         purge: bool = True) -> Dict[str, Any]:
+    """Remove the workflow/runs/ and workflow/views/ folders of nodes that
+    no canvas document owns and that have been unowned for `grace_sec`.
+
+    Returns {"skipped": reason or None, "pending": [ids waiting out the
+    grace period], "removed": [ids whose folders went]}. With purge=False
+    the removed folders are only moved into the trash dirs; the caller runs
+    purge_orphan_trash() afterwards (the daemon does, off the workflow lock).
+    Idempotent, and safe to call on a project that has no history at all.
+    """
+    result: Dict[str, Any] = {"skipped": None, "pending": [], "removed": []}
+    owners = history_owner_ids(project_root)
+    if owners is None:
+        result["skipped"] = "workflow-unreadable"
+        return result
+    ledger = _load_orphan_ledger(project_root)
+    unowned = _history_folder_ids(project_root) - owners
+    ts = time.time() if now is None else float(now)
+    next_ledger: Dict[str, float] = {}
+    for nid in sorted(unowned):
+        first_seen = ledger.get(nid)
+        if first_seen is None or first_seen > ts:
+            first_seen = ts   # new orphan (or a clock that went backwards)
+        if ts - first_seen < grace_sec:
+            next_ledger[nid] = first_seen
+            result["pending"].append(nid)
+            continue
+        moved_all = True
+        for root in _history_roots(project_root):
+            src = os.path.join(root, nid)
+            if not os.path.isdir(src) or os.path.islink(src):
+                continue
+            trash = os.path.join(root, ORPHAN_TRASH_DIRNAME)
+            try:
+                os.makedirs(trash, exist_ok=True)
+                os.rename(src, os.path.join(trash, f"{nid}.{secrets.token_hex(4)}"))
+            except OSError:
+                moved_all = False
+        if moved_all:
+            result["removed"].append(nid)
+        else:
+            next_ledger[nid] = first_seen   # retry on the next sweep
+            result["pending"].append(nid)
+    if next_ledger != ledger:
+        _save_orphan_ledger(project_root, next_ledger)
+    if purge:
+        purge_orphan_trash(project_root)
+    return result
 
 
 # ── Migration ──────────────────────────────────────────────────────────────

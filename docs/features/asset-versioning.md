@@ -136,12 +136,13 @@ project-root/
 ├── workflow/
 │   ├── workflow.json                       ← durable graph only, no versions[] / activeVersionId
 │   ├── runs/                               ← version archive (gitignored)
+│   │   ├── .orphans.json                   ← orphan ledger, only while a deleted node waits out its grace period (§4.3)
 │   │   └── <nodeId>/
 │   │       ├── index.json                  ← the node's version index: { versions, activeVersionId }
 │   │       ├── <versionId>/
 │   │       │   ├── meta.json               ← copy of versions[] entry
 │   │       │   ├── thumb.png
-│   │       │   ├── index.html
+│   │       │   ├── index.html              ← copied when changed, else a hardlink to the previous version's file (§4.2)
 │   │       │   ├── styles.css
 │   │       │   ├── app.js
 │   │       │   └── compositions/
@@ -163,20 +164,57 @@ Earlier sketch proposed canonical files under `workflow/runs/<nodeId>/<activeVer
 The dual-path model:
 
 - **Subagents keep writing to canonical paths** (`source/_pages/page_1/...`) - no subagent surgery required.
-- **Daemon snapshots after each successful run** by copying the just-written files into `workflow/runs/<nodeId>/<newVid>/`.
+- **Daemon snapshots after each successful run** by storing the node's files in `workflow/runs/<nodeId>/<newVid>/` (see "What a snapshot stores" below).
 - **Revert** copies a `workflow/runs/<nodeId>/<vid>/` tree back over `source/<canonical paths>`.
 - **Cross-asset references stay relative** under `source/` and never break.
 
 Trade-off: the live tree is always exactly the union of active versions, never an arbitrary mix. That matches the user's "default shows only the latest" intent.
 
+**What a snapshot stores.** Every version dir holds the node's whole file scope (for a prototype node that is all of `source/`), so any version can be reverted to or served on its own. It does not pay for the whole scope each time:
+
+- A file whose bytes equal the same path in an earlier version of the same node is stored as a **hardlink to that earlier snapshot file**. The earlier versions tried are the active one (what the live tree was last in sync with, which after a revert is not the newest), then the newest. The comparison reads the content; size and mtime are not trusted.
+- A file that changed, or is new, is **copied** from the live tree.
+- A snapshot entry is **never a hardlink to the live file**. An in-place write to the live file rewrites the same inode and would rewrite the snapshot with it. Snapshot files are safe to share with each other because nothing writes to one after it is stored: revert copies out of it, views link to it, eviction unlinks it.
+- Files the daemon itself writes into a version dir later (`meta.json`, `thumb.png`, `compositions/`) are never shared.
+- Where hardlinks are not available the file is copied, as before.
+
+So a version costs the bytes that changed since the previous one. A 290-file scope of 10 MB that takes 20 versions with one small edit each uses 11 MB, where 20 full copies used 205 MB. Removing a version dir (eviction, manual delete, the orphan sweep) only drops that dir's links; every other version that shares a file keeps it.
+
 ### 4.3 Eviction
 
-Two independent caps:
+Two independent caps, and one sweep for nodes that are gone.
+
+**Caps (per live node):**
 
 - **Versions cap: 20 unpinned per node** (overridable per-id). Eviction at end of successful snapshot: if `unpinned > 20`, delete oldest unpinned `versions[]` entries and their `workflow/runs/<nodeId>/<vid>/` dirs (which cascades to all their compositions).
 - **Compositions cap: 50 unpinned per parent version** (overridable per-id). Eviction at end of composition save: if `unpinned > 50`, delete oldest unpinned `compositions[]` entries and their materialised `workflow/views/<nodeId>/<vid>/<compId>/` trees.
 
 Active version + active composition are never evicted, regardless of pin state.
+
+**Orphan sweep (deleted nodes).** The caps only fire when a node takes a new snapshot, so they never reach a node that was deleted from the canvas. `sweep_orphan_history` (`kinds/versioning.py`) removes `workflow/runs/<id>/` and `workflow/views/<id>/` when nothing owns `<id>` any more.
+
+An id is owned when it is the id of:
+
+- a node in `workflow/workflow.json`, at any depth (a node that embeds a captured subgraph keeps its inner ids);
+- a node on a scratchpad board (`workflow/scratch/*.json`).
+
+Parallel branches are separate worktrees with their own `workflow/runs/`, so each sweeps against its own canvas. Draft pages and per-prototype folders are files, not canvas documents, and own nothing here.
+
+The rule is **one day**. Undo (or a git rollback or discard) can bring a deleted node back, so nothing is removed when the node goes:
+
+- The first time a sweep sees a folder unowned, its id and the time go into the ledger `workflow/runs/.orphans.json`. Nothing is removed.
+- The folder is removed when it is still unowned **24 hours** later (`ORPHAN_GRACE_SEC`).
+- A node that comes back inside the day (undo, rollback, an agent that dropped it from `workflow.json` for a moment) leaves the ledger and keeps its whole history. If it is deleted again, the clock starts again.
+- A node restored after its folders went comes back with its files and starts a new history (§7.3 synthesizes `v0`). The undo ring does not extend the day.
+- When `workflow.json` is missing or will not parse (mid-write, merge conflict), the sweep does nothing.
+
+The clock is the ledger time, which is when the node was found gone, not the folder's mtime. The mtime is when the node last took a snapshot: a node that sat idle for a week and was deleted a minute ago would look a week gone.
+
+**Pinned versions of a deleted node are removed with it.** A pin exempts a version from the per-node cap; it does not keep a node's history after the node is gone, because no picker or endpoint can reach it then. Undo inside the day is the way back.
+
+When it runs: GET `/__workflow` starts one background sweep per project, at most every 10 minutes. So a project is swept on its first canvas load after the daemon starts, which is also what reclaims folders orphaned before the sweep existed: that first pass records them, and the first pass 24 hours or more later removes them. The sweep decides under the workflow lock and removes by renaming the folder into `workflow/runs/.trash/` (and `workflow/views/.trash/`); the delete itself runs after the lock is released, so a canvas load or save never waits on it. Anything left in a trash dir by an interrupted delete goes on the next sweep.
+
+A view of a live node that mounts a sub-asset keeps working after the sub-asset's folder is swept: the view holds its own hardlink to the file. Rebuilding that composition later follows the "sub-asset upstream node deleted" case in §10.
 
 ### 4.4 View materialisation
 
@@ -301,7 +339,7 @@ Two-pane layout: versions on the left, compositions on the right.
 - After successful run (status flips to `done`):
   - Allocate `vid = ulid()`.
   - List files the subagent wrote (use MANIFEST.json if present, else scan `outputsRoot`).
-  - Copy them to `workflow/runs/<nodeId>/<vid>/`.
+  - Store them in `workflow/runs/<nodeId>/<vid>/`: changed files copied, unchanged files hardlinked to the previous version's snapshot (§4.2).
   - Append new version entry to `node.versions[]` with the captured `consumedVersions`.
   - Allocate `compId = ulid()`; create `compositions[0]` with the captured `consumedSubVersions`; set `activeCompositionId = compId`.
   - Materialise `workflow/views/<nodeId>/<vid>/<compId>/` (hardlink fallback to copy).
@@ -413,7 +451,8 @@ This is additive - existing subagents keep working until updated; the fallback h
 - **Failed runs** - no version or composition created; failed canonical files remain in `source/` (user can see what failed). Next successful run creates the next version.
 - **Subagent writes outside declared scope** - fallback scan picks up declared `outputsRoot`; out-of-scope writes are not versioned (warning logged).
 - **Branch then immediately re-run source** - sibling is unaffected; lineage on sibling's `branchedFrom` still points at the (now non-active) source version.
-- **Delete the source node of a branch** - sibling's `branchedFrom` becomes a dangling reference. Show muted "(source deleted)" in the picker; functionality unaffected.
+- **Delete the source node of a branch** - sibling's `branchedFrom` becomes a dangling reference. Show muted "(source deleted)" in the picker; functionality unaffected. The sibling's version files are its own copies, so the orphan sweep of the source (§4.3) does not touch them.
+- **Delete a node, then undo** - inside a day the node's `workflow/runs/` and `workflow/views/` folders are still there (§4.3), so its versions, labels and pins come back with it. Later, the node comes back with its files and a new `v0`.
 - **Revert active version / switch active composition** - no-op; UI grays out the action.
 - **Pin all 20 versions** - eviction throws; new run still succeeds but emits a warning chip on the node "history full, unpin some versions". Same for 50-composition cap.
 - **Pinned version's file deleted out-of-band** - daemon detects on revert; surfaces error toast.

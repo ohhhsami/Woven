@@ -11469,6 +11469,55 @@ def _workflow_lock_timeout(project_id: str, timeout_sec: float = 2.0):
         lk.release()
 
 
+# Asset-versioning orphan sweep (docs/features/asset-versioning.md §4.3).
+# A node deleted from the canvas leaves workflow/runs/<id>/ and
+# workflow/views/<id>/ behind; kinds.versioning.sweep_orphan_history removes
+# them once they have been unowned for its grace period. Kicked from GET
+# /__workflow, so every project is swept on its first canvas load after the
+# daemon starts (which is what reclaims orphans from before the sweep
+# existed) and then at most once per interval while the canvas is in use.
+# The sweep decides and renames under the workflow lock; the delete itself
+# runs after the lock is released, on this background thread, so neither a
+# canvas load nor a save ever waits on it.
+_VERSION_SWEEP_INTERVAL_S = 600
+_VERSION_SWEEP_LAST: dict = {}     # {abs project_root: time.monotonic() of the last kick}
+_VERSION_SWEEP_GUARD = threading.Lock()
+
+def _version_sweep_run(project_root: str) -> None:
+    try:
+        from kinds.versioning import sweep_orphan_history, purge_orphan_trash
+        try:
+            with _workflow_lock_timeout(os.path.basename(project_root.rstrip("/")),
+                                        timeout_sec=5.0):
+                res = sweep_orphan_history(project_root, purge=False)
+        except LockTimeoutError:
+            # Busy canvas: forget this kick so the next load tries again.
+            with _VERSION_SWEEP_GUARD:
+                _VERSION_SWEEP_LAST.pop(project_root, None)
+            return
+        purge_orphan_trash(project_root)
+        if res.get("removed"):
+            print(f"[asset-versioning] orphan sweep: removed the history of "
+                  f"{len(res['removed'])} deleted node(s) in "
+                  f"{os.path.basename(project_root.rstrip('/'))}", flush=True)
+    except Exception as e:
+        print(f"[asset-versioning] orphan sweep error: {e}", flush=True)
+
+def _version_sweep_kick(project_root: str) -> bool:
+    """Start one background orphan sweep for this project unless one was
+    started in the last _VERSION_SWEEP_INTERVAL_S. Returns True if started."""
+    key = os.path.abspath(project_root)
+    now = time.monotonic()
+    with _VERSION_SWEEP_GUARD:
+        last = _VERSION_SWEEP_LAST.get(key)
+        if last is not None and now - last < _VERSION_SWEEP_INTERVAL_S:
+            return False
+        _VERSION_SWEEP_LAST[key] = now
+    threading.Thread(target=_version_sweep_run, args=(key,),
+                     name="version-orphan-sweep", daemon=True).start()
+    return True
+
+
 # Per-project request semaphore (G5). Caps concurrent expensive operations
 # per project so one project's burst (e.g. 9 parallel remix subagents) can't
 # saturate the server's threads and starve other projects.
@@ -20989,6 +21038,10 @@ class H(http.server.SimpleHTTPRequestHandler):
             pass
         except Exception as e:
             print(f"[asset-versioning] migration error: {e}", flush=True)
+        # Reclaim the history of nodes deleted from the canvas (throttled,
+        # background, never blocks this reply).
+        try: _version_sweep_kick(project_root)
+        except Exception: pass
         try:
             with open(path, "r", encoding="utf-8") as f:
                 data = json.load(f)
