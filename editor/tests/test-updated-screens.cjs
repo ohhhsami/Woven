@@ -108,6 +108,28 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
         return { kinds: plan.nodes.map(n => n.kind), title: sec.title, bound: f.sec.sectionId === sec.id && sec.x + f.sec.ox === f.x && sec.y + f.sec.oy === f.y,
           inside: f.x > sec.x && f.y > sec.y && f.x + f.w < sec.x + sec.w && f.y + f.h < sec.y + sec.h, wb: plan.wb };
       })(),
+      // Sections line up in a grid with earlier post-update sections: a new
+      // one shares a column and a row with them, on free space only.
+      grid: (() => {
+        const proto = { id: 'p', kind: 'prototype', prototype: 'sample', x: 0, y: 0, w: 720, h: 450 };
+        const sc = (page) => ({ page, label: '', search: '', hash: '', steps: [] });
+        const view = { x: -200, y: -300, w: 3000, h: 1800 };
+        let d = { nodes: [proto], wb: [] };
+        const secs = [];
+        for (const [k, page] of [['k1', 'source/sample/b.html'], ['k2', 'source/sample/c.html'], ['k3', 'source/sample/d.html']]) {
+          const plan = updatedScreensPlan(d, [sc(page)], { key: k, title: k, view });
+          d = { nodes: [...d.nodes, ...plan.nodes], wb: [] };
+          secs.push(plan.nodes.find(n => n.kind === 'section'));
+        }
+        const overlap = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+        const all = [proto, ...secs];
+        return {
+          xs: secs.map(s => s.x), ys: secs.map(s => s.y), w: secs[0].w, h: secs[0].h,
+          aligned: secs.slice(1).every(s => secs.some(o => o !== s && (o.x === s.x || o.x + o.w + 60 === s.x))
+            && secs.some(o => o !== s && (o.y === s.y || o.y + o.h + 44 + 60 === s.y))),
+          clear: all.every((a, i) => all.every((b, j) => i === j || !overlap(a, b))),
+        };
+      })(),
       // A frame on the page covers a plain page, not a named state of it.
       missing: updatedScreensMissing(
         [{ page: 'source/sample/index.html' }, { page: 'source/sample/index.html', steps: [{ t: 'click', sel: '#x' }] }, { page: 'source/sample/b.html' }],
@@ -122,6 +144,7 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
     assert.deepEqual(rules.opened, ['a.html+#x|A', 'c.html#tab', 'b.html?id=2', 'd.html?id=4+#tab-d|Details tab'], 'a stateless page takes the last address the turn opened it at, a named state keeps its own');
     assert.ok(rules.tall.kinds.join() === 'section,prototype' && rules.tall.bound && rules.tall.inside && rules.tall.wb.length === 0 && /^Updated screens: A long thread title/.test(rules.tall.title),
       'one section named after the turn holds the frame, and no whiteboard item is added: ' + JSON.stringify(rules.tall));
+    assert.ok(rules.grid.aligned && rules.grid.clear, 'post-update sections share columns and rows and overlap nothing: ' + JSON.stringify(rules.grid));
     assert.deepEqual(rules.merged.map(s => s.page + ':' + s.declared), ['source/sample/a.html:true', 'source/sample/b.html:false'], 'named screens first, then other written pages');
     assert.deepEqual(rules.missing, ['source/sample/index.html+steps', 'source/sample/b.html']);
     assert.deepEqual(rules.walked, ['source/sample/index.html']);

@@ -86636,14 +86636,41 @@ function updatedScreensPlan(d, screens, meta) {
   // Where the user is looking wins: the free spot nearest the middle of the
   // view (`meta.view`, a world rect). Beside the origin frame is the fallback.
   const view = meta && meta.view;
-  if (view && view.w > 0 && view.h > 0) {
-    const tx = Math.round(view.x + (view.w - blockW) / 2), ty = Math.round(view.y + (view.h - blockH + TAB) / 2);
+  const hasView = !!(view && view.w > 0 && view.h > 0);
+  const tx = hasView ? Math.round(view.x + (view.w - blockW) / 2) : x0;
+  const ty = hasView ? Math.round(view.y + (view.h - blockH + TAB) / 2) : y0;
+  // The grid: earlier post-update sections set its columns (their left
+  // edges, and the slot right of each) and rows (their tops, and the slot
+  // below each), so a new section lines up with them instead of landing at
+  // a random offset. The free slot nearest the target wins, if it is within
+  // reach of the view; else a new grid starts on the free space below.
+  const secs = nodes.filter(n => n && n.kind === "section" && /^nps/.test(n.id));
+  if (secs.length) {
+    const xs = new Set(), ys = new Set();
+    for (const s of secs) {
+      const sx = Math.round(s.x || 0), sy = Math.round(s.y || 0);
+      xs.add(sx); xs.add(sx + Math.round(s.w || 880) + GAP);
+      ys.add(sy); ys.add(sy + Math.round(s.h || 560) + TAB + GAP);
+    }
+    const reach = hasView ? Math.max(view.w, view.h) * 1.5 : Infinity;
+    let best = Infinity;
+    for (const x of xs) {
+      for (const y of ys) {
+        const dist = Math.hypot(x - tx, y - ty);
+        if (dist < best && dist <= reach && free(x, y)) { best = dist; at = { x, y }; }
+      }
+    }
+  }
+  if (!at && hasView) {
+    // A world grid, not one centred on the view, so sections started on
+    // different turns still share lines.
+    const STEP = 120, gx = Math.round(tx / STEP) * STEP, gy = Math.round(ty / STEP) * STEP;
     let best = Infinity;
     for (let i = -30; i <= 30; i++) {
       for (let j = -30; j <= 30; j++) {
         const dist = i * i + j * j;
         if (dist >= best) continue;
-        const x = tx + i * 120, y = ty + j * 120;
+        const x = gx + i * STEP, y = gy + j * STEP;
         if (free(x, y)) { best = dist; at = { x, y }; }
       }
     }
