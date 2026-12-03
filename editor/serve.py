@@ -9401,10 +9401,14 @@ def _codex_effort_args(agent_id, profile):
     Economy ("fast") profiles ask for low effort. Helper completions already
     passed it; chat, node and planner spawns passed only the model, so an
     economy codex thread ran the cheap model at full effort. `-c` reaches the
-    app-server driver too. Other runtimes: no per-spawn effort flag."""
+    app-server driver too. Claude gets `--effort` only for an effort the user
+    picked in the thread's model menu (`reasoningPicked`), so the economy
+    preset's "low" keeps its old Claude behaviour. Gemini: no effort flag."""
     effort = (profile or {}).get("reasoning")
     if not effort:
         return []
+    if agent_id == "claude":
+        return ["--effort", effort] if (profile or {}).get("reasoningPicked") and effort in _PICKED_EFFORTS else []
     if agent_id == "codex":
         return ["-c", "model_reasoning_effort=" + json.dumps(effort)]
     if agent_id == "opencode":
@@ -16309,6 +16313,7 @@ def _transcript_from_run_events(state: "RunState") -> str:
 
 
 _PICKED_TIERS = ("strong", "mid", "economy")
+_PICKED_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
 
 def _picked_tier_profile(tier, runtime, profile, model):
@@ -41464,6 +41469,12 @@ class H(http.server.SimpleHTTPRequestHandler):
                     agent_id, agent_model = alternate, profile["model"]
             _model_pick = {k: v for k, v in _model_pick.items() if k != "setting"}
             _model_pick["model"] = agent_model or None
+        # An effort the user picked in a thread's model menu rides the
+        # execution profile, so every spawn and resume passes it on
+        # (_codex_effort_args).
+        _effort_pick = (body.get("effort") or "").strip().lower()
+        if kind == "freeform" and _effort_pick in _PICKED_EFFORTS:
+            profile = dict(profile, reasoning=_effort_pick, reasoningPicked=True)
         bin_path = detect_agent_bin(agent_id)
         if not bin_path:
             env_key = AGENT_BIN_ENV.get(agent_id, "")

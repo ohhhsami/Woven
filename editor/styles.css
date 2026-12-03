@@ -27717,6 +27717,9 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
 .chat-composer-toolbar .chat-model-trigger:hover,
 .chat-composer-toolbar .chat-model-trigger[data-open="true"] { color: var(--text); background: var(--accent-soft); }
 .chat-composer-toolbar .chat-model-trigger[data-pending="true"] { color: var(--accent-text); }
+/* The effort row under the tiers: no checkbox column to indent past. */
+.chat-effort-choice { padding: 6px 10px 8px; border-top: 1px solid var(--border); }
+.chat-effort-choice .guards-scope-opt { padding: 2px 6px; }
 
 .chat-header {
   display: flex;

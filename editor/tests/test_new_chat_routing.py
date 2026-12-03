@@ -87,6 +87,29 @@ class NewChatRoutingTests(unittest.TestCase):
             serve.H._run_create(handler, {})
         judge.assert_not_called()
 
+    def test_picked_effort_rides_the_profile_and_reaches_claude(self):
+        self.assertEqual(serve._codex_effort_args("claude", {"reasoning": "low"}), [])
+        self.assertEqual(serve._codex_effort_args("claude", {"reasoning": "high", "reasoningPicked": True}),
+                         ["--effort", "high"])
+        self.assertEqual(serve._codex_effort_args("gemini", {"reasoning": "high", "reasoningPicked": True}), [])
+        seen = {}
+
+        def capture(runtime):
+            frame = sys._getframe(1)
+            while frame.f_code.co_name != "_run_create":
+                frame = frame.f_back
+            seen.update(frame.f_locals["profile"])
+            return None
+        handler = Mock()
+        handler._default_prototype_slug.return_value = "main"
+        handler._read_json_body.return_value = {"prompt": "go on", "agentId": "claude",
+                                                "model": "claude-opus-5-5", "effort": "xhigh"}
+        with tempfile.TemporaryDirectory() as root, \
+             patch.object(serve, "resolve_project_root", return_value=root), \
+             patch.object(serve, "detect_agent_bin", side_effect=capture):
+            serve.H._run_create(handler, {})
+        self.assertEqual((seen.get("reasoning"), seen.get("reasoningPicked")), ("xhigh", True))
+
     def test_assistant_without_an_override_uses_the_configured_cli(self):
         with patch.object(serve, "_codex_cli_complete", return_value="done") as codex:
             self.assertEqual(serve._assistant_agent_complete("system", "request"), "done")

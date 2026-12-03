@@ -94,6 +94,21 @@ function ModelSwitchHarness() {
     assert.equal(await trigger.textContent(), 'Claude Opus 5.5');
     await trigger.click();
     await page.locator('.chat-model-menu').getByRole('menuitemradio', { name: /Economy/ }).click();
+    // Effort rides the same menu; its row fits the menu at the menu's width.
+    await trigger.click();
+    const effortRow = page.locator('.chat-model-menu .chat-effort-choice');
+    await effortRow.waitFor();
+    assert.equal(await effortRow.getByRole('radio', { checked: true }).textContent(), 'Default');
+    const fit = await page.evaluate(() => {
+      const m = document.querySelector('.chat-model-menu').getBoundingClientRect();
+      const r = document.querySelector('.chat-effort-choice .guards-scope-seg').getBoundingClientRect();
+      return r.right <= m.right - 4;
+    });
+    assert.ok(fit, 'effort row fits inside the menu');
+    await effortRow.getByRole('radio', { name: 'High', exact: true }).click();
+    assert.equal(await trigger.textContent(), 'Claude Opus 5.5 > Economy, high effort');
+    await page.keyboard.press('Escape');
+    await page.locator('.chat-guards-note', { hasText: 'Model: Economy, Effort: High' }).waitFor();
     await page.locator('.chat-composer-input').fill('Now add a dark theme toggle.');
     await page.getByRole('button', { name: 'Send message', exact: true }).click();
     await page.waitForFunction(() => !!window.__started);
@@ -108,8 +123,15 @@ function ModelSwitchHarness() {
     assert.equal(spawn.body.model, undefined);
     assert.equal(spawn.body.agentId, 'claude');
     assert.equal(spawn.body.modelChosen, false);
+    assert.equal(spawn.body.effort, 'high');
     assert.ok(spawn.body.prompt.includes('Settings page drawn.'));
     assert.ok(spawn.body.prompt.includes('Now add a dark theme toggle.'));
+    const chosen = await page.evaluate(() => [
+      chatThreadEffort({ runtime: 'claude', reasoning: 'low' }),
+      chatThreadEffort({ runtime: 'claude', reasoning: 'max', reasoningPicked: true }),
+      chatThreadEffort({ runtime: 'codex', reasoning: 'low' }),
+    ]);
+    assert.deepEqual(chosen, ['default', 'max', 'low']);
     assert.deepEqual(errors, []);
     console.log('PASS: model pick stages, then Send hands off to a new thread on the picked tier');
   } finally {
