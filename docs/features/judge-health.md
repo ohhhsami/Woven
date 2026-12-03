@@ -2,13 +2,13 @@
 
 A typed judge answers with a number from 0 to 1. Every consumer reads that number against a cut-off. What the number means depends on the model behind the judge, and the model names in `editor/judges.json` are aliases: the provider can change the model without notice. Judge health asks the judge questions whose answer is already known and shows where its "yes" and its "no" scores fall.
 
-It measures and reports. It changes no cut-off and blocks nothing.
+It measures and reports. It changes no cut-off and blocks nothing. The cut-offs are tuned to the user's own decisions in [Judge calibration](judge-calibration.md), and only when the user approves.
 
 ## What is asked
 
 `editor/tools/qa/judge_health.py`, one entry per judge and tier.
 
-- **Text.** The questions Auto asks to pick a chat mode (`auto_mode.QUESTIONS`) and a model (`model_policy.REQUEST_QUESTIONS`, the `simple` question), on the fixed requests in `TEXT_CASES`. Each request lists only the questions whose answer is not arguable. An answer is right when it falls on the correct side of the cut-off its own module uses (`auto_mode.THRESHOLD`, `model_policy.THINKING`).
+- **Text.** The questions Auto asks to pick a chat mode (`auto_mode.QUESTIONS`) and a model (`model_policy.REQUEST_QUESTIONS`, the `simple` question), on the fixed requests in `TEXT_CASES`. Each request lists only the questions whose answer is not arguable. An answer is right when it falls on the correct side of the cut-off its own module uses (`auto_mode.cutoff()`, `model_policy.cutoffs()`: the shipped values, or the ones approved in Calibration).
 - **Image.** The questions of the design-system comparison (`visual_qa.DS_GATE_Q`, `DS_STYLE`), on pairs shot from the fixture gallery `judge_health_gallery.html`: a component beside itself with other words, beside its variant, beside another component. It is read the way the comparison reads a pair: a component is told apart when its two known pairs sit `DS_BASE_GAP` apart, and a variant is seen when its dimension scores `DS_DIFF_STEP` over the same-pair score.
 
 Status: `ok` (0.9 of the text answers right; 0.8 of the image pairs), `weak` (0.75; 0.5), `fail`, or `error` when the judge did not answer.

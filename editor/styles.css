@@ -5427,6 +5427,33 @@ body[data-panel-resizing="true"] .dock-divider::after { background: var(--accent
 .sys-judge-rule .th-tasks-row-label { white-space: normal; overflow-wrap: anywhere; }
 .sys-judge-subhead { cursor: default; }
 .sys-judge-warn { color: var(--warning); }
+/* Typed judges > Calibration: a group row opens its review below it; each
+   decision row is its text left and the answer options right. */
+.sys-cal-group { min-width: 0; }
+.sys-cal-group.is-open { background: var(--surface-2); border-radius: var(--radius-sm); }
+.sys-cal-head { grid-template-columns: auto minmax(0, 1fr) auto auto; background: transparent; }
+.sys-cal-chev { display: inline-flex; color: var(--text-faint); transform: rotate(-90deg); transition: transform 0.12s ease; }
+.sys-cal-chev.is-open { transform: none; }
+.sys-cal-review { display: flex; flex-direction: column; gap: 8px; padding: 0 8px 10px; min-width: 0; }
+.sys-cal-review .md-table-wrap { margin: 0; }
+.sys-cal-verdict { display: flex; align-items: center; gap: 12px; font-size: 12px; color: var(--text); min-width: 0; }
+.sys-cal-verdict > div { flex: 1 1 auto; min-width: 0; }
+.sys-cal-actions { display: inline-flex; align-items: center; gap: 8px; flex: none; }
+.sys-cal-btn, .sys-cal-link { font: inherit; border: 0; background: none; padding: 0; color: var(--text-muted); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.sys-cal-btn { font-size: 12px; }
+.sys-cal-btn:hover, .sys-cal-link:hover { color: var(--text); }
+.sys-cal-btn:disabled { opacity: 0.5; cursor: default; }
+.sys-cal-tabs { align-self: flex-start; margin: 2px 0 0; }
+.sys-cal-decision { min-width: 0; border-top: 1px solid var(--border); }
+.sys-cal-decision:first-child { border-top: 0; }
+.sys-cal-row { grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
+.sys-cal-row .th-tasks-row-label { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.sys-cal-opts { margin: 0; flex-wrap: wrap; justify-content: flex-end; max-width: 300px; border: 1px solid var(--border); }
+.sys-cal-opts .th-mode-opt:disabled { cursor: default; }
+.sys-cal-evidence { display: flex; flex-direction: column; gap: 6px; padding: 0 8px 8px; min-width: 0; }
+.sys-cal-evidence .th-vqa-imgs { padding: 0; }
+.sys-cal-evidence .th-tasks-agent-pre { max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.sys-cal-pad { padding: 6px 8px; }
 .th-subagent-run {
   font-size: 11px;
   color: var(--text-faint);

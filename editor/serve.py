@@ -18610,8 +18610,29 @@ def _auto_judge(guards):
     return _typed_text_judge(guards, "auto_mode")
 
 
+def _log_auto_decision(kind, result, text, project_root=None):
+    """One line in the typed-judge answer log for an Auto pick the judge
+    scored (kind auto_mode or model_tier): the Calibration review in
+    Capabilities, Typed judges reads it (judge_calibration.py)."""
+    scores = (result or {}).get("scores")
+    if not isinstance(scores, dict) or not scores:
+        return
+    try:
+        import auto_mode
+        entry = {"kind": kind, "provider": result.get("judge"), "scores": scores,
+                 "subject": auto_mode.clip(model_policy.work_text(text or ""), 1200),
+                 "project": os.path.basename(os.path.realpath(project_root)) if project_root else None}
+        if kind == "auto_mode":
+            entry.update(answer=result.get("mode"), prevMode=result.get("prevMode"))
+        else:
+            entry.update(answer=result.get("tier"), part=result.get("autoPart"))
+        typed_judge.shadow_log(entry)
+    except Exception:
+        pass
+
+
 def _mode_fields(pick, text, guards, prev_echo=None, context=None, prev_mode="normal",
-                 unbuilt=False) -> dict:
+                 unbuilt=False, project_root=None) -> dict:
     """The echo fields for one message: `mode` (what it runs in) and, for an
     Auto pick, `modePick: "auto"` plus the judge's reason (`autoWhy`) and
     name (`autoJudge`). No pick (a card answer, a nudge) keeps the thread's
@@ -18623,6 +18644,7 @@ def _mode_fields(pick, text, guards, prev_echo=None, context=None, prev_mode="no
         r = auto_mode.classify(text, _auto_judge(guards), earlier=earlier, last_reply=reply,
                                prev_mode=work_mode or (prev_mode if context else None),
                                unbuilt=unbuilt)
+        _log_auto_decision("auto_mode", r, text, project_root)
         out = {"mode": r["mode"], "modePick": "auto", "autoWhy": r["why"]}
         if r.get("judge"):
             out["autoJudge"] = r["judge"]
@@ -18675,7 +18697,8 @@ def _mode_send(state, text: str, raw_mode, raw_critic=None, raw_notes=None):
     fields = _mode_fields(pick, text, getattr(state, "guards", None),
                           prev_echo=_last_mode_echo(state),
                           context=_auto_context(state) if pick == "auto" else None,
-                          prev_mode=prev, unbuilt=unbuilt)
+                          prev_mode=prev, unbuilt=unbuilt,
+                          project_root=getattr(state, "project_root", None))
     critic = _personas.norm_critic(raw_critic)
     if critic is None:
         critic = _thread_critic(state)
@@ -18712,7 +18735,7 @@ def _mode_send(state, text: str, raw_mode, raw_critic=None, raw_notes=None):
 # Planner subagents keep the full preamble: their briefs describe a check,
 # not work, and the DS checks need the whole component vocabulary.
 
-def _model_policy_pick(chain, runtime, text="", guards=None):
+def _model_policy_pick(chain, runtime, text="", guards=None, project_root=None):
     """The model tier for a thread or run whose Settings rows are `chain`
     (model_policy.thread_chain), as model_policy.pick returns it. The typed
     judge is asked only when the deciding row is Auto, and reads the work in
@@ -18729,7 +18752,9 @@ def _model_policy_pick(chain, runtime, text="", guards=None):
         text = auto_mode.subject(model_policy.work_text(text))
     except Exception:
         pass
-    return model_policy.pick(cfg, runtime, chain, text, judge)
+    out = model_policy.pick(cfg, runtime, chain, text, judge)
+    _log_auto_decision("model_tier", out, text, project_root)
+    return out
 
 
 def _pipeline_open(project_root):
@@ -19889,6 +19914,9 @@ class H(http.server.SimpleHTTPRequestHandler):
                     return self._reply(400, {"error": "tier is all, text or image"})
                 started = _judge_health_start("asked from the Capabilities page", tier)
                 return self._reply(200, dict(_judge_health_view(), started=started))
+            if parsed.path in ("/__judge/calibration/mark", "/__judge/calibration/approve",
+                               "/__judge/calibration/undo"):
+                return self._judge_calibration_post(parsed.path.rsplit("/", 1)[-1])
             if parsed.path == "/__qa/visual-report/label":
                 return self._qa_visual_report_label(qs)
             if parsed.path == "/__jev":
@@ -20448,6 +20476,8 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self._reply(200, typed_judge.status(resolve_key=_resolve_provider_key))
         if url_path == "/__judge/health":
             return self._reply(200, _judge_health_view())
+        if url_path == "/__judge/calibration":
+            return self._judge_calibration_get(urllib.parse.parse_qs(parsed.query))
         if url_path == "/__export_config":
             return self._export_config_get(urllib.parse.parse_qs(parsed.query))
         if url_path == "/__export_check_name":
@@ -22302,7 +22332,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                     or _orch_override_model_for_node(node_id, title))
         inherited = _node_context.get("model")
         if not selected:
-            _np = _model_policy_pick(["nodes"], agent_id, prompt_text)
+            _np = _model_policy_pick(["nodes"], agent_id, prompt_text, project_root=project_root)
             selected = _np.get("setting") or selected
         if not _node_context.get("parent"):
             selected = selected or _agent_default_model()
@@ -32500,6 +32530,45 @@ class H(http.server.SimpleHTTPRequestHandler):
                 pass  # A context optimization must not lose a completed QA result.
         return self._reply(200, report)
 
+    # ── Judge calibration (editor/judge_calibration.py) ──────────────────
+    # GET  /__judge/calibration              -> {groups, history}
+    # GET  /__judge/calibration?group=<g>    -> the review of one group
+    # POST /__judge/calibration/mark    {group, id, right}  (right null clears)
+    # POST /__judge/calibration/approve {group, values}     (the reviewed proposal)
+    # POST /__judge/calibration/undo    {group}
+    # Nothing changes a cut-off but approve and undo.
+    def _judge_calibration_get(self, qs):
+        import judge_calibration
+        group = (_qs_get(qs, "group") or "").strip()
+        try:
+            if group:
+                return self._reply(200, judge_calibration.proposal(group))
+            return self._reply(200, judge_calibration.overview())
+        except ValueError as e:
+            return self._reply(400, {"error": str(e)})
+
+    def _judge_calibration_post(self, op):
+        import judge_calibration
+        try:
+            body = self._read_json_body(max_bytes=16 * 1024)
+            group = str(body.get("group") or "")
+            if op == "mark":
+                did = body.get("id")
+                if not isinstance(did, str) or not did:
+                    return self._reply(400, {"error": "id is a decision id"})
+                right = body.get("right")
+                if right is not None and not isinstance(right, str):
+                    return self._reply(400, {"error": "right is an answer id or null"})
+                judge_calibration.mark(group, did, right)
+                return self._reply(200, judge_calibration.proposal(group))
+            if op == "approve":
+                return self._reply(200, judge_calibration.approve(group, body.get("values") or {}))
+            return self._reply(200, judge_calibration.undo(group))
+        except ValueError as e:
+            return self._reply(400, {"error": str(e)})
+        except OSError as e:
+            return self._reply(500, {"error": "could not save the calibration: %s" % e})
+
     # GET /__qa/visual-report?id=<id> - one QA run's typed visual checks:
     # every question, answer and confidence, and each judge call's images by
     # name (served by /file for the Tasks panel). No folder path: nobody but
@@ -41310,7 +41379,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             _chat_guards = dict(_chat_guards, plan=False)
         _chat_unbuilt = bool(_chat_pick) and _prototype_unbuilt(project_root, _chat_proto)
         _chat_mode_fields = _mode_fields(_chat_pick, user_prompt, _chat_guards,
-                                         unbuilt=_chat_unbuilt) if _chat_pick else {}
+                                         unbuilt=_chat_unbuilt, project_root=project_root) if _chat_pick else {}
         _chat_mode = _chat_mode_fields.get("mode")
         if _chat_mode:
             prompt_text = _mode_text(_chat_mode, "normal", prompt_text, unbuilt=_chat_unbuilt)
@@ -41324,7 +41393,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         if kind == "freeform" and not model_chosen:
             _chain = (["split"] if _split else ["check"] if _split_check
                       else model_policy.thread_chain("chat", _chat_mode, (body.get("surface") or "").strip().lower()))
-            _model_pick = _model_policy_pick(_chain, agent_id, user_prompt, _chat_guards)
+            _model_pick = _model_policy_pick(_chain, agent_id, user_prompt, _chat_guards, project_root=project_root)
             if _model_pick.get("setting"):
                 try:
                     _p = model_routing.resolve(_model_pick["setting"], agent_id, config=_compact_config())

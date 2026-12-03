@@ -118,9 +118,7 @@ def _spread(vals: List[float]) -> Optional[Dict[str, float]]:
 
 def model_cutoffs() -> Dict[str, float]:
     import model_policy
-    out = {k: float(at) for k, at, _tier, _why in model_policy.THINKING}
-    out["simple"] = 0.5
-    return out
+    return model_policy.cutoffs()
 
 
 def text_health(judge: Callable[[str, Dict[str, Any]], Dict[str, Any]]) -> Dict[str, Any]:
@@ -128,7 +126,7 @@ def text_health(judge: Callable[[str, Dict[str, Any]], Dict[str, Any]]) -> Dict[
     {answers, provider, model}. Returns the tier entry (see module doc)."""
     import auto_mode
     import model_policy
-    mode_cut = float(auto_mode.THRESHOLD)
+    mode_cut = float(auto_mode.cutoff())
     cuts = model_cutoffs()
     model_qs = dict(model_policy.REQUEST_QUESTIONS)
     model_qs["simple"] = model_policy.AUTO_PROFILES["plan"]["questions"]["simple"]
@@ -328,6 +326,7 @@ def rules() -> Dict[str, Any]:
     import model_policy
     import preamble_pick
     import visual_qa as vq
+    dsc = vq.ds_constants()
     ids = list(auto_mode.QUESTIONS)
     alone = []
     for qid in ids:
@@ -341,17 +340,18 @@ def rules() -> Dict[str, Any]:
     qtext = dict((k, v.get("instructions")) for k, v in model_policy.REQUEST_QUESTIONS.items())
     qtext["simple"] = model_policy.AUTO_PROFILES["plan"]["questions"]["simple"].get("instructions")
     return {
-        "mode": {"cutoff": auto_mode.THRESHOLD, "ifOnlyYes": alone,
+        "mode": {"cutoff": auto_mode.cutoff(), "ifOnlyYes": alone,
                  "ifNoneYes": {"mode": none_mode, "why": none_why},
                  "noJudge": {"mode": auto_mode.FALLBACK[0], "why": auto_mode.FALLBACK[1]}},
         "model": {"thinking": [{"id": k, "text": qtext.get(k), "cutoff": at, "tier": tier, "why": why}
-                               for k, at, tier, why in model_policy.THINKING],
-                  "simple": {"id": "simple", "text": qtext.get("simple"), "cutoff": 0.5, "tier": "mid"},
+                               for k, at, tier, why in model_policy.thinking()],
+                  "simple": {"id": "simple", "text": qtext.get("simple"), "cutoff": model_policy.simple_cutoff(),
+                             "tier": "mid"},
                   "noHit": "economy", "noJudge": "strong", "profiles": profiles},
         "preamble": {"skipBelow": preamble_pick.SKIP_BELOW},
         "dsCompare": {"gate": vq.DS_GATE_Q, "style": dict(vq.DS_STYLE), "firstLookMin": vq.DS_GATE_MIN,
-                      "knownPairGap": vq.DS_BASE_GAP, "sameAt": vq.DS_SAME_AT, "otherAt": vq.DS_OTHER_AT,
-                      "differsStep": vq.DS_DIFF_STEP},
+                      "knownPairGap": vq.DS_BASE_GAP, "sameAt": dsc["sameAt"], "otherAt": dsc["otherAt"],
+                      "differsStep": dsc["differsStep"]},
     }
 
 

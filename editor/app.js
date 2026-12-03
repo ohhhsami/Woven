@@ -34787,10 +34787,12 @@ function JudgesLanding() {
           </div>` : html`<div className="th-tasks-agent-empty">Image judge: not checked.</div>`}
       </div>
 
+      <${JudgeCalibration}/>
+
       <div className="ref-group">
         <div className="ref-group-head">
           <div className="ref-group-title">Auto rules</div>
-          <div className="ref-group-desc">What Auto does with a score. These rules are fixed.</div>
+          <div className="ref-group-desc">What Auto does with a score. The rules are fixed. The cut-offs are the ones in use, including any you approved in Calibration.</div>
         </div>
         ${!rules && html`<div className="th-tasks-agent-empty">${data ? "No rules reported." : err ? "Not loaded." : "Loading..."}</div>`}
         ${rules && rules.error && html`<div className="th-tasks-agent-empty th-vqa-o-sure-no">${rules.error}</div>`}
@@ -34817,6 +34819,215 @@ function JudgesLanding() {
       </div>
     </div>
   `;
+}
+
+
+// ─── JudgeCalibration ─────────────────────────────────────────────────────
+// Capabilities > Typed judges > Calibration (editor/judge_calibration.py,
+// docs/features/judge-calibration.md). One row per group of cut-offs with how
+// many real decisions are marked. Review opens the group: the cut-offs
+// (shipped, in use, proposed), what the proposal does to the marked
+// decisions, Approve and Undo, and the decisions to mark. Nothing changes a
+// cut-off but Approve and Undo.
+const CAL_ANSWER = {
+  normal: "Normal", plan: "Plan", triage: "Triage",
+  economy: "Economy", mid: "Mid", strong: "Strong",
+  copy: "Copy", variant: "Variant", other: "Other",
+  "ds-copy": "DS copy", "new-ui": "New UI", layout: "Layout", "none-of-these": "None",
+};
+const calAnswer = a => (a == null ? "Unsure" : (CAL_ANSWER[a] || String(a)));
+const calNum = v => (v == null || isNaN(Number(v)) ? "-" : String(Math.round(Number(v) * 100) / 100));
+const calTally = t => (t ? `${t.right} right, ${t.wrong} wrong` + (t.unsure ? `, ${t.unsure} unsure` : "") : "-");
+
+function JudgeCalibration() {
+  const [over, setOver] = useState(null);
+  const [err, setErr] = useState("");
+  const [open, setOpen] = useState(null);
+  const [detail, setDetail] = useState(null);
+  const [busy, setBusy] = useState("");
+  const [tab, setTab] = useState("todo");
+  const [evidence, setEvidence] = useState(null);
+  const loadOver = useCallback(async () => {
+    try {
+      const r = await fetch(apiUrl("/__judge/calibration"), { cache: "no-store" });
+      const j = await r.json().catch(() => null);
+      if (!r.ok || !j) throw new Error((j && j.error) || "HTTP " + r.status);
+      setOver(j); setErr("");
+    } catch (e) {
+      setErr(e.message || String(e));
+    }
+  }, []);
+  useEffect(() => { loadOver(); }, [loadOver]);
+  useEffect(() => {
+    if (!open) { setDetail(null); return; }
+    let live = true;
+    setDetail(null); setTab("todo"); setEvidence(null);
+    fetch(apiUrl("/__judge/calibration?group=" + encodeURIComponent(open)), { cache: "no-store" })
+      .then(r => r.json().then(j => ({ ok: r.ok, j })).catch(() => ({ ok: false, j: null })))
+      .then(({ ok, j }) => {
+        if (!live) return;
+        if (!ok || !j) { setErr((j && j.error) || "Could not read the group"); return; }
+        setDetail(j); setErr("");
+      })
+      .catch(e => live && setErr(e.message || String(e)));
+    return () => { live = false; };
+  }, [open]);
+  const post = async (op, body, tag) => {
+    setBusy(tag || op);
+    try {
+      const r = await fetch(apiUrl("/__judge/calibration/" + op), {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const j = await r.json().catch(() => null);
+      if (!r.ok || !j) throw new Error((j && j.error) || "HTTP " + r.status);
+      setDetail(j); setErr("");
+      loadOver();
+    } catch (e) {
+      setErr(e.message || String(e));
+    }
+    setBusy("");
+  };
+  const mark = (d, right) => post("mark", { group: open, id: d.id, right: d.right === right ? null : right }, "mark:" + d.id);
+  const approve = () => post("approve", { group: open, values: detail.proposed });
+  const undo = async () => {
+    const ok = await uiConfirm("Put back the cut-offs that were in use before the last approval of " +
+      ((detail && detail.label) || "this group") + "?");
+    if (ok) post("undo", { group: open });
+  };
+
+  const groups = (over && over.groups) || [];
+  const rowState = g => {
+    if (g.error) return ["fail", "Could not read", "th-vqa-o-sure-no"];
+    if (g.proposal) return ["waiting", "Proposal ready", "sys-judge-warn"];
+    if ((g.labelled || 0) < (g.minLabels || 10)) return ["none", `${g.labelled || 0} of ${g.minLabels || 10} marked`, ""];
+    return ["done", "Up to date", "th-vqa-o-sure-yes"];
+  };
+  const inUse = g => (g.approvedAt ? "Approved cut-offs, " + relativeTime(g.approvedAt) : "Shipped cut-offs");
+
+  const decisionRow = d => {
+    const opts = d.options || [];
+    const showEv = evidence === d.id;
+    const hasEv = !!(d.detail && d.detail !== d.what) || (d.images || []).length > 0;
+    const file = im => apiUrl("/__qa/visual-report/file?id=" + encodeURIComponent(im.report) + "&f=" + encodeURIComponent(im.file));
+    return html`
+      <div className="sys-cal-decision" key=${d.id}>
+        <div className="th-tasks-row sys-cal-row">
+          <span className="th-tasks-row-main">
+            <span className="th-tasks-row-label">${d.what || d.id}</span>
+            <span className="th-plan-verdict">
+              ${d.context ? d.context + (/[.?!]$/.test(d.context) ? " " : ". ") : ""}It picked ${calAnswer(d.said)}${d.now !== undefined && d.now !== d.said ? `, now ${calAnswer(d.now)}` : ""}.
+              ${d.project ? " " + d.project + "." : ""}${d.ts ? " " + relativeTime(d.ts) : ""}
+              ${hasEv && " "}${hasEv && html`<button type="button" className="sys-cal-link" onClick=${() => setEvidence(showEv ? null : d.id)}>
+                ${showEv ? "Hide evidence" : "Evidence"}</button>`}
+            </span>
+          </span>
+          <span className="th-share-mode sys-cal-opts" role="group" aria-label="The right answer">
+            ${opts.map(o => html`
+              <button key=${o} type="button" className=${"th-mode-opt" + (d.right === o ? " is-on" : "")}
+                aria-pressed=${d.right === o} disabled=${!!busy}
+                onClick=${() => mark(d, o)}>${calAnswer(o)}</button>`)}
+          </span>
+        </div>
+        ${showEv && html`<div className="sys-cal-evidence">
+          ${(d.images || []).length > 0 && html`<div className="th-vqa-imgs">
+            ${d.images.map((im, i) => html`
+              <button key=${i} type="button" className="th-vqa-img" title="Zoom this image"
+                onClick=${() => dispatchChatImageZoom(file(im), im.label || "Image sent to the judge")}>
+                <img src=${file(im)} alt=${im.label || "Image sent to the judge"}/>
+              </button>`)}
+          </div>`}
+          ${d.detail && d.detail !== d.what && html`<pre className="th-tasks-agent-pre">${d.detail}</pre>`}
+        </div>`}
+      </div>`;
+  };
+
+  const review = () => {
+    if (!detail) return html`<div className="th-tasks-agent-empty sys-cal-pad">Loading...</div>`;
+    const keys = detail.keys || [];
+    const prop = detail.proposed;
+    const todo = detail.unmarked || [];
+    const marked = detail.marked || [];
+    return html`
+      <div className="sys-cal-review">
+        <div className="md-table-wrap"><table className="md-table">
+          <thead><tr><th>Cut-off</th><th>Shipped</th><th>In use</th><th>Proposed</th></tr></thead>
+          <tbody>
+            ${keys.map(k => {
+              const changed = prop && Math.abs(Number(prop[k.key]) - Number(detail.current[k.key])) > 1e-9;
+              return html`
+                <tr key=${k.key}>
+                  <td>${k.label}</td>
+                  <td>${calNum(detail.shipped[k.key])}</td>
+                  <td>${calNum(detail.current[k.key])}</td>
+                  <td className=${changed ? "sys-judge-warn" : undefined}>${prop ? calNum(prop[k.key]) : "-"}</td>
+                </tr>`;
+            })}
+          </tbody>
+        </table></div>
+        <div className="sys-cal-verdict">
+          ${prop ? html`<${React.Fragment}>
+            <div>On your ${detail.labelled} marked decisions: in use ${calTally(detail.before)}; proposed ${calTally(detail.after)}.</div>
+            <div className="th-plan-verdict">It changes ${(detail.changes || []).length} marked and ${detail.changedUnmarked || 0} unmarked decision${detail.changedUnmarked === 1 ? "" : "s"}.</div>
+          <//>` : html`<div>${detail.reason || "No proposal."}${detail.labelled ? ` In use: ${calTally(detail.before)} on your marked decisions.` : ""}</div>`}
+          <span className="sys-cal-actions">
+            ${detail.approvedAt && html`<button type="button" className="sys-cal-btn" disabled=${!!busy} onClick=${undo}>Undo last approval</button>`}
+            ${prop && html`<button type="button" className="sysadd-bar-btn" disabled=${!!busy} onClick=${approve}>
+              <${Icon.Check}/><span>${busy === "approve" ? "Approving..." : "Approve"}</span></button>`}
+          </span>
+        </div>
+        ${prop && (detail.changes || []).length > 0 && html`<div className="th-tasks-group">
+          ${detail.changes.map(c => html`
+            <div className="th-tasks-row sys-judge-rule" key=${c.id}>
+              <span className="th-tasks-row-main"><span className="th-tasks-row-label">${c.what || c.id}</span></span>
+              <span className=${"th-vqa-ans " + (c.after === c.right ? "th-vqa-o-sure-yes" : c.before === c.right ? "th-vqa-o-sure-no" : "")}>
+                ${calAnswer(c.before)} to ${calAnswer(c.after)} (right: ${calAnswer(c.right)})</span>
+            </div>`)}
+        </div>`}
+        <div className="th-share-mode sys-cal-tabs" role="tablist">
+          <button type="button" role="tab" aria-selected=${tab === "todo"} className=${"th-mode-opt" + (tab === "todo" ? " is-on" : "")}
+            onClick=${() => setTab("todo")}>To mark (${detail.unmarkedTotal || 0})</button>
+          <button type="button" role="tab" aria-selected=${tab === "marked"} className=${"th-mode-opt" + (tab === "marked" ? " is-on" : "")}
+            onClick=${() => setTab("marked")}>Marked (${marked.length})</button>
+        </div>
+        <div className="th-tasks-group">
+          ${tab === "todo" && (todo.length ? todo.map(decisionRow)
+            : html`<div className="th-tasks-agent-empty sys-cal-pad">No decisions to mark yet. Each one this judge makes from now on shows here.</div>`)}
+          ${tab === "todo" && (detail.unmarkedTotal || 0) > todo.length && html`
+            <div className="th-tasks-agent-empty sys-cal-pad">Showing the newest ${todo.length} of ${detail.unmarkedTotal}.</div>`}
+          ${tab === "marked" && (marked.length ? marked.map(decisionRow)
+            : html`<div className="th-tasks-agent-empty sys-cal-pad">Nothing marked yet.</div>`)}
+        </div>
+      </div>`;
+  };
+
+  return html`
+    <div className="ref-group">
+      <div className="ref-group-head">
+        <div className="ref-group-title">Calibration</div>
+        <div className="ref-group-desc">Mark the right answer on real decisions. Once a group has ${groups[0] ? groups[0].minLabels : 10} marks it proposes cut-offs that get more of them right. Nothing changes until you approve, and Undo puts the earlier cut-offs back.</div>
+      </div>
+      ${err && html`<div className="th-tasks-agent-empty th-vqa-o-sure-no">${err}</div>`}
+      <div className="th-tasks-group">
+        ${!over && !err && html`<div className="th-tasks-agent-empty">Loading...</div>`}
+        ${groups.map(g => {
+          const st = rowState(g);
+          const isOpen = open === g.group;
+          return html`
+            <div key=${g.group} className=${"sys-cal-group" + (isOpen ? " is-open" : "")}>
+              <button type="button" className="th-tasks-row th-tasks-row-btn sys-cal-head" aria-expanded=${isOpen}
+                onClick=${() => setOpen(isOpen ? null : g.group)}>
+                <span className="runs-row-dot" data-status=${st[0]}/>
+                <span className="th-tasks-row-main">
+                  <span className="th-tasks-row-label">${g.label}</span>
+                  <span className="th-plan-verdict">${g.error || `${inUse(g)}. ${g.unmarked || 0} to mark.`}</span>
+                </span>
+                <span className=${"th-tasks-row-state " + st[2]}>${st[1]}</span>
+                <span className=${"sys-cal-chev" + (isOpen ? " is-open" : "")}><${Icon.Chev}/></span>
+              </button>
+              ${isOpen && review()}
+            </div>`;
+        })}
+      </div>
+    </div>`;
 }
 
 

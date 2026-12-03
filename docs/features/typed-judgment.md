@@ -84,6 +84,8 @@ Provider capabilities live in `editor/judges.json`. `null` means unpublished and
 - `--log` lists logged typed answers; `--label ID=ANSWER` records the right answer in `typed-judge-labels.json`; `--fit-log --write` sets the provider's band from the labelled rows.
 - `--trust-pass` writes `trustPass` for one (provider, kind). Only the calibration tool writes it, never the UI. Agreement is not accuracy: only the labelled set decides `trustPass`.
 
+Capabilities, Typed judges, Calibration does the same for the design-system check from the page: the user marks logged answers, reviews the proposed band and approves it. An approved band (low and high only) is stored in `~/.test-harness/judge-calibration.json` and wins over this file for its judge; it never sets `trustPass` (`docs/features/judge-calibration.md`).
+
 Whether the judge in use still tells things apart is a separate, automatic check with known answers: `docs/features/judge-health.md`. The text classifiers (Auto mode, Auto model, the preamble pick) use their own cut-offs, not this file; that check is what measures them.
 
 ## Shadow and Flag

@@ -1068,8 +1068,10 @@ def noul_verdict(answer, th):
 _THRESHOLD_FALLBACK = {"low": 0.55, "high": 0.80, "noul": 0.50}
 
 
-def thresholds(kind="default", provider=None):
-    # type: (str, Optional[str]) -> Dict[str, Any]
+def thresholds(kind="default", provider=None, calibrated=True):
+    # type: (str, Optional[str], bool) -> Dict[str, Any]
+    """The band for one kind and judge. `calibrated` False leaves out the band
+    approved in Capabilities (judge_calibration.py): the shipped one."""
     table = _read_json(THRESHOLDS_PATH)
     table = table if isinstance(table, dict) else {}
     per = table.get("providers") if isinstance(table.get("providers"), dict) else {}
@@ -1085,6 +1087,19 @@ def thresholds(kind="default", provider=None):
         if v is not None:
             out[k] = v
     out["trustPass"] = bool((row or {}).get("trustPass") is True)
+    # A band approved in Capabilities, Typed judges, Calibration wins for its
+    # judge and kind. It carries low and high only: noul and trustPass stay
+    # with the thresholds file (only jev_calibrate.py writes trustPass).
+    if provider and calibrated:
+        try:
+            import judge_calibration
+            band = judge_calibration.band(provider, kind)
+        except Exception:
+            band = None
+        for k in ("low", "high"):
+            v = _num((band or {}).get(k))
+            if v is not None:
+                out[k] = v
     return out
 
 

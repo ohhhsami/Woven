@@ -169,21 +169,40 @@ def state_for(text: str, earlier: Optional[str] = None, last_reply: Optional[str
     return "\n\n".join(parts)
 
 
-def _yes(answers: Dict[str, Any], qid: str) -> bool:
+def cutoff() -> float:
+    """The score at which an answer counts as a yes: THRESHOLD, or the
+    cut-off approved in Capabilities, Typed judges, Calibration
+    (judge_calibration.py)."""
+    try:
+        import judge_calibration
+        return float(judge_calibration.value("mode", "cutoff", THRESHOLD))
+    except Exception:
+        return THRESHOLD
+
+
+def score(answers: Dict[str, Any], qid: str) -> Optional[float]:
     a = answers.get(qid)
     if isinstance(a, (int, float)) and not isinstance(a, bool):
-        v = float(a)
-    elif isinstance(a, dict) and isinstance(a.get("noul"), (int, float)):
-        v = float(a["noul"])
-    else:
+        return float(a)
+    if isinstance(a, dict) and isinstance(a.get("noul"), (int, float)) and not isinstance(a.get("noul"), bool):
+        return float(a["noul"])
+    return None
+
+
+def _yes(answers: Dict[str, Any], qid: str, cut: Optional[float] = None) -> bool:
+    v = score(answers, qid)
+    if v is None:
         return False
-    return v >= THRESHOLD
+    return v >= (cutoff() if cut is None else cut)
 
 
-def decide(answers: Dict[str, Any], prev_mode: Optional[str] = None) -> Tuple[str, str]:
+def decide(answers: Dict[str, Any], prev_mode: Optional[str] = None,
+           cut: Optional[float] = None) -> Tuple[str, str]:
     """(mode, reason) from the judge's answers and the mode the last turn ran
-    in, by the fixed order in the module docstring."""
-    yes = lambda q: _yes(answers, q)  # noqa: E731
+    in, by the fixed order in the module docstring. `cut`: the yes cut-off
+    (default: cutoff()); calibration replays past answers with other values."""
+    c = cutoff() if cut is None else cut
+    yes = lambda q: _yes(answers, q, c)  # noqa: E731
     if yes("question_only"):
         return "normal", QUESTION_WHY
     if prev_mode in ("plan", "triage") and yes("about_last_reply"):
@@ -222,7 +241,10 @@ def classify(text: str, judge: Optional[Callable[..., Dict[str, Any]]],
         return {"mode": FALLBACK[0], "why": "typed judgment is off, so nothing is changed", "judge": None}
     try:
         res = judge(state_for(text, earlier, last_reply, prev_mode, unbuilt), QUESTIONS)
-        mode, why = decide((res or {}).get("answers") or {}, prev_mode)
-        return {"mode": mode, "why": why, "judge": (res or {}).get("provider")}
+        answers = (res or {}).get("answers") or {}
+        mode, why = decide(answers, prev_mode)
+        scores = dict((k, score(answers, k)) for k in QUESTIONS)
+        return {"mode": mode, "why": why, "judge": (res or {}).get("provider"),
+                "scores": scores, "prevMode": prev_mode}
     except Exception:
         return {"mode": FALLBACK[0], "why": FALLBACK[1], "judge": None}

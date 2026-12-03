@@ -2683,8 +2683,23 @@ _GALLERY_WORDS_RESTORE_JS = """() => {
 }"""
 
 
+def ds_constants() -> Dict[str, float]:
+    """The comparison's read-out constants in use: DS_OTHER_AT, DS_SAME_AT and
+    DS_DIFF_STEP, or the values approved in Capabilities, Typed judges,
+    Calibration (editor/judge_calibration.py)."""
+    out = {"otherAt": DS_OTHER_AT, "sameAt": DS_SAME_AT, "differsStep": DS_DIFF_STEP}
+    try:
+        jc = _editor_module("judge_calibration")
+        for k in list(out):
+            out[k] = float(jc.value("ds_compare", k, out[k]))
+    except Exception:
+        pass
+    return out
+
+
 def ds_pair_outcome(v: Dict[str, Any], same: Optional[Dict[str, Any]],
-                    other: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+                    other: Optional[Dict[str, Any]],
+                    consts: Optional[Dict[str, float]] = None) -> Dict[str, Any]:
     """What one pair (the design system's component A, the page's element B)
     is, read between A's two known pairs. v / same / other: {"gate": 0-1,
     "border": .., "shape": .., "font": .., "fill": ..} for the page pair, for
@@ -2696,7 +2711,12 @@ def ds_pair_outcome(v: Dict[str, Any], same: Optional[Dict[str, Any]],
       other        - B is not this component;
       copy         - B is this component and every style dimension matches;
       variant      - B is this component and a style dimension differs;
-      maybe        - B sits between the two known pairs."""
+      maybe        - B sits between the two known pairs.
+    `consts` ({otherAt, sameAt, differsStep}, default ds_constants()):
+    calibration replays past pairs with other values."""
+    c = consts or ds_constants()
+    other_at, same_at, diff_step = c["otherAt"], c["sameAt"], c["differsStep"]
+
     def num(d: Optional[Dict[str, Any]], k: str) -> Optional[float]:
         x = (d or {}).get(k)
         return float(x) if isinstance(x, (int, float)) else None
@@ -2711,7 +2731,7 @@ def ds_pair_outcome(v: Dict[str, Any], same: Optional[Dict[str, Any]],
                            "another component %.2f" % (gs, go))
     pos = max(0.0, min(1.0, (g - go) / (gs - go)))
     base["position"] = round(pos, 3)
-    if pos <= DS_OTHER_AT:
+    if pos <= other_at:
         return dict(base, outcome="other", answer="not this component", passed=None, band="act",
                     confidence=round(1 - pos, 4))
     differs, unclear = [], []
@@ -2719,12 +2739,12 @@ def ds_pair_outcome(v: Dict[str, Any], same: Optional[Dict[str, Any]],
         x, floor = num(v, d), num(same, d)
         if x is None or floor is None:
             unclear.append(d)
-        elif x >= max(0.6, floor + DS_DIFF_STEP):
+        elif x >= max(0.6, floor + diff_step):
             differs.append(d)
         elif x > floor + DS_SAME_STEP and x >= 0.4:
             unclear.append(d)
     base.update(differs=differs, unclear=unclear)
-    if pos < DS_SAME_AT:
+    if pos < same_at:
         return dict(base, outcome="maybe", passed=None, band="escalate", confidence=round(pos, 4),
                     answer="maybe this component" + (", differs in " + ", ".join(differs) if differs else ""))
     if differs:

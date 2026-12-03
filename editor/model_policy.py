@@ -25,7 +25,7 @@ Stdlib only, Python 3.9-safe.
 from __future__ import annotations
 
 import re
-from typing import Any, Callable, Dict, Iterable, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 DEFAULT, ECONOMY, AUTO = "default", "economy", "auto"
 
@@ -190,6 +190,35 @@ THINKING = (("open", 0.5, "strong", "the solution is not written down"),
             ("impact", 0.6, "strong", "its effect on other parts must be worked out"),
             ("big", 0.5, "mid", "it is a whole new page or flow to hold together"))
 
+SIMPLE_AT = 0.5   # plan and triage: a yes to `simple` gives the mid model
+
+
+def thinking() -> tuple:
+    """THINKING with the cut-offs approved in Capabilities, Typed judges,
+    Calibration (judge_calibration.py), else the shipped ones."""
+    try:
+        import judge_calibration
+        return tuple((k, float(judge_calibration.value("model", k, at)), tier, why)
+                     for k, at, tier, why in THINKING)
+    except Exception:
+        return THINKING
+
+
+def simple_cutoff() -> float:
+    try:
+        import judge_calibration
+        return float(judge_calibration.value("model", "simple", SIMPLE_AT))
+    except Exception:
+        return SIMPLE_AT
+
+
+def cutoffs() -> Dict[str, float]:
+    """Every Auto model cut-off in use, by question id."""
+    out = dict((k, float(at)) for k, at, _t, _w in thinking())
+    out["simple"] = simple_cutoff()
+    return out
+
+
 # How Auto decides per part. `what` tells the judge what the text is.
 # Planning and analysing are thinking by nature, so they run on the strong
 # model (the plan is what the build threads draw from) and ask only whether
@@ -259,15 +288,25 @@ def auto_tier(text: str, judge: Optional[Callable[..., Dict[str, Any]]], part: s
     got = {k: _noul(answers.get(k)) for k in qs}
     if any(v is None for v in got.values()):
         return {"tier": "strong", "why": "the judge left a question unanswered", "judge": name}
-    if "open" not in qs:   # planning, analysing: thinking by nature
-        if got["simple"] >= 0.5:
-            return {"tier": "mid", "why": "it is one small change, so the mid model handles it", "judge": name}
-        return {"tier": "strong", "why": prof["strong_why"], "judge": name}
-    hits = [(tier, why) for k, at, tier, why in THINKING if got.get(k, 0.0) >= at]
+    tier, why = tier_from_scores(part, got)
+    return {"tier": tier, "why": why, "judge": name, "scores": got, "part": part}
+
+
+def tier_from_scores(part: str, got: Dict[str, float],
+                     cuts: Optional[Dict[str, float]] = None) -> Tuple[str, str]:
+    """(tier, why) for a part's judged scores. `cuts`: cut-offs by question id
+    (default: cutoffs()); calibration replays past scores with other values."""
+    prof = AUTO_PROFILES.get(part) or _REQUEST
+    cuts = cuts or cutoffs()
+    if "open" not in (prof.get("questions") or {}):   # planning, analysing: thinking by nature
+        if (got.get("simple") or 0.0) >= cuts.get("simple", SIMPLE_AT):
+            return "mid", "it is one small change, so the mid model handles it"
+        return "strong", prof.get("strong_why") or "it needs the strong model"
+    hits = [(tier, why) for k, at, tier, why in THINKING if (got.get(k) or 0.0) >= cuts.get(k, at)]
     if not hits:
-        return {"tier": "economy", "why": "what to do is written down, with nothing to work out", "judge": name}
+        return "economy", "what to do is written down, with nothing to work out"
     tier = "strong" if any(t == "strong" for t, _ in hits) else "mid"
-    return {"tier": tier, "why": " and ".join(w for t, w in hits if t == tier), "judge": name}
+    return tier, " and ".join(w for t, w in hits if t == tier)
 
 
 def pick(cfg: Optional[Dict[str, Any]], runtime: str, chain: List[str], text: str = "",
@@ -293,6 +332,8 @@ def pick(cfg: Optional[Dict[str, Any]], runtime: str, chain: List[str], text: st
     # A surface row on Auto judges the way the thread's mode row would.
     a = auto_tier(text, judge, chain[-1] if part in SURFACES and chain else part)
     out.update(tier=a["tier"], why="Auto: " + a["why"], judge=a.get("judge"))
+    if a.get("scores"):
+        out.update(scores=a["scores"], autoPart=a.get("part"))
     if a["tier"] == "economy":
         return dict(out, setting="fast")
     if a["tier"] == "mid":

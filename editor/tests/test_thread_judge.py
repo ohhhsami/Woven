@@ -19,6 +19,29 @@ import typed_judge
 from kinds import capabilities as caps
 
 
+# The daemon logs every Auto pick a judge scored to the typed-judge answer
+# log (serve._log_auto_decision): keep this file's stand-in answers out of
+# the user's real log.
+_LOG_DIR = None
+_REAL_LOG = None
+
+
+def setUpModule():
+    global _LOG_DIR, _REAL_LOG
+    import tempfile
+    import typed_judge as _tj
+    _LOG_DIR = tempfile.mkdtemp(prefix="woven-judge-log-")
+    _REAL_LOG = _tj.SHADOW_LOG_PATH
+    _tj.SHADOW_LOG_PATH = os.path.join(_LOG_DIR, "log.jsonl")
+
+
+def tearDownModule():
+    import shutil
+    import typed_judge as _tj
+    _tj.SHADOW_LOG_PATH = _REAL_LOG
+    shutil.rmtree(_LOG_DIR, ignore_errors=True)
+
+
 class _Configured:
     """Settings + a Cloudflare key in throwaway config files; no network."""
 
