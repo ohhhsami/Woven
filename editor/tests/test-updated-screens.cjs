@@ -461,9 +461,71 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
     const left = await page.evaluate(() => window.fixtureData.wb.filter(it => /^wp[nbl]/.test(it.id)).map(it => it.type));
     assert.deepEqual(left, [], 'a deleted section takes its lines, boxes and post-its');
 
-    // 8. Canvas post-update off: nothing is added, and Annotate goes off with it.
-    await page.evaluate(() => saveCanvasPost({ on: false, annotate: true }));
-    assert.deepEqual(await page.evaluate(() => loadCanvasPost()), { on: false, annotate: false });
+    // 7d. Flow: the screens are laid out one column per step, and each way
+    // out gets a box on the element pressed and an arrow to the screen it
+    // opens. Arrows run only in the gaps between frames and above them.
+    await page.evaluate(() => saveCanvasPost({ on: true, flow: true }));
+    assert.equal(await page.evaluate(() => canvasNotesWanted()), 'flow', 'the next message asks for the flow');
+    files.set('source/sample/cart.html', doc('<h1>Cart</h1><button id="checkout">Check out</button><p><a id="home-link" href="index.html">Home</a></p>'));
+    files.set('source/sample/done.html', doc('<h1>Thanks</h1><p style="margin-top:220px"><button id="again">Shop again</button></p>'));
+    const flowed = [
+      { page: 'source/sample/cart.html', label: 'Cart', flow: [{ sel: '#checkout', to: 1, text: 'Check out' }, { sel: '#home-link', to: 2, text: 'Home' }] },
+      { page: 'source/sample/done.html', label: 'Thanks', flow: [{ sel: '#again', to: 0, text: 'Shop again' }] },
+      { page: 'source/sample/index.html', label: 'Home, unchanged' },
+    ];
+    runs = [base, fresh('run-7', {})];
+    await wait(1800);
+    runs = [base, fresh('run-7', { title: 'Checkout flow', turnDone: true, turnsCompleted: 1, updatedScreens: flowed })];
+    await page.waitForFunction(() => (window.fixtureData.wb || []).filter(it => /^wfl/.test(it.id)).length === 3, null, { timeout: 25000 })
+      .catch(async () => assert.fail('three ways out get three arrows: ' + JSON.stringify((await board()).wb.map(it => it.id))));
+    await wait(900);
+    const flow = await page.evaluate(() => {
+      const d = window.fixtureData;
+      const frames = d.nodes.filter(n => n.kind === 'prototype' && /cart|done|index/.test((n.lockedState || {}).pathname || '') && n.sec && /^Updated screens: Checkout flow/.test((d.nodes.find(s => s.id === n.sec.sectionId) || {}).title || ''));
+      const at = (name) => frames.find(f => f.lockedState.pathname.endsWith('/' + name + '.html'));
+      const lines = d.wb.filter(it => /^wfl/.test(it.id)), boxes = d.wb.filter(it => /^wfb/.test(it.id));
+      const inside = (x, y, f) => x > f.x + 1 && x < f.x + f.w - 1 && y > f.y + 1 && y < f.y + f.h - 1;
+      const crosses = (l) => {
+        const p = wbArrowPoly(l);
+        for (let i = 2; i + 3 < p.length; i += 2) {   // the first run leaves the source frame
+          for (let t = 0.05; t < 1; t += 0.05) {
+            const x = p[i] + (p[i + 2] - p[i]) * t, y = p[i + 1] + (p[i + 3] - p[i + 1]) * t;
+            if (frames.some(f => inside(x, y, f))) return true;
+          }
+        }
+        return false;
+      };
+      const f = document.querySelector('iframe[data-prototype-id="' + at('cart').id + '"]');
+      const fr = f.getBoundingClientRect(), k = fr.width / f.offsetWidth, e = f.contentDocument.querySelector('#checkout').getBoundingClientRect();
+      const b = document.querySelector('[data-wb-id="' + lines.find(l => l.labels[0].text === 'Check out').startBind.id + '"]').getBoundingClientRect();
+      return {
+        frames: frames.length,
+        columns: [at('cart').x < at('done').x, at('done').x === at('index').x, at('done').y !== at('index').y],
+        counts: [lines.length, boxes.length],
+        labels: lines.map(l => (l.labels[0] || {}).text).sort(),
+        ends: lines.map(l => { const t = d.nodes.find(n => n.id === l.endBind.id); return l.x2 === t.x && l.y2 > t.y && l.y2 < t.y + t.h; }),
+        targets: lines.map(l => (d.nodes.find(n => n.id === l.endBind.id).lockedState.pathname.match(/(\w+)\.html/) || [])[1]).sort(),
+        straight: lines.every(l => { const p = wbArrowPoly(l); for (let i = 0; i + 3 < p.length; i += 2) if (Math.abs(p[i] - p[i + 2]) > 0.5 && Math.abs(p[i + 1] - p[i + 3]) > 0.5) return false; return true; }),
+        clear: lines.filter(crosses).map(l => l.labels[0].text),
+        bound: [...lines, ...boxes].every(it => it.sec && it.sec.sectionId === at('cart').sec.sectionId),
+        box: Math.max(Math.abs(b.left - (fr.left + e.left * k)), Math.abs(b.top - (fr.top + e.top * k))),
+      };
+    });
+    if (process.env.WOVEN_QA_OUTPUT) await page.screenshot({ path: process.env.WOVEN_QA_OUTPUT.replace(/\.png$/, '-flow.png') });
+    assert.equal(flow.frames, 3, 'every screen of the flow gets its own frame, the unchanged home page too');
+    assert.deepEqual(flow.columns, [true, true, true], 'one column per step, the two screens of step two stacked');
+    assert.deepEqual(flow.counts, [3, 3], 'an arrow per way out, a box per element found');
+    assert.deepEqual(flow.labels, ['Check out', 'Home', 'Shop again']);
+    assert.deepEqual(flow.targets, ['cart', 'done', 'index']);
+    assert.ok(flow.ends.every(Boolean), 'each arrow ends on the left edge of the screen it opens');
+    assert.ok(flow.straight, 'no arrow has a diagonal run');
+    assert.deepEqual(flow.clear, [], 'no arrow runs over a frame after it leaves its own');
+    assert.ok(flow.bound, 'arrows and boxes are bound to the section');
+    assert.ok(flow.box < 8, 'the box is on the pressed element: ' + flow.box);
+
+    // 8. Canvas post-update off: nothing is added, and Annotate and Flow go off with it.
+    await page.evaluate(() => saveCanvasPost({ on: false, annotate: true, flow: true }));
+    assert.deepEqual(await page.evaluate(() => loadCanvasPost()), { on: false, annotate: false, flow: false });
     const before = (await board()).nodes.length;
     files.set('source/sample/faq.html', doc('<h1>FAQ</h1>'));
     runs = [base, fresh('run-6', {})];
@@ -472,7 +534,7 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
     await wait(4000);
     assert.equal((await board()).nodes.length, before, 'with Canvas post-update off a turn adds nothing');
 
-    // 9. The two rows of the checks menu: Annotate cannot be ticked while
+    // 9. The rows of the checks menu: Annotate and Flow cannot be ticked while
     // Canvas post-update is off, and ticking a row saves it.
     const rows = await page.evaluate(async () => {
       const host = document.body.appendChild(document.createElement('div'));
@@ -487,10 +549,10 @@ const ordersState = { page: 'source/sample/orders.html', label: 'Orders, new ord
       host.remove();
       return out;
     });
-    assert.deepEqual(rows.off.map(r => r.split(':').slice(1).join(':')), ['false:false', 'false:true'], 'Annotate is disabled while Canvas post-update is off: ' + JSON.stringify(rows.off));
-    assert.deepEqual(rows.on.map(r => r.split(':').slice(1).join(':')), ['true:false', 'true:false']);
-    assert.ok(/^Canvas post-update/.test(rows.off[0]) && /^Annotate/.test(rows.off[1]), JSON.stringify(rows.off));
-    assert.deepEqual([rows.saved, rows.wanted], [{ on: true, annotate: true }, true], 'the next message asks for notes');
+    assert.deepEqual(rows.off.map(r => r.split(':').slice(1).join(':')), ['false:false', 'false:true', 'false:true'], 'Annotate and Flow are disabled while Canvas post-update is off: ' + JSON.stringify(rows.off));
+    assert.deepEqual(rows.on.map(r => r.split(':').slice(1).join(':')), ['true:false', 'true:false', 'false:false']);
+    assert.ok(/^Canvas post-update/.test(rows.off[0]) && /^Annotate/.test(rows.off[1]) && /^Flow/.test(rows.off[2]), JSON.stringify(rows.off));
+    assert.deepEqual([rows.saved, rows.wanted], [{ on: true, annotate: true, flow: false }, 'notes'], 'the next message asks for notes');
 
     assert.deepEqual(errors, [], 'no page errors');
     console.log('updated screens: ok');

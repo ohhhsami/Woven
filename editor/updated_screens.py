@@ -9,8 +9,10 @@ A reply that changed what a page shows ends with one block:
     </updated-screens>
 
 An entry may also carry `notes`, [{"sel", "text"}], what changed on that
-screen and where. The agent writes them only when a message asked for them
-(NOTES_MESSAGE).
+screen and where, and `flow`, [{"sel", "to", "text"}], the ways out of that
+screen to another screen of the block (`to` is that screen's position). The
+agent writes them only when a message asked for them (NOTES_MESSAGE,
+FLOW_MESSAGE; canvas_parts / canvas_message).
 
 The chat draws it as a button per screen that opens the screen in Preview.
 The canvas adds a frame for each screen no frame shows. The canvas reads the
@@ -69,6 +71,44 @@ NOTES_MESSAGE = (
     "Logic with no single element (a page-wide rule) takes `sel` \"\".\n"
     "</canvas-notes>"
 )
+
+# Folded into a message when the user has "Flow" on (Canvas post-update).
+# The canvas lays the screens out in the order a person walks them and draws
+# an arrow from the element they press to the screen it opens.
+_MAX_FLOW = 6
+FLOW_MESSAGE = (
+    "\n\n<canvas-flow>\n"
+    "The user wants the changed screens shown on the canvas as a flow: how a person moves from one screen to the next. "
+    "In your `<updated-screens>` block, list the screens in the order a person walks them, and include an unchanged "
+    "screen when it is the step that leads into or out of a changed one (its `label` says it is unchanged). "
+    "Give an entry a `flow` array, at most " + str(_MAX_FLOW) + " items, one per way out of that screen to another "
+    'screen of the block: `{"sel": "#order-submit", "to": 2, "text": "Submit order"}`. '
+    "`to` is the 0-based position of the screen it opens in your block. `sel` is a CSS selector that matches the "
+    "ONE element the person presses, in the state the entry names: prefer an id, a `data-testid` or a `name`; "
+    "\"\" when no single element does it (a redirect, a timer). `text` is the action in a few words. "
+    "A screen opened as a dialog or panel of the same page is its own entry, reached by the press that opens it. "
+    "Only real ways the prototype moves between these screens, never invented ones.\n"
+    "</canvas-flow>"
+)
+
+
+def canvas_parts(raw) -> set:
+    """What a message asks of the canvas (Canvas post-update), from the
+    composer's `canvasNotes` field or the canvas poll: True or "1" is
+    Annotate alone (older clients), else a comma list of "notes" and "flow"."""
+    if raw is True or raw == 1:
+        return {"notes"}
+    if not isinstance(raw, str):
+        return set()
+    if raw.strip() == "1":
+        return {"notes"}
+    return {p.strip() for p in raw.split(",") if p.strip() in ("notes", "flow")}
+
+
+def canvas_message(parts) -> str:
+    """The text folded into a building message for the canvas `parts`."""
+    parts = parts or set()
+    return (NOTES_MESSAGE if "notes" in parts else "") + (FLOW_MESSAGE if "flow" in parts else "")
 
 
 # A page address inside a tool call: the path, then a query and/or a hash.
@@ -253,6 +293,20 @@ def _clean_screen(item):
                 break
         if kept:
             out["notes"] = kept
+    flow = item.get("flow")
+    if isinstance(flow, list):
+        kept = []
+        for edge in flow:
+            if not isinstance(edge, dict):
+                continue
+            to = edge.get("to")
+            if isinstance(to, bool) or not isinstance(to, int) or to < 0:
+                continue
+            kept.append({"sel": _clip(edge.get("sel"), 400), "to": to, "text": _clip(edge.get("text"), 80)})
+            if len(kept) >= _MAX_FLOW:
+                break
+        if kept:
+            out["flow"] = kept
     return out
 
 
@@ -275,18 +329,36 @@ def parse(text) -> list:
         data = data.get("screens") if isinstance(data.get("screens"), list) else [data]
     if not isinstance(data, list):
         return []
-    out, seen = [], set()
-    for item in data:
+    out, seen = [], {}
+    # A flow edge names its target by position in the block; entries dropped
+    # or merged here move the positions, so each one is mapped to the kept
+    # screen it became (or dropped with it).
+    where = {}
+    for i, item in enumerate(data):
         screen = _clean_screen(item)
         if not screen:
             continue
         key = json.dumps([screen["page"], screen.get("search"), screen.get("hash"), screen.get("steps")], sort_keys=True)
         if key in seen:
+            where[i] = seen[key]
             continue
-        seen.add(key)
-        out.append(screen)
         if len(out) >= _MAX_SCREENS:
-            break
+            continue
+        seen[key] = where[i] = len(out)
+        out.append(screen)
+    for k, screen in enumerate(out):
+        flow = screen.pop("flow", None)
+        if not flow:
+            continue
+        kept, have = [], set()
+        for edge in flow:
+            to = where.get(edge["to"])
+            if to is None or to == k or (to, edge["sel"]) in have:
+                continue
+            have.add((to, edge["sel"]))
+            kept.append(dict(edge, to=to))
+        if kept:
+            screen["flow"] = kept
     return out
 
 

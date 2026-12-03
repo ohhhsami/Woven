@@ -10444,7 +10444,7 @@ async function triggerRun({ branch, agentId, kind, prompt, title, meta, model, t
     // the per-part model rows in Settings (model_policy.py) leave it alone.
     // surface: where the chat starts, for the preview / canvas rows.
     body: JSON.stringify({ branch, agentId: effAgentId, kind, prompt, title, meta, project, model: effModel, tier, prototype, guards, mode, critic, modelTier,
-      // Annotate (Canvas post-update): ask for a note per change (loadCanvasPost).
+      // Annotate / Flow (Canvas post-update): ask for notes or the flow (loadCanvasPost).
       canvasNotes: (kind === "freeform" && canvasNotesWanted()) || undefined,
       modelChosen, surface: (() => { try { return new URLSearchParams(location.search).get("view") === "workflow" ? "canvas" : "preview"; } catch { return undefined; } })() }),
   });
@@ -12851,25 +12851,32 @@ function chatJudgeOn(g, key, defaults) {
      - on        (default on) the changed screens are added to the canvas as
                  frames in one section. Only for a turn started on the canvas.
      - annotate  (default off, needs `on`) each frame gets a box on what
-                 changed, a post-it beside it and a line between them. The
-                 agent is asked for the notes per message (`canvasNotes` on
-                 each send, serve.py _mode_send), so it applies from the next
-                 message of a running thread.
+                 changed, a post-it beside it and a line between them.
+     - flow      (default off, needs `on`) the frames are laid out in the
+                 order a person walks them, with an arrow from the element
+                 they press to the screen it opens.
+   The agent is asked for notes and flow per message (`canvasNotes` on each
+   send, "notes", "flow" or both, serve.py _mode_send), so either applies
+   from the next message of a running thread.
    A standing preference in the settings blob, edited from the checks menu
    and from Settings > Preferences (th:canvas-post-changed keeps them in step). */
 function loadCanvasPost() {
   const raw = loadSettings().canvasPost;
   const on = !(raw && typeof raw === "object" && raw.on === false);
-  return { on, annotate: on && !!(raw && raw.annotate) };
+  return { on, annotate: on && !!(raw && raw.annotate), flow: on && !!(raw && raw.flow) };
 }
 function saveCanvasPost(next) {
   const on = !!(next && next.on);
-  saveSettings({ canvasPost: { on, annotate: on && !!next.annotate } });
+  saveSettings({ canvasPost: { on, annotate: on && !!next.annotate, flow: on && !!next.flow } });
   try { window.dispatchEvent(new CustomEvent("th:canvas-post-changed")); } catch {}
 }
-// True when the next message should ask the agent for notes.
+// What the next message should ask the agent for: "notes", "flow", both
+// ("notes,flow"), or "" for nothing.
 function canvasNotesWanted() {
-  try { return loadCanvasPost().annotate; } catch { return false; }
+  try {
+    const post = loadCanvasPost();
+    return [post.annotate && "notes", post.flow && "flow"].filter(Boolean).join(",");
+  } catch { return ""; }
 }
 function useCanvasPost() {
   const [post, setPost] = useState(loadCanvasPost);
@@ -12885,8 +12892,10 @@ const CANVAS_POST_ROWS = [
     hint: "Screens a turn changed are added to the canvas as frames in one section. Not for a turn started in Preview." },
   { key: "annotate", icon: "Comment", label: "Annotate", needs: "on",
     hint: "Each frame gets a box on what changed, with a note beside it." },
+  { key: "flow", icon: "Flow", label: "Flow", needs: "on",
+    hint: "Frames are laid out in the order a person walks them, with an arrow from what they press to the screen it opens." },
 ];
-// The two rows, in the checks menu.
+// The rows, in the checks menu.
 function CanvasPostMenuRows() {
   const [post, setPost] = useCanvasPost();
   return html`
@@ -12917,7 +12926,7 @@ function CanvasPostMenuRows() {
     })}
   `;
 }
-// The same two rows, in Settings > Preferences.
+// The same rows, in Settings > Preferences.
 function CanvasPostSettingsRows() {
   const [post, setPost] = useCanvasPost();
   return CANVAS_POST_ROWS.map(row => {
@@ -67779,7 +67788,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
           const r = el.getBoundingClientRect();
           const x0 = Math.max(0, r.left), y0 = Math.max(0, r.top), x1 = Math.min(vw, r.right), y1 = Math.min(vh, r.bottom);
           if (x1 - x0 < 2 || y1 - y0 < 2) continue;   // out of the part the frame shows
-          found[it.noteId] = { x: Math.round(ox + x0 * k), y: Math.round(oy + y0 * k), w: Math.round((x1 - x0) * k), h: Math.round((y1 - y0) * k) };
+          found[it.key] = { x: Math.round(ox + x0 * k), y: Math.round(oy + y0 * k), w: Math.round((x1 - x0) * k), h: Math.round((y1 - y0) * k) };
         }
         return found;
       } catch { return null; }
@@ -67806,6 +67815,10 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
         const todo = job.items.filter(it => !byId.has(it.lineId));   // another window drew them
         if (!todo.length) return d;
         const zTop = list.reduce((m, it) => (it && typeof it.z === "number" && it.z > m ? it.z : m), 0);
+        if (job.type === "flow") {
+          const add = updatedScreensFlowLines(node, sec, todo, new Map((d.nodes || []).map(n => [n && n.id, n])), found, zTop);
+          return add.length ? { ...d, wb: [...list, ...add] } : d;
+        }
         const out = updatedScreensAnnotate(node, sec, todo, byId, found, zTop);
         const moved = new Map(out.move.map(m => [m.id, m]));
         return { ...d, wb: [...list.map(it => (it && moved.has(it.id)) ? { ...it, y: moved.get(it.id).y, sec: moved.get(it.id).sec } : it), ...out.add] };
@@ -67820,11 +67833,15 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
     if (!((cur.data && cur.data.nodes) || []).some(n => n && n.kind === "prototype")) return;
     const merged = updatedScreensMerge(info.screens, info.touched, info.opened);
     if (!post.annotate) for (const sc of merged) sc.notes = [];
+    if (!post.flow) for (const sc of merged) sc.flow = [];
     // A screen with notes always gets its own frame: the notes need a home,
-    // and a frame elsewhere on the board has no room kept beside it.
+    // and a frame elsewhere on the board has no room kept beside it. So does
+    // a screen in a flow (Flow): the flow reads within the turn's section.
+    const inFlow = new Set();
+    for (const sc of merged) for (const e of sc.flow) { inFlow.add(sc); inFlow.add(e.to); }
     const need = (list, nodes) => {
       const missing = new Set(updatedScreensMissing(list, updatedScreensShown(nodes, updScreensRef.current.iframeStates)));
-      return list.filter(sc => sc.notes.length || missing.has(sc));
+      return list.filter(sc => sc.notes.length || inFlow.has(sc) || missing.has(sc));
     };
     const meta = { key: info.runId + "|" + info.turn, title: info.title };
     // Annotate keeps one set of notes per screen: an earlier turn's frame of
@@ -67876,7 +67893,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
     const n = first.nodes.filter(x => x.kind === "prototype").length, more = whole.length - list.length;
     flashPickOp("done", n + (n === 1 ? " updated screen" : " updated screens") + " added to the canvas"
       + (more > 0 ? ", " + more + " more not added" : ""));
-    if (first.annotate.length) annotateFrames(first.annotate);
+    if (first.annotate.length || first.flow.length) annotateFrames([...first.annotate, ...first.flow]);
   };
   const exposePrototype = useCallback((protoId, lockedState, assetSpecs) => {
     setData(d => {
@@ -86891,20 +86908,29 @@ function updatedScreensMerge(declared, touched, opened) {
     }
     out.push(sc);
   };
-  for (const d of (Array.isArray(declared) ? declared : [])) {
+  // Flow (Canvas post-update): `to` is a position in the agent's block, so
+  // each edge is turned into the screen it names once all are read.
+  const byPos = new Map();
+  (Array.isArray(declared) ? declared : []).forEach((d, pos) => {
     const page = d && updatedScreenPage(d.page);
-    if (!page) continue;
+    if (!page) return;
     named.add(page);
     const notes = (Array.isArray(d.notes) ? d.notes : [])
       .filter(n => n && String(n.text || "").trim())
       .map(n => ({ sel: String(n.sel || "").trim(), text: String(n.text).trim() })).slice(0, 6);
-    push({ page, label: String(d.label || "").trim(), search: d.search || "", hash: d.hash || "", steps: Array.isArray(d.steps) ? d.steps : [], declared: true, notes });
-  }
+    const flow = (Array.isArray(d.flow) ? d.flow : [])
+      .filter(e => e && Number.isInteger(e.to) && e.to >= 0)
+      .map(e => ({ sel: String(e.sel || "").trim(), text: String(e.text || "").trim(), to: e.to })).slice(0, 6);
+    const sc = { page, label: String(d.label || "").trim(), search: d.search || "", hash: d.hash || "", steps: Array.isArray(d.steps) ? d.steps : [], declared: true, notes, flow };
+    byPos.set(pos, sc);
+    push(sc);
+  });
+  for (const sc of out) sc.flow = sc.flow.map(e => ({ ...e, to: byPos.get(e.to) })).filter(e => e.to && e.to !== sc);
   for (const t of (Array.isArray(touched) ? touched : [])) {
     const page = updatedScreenPage(t);
     if (!page || named.has(page)) continue;
     named.add(page);
-    push({ page, label: "", search: "", hash: "", steps: [], declared: false, notes: [] });
+    push({ page, label: "", search: "", hash: "", steps: [], declared: false, notes: [], flow: [] });
   }
   return out;
 }
@@ -86975,13 +87001,24 @@ function updatedScreensPlan(d, screens, meta) {
   const notesOf = (sc) => (Array.isArray(sc.notes) ? sc.notes : []);
   const colH = (sc) => notesOf(sc).reduce((sum, n, i) => sum + (i ? UPD_NOTE_GAP : 0) + noteH(n.text), 0);
   const cellW = w + (list.some(sc => notesOf(sc).length) ? UPD_NOTE_GUTTER + UPD_NOTE_W : 0);
-  const rowH = [], rowY = [];
-  for (let r = 0; r < rows; r++) {
-    rowH.push(list.slice(r * cols, r * cols + cols).reduce((m, sc) => Math.max(m, colH(sc)), h));
-    rowY.push(r ? rowY[r - 1] + rowH[r - 1] + GAP : TOP);
+  // Where each frame sits in the section (`place`, section-relative), and
+  // the section's size. A turn with flow edges (Canvas post-update > Flow)
+  // is laid out as a flow: one column per step (updatedScreensFlowLayout).
+  // Otherwise rows of up to four.
+  const flowPlan = updatedScreensFlowLayout(list, { w, h, cellW, cellH: (sc) => Math.max(h, colH(sc)), GAP, IN, TOP });
+  let place, blockW, blockH;
+  if (flowPlan) {
+    ({ place, blockW, blockH } = flowPlan);
+  } else {
+    const rowH = [], rowY = [];
+    for (let r = 0; r < rows; r++) {
+      rowH.push(list.slice(r * cols, r * cols + cols).reduce((m, sc) => Math.max(m, colH(sc)), h));
+      rowY.push(r ? rowY[r - 1] + rowH[r - 1] + GAP : TOP);
+    }
+    place = list.map((sc, i) => ({ ox: IN + (i % cols) * (cellW + GAP), oy: rowY[Math.floor(i / cols)] }));
+    blockW = cols * cellW + (cols - 1) * GAP + IN * 2;
+    blockH = rowY[rows - 1] + rowH[rows - 1] + IN;
   }
-  const blockW = cols * cellW + (cols - 1) * GAP + IN * 2;
-  const blockH = rowY[rows - 1] + rowH[rows - 1] + IN;
   const title = String((meta && meta.title) || "").replace(/\s+/g, " ").trim();
   const head = "Updated screens" + (title ? ": " + (title.length > 60 ? title.slice(0, 59) + "…" : title) : "");
   const rects = [];
@@ -87052,20 +87089,20 @@ function updatedScreensPlan(d, screens, meta) {
     at = { x: Math.round(origin.x || 0), y: Math.round(bottom + 120 + TAB) };
   }
   const sectionId = "nps" + wfHashText(key + "|section");
-  const addNodes = [], addWb = [], annotate = [];
+  const addNodes = [], addWb = [], annotate = [], flow = [];
   const haveWb = new Set(wb.map(it => it && it.id));
   let z = 0;
   for (const it of wb) if (it && typeof it.z === "number" && it.z > z) z = it.z;
   if (!have.has(sectionId)) {
     addNodes.push({ id: sectionId, ...WORKFLOW_NODE_FACTORY.section({ title: head }), x: at.x, y: at.y, w: blockW, h: blockH });
   }
+  const frameIds = list.map(sc => "npf" + wfHashText(key + "|" + sc.page + "|" + protoPinView(updatedScreenPin(sc))));
   list.forEach((sc, i) => {
-    const col = i % cols, row = Math.floor(i / cols);
-    const ox = IN + col * (cellW + GAP), oy = rowY[row];
+    const { ox, oy } = place[i];
     const pin = updatedScreenPin(sc);
     const like = bySlug(sc.page);
     const node = {
-      id: "npf" + wfHashText(key + "|" + sc.page + "|" + protoPinView(pin)), kind: "prototype",
+      id: frameIds[i], kind: "prototype",
       x: at.x + ox, y: at.y + oy, w, h,
       prototype: like ? nodePrototype(like) : sc.page.split("/")[1],
       lockedState: pin,
@@ -87090,12 +87127,184 @@ function updatedScreensPlan(d, screens, meta) {
           sec: { sectionId, ox: nx, oy: ny },
         });
       }
-      items.push({ noteId: "wpn" + tag, boxId: "wpb" + tag, lineId: "wpl" + tag, sel: note.sel, h: nh });
+      items.push({ key: "wpn" + tag, noteId: "wpn" + tag, boxId: "wpb" + tag, lineId: "wpl" + tag, sel: note.sel, h: nh });
       ny += nh + UPD_NOTE_GAP;
     });
     if (items.length) annotate.push({ nodeId: node.id, sectionId, items });
   });
-  return { nodes: addNodes, wb: addWb, annotate };
+  // Flow arrows are drawn once the source frame has drawn and the pressed
+  // element is measured (updatedScreensFlowLines); their routes are fixed
+  // here, where every frame's place is known.
+  if (flowPlan) {
+    const jobs = new Map();
+    for (const e of flowPlan.edges) {
+      const nodeId = frameIds[e.from], tag = wfHashText(nodeId + "|flow|" + e.k);
+      if (!jobs.has(nodeId)) jobs.set(nodeId, { type: "flow", nodeId, sectionId, items: [] });
+      jobs.get(nodeId).items.push({ key: "wfb" + tag, boxId: "wfb" + tag, lineId: "wfl" + tag, sel: e.sel, text: e.text,
+        targetId: frameIds[e.to], route: e.route });
+    }
+    flow.push(...jobs.values());
+  }
+  return { nodes: addNodes, wb: addWb, annotate, flow };
+}
+/* Flow (Canvas post-update): the frames of a turn whose screens carry flow
+   edges, one column per step a person takes, so arrows read left to right.
+   The step of a screen is how few presses it takes from a screen nothing
+   leads to (the first one when all are in a loop); a column lists its
+   screens under the one that leads to them. Every arrow's route is fixed
+   here, in section-relative units, so arrows never cross a frame:
+     - to the next column: right out of the frame, down or up in its own
+       lane of the gap between the columns, right into the target;
+     - anything else (back, skipping a column, within a column): up in the
+       gap after the source column to its own lane above the frames, along
+       it, and down in the gap before the target column.
+   Returns null when no screen has an edge to another screen of `list`.
+   Pure. */
+const UPD_FLOW_GAP = 160, UPD_FLOW_LANE = 14;
+function updatedScreensFlowLayout(list, dims) {
+  const { h, cellW, cellH, GAP, IN } = dims;
+  const at = new Map(list.map((sc, i) => [sc, i]));
+  const edges = [];
+  list.forEach((sc, i) => (Array.isArray(sc.flow) ? sc.flow : []).forEach((e, k) => {
+    const j = at.get(e.to);
+    if (j != null && j !== i) edges.push({ from: i, to: j, k, sel: e.sel || "", text: e.text || "" });
+  }));
+  if (!edges.length) return null;
+  const n = list.length, rank = new Array(n).fill(-1), into = new Array(n).fill(0);
+  for (const e of edges) into[e.to]++;
+  const walk = (starts) => {
+    const q = starts.filter(i => rank[i] < 0);
+    for (const i of q) rank[i] = 0;
+    while (q.length) {
+      const i = q.shift();
+      for (const e of edges) if (e.from === i && rank[e.to] < 0) { rank[e.to] = rank[i] + 1; q.push(e.to); }
+    }
+  };
+  walk(list.map((sc, i) => i).filter(i => !into[i]));
+  for (let i = 0; i < n; i++) if (rank[i] < 0) walk([i]);
+  const cols = Math.max(...rank) + 1;
+  // Order within a column: under the screen that leads to it.
+  const row = new Array(n).fill(0), colsList = [];
+  for (let c = 0; c < cols; c++) {
+    const inCol = list.map((sc, i) => i).filter(i => rank[i] === c);
+    const parentRow = (i) => {
+      const ps = edges.filter(e => e.to === i && rank[e.from] === c - 1).map(e => row[e.from]);
+      return ps.length ? Math.min(...ps) : Infinity;
+    };
+    inCol.sort((a, b) => (parentRow(a) - parentRow(b)) || (a - b));
+    inCol.forEach((i, r) => { row[i] = r; });
+    colsList.push(inCol);
+  }
+  // Which arrows go over the top, and the lanes they take there.
+  const over = edges.filter(e => rank[e.to] !== rank[e.from] + 1);
+  const TOP = dims.TOP + over.length * UPD_FLOW_LANE;
+  const left = over.some(e => rank[e.to] === 0) ? UPD_FLOW_GAP / 2 : 0;
+  const right = over.some(e => rank[e.from] === cols - 1) ? UPD_FLOW_GAP / 2 : 0;
+  const colX = (c) => IN + left + c * (cellW + UPD_FLOW_GAP);
+  const place = new Array(n);
+  let blockH = 0;
+  for (const inCol of colsList) {
+    let y = TOP;
+    for (const i of inCol) {
+      place[i] = { ox: colX(rank[i]), oy: y };
+      y += cellH(list[i]) + GAP;
+    }
+    blockH = Math.max(blockH, y - GAP + IN);
+  }
+  const blockW = colX(cols - 1) + cellW + right + IN;
+  // Where an arrow enters its target: down the frame's left edge, one slot
+  // per arrow in, near the top where the screen starts.
+  const entry = new Map();
+  for (const e of edges) {
+    const list2 = entry.get(e.to) || [];
+    list2.push(e);
+    entry.set(e.to, list2);
+  }
+  for (const [to, es] of entry) {
+    es.sort((a, b) => (place[a.from].oy - place[b.from].oy) || (place[a.from].ox - place[b.from].ox));
+    es.forEach((e, i) => { e.ty = place[to].oy + Math.min(h / 2, 40 + i * 28); });
+  }
+  // Lanes in each gap: gap c is the one before column c (gap 0 the left
+  // margin, gap `cols` the right one).
+  const gaps = new Map();
+  const lane = (g, e, part) => { const l = gaps.get(g) || []; l.push({ e, part }); gaps.set(g, l); };
+  for (const e of edges) {
+    e.sy = place[e.from].oy + Math.min(h / 2, 40 + e.k * 28);   // where it leaves when nothing is measured
+    if (rank[e.to] === rank[e.from] + 1) lane(rank[e.to], e, "x");
+    else { lane(rank[e.from] + 1, e, "x1"); lane(rank[e.to], e, "x2"); }
+  }
+  for (const [g, l] of gaps) {
+    const x0 = g === 0 ? IN : colX(g - 1) + cellW, x1 = g === 0 ? colX(0) : g === cols ? x0 + right : colX(g);
+    const room = Math.max(8, x1 - x0 - 48), step = Math.min(16, room / Math.max(1, l.length - 1 || 1));
+    l.sort((a, b) => (a.e.ty - b.e.ty) || (a.e.sy - b.e.sy));
+    l.forEach((it, j) => { it.e[it.part] = Math.round(x0 + 24 + (l.length > 1 ? j * step : room / 2)); });
+  }
+  over.forEach((e, j) => { e.y = dims.TOP - 28 + j * UPD_FLOW_LANE; });
+  for (const e of edges) {
+    e.route = rank[e.to] === rank[e.from] + 1
+      ? { x: e.x, ty: e.ty, sy: e.sy }
+      : { x1: e.x1, y: e.y, x2: e.x2, ty: e.ty, sy: e.sy };
+  }
+  return { place, blockW, blockH, edges };
+}
+/* Flow, second half: the box on the pressed element and the arrow for each
+   way out of one frame, from what was measured on its drawn page. `items`
+   carry the route fixed by updatedScreensFlowLayout (section-relative);
+   `found` maps an item key to the element's rect in world units (absent:
+   the arrow leaves from the frame's right edge, with no box). Both ends are
+   bound, so the arrow follows the box and the target frame. Pure. Returns
+   the whiteboard items to add. */
+function updatedScreensFlowLines(frame, sec, items, nodeById, found, zTop) {
+  const add = [];
+  let z = zTop || 0;
+  const sx0 = sec.x || 0, sy0 = sec.y || 0;
+  const bind = (o) => ({ sectionId: sec.id, ox: Math.round(o.x - sx0), oy: Math.round(o.y - sy0) });
+  for (const it of items) {
+    const target = nodeById.get(it.targetId);
+    const r = it.route;
+    if (!target || !r) continue;
+    const box = found[it.key] || null;
+    let b = null;
+    if (box) {
+      b = { x: Math.round(box.x) - 3, y: Math.round(box.y) - 3, w: Math.round(box.w) + 6, h: Math.round(box.h) + 6 };
+      add.push({ id: it.boxId, z: ++z, ...WORKFLOW_WB_FACTORY.shape({ ...b, color: "blue", size: 2, radius: 4 }), sec: bind(b) });
+    }
+    const fx = frame.x || 0, fw = frame.w || 720;
+    const sx = b ? b.x + b.w : fx + fw;
+    const sy = b ? Math.round(box.y + box.h / 2) : Math.round(sy0 + r.sy);
+    const tx = target.x || 0, ty0 = Math.round(sy0 + r.ty);
+    // A near-level arrow is drawn level, not with a jog of a few units.
+    const ty = r.x != null && Math.abs(sy - ty0) < 10 && sy > (target.y || 0) + 4 && sy < (target.y || 0) + (target.h || 480) - 4 ? sy : ty0;
+    const pts = r.x != null
+      ? [sx, sy, sx0 + r.x, sy, sx0 + r.x, ty, tx, ty]
+      : [sx, sy, sx0 + r.x1, sy, sx0 + r.x1, sy0 + r.y, sx0 + r.x2, sy0 + r.y, sx0 + r.x2, ty, tx, ty];
+    // The label sits on the longest run outside the frames: the vertical
+    // run in the gap, or the top lane.
+    const seg = [];
+    let total = 0;
+    for (let i = 0; i + 3 < pts.length; i += 2) {
+      const len = Math.hypot(pts[i + 2] - pts[i], pts[i + 3] - pts[i + 1]);
+      seg.push({ at: total, len, i });
+      total += len;
+    }
+    // A level arrow has no such run: then the last run, from the gap into
+    // the target.
+    const inner = seg.slice(1, -1).filter(x => x.len >= 30);
+    const best = inner.length ? inner.reduce((m, x) => (x.len > m.len ? x : m)) : seg[seg.length - 1];
+    const t = total > 0 ? Math.max(0.02, Math.min(0.98, (best.at + best.len / 2) / total)) : 0.5;
+    add.push({
+      id: it.lineId, z: ++z,
+      ...WORKFLOW_WB_FACTORY.arrow({
+        x1: sx, y1: sy, x2: tx, y2: ty, color: "blue", size: 2, route: "elbow", arrowEnd: true,
+        mids: pts.slice(2, -2),
+        labels: it.text ? [{ t, text: it.text }] : [],
+        startBind: b ? { t: "w", id: it.boxId, ox: b.w, oy: sy - b.y } : { t: "n", id: frame.id, ox: fw, oy: sy - (frame.y || 0) },
+        endBind: { t: "n", id: target.id, ox: 0, oy: ty - (target.y || 0) },
+      }),
+      sec: bind({ x: Math.min(sx, tx), y: Math.min(sy, ty, sy0 + (r.y != null ? r.y : ty)) }),
+    });
+  }
+  return add;
 }
 /* Annotate keeps one set of notes per screen: when a later turn changes a
    screen that an earlier turn's frame shows with notes (or brings notes for
@@ -87134,6 +87343,18 @@ function updatedScreensRetire(d, screens, key) {
     for (const id of own) out.wb.add(id);
   }
   if (!out.nodes.size) return out;
+  // Flow: a dropped frame's ways out (box and arrow), and every arrow into it.
+  for (const id of out.nodes) {
+    for (let k = 0; k < 6; k++) {
+      const tag = wfHashText(id + "|flow|" + k);
+      for (const pre of ["wfb", "wfl"]) if (wbIds.has(pre + tag)) out.wb.add(pre + tag);
+    }
+  }
+  for (const it of wb) {
+    if (!it || !/^wfl/.test(it.id) || !it.endBind || it.endBind.t !== "n" || !out.nodes.has(it.endBind.id)) continue;
+    out.wb.add(it.id);
+    if (wbIds.has("wfb" + it.id.slice(3))) out.wb.add("wfb" + it.id.slice(3));
+  }
   for (const n of nodes) if (n && n.kind === "asset" && n.boundTo && out.nodes.has(n.boundTo.node)) out.nodes.add(n.id);
   const rest = nodes.filter(n => n && !out.nodes.has(n.id));
   for (const sec of secs) {
@@ -112540,7 +112761,7 @@ function useWorkflowWorkingPaths(onTurnEnd, inPreview) {
         // The poll also tells the daemon whether Annotate is on, so a turn
         // no composer started (a plan's split thread, a card answer) is
         // asked for notes too.
-        const r = await fetch(apiUrl("/__runs?canvasNotes=" + (canvasNotesWanted() ? "1" : "0")));
+        const r = await fetch(apiUrl("/__runs?canvasNotes=" + encodeURIComponent(canvasNotesWanted() || "0")));
         if (!r.ok || cancelled) return;
         const j = await r.json();
         if (cancelled) return;

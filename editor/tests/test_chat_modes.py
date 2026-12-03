@@ -196,6 +196,29 @@ class ThreadModeTests(unittest.TestCase):
         send, _ = serve._mode_send(st, "seed one record", "normal")
         self.assertNotIn("<canvas-notes>", send)
 
+    def test_flow_asks_for_the_ways_between_screens(self):
+        # Flow rides the same field as Annotate, as a list of parts.
+        send, _ = serve._mode_send(fake_state(modes=("normal",)), "add a confirm step", "normal", None, "flow")
+        self.assertIn("<canvas-flow>", send)
+        self.assertNotIn("<canvas-notes>", send)
+        send, _ = serve._mode_send(fake_state(modes=("normal",)), "add a confirm step", "normal", None, "flow,notes")
+        self.assertIn("<canvas-flow>", send)
+        self.assertIn("<canvas-notes>", send)
+        send, _ = serve._mode_send(fake_state(modes=("triage",)), "what would this touch", "triage", None, "flow")
+        self.assertNotIn("<canvas-flow>", send)
+        # From the canvas poll, with no flag on the message.
+        st = fake_state(modes=("normal",))
+        st.project_root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, st.project_root, True)
+        serve._canvas_notes_mark(st.project_root, "flow")
+        self.addCleanup(serve._canvas_notes_mark, st.project_root, "0")
+        send, _ = serve._mode_send(st, "seed one record", "normal")
+        self.assertIn("<canvas-flow>", send)
+        self.assertNotIn("<canvas-notes>", send)
+        serve._canvas_notes_mark(st.project_root, "0")
+        send, _ = serve._mode_send(st, "seed one record", "normal")
+        self.assertNotIn("<canvas-flow>", send)
+
     def test_switching_mid_thread(self):
         st = fake_state(modes=("triage",))
         send, mode = serve._mode_send(st, "now build it", "normal")

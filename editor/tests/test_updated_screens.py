@@ -4,6 +4,7 @@ run's events one at a time.
 Run: python3 -m unittest discover -s editor/tests -p test_updated_screens.py -v
 """
 
+import json
 from pathlib import Path
 import sys
 import unittest
@@ -122,6 +123,31 @@ class OpenedTest(unittest.TestCase):
 
 
 class NotesTest(unittest.TestCase):
+    def test_flow_edges_follow_the_kept_screens(self):
+        # `to` names a position in the block: entries dropped or merged move
+        # the positions, so each edge is mapped to the screen it became.
+        block = "<updated-screens>" + json.dumps([
+            {"page": "source/sample-portal/list.html", "label": "List",
+             "flow": [{"sel": "#open", "to": 2, "text": "Open order"}, {"sel": "#self", "to": 0},
+                      {"sel": "#gone", "to": 1}, {"to": 9}, {"to": True}, {"sel": "#x", "to": "2"}]},
+            {"page": "nope.html"},
+            {"page": "source/sample-portal/order.html", "label": "Order",
+             "flow": [{"sel": "", "to": 3, "text": "Back"}]},
+            {"page": "source/sample-portal/list.html", "label": "List again"},
+        ]) + "</updated-screens>"
+        first, second = us.parse(block)
+        self.assertEqual(first["flow"], [{"sel": "#open", "to": 1, "text": "Open order"}])
+        self.assertEqual(second["flow"], [{"sel": "", "to": 0, "text": "Back"}])
+        self.assertIn("`flow`", us.FLOW_MESSAGE)
+
+    def test_canvas_parts(self):
+        self.assertEqual(us.canvas_parts(True), {"notes"})
+        self.assertEqual(us.canvas_parts("1"), {"notes"})
+        self.assertEqual(us.canvas_parts("0"), set())
+        self.assertEqual(us.canvas_parts("flow, notes,junk"), {"flow", "notes"})
+        self.assertEqual(us.canvas_parts(None), set())
+        self.assertEqual(us.canvas_message({"flow"}), us.FLOW_MESSAGE)
+
     def test_notes_are_kept_clean(self):
         notes = [{"sel": "#a", "text": " One. "}, {"sel": "", "text": "Page wide."}, {"sel": "#b"}, "x",
                  {"text": "t" * 900}] + [{"sel": "#n", "text": "more"}] * 9

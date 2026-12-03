@@ -22,18 +22,27 @@ There is no separate data seed. The page builds the state with its own code and 
 
 ## Canvas post-update
 
-Two options decide what the canvas does, in the checks menu of the composer ("After a turn") and in Settings > Preferences. They are a saved preference (`settings.canvasPost`, `loadCanvasPost` / `saveCanvasPost`, kept in step by `th:canvas-post-changed`), not checks: nothing is compiled into a spawn, so changing one never hands a thread off.
+Three options decide what the canvas does, in the checks menu of the composer ("After a turn") and in Settings > Preferences. They are a saved preference (`settings.canvasPost`, `loadCanvasPost` / `saveCanvasPost`, kept in step by `th:canvas-post-changed`), not checks: nothing is compiled into a spawn, so changing one never hands a thread off.
 
 - **Canvas post-update** (on by default): a turn started on the canvas adds its changed screens to the canvas. Off: nothing is added.
 - **Annotate** (off by default, can only be on while Canvas post-update is on): each added frame gets a box on what changed, a post-it beside it and a line between them.
+- **Flow** (off by default, can only be on while Canvas post-update is on): the added frames are laid out in the order a person walks them, with an arrow from the element they press to the screen it opens.
 
-Annotate needs the agent's words, so the agent is asked on each message: the daemon folds `updated_screens.NOTES_MESSAGE` into what the agent receives (`_mode_send`, the spawn's first message, a queued message on delivery). The daemon learns the option two ways. The canvas states it on its own `/__runs` poll (`canvasNotes=1` or `0`, kept per project for 20s by `_canvas_notes_mark`, read by `_canvas_notes_live`), which covers every turn no composer starts: a plan's split threads, a card answer, a daemon message. A composer send also carries `canvasNotes` itself (`triggerRun`, send and enqueue), so a message sent right after the option is switched on does not wait for the next poll. A planning or triage turn is not asked. The agent then gives an entry of its block a `notes` array, at most six. A note is for what the screen does not show: the rule that shows, hides or blocks an element, a check or calculation, who may use it, what it saves or starts elsewhere. A change a person sees by looking gets no note, and an entry with no such logic takes no `notes`:
+Annotate and Flow need the agent's words, so the agent is asked on each message: the daemon folds `updated_screens.NOTES_MESSAGE` and `FLOW_MESSAGE` into what the agent receives (`canvas_message`, from `_mode_send`, the spawn's first message, a queued message on delivery). The daemon learns the options two ways, as one field: `canvasNotes` is a comma list of `notes` and `flow` (`true` or `1` is `notes` alone, from older clients; `canvas_parts`). The canvas states it on its own `/__runs` poll (`canvasNotes=notes,flow`, `0` for none, kept per project for 20s by `_canvas_notes_mark`, read by `_canvas_notes_live`), which covers every turn no composer starts: a plan's split threads, a card answer, a daemon message. A composer send also carries `canvasNotes` itself (`canvasNotesWanted()` in `triggerRun`, send and enqueue), so a message sent right after an option is switched on does not wait for the next poll. A planning or triage turn is not asked. The agent then gives an entry of its block a `notes` array, at most six. A note is for what the screen does not show: the rule that shows, hides or blocks an element, a check or calculation, who may use it, what it saves or starts elsewhere. A change a person sees by looking gets no note, and an entry with no such logic takes no `notes`:
 
 ```
 "notes": [{"sel": "#filter-toggle", "text": "Disabled until the list has loaded. The count leaves out filters the role may not use."}]
 ```
 
 `sel` matches the one element the logic belongs to, in the state the entry names, and is empty for logic with no single element. The daemon keeps `notes` on the screen it reports.
+
+With Flow on, the agent lists the screens in the order a person walks them, adds an unchanged screen when it is the step into or out of a changed one, and gives an entry a `flow` array, at most six, one per way out to another screen of the block:
+
+```
+"flow": [{"sel": "#order-submit", "to": 2, "text": "Submit order"}]
+```
+
+`to` is the 0-based position of the target in the block, `sel` the one element pressed (empty for a redirect or a timer), `text` the action in a few words. `parse` maps each `to` to the screen it became after dropped and merged entries, and drops edges to a dropped entry or to the screen itself.
 
 ## The daemon
 
@@ -59,7 +68,7 @@ A frame names its screen in its own bar, like every frame: `node.pinLabel = { te
 
 Ids come from the run, the turn and the screen (`nps…` for the section, `npf…` for a frame), so two windows on one board add the same items once. A board with no prototype frame gets nothing: the first-build Preview flow owns that case.
 
-Without Annotate the feature adds nodes only: a whiteboard item cannot show a page, and the section title and the frame bars carry the words.
+Without Annotate or Flow the feature adds nodes only: a whiteboard item cannot show a page, and the section title and the frame bars carry the words.
 
 ### Annotate
 
@@ -72,12 +81,21 @@ One set of notes per screen: when a later turn changes a screen that an earlier 
 
 A note whose element is not found, is out of view, or has no `sel` keeps its post-it, with a line from the frame's edge and no box. So does every note of a frame that never draws (30s). Ids come from the frame and the note (`wpn…`, `wpb…`, `wpl…`), so two windows add each item once.
 
+### Flow
+
+With Flow on, every screen that has a way in or out gets its own frame in the turn's section, also when another frame shows it, and a turn with at least one edge is laid out as a flow (`updatedScreensFlowLayout`) instead of rows: one column per step, a screen's step being how few presses it takes from a screen nothing leads to (the first screen when all are in a loop), and a column lists its screens under the one that leads to them. Columns are 160 units apart. Every arrow's route is fixed there, in section-relative units, so no arrow runs over a frame after it leaves its own:
+
+- to the next column: right out of the frame, up or down in its own lane of the gap, right into the target;
+- anything else (back, skipping a column, within one column): up in the gap after the source column to its own lane above the frames (the frames move down one lane per such arrow), along it, and down in the gap before the target column. The outer margins widen when an arrow needs them.
+
+An arrow enters the target's left edge near the top, one slot per arrow in. Once the source frame has drawn (the same measuring loop as Annotate), `updatedScreensFlowLines` adds a blue box on the pressed element and a blue elbow arrow, with the action as its label on the longest run outside the frames (the gap or the top lane). Both ends are bound: the start to the box (or to the frame's right edge when the element is not found or `sel` is empty), the end to the target frame. Ids come from the source frame and the edge (`wfb…`, `wfl…`). When Annotate replaces a frame, its arrows out and every arrow into it go with it. Annotate and Flow can be on together: the notes sit in each frame's cell as usual and the columns are spaced around the cells.
+
 ## The chat
 
 `parseQuestionForms` turns the block into an `updscreens` segment (`UPDATED_SCREENS_RE_G`, `parseUpdatedScreens`); a block still streaming is hidden. `UpdatedScreensCard` draws one row per screen with an Open in Preview button, which calls `openInPreview(page, { state })`. In Preview, `ProtoViewerFrame` loads the page with the query and hash and replays the steps. The tab's reload goes back to the plain page.
 
 ## Tests
 
-- `editor/tests/test_updated_screens.py`: parse and fold, and the notes an entry carries.
-- `editor/tests/test-updated-screens.cjs`: the real workflow surface with a scripted `/__runs`: rules, the added section and frames, the replayed state, no second add, Preview, a turn started from Preview, Annotate (post-its, boxes on the elements, lines with no diagonal run), a later turn replacing a screen's frame and notes, Canvas post-update off, and the two menu rows.
-- `editor/tests/test_chat_modes.py`: a building message asks for notes when Annotate is on, a triage message does not. The same for a message with no flag while the canvas states the option.
+- `editor/tests/test_updated_screens.py`: parse and fold, the notes and flow edges an entry carries, `canvas_parts`.
+- `editor/tests/test-updated-screens.cjs`: the real workflow surface with a scripted `/__runs`: rules, the added section and frames, the replayed state, no second add, Preview, a turn started from Preview, Annotate (post-its, boxes on the elements, lines with no diagonal run), a later turn replacing a screen's frame and notes, Flow (columns per step, an arrow per way out ending on its target, no arrow over a frame), Canvas post-update off, and the menu rows.
+- `editor/tests/test_chat_modes.py`: a building message asks for notes when Annotate is on and for the flow when Flow is on, a triage message does not. The same for a message with no flag while the canvas states the option.

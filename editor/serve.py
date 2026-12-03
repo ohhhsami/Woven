@@ -11931,7 +11931,7 @@ def _queue_drain_maybe(state, mode: str = "stdin") -> None:
                 ok = _queue_deliver_via_resume(state, head.get("text") or text, auto=head.get("auto") or "",
                                                queue_id=head.get("id") or "", mode=head.get("mode"),
                                                critic=head.get("critic"), send=text,
-                                               canvas_notes=bool(head.get("canvasNotes")),
+                                               canvas_notes=head.get("canvasNotes") or "",
                                                execution=head.get("execution"), live=(mode == "stdin"))
             if ok:
                 _queue_drop(state, head.get("id"))
@@ -11966,7 +11966,7 @@ def _user_echo(text: str, auto: str = "", queue_id: str = "", mode=None) -> dict
 
 
 def _queue_deliver_via_resume(state, text: str, auto: str = "", queue_id: str = "", mode=None, critic=None,
-                              send: str = "", execution=None, live=False, canvas_notes=False) -> bool:
+                              send: str = "", execution=None, live=False, canvas_notes="") -> bool:
     """Respawn the run with the queued text as its next message, by POSTing our
     own /resume. Building the resume spawn inline here would mean duplicating
     the tier / prototype / guards / MCP reconstruction that handler owns, and a
@@ -11984,7 +11984,7 @@ def _queue_deliver_via_resume(state, text: str, auto: str = "", queue_id: str = 
             data=json.dumps(dict(_user_echo(text, auto, queue_id, mode),
                                  **({"send": send} if send and send != text else {}),
                                  **({"execution": execution} if execution is not None else {}),
-                                 **({"canvasNotes": True} if canvas_notes else {}),
+                                 **({"canvasNotes": canvas_notes} if canvas_notes else {}),
                                  **({"critic": critic} if isinstance(critic, dict) else {}))).encode("utf-8"),
             headers={"Content-Type": "application/json"},
             method="POST",
@@ -18684,36 +18684,45 @@ def _mode_fields(pick, text, guards, prev_echo=None, context=None, prev_mode="no
     return out
 
 
-# Annotate (Canvas post-update) is a preference of the open canvas, and many
-# things start a turn that no composer sends: a plan's split threads, a card
-# answer, a queued or daemon message. So the canvas states it on its own
-# /__runs poll (`canvasNotes=1`) and every send of that project reads it here.
-_CANVAS_NOTES_SEEN = {}     # project root -> time of the last poll that asked
+# Annotate and Flow (Canvas post-update) are preferences of the open canvas,
+# and many things start a turn that no composer sends: a plan's split
+# threads, a card answer, a queued or daemon message. So the canvas states
+# them on its own /__runs poll (`canvasNotes=notes,flow`, "0" for none) and
+# every send of that project reads them here (updated_screens.canvas_parts).
+_CANVAS_NOTES_SEEN = {}     # project root -> (time of the last poll that asked, parts)
 _CANVAS_NOTES_TTL = 20.0
 
 
-def _canvas_notes_mark(project_root, on) -> None:
+def _canvas_notes_mark(project_root, raw) -> None:
     key = os.path.realpath(project_root or "")
-    if on:
-        _CANVAS_NOTES_SEEN[key] = time.time()
+    parts = updated_screens.canvas_parts(raw)
+    if parts:
+        _CANVAS_NOTES_SEEN[key] = (time.time(), parts)
     else:
         _CANVAS_NOTES_SEEN.pop(key, None)
 
 
-def _canvas_notes_live(project_root) -> bool:
+def _canvas_notes_live(project_root) -> set:
     if not project_root:
-        return False
+        return set()
     seen = _CANVAS_NOTES_SEEN.get(os.path.realpath(project_root))
-    return bool(seen and time.time() - seen < _CANVAS_NOTES_TTL)
+    return set(seen[1]) if seen and time.time() - seen[0] < _CANVAS_NOTES_TTL else set()
+
+
+def _canvas_parts(raw, project_root) -> set:
+    """What the message asks of the canvas: the composer's own field when it
+    sent one, else what the canvas stated on its last poll."""
+    return updated_screens.canvas_parts(raw) or _canvas_notes_live(project_root)
 
 
 def _mode_send(state, text: str, raw_mode, raw_critic=None, raw_notes=None):
     """(the text the agent receives, the fields to stamp on the echo).
 
-    `raw_notes` is the composer's Annotate option (Canvas post-update): the
-    message asks for a note per change in the <updated-screens> block
-    (updated_screens.NOTES_MESSAGE). A planning or triage turn builds nothing,
-    so it is not asked.
+    `raw_notes` is the composer's Annotate and Flow options (Canvas
+    post-update, updated_screens.canvas_parts): the message asks for a note
+    per change, or the ways between the screens, in the <updated-screens>
+    block (updated_screens.canvas_message). A planning or triage turn builds
+    nothing, so it is not asked.
 
     The composer's persona critique rides the same way: `raw_critic` is the
     picker's {personas, how} ({} = switched off). A message that carries none
@@ -18733,9 +18742,8 @@ def _mode_send(state, text: str, raw_mode, raw_critic=None, raw_notes=None):
         fields = dict(fields, critic=critic)
     repeat = fields["mode"] == prev and _mode_rules_held(state, fields["mode"])
     send = _critic_send(state, _mode_text(fields["mode"], prev, text, unbuilt=unbuilt, repeat=repeat), critic)
-    if ((raw_notes or _canvas_notes_live(getattr(state, "project_root", None)))
-            and fields["mode"] not in ("plan", "triage")):
-        send += updated_screens.NOTES_MESSAGE
+    if fields["mode"] not in ("plan", "triage"):
+        send += updated_screens.canvas_message(_canvas_parts(raw_notes, getattr(state, "project_root", None)))
     if fields["mode"] in _MODE_RULE_MODES and not repeat:
         fields = dict(fields, modeRules=fields["mode"])
     if getattr(state, "kind", None) == "freeform":
@@ -40044,7 +40052,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         project_id = (_qs_get(qs, "project") or "default").strip() or "default"
         _notes = _qs_get(qs, "canvasNotes")
         if _notes is not None:
-            _canvas_notes_mark(project_root, _notes == "1")
+            _canvas_notes_mark(project_root, _notes)
         # runId -> renamed title. Overlaid on live AND historical rows so a
         # rename survives the daemon restart that drops RUNS.
         renames = _run_titles_load(_run_titles_path(project_root))
@@ -41475,10 +41483,9 @@ class H(http.server.SimpleHTTPRequestHandler):
         if _chat_critic:
             prompt_text = _critic_send(None, prompt_text, _chat_critic, project_root=project_root)
             _chat_mode_fields = dict(_chat_mode_fields, critic=_chat_critic)
-        # So does the Annotate option (Canvas post-update): see _mode_send.
-        if (kind == "freeform" and _chat_mode not in ("plan", "triage")
-                and (body.get("canvasNotes") or _canvas_notes_live(project_root))):
-            prompt_text += updated_screens.NOTES_MESSAGE
+        # So do the Annotate and Flow options (Canvas post-update): see _mode_send.
+        if kind == "freeform" and _chat_mode not in ("plan", "triage"):
+            prompt_text += updated_screens.canvas_message(_canvas_parts(body.get("canvasNotes"), project_root))
         # The project's references ride the first message the same way.
         if kind == "freeform":
             prompt_text, _refs_told = _refs_send(prompt_text, _chat_mode, None, project_root)
@@ -42577,9 +42584,10 @@ class H(http.server.SimpleHTTPRequestHandler):
         # Same for the persona critique armed when it was typed.
         if _personas.norm_critic(body.get("critic")) is not None:
             entry["critic"] = _personas.norm_critic(body.get("critic"))
-        # Same for the Annotate option (Canvas post-update).
-        if body.get("canvasNotes"):
-            entry["canvasNotes"] = True
+        # Same for the Annotate and Flow options (Canvas post-update).
+        _canvas_asked = updated_screens.canvas_parts(body.get("canvasNotes"))
+        if _canvas_asked:
+            entry["canvasNotes"] = ",".join(sorted(_canvas_asked))
         with _QUEUE_LOCK:
             q = list(getattr(state, "msg_queue", None) or [])
             q.append(entry)
