@@ -108,7 +108,7 @@ function ScratchMiniHarness() {
     for (const url of ['https://unpkg.com/react@18.3.1/umd/react.development.js', 'https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js', 'https://unpkg.com/htm@3.1.1/dist/htm.umd.js', 'https://unpkg.com/html2canvas-pro@1.5.8/dist/html2canvas-pro.min.js']) await page.addScriptTag({ url });
     await page.addStyleTag({ content: fs.readFileSync(path.join(root, 'styles.css'), 'utf8') });
     await page.evaluate(() => { window.EDITOR_DATA = { meta: { project: 'Fixture', prototype: 'demo' }, frames: [], entities: [], tokens: [], primitives: [], library: [] }; });
-    for (const name of ['edit-engine.js', 'edit-components.js', 'edit-controls.js', 'context-policy.js', 'kinds/logic_nodes.js', 'points.js', 'caretaker.js']) await page.addScriptTag({ path: path.join(root, name) });
+    for (const name of ['tools/_shared/interaction.js', 'edit-engine.js', 'proto-steps.js', 'proto-cache.js', 'edit-components.js', 'edit-controls.js', 'context-policy.js', 'kinds/logic_nodes.js', 'points.js', 'caretaker.js', 'board.js']) await page.addScriptTag({ path: path.join(root, name) });
     let app = fs.readFileSync(process.env.APP_JS || path.join(root, 'app.js'), 'utf8');
     const boot = 'createRoot(document.getElementById("root")).render(html`<${React.Fragment}><${Root}/><${DialogHost}/><//>`);';
     assert.ok(app.includes(boot), 'app.js boot line found');
@@ -319,7 +319,9 @@ function ScratchMiniHarness() {
 
     // 11. An empty new board doesn't enable Send, and goes away unattached.
     await openNew();
-    assert.equal(await page.locator('.chat-fixture .chat-composer-send').isDisabled(), true, 'nothing to send yet');
+    // The board reports itself empty from an effect, a frame after it mounts.
+    await page.waitForFunction(() => document.querySelector('.chat-fixture .chat-composer-send')?.disabled, null, { timeout: 2000 })
+      .catch(() => assert.fail('nothing to send yet'));
     await page.locator('.chat-fixture .chat-composer-input').fill('Only words');
     before = posts.length;
     w0 = writes();

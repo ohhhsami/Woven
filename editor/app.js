@@ -14606,7 +14606,7 @@ function ScratchBoard({ padId, onBack, onRenamed, onAttachToChat }) {
     if (scratchOpenInChat({ id: padId, name })) return;
     setAttaching(true);
     try {
-      const detail = await scratchAttachDetail(padId, name, doc, rootRef.current);
+      const detail = await scratchAttachDetail(padId, name, doc, rootRef.current, { fit: doc, scale: 2 });
       window.dispatchEvent(new CustomEvent("th:attach-scratchpad", { detail }));
       if (onAttachToChat) onAttachToChat(detail);
     } finally { setAttaching(false); }
@@ -14684,28 +14684,66 @@ async function scratchAttachDetail(padId, name, doc, rootEl, opts) {
    html2canvas over the embedded canvas layer, same engine the section
    capture uses. Returns a PNG data URI, or null when html2canvas isn't
    loaded (the attachment then degrades to path-only rather than failing).
-   With `fit` (the board's doc), the copy html2canvas paints is re-framed on
-   everything on the board and the picture is cropped to it; the live board
-   does not move. */
+
+   html2canvas copies the WHOLE page before it paints the one element it was
+   given (every node of the editor, with three style reads each), which made
+   attaching a board take seconds. So everything outside the board and its
+   parents is left out of the copy, the parents become display:contents (no
+   boxes, so the gaps left behind can't move the board, but their classes
+   still match the CSS) and the board is pinned where it is on screen.
+   With `fit` (the board's doc), the copy is re-sized and re-framed to
+   everything on the board plus SCRATCH_SHOT_MARGIN px, and only that is
+   drawn; the live board does not move. */
+const SCRATCH_SHOT_MARGIN = 50;
+const SCRATCH_SHOT_MAX = 1400;
 async function scratchCaptureBoard(rootEl, { fit = null, scale = 1 } = {}) {
   let wrap = null;
   try {
     if (!rootEl || typeof window.html2canvas !== "function") return null;
     wrap = rootEl.querySelector(".workflow-canvas-wrap");
     if (!wrap) return null;
-    const W = wrap.clientWidth, H = wrap.clientHeight, pad = 16;
-    const view = fit ? scratchFitView(fit, W, H, 1, pad) : null;
-    const b = view && scratchContentBounds(fit);
-    // A small board crops to a small picture: render it dense enough that
-    // the crop comes out about 1200px wide.
-    if (b) scale = Math.max(scale, Math.min(4, 1200 / (b.w * view.zoom + 2 * pad)));
+    const rect = wrap.getBoundingClientRect();
+    const pad = SCRATCH_SHOT_MARGIN;
+    // The copy is sized to the drawing at full size (shrunk only past
+    // SCRATCH_SHOT_MAX px) plus the margin, whatever size the live board is:
+    // the small board above the message box is ~200px tall, and framing the
+    // drawing inside it shrank it to a quarter. An empty board, or no `fit`,
+    // draws the view as it is.
+    const b = fit ? scratchContentBounds(fit) : null;
+    let W = wrap.clientWidth, H = wrap.clientHeight, view = null;
+    if (b) {
+      const zoom = Math.min(1, SCRATCH_SHOT_MAX / Math.max(b.w, 1), SCRATCH_SHOT_MAX / Math.max(b.h, 1));
+      W = Math.ceil(b.w * zoom + 2 * pad);
+      H = Math.ceil(b.h * zoom + 2 * pad);
+      view = { zoom, pan: { x: pad - b.x * zoom, y: pad - b.y * zoom } };
+    }
+    // Sharp, but no bigger than the model will look at.
+    scale = Math.max(1, Math.min(scale, 2400 / Math.max(W, H)));
+    const parents = new Set();
+    for (let a = wrap.parentElement; a && a !== document.body; a = a.parentElement) parents.add(a);
     wrap.setAttribute("data-scratch-capture", "1");
     const canvas = await window.html2canvas(wrap, {
       backgroundColor: getComputedStyle(document.body).getPropertyValue("--surface-2") || "#ffffff",
       scale, logging: false, useCORS: true,
+      // The board's own box in the copy (offsets are from its corner).
+      x: 0, y: 0, width: W, height: H,
+      // Keep the board, its parents, and loose <style>/<link> tags; leave out
+      // everything else (the main canvas, the chat, every other panel).
+      ignoreElements: (el) => !(el === wrap || parents.has(el) || wrap.contains(el)
+        || el === document.body || !document.body.contains(el)
+        || el.tagName === "STYLE" || el.tagName === "LINK"),
       onclone: (cloneDoc) => {
         const cw = cloneDoc.querySelector('[data-scratch-capture="1"]');
         if (!cw) return;
+        for (let a = cw.parentElement; a && a !== cloneDoc.body; a = a.parentElement) {
+          a.style.setProperty("display", "contents", "important");
+        }
+        for (const [k, v] of [["position", "fixed"], ["left", rect.left + "px"], ["top", rect.top + "px"],
+          ["width", W + "px"], ["height", H + "px"], ["margin", "0"], ["transform", "none"],
+          // The small board's top rule is chrome, not drawing.
+          ["border", "0"], ["box-shadow", "none"], ["outline", "none"]]) {
+          cw.style.setProperty(k, v, "important");
+        }
         // The dot grid paints as a grey blotch through html2canvas: flat board.
         cw.style.backgroundImage = "none";
         // Whiteboard SVGs (ink, arrows, shapes) come out blank: html2canvas
@@ -14743,18 +14781,7 @@ async function scratchCaptureBoard(rootEl, { fit = null, scale = 1 } = {}) {
         if (world) world.style.transform = `translate(${view.pan.x}px, ${view.pan.y}px) scale(${view.zoom})`;
       },
     });
-    if (!b) return canvas.toDataURL("image/png");
-    // Crop to the board's content plus a margin, not the whole view.
-    const x0 = Math.max(0, Math.floor(view.pan.x + b.x * view.zoom - pad));
-    const y0 = Math.max(0, Math.floor(view.pan.y + b.y * view.zoom - pad));
-    const x1 = Math.min(W, Math.ceil(view.pan.x + (b.x + b.w) * view.zoom + pad));
-    const y1 = Math.min(H, Math.ceil(view.pan.y + (b.y + b.h) * view.zoom + pad));
-    if (x1 - x0 < 8 || y1 - y0 < 8) return canvas.toDataURL("image/png");
-    const out = document.createElement("canvas");
-    out.width = Math.round((x1 - x0) * scale);
-    out.height = Math.round((y1 - y0) * scale);
-    out.getContext("2d").drawImage(canvas, x0 * scale, y0 * scale, out.width, out.height, 0, 0, out.width, out.height);
-    return out.toDataURL("image/png");
+    return canvas.toDataURL("image/png");
   } catch (e) {
     console.error("[scratchpad] capture failed:", e);
     return null;
@@ -22697,18 +22724,28 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
     }
     if (pads.length) {
       if (lines.length) lines.push("");
+      // The picture goes first and is named as the thing to look at: with
+      // the .json listed first, a thread read only the json and missed what
+      // the drawing looked like (colours, strokes, where things sit).
+      const shown = pads.filter(p => p.image);
       lines.push("User attached " + pads.length + " scratchpad board" + (pads.length === 1 ? "" : "s")
-        + " (throwaway canvases under workflow/scratch/, deliberately gitignored):");
+        + " - a drawing the user made to show you something:");
       for (const p of pads) {
-        lines.push("  \u2022 \"" + p.name + "\" - " + p.path
+        lines.push("  \u2022 \"" + p.name + "\"" + (p.image ? " - picture: " + p.image : "")
+          + (p.image ? "; data: " : " - data: ") + p.path
           + " (" + p.nodes + " node" + (p.nodes === 1 ? "" : "s")
-          + ", " + p.items + " whiteboard item" + (p.items === 1 ? "" : "s") + ")"
-          + (p.image ? "; snapshot: " + p.image : ""));
+          + ", " + p.items + " whiteboard item" + (p.items === 1 ? "" : "s") + ")");
       }
-      lines.push("Read the snapshot image(s) to SEE the board, and the .json for exact text, geometry and node kinds"
-        + " (same schema as workflow/workflow.json: nodes / edges / wb). These boards are thinking space, not the"
-        + " build: treat them as input unless the user asks you to change one. To edit a board, write its .json"
-        + " back whole - it has no merge protocol and no history, and it must stay out of git.");
+      if (shown.length) {
+        lines.push("Read the picture" + (shown.length === 1 ? "" : "s") + " FIRST with the Read tool, before anything else:"
+          + " it is what the user drew (colours, strokes, layout), and the .json cannot show that."
+          + " Open the .json only when you need exact text, geometry or node kinds.");
+      } else {
+        lines.push("There is no picture of this board; read the .json for its text, geometry and node kinds.");
+      }
+      lines.push("The .json has the same schema as workflow/workflow.json (nodes / edges / wb). These boards are thinking"
+        + " space under workflow/scratch/, not the build: treat them as input unless the user asks you to change one."
+        + " To edit a board, write its .json back whole - it has no merge protocol and no history, and it must stay out of git.");
     }
     lines.push("");
     return head + lines.join("\n") + body;
