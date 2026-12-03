@@ -27706,6 +27706,17 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
   max-width: 200px;
 }
 .chat-composer-toolbar .chat-footer-note { margin-left: 0; }
+/* The model label doubles as the thread's model menu (ChatModelPicker). */
+.chat-model-picker { min-width: 0; display: inline-flex; }
+.chat-composer-toolbar .chat-model-trigger {
+  height: 22px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-family: var(--font-mono);
+}
+.chat-composer-toolbar .chat-model-trigger:hover,
+.chat-composer-toolbar .chat-model-trigger[data-open="true"] { color: var(--text); background: var(--accent-soft); }
+.chat-composer-toolbar .chat-model-trigger[data-pending="true"] { color: var(--accent-text); }
 
 .chat-header {
   display: flex;

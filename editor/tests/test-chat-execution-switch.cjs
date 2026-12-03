@@ -72,7 +72,7 @@ function ExecutionSwitchHarness() {
     app = app.replace(boot, 'createRoot(document.getElementById("root")).render(html`<${React.Fragment}><${ExecutionSwitchHarness}/><${DialogHost}/><//>`);');
     await page.addScriptTag({ content: app + harness });
     await page.locator('.chat-footer-model').waitFor();
-    assert.equal(await page.locator('.chat-footer-model').textContent(), 'claude-opus-5-5');
+    assert.equal(await page.locator('.chat-footer-model').textContent(), 'Claude Opus 5.5');
 
     // Changing the default for new chats leaves this existing chat pinned.
     await page.evaluate(() => saveDefaultProviders({ agent: { provider: 'openai', model: 'codex-default' } }));

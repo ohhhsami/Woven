@@ -16308,6 +16308,33 @@ def _transcript_from_run_events(state: "RunState") -> str:
     return context_policy.transcript(events)
 
 
+_PICKED_TIERS = ("strong", "mid", "economy")
+
+
+def _picked_tier_profile(tier, runtime, profile, model):
+    """A thread opened on a tier the user picked in a thread's model menu:
+    (profile, model, banner pick), no judge. Strong keeps the new chat's own
+    model, Mid is the runtime's mid model (else Strong), Economy the "fast"
+    preset; a tier the runtime cannot run falls back to Strong."""
+    cfg = _compact_config()
+    setting = ("fast" if tier == "economy" else
+               (cfg.get("midModels") or {}).get(runtime) if tier == "mid" else None)
+    why = "picked in the chat"
+    if setting:
+        try:
+            p = model_routing.resolve(setting, runtime, config=cfg)
+            if p["runtime"] == runtime and p["model"]:
+                profile, model = p, p["model"]
+            else:
+                tier, why = "strong", why + "; that model is not on " + runtime
+        except ValueError as e:
+            tier, why = "strong", why + "; " + str(e)
+    elif tier == "mid":
+        tier, why = "strong", why + "; no mid model is set for " + runtime
+    return profile, model, {"part": "picked", "choice": "picked", "tier": tier,
+                            "why": why, "model": model or None}
+
+
 class ChatExecutionError(Exception):
     def __init__(self, status, message):
         super().__init__(message)
@@ -41390,7 +41417,13 @@ class H(http.server.SimpleHTTPRequestHandler):
         # sets, decided now, once, so the thread never switches model later
         # and loses its prompt cache. Same runtime, so bin_path still holds.
         _model_pick = None
-        if kind == "freeform" and not model_chosen:
+        # A tier the user picked in a thread's model menu (the thread hands
+        # off to this one): use it as is, no judge. Strong = the thread's own
+        # model, Mid = the runtime's mid model (else Strong), Economy = "fast".
+        _tier_pick = (body.get("modelTier") or "").strip().lower()
+        if kind == "freeform" and _tier_pick in _PICKED_TIERS:
+            profile, agent_model, _model_pick = _picked_tier_profile(_tier_pick, agent_id, profile, agent_model)
+        elif kind == "freeform" and not model_chosen:
             _chain = (["split"] if _split else ["check"] if _split_check
                       else model_policy.thread_chain("chat", _chat_mode, (body.get("surface") or "").strip().lower()))
             _model_pick = _model_policy_pick(_chain, agent_id, user_prompt, _chat_guards, project_root=project_root)

@@ -64,6 +64,29 @@ class NewChatRoutingTests(unittest.TestCase):
                     binary.assert_called_once_with(expected)
                     self.assertEqual(handler._reply.call_args.args[0], 400)
 
+    def test_picked_tier_skips_the_judge_and_maps_to_the_runtime_model(self):
+        cfg = {"midModels": {"claude": "claude-sonnet-5-5"}, "economyModels": {"claude": "claude-haiku-5-5"}}
+        with patch.object(serve, "_compact_config", return_value=cfg):
+            base = serve._new_chat_profile({"agentId": "claude"})
+            for tier, model in (("economy", "claude-haiku-5-5"), ("mid", "claude-sonnet-5-5"),
+                                ("strong", base["model"])):
+                with self.subTest(tier=tier):
+                    _, got, pick = serve._picked_tier_profile(tier, "claude", base, base["model"])
+                    self.assertEqual((got, pick["tier"], pick["choice"]), (model, tier, "picked"))
+        with patch.object(serve, "_compact_config", return_value={}):
+            _, got, pick = serve._picked_tier_profile("mid", "claude", base, base["model"])
+            self.assertEqual((got, pick["tier"]), (base["model"], "strong"))
+        handler = Mock()
+        handler._default_prototype_slug.return_value = "main"
+        handler._read_json_body.return_value = {"prompt": "go on", "agentId": "claude", "modelTier": "economy"}
+        with tempfile.TemporaryDirectory() as root, \
+             patch.object(serve, "_compact_config", return_value=cfg), \
+             patch.object(serve, "resolve_project_root", return_value=root), \
+             patch.object(serve, "_model_policy_pick") as judge, \
+             patch.object(serve, "detect_agent_bin", return_value=None):
+            serve.H._run_create(handler, {})
+        judge.assert_not_called()
+
     def test_assistant_without_an_override_uses_the_configured_cli(self):
         with patch.object(serve, "_codex_cli_complete", return_value="done") as codex:
             self.assertEqual(serve._assistant_agent_complete("system", "request"), "done")

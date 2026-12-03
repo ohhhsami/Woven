@@ -29,6 +29,8 @@ Once, when the thread or run starts (`/__run`, a node run, a Caretaker run), nev
 
 The pick is recorded on the thread's spawned banner as `modelPolicy` (`part`, `choice`, `tier`, `why`, `model`).
 
+**Changing it from the thread.** The model label in a project thread's composer footer is a menu (`ChatModelPicker`): Strong / Mid / Economy, each named by the runtime's model, the current tier marked "(now)". A pick is staged like a check change: a note says so and "Keep this model" drops it. The next Send summarises the thread (`/__run/<id>/handoff`, reason "model changed") and opens a new thread on the same runtime with the summary and the typed message; the old thread stays reopenable. The new spawn carries `modelTier` instead of a model, and `_picked_tier_profile` maps it (Strong = the chat's own model, Mid = `midModels[runtime]` else Strong, Economy = the `fast` preset) with no judge; its banner pick has `choice: "picked"`.
+
 ## Auto
 
 `model_policy.auto_tier` decides from how much thinking the work needs. Work that needs none runs on the economy model, whatever its size in lines: it draws what is written down. Only thinking moves a thread up. For a request, a build brief and a node task the judge answers one question per reason:
