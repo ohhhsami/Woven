@@ -80,3 +80,6 @@ run-titles.json
 /taste/
 /.catalog-removed/
 /.cache/
+
+# Chat evidence retained by saved threads
+/editor/chat-evidence/

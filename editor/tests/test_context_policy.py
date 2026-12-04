@@ -112,7 +112,7 @@ class ContextPolicyTests(unittest.TestCase):
              patch.object(serve, "_subagent_override_model_for_node", return_value="gpt-5.6-luna"), \
              patch.object(serve, "_codex_mcp_spawn_args", return_value=[]), \
              patch.object(serve, "_mcp_servers_from_config", return_value={}), \
-             patch.object(serve, "_build_child_env", return_value={}), \
+             patch.object(serve, "_build_child_env", return_value={"WOVEN_CODEX_DRIVER": "exec"}), \
              patch.object(caps, "capabilities_preamble", return_value="CAPS") as preamble, \
              patch.object(serve.subprocess, "Popen", side_effect=RuntimeError("captured, no spawn")) as spawn:
             status, _ = serve.H._dispatch_planner(handler, {})

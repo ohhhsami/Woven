@@ -8,7 +8,8 @@ const extractFunction = (name) => {
   assert.notEqual(start, -1, `${name} exists`);
   return app.slice(start, app.indexOf('\n}\n', start) + 2);
 };
-const buildBlocks = new Function(extractFunction('buildBlocks') + '\nreturn buildBlocks;')();
+const buildBlocks = new Function(app.match(/^const TYPED_TASK_NOTICE_RX = .*$/m)[0] + '\n' +
+  extractFunction('dropTypedTaskNotices') + '\n' + extractFunction('buildBlocks') + '\nreturn buildBlocks;')();
 const blockTokenize = new Function(extractFunction('blockTokenize') + '\nreturn blockTokenize;')();
 const agent = data => ({ event: 'agent', data });
 

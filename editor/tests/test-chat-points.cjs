@@ -22,12 +22,13 @@ const root = path.join(__dirname, '..');
 const shots = process.env.SHOTS || '';
 const HISTORY = [
   { seq: 0, type: 'user_message', data: { text: 'Make the header bigger and the footer darker.' } },
-  { seq: 1, type: 'agent', data: { type: 'text_delta', delta: 'Here is the plan. First the header grows to 64px. ' } },
-  { seq: 2, type: 'agent', data: { type: 'text_delta', delta: 'Then the footer gets a darker tone. See [the docs](https://example.com/docs) for details.' } },
+  { seq: 1, type: 'agent', data: { type: 'text_delta', delta: 'Here is the plan. First the header grows to 64px. Then the footer gets a darker tone. See [the docs](https://example.com/docs) for details.' } },
+  { seq: 2, type: 'agent', data: { type: 'status', label: 'done' } },
   { seq: 3, type: 'user_message', data: { text: 'Thanks, one more thing.' } },
-  { seq: 4, type: 'agent', data: { type: 'text_delta', delta: 'Second reply, with one word to pick: banana split here.' } },
+  { seq: 4, type: 'agent', data: { type: 'status', label: 'done', result: 'Second reply, with one word to pick: banana split here.' } },
   { seq: 5, type: 'user_message', data: { text: 'Show me the options.' } },
   { seq: 6, type: 'agent', data: { type: 'text_delta', delta: 'Options below.\n\n| Option | Look |\n| --- | --- |\n| 1 | Pixel |\n| 2 | Handheld |\n\n```js\nconst x = 1;\n```\n\n![hero](img/a.svg)\n\n```html\n<fieldset><legend>Empty-state panel</legend><p>No information has been requested yet.</p><button>Request Information</button></fieldset>\n```\n\nThat is all.' } },
+  { seq: 7, type: 'agent', data: { type: 'status', label: 'done' } },
 ];
 const posts = [];
 const files = new Map();   // uploaded attachments, served back

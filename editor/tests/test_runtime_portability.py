@@ -219,7 +219,7 @@ class QaCancelTests(unittest.TestCase):
             self.assertTrue(sent.endswith("make it blue"))
             self.assertTrue(state.jobs["task"]["waived"])
             echo = [e["data"] for e in state.events if e["type"] == "user_message"]
-            self.assertEqual(echo, [{"text": "make it blue", "mode": "normal"}])
+            self.assertEqual(echo, [{"text": "make it blue", "mode": "normal", "steer": True}])
 
     def test_plain_reply_leaves_a_running_check_alone(self):
         # The incident: a background check outlived its turn, the run looked

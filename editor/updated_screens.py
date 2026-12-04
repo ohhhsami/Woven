@@ -369,7 +369,11 @@ def feed(tracker, ev_type, data) -> dict:
     t = tracker if isinstance(tracker, dict) else new_tracker()
     d = data if isinstance(data, dict) else {}
     if ev_type == "user_message":
-        return new_tracker()
+        result = new_tracker()
+        context = d.get("turnContext") or t.get("turnContext")
+        if context:
+            result["turnContext"] = {k: context[k] for k in ("surface", "canvasPost") if k in context}
+        return result
     if ev_type != "agent":
         return t
     kind = d.get("type")
@@ -385,8 +389,8 @@ def feed(tracker, ev_type, data) -> dict:
         return t
     if d.get("sidechain") or d.get("parentToolUseId"):
         return t
-    if kind == "text_delta":
-        chunk = d.get("delta") or ""
+    if kind in ("text_delta", "text"):
+        chunk = d.get("delta" if kind == "text_delta" else "text") or ""
         if chunk:
             t["buf"] = ((t.get("buf") or "") + str(chunk))[-_BUF_KEEP:]
     elif kind == "status" and d.get("label") in ("done", "error"):

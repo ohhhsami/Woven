@@ -131,6 +131,37 @@ class AutoChatTests(unittest.TestCase):
         handler._reply = lambda code, body: body
         return handler._media_config_get()["auto_chat_runtime"]
 
+    def test_plan_click_opens_the_saved_worker_once_after_restart(self):
+        state = self.start_chat("claude", mode="plan", tier="scoped", prototype="atlas")
+        self.wait_for(lambda: state.done and state.exit_settled.is_set())
+        root = Path(self.root)
+        manifest = root / "plan-splits" / (state.run_id + ".json")
+        manifest.parent.mkdir(exist_ok=True)
+        item = {"title": "Layout", "brief": "Resize the title", "owns": ["source/atlas.html"]}
+        manifest.write_text(json.dumps({"items": [item]}))
+        state.append("agent", {"type": "text", "text": 'Resize title. <decision-request id="plan-next-1">Execute</decision-request>'})
+        manifest.write_text(json.dumps({"items": [dict(item, brief="Remove the title")]}))
+        state.append("user_message", {"text": "Show alternative", "mode": "plan"})
+        state.append("agent", {"type": "text", "text": 'Remove title. <decision-request id="plan-next-2">Execute</decision-request>'})
+        body = dict(parent=state.run_id, agentId="claude", prompt=item["brief"],
+                    split={"id": "group1", "index": 0, "items": [item], "card": "plan-next-1"})
+        code, response = self.post(**body)
+        self.assertEqual(code, 200, response)
+        child = serve.RUNS[response["runId"]]
+        self.wait_for(lambda: child.done and child.exit_settled.is_set())
+        self.assertIn("Resize title.", child.split["snapshot"]["plan"])
+        self.assertNotIn("Remove title.", child.split["snapshot"]["plan"])
+        self.assertEqual(child.tier, "scoped")
+        with serve.RUNS_LOCK:
+            serve.RUNS.pop(child.run_id)
+            serve.RUNS.pop(state.run_id)
+        launches = len(self.launched)
+        code, retry = self.post(**body)
+        self.assertEqual((code, retry["runId"], retry["alreadyOpened"]), (200, child.run_id, True))
+        self.assertEqual(len(self.launched), launches)
+        code, _ = self.post(**dict(body, prompt="Remove the title"))
+        self.assertEqual(code, 409)
+
     def test_capacity_at_create_and_next_message_matches_settings_and_daemon(self):
         self.window("claude", "weekly_sonnet")
         self.window("codex", reset=time.time() - 1)

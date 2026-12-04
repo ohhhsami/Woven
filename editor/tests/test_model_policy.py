@@ -270,7 +270,8 @@ class DaemonSeams(unittest.TestCase):
         self.assertIn('_model_policy_pick(["caretaker"]', (EDITOR / "caretaker.py").read_text())
         self.assertIn("modelPolicyParts=model_policy.parts_for_ui()", src)
         app = (EDITOR / "app.js").read_text()
-        self.assertIn("modelChosen: !!model", app)
+        self.assertIn("const modelChosen = !!effModel;", app)
+        self.assertIn("modelChosen, surface:", app)
         self.assertIn("function ModelPolicySettings", app)
         self.assertIn("function RuntimeTierSelect", app)
 

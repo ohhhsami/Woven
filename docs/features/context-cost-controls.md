@@ -143,3 +143,15 @@ never reused as if a fresh check had run.
 Repair briefs carry current failures, evidence, changed files, and acceptance
 checks. They report new/resolved findings after repair and keep required final
 checks. Creative and QA judgment models are unchanged.
+
+## Saved chats and model input
+
+The chat log keeps the original messages and card events. Replay, compaction,
+handoff and side chats read an attributed view of those events. A plan's Execute
+card points to the captured manifest revision. A point on a reply resolves by
+event number. Images, revised Markdown, approved manifests and QA evidence are
+kept under the project's ignored editor/chat-evidence directory. Deleting the
+last thread that holds an object releases its file.
+
+Compare the current prompts with an earlier commit using
+`python3 editor/tools/measure_chat_context.py --baseline <commit>`.

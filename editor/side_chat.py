@@ -30,7 +30,7 @@ from typing import List, Optional
 import auto_mode
 import context_policy
 
-BUDGET = 24000          # characters of thread excerpt per question
+BUDGET = 6500          # characters of thread excerpt per question
 USER_CHARS = 1500       # one user message
 REPLY_CHARS = 3000      # one agent reply
 QUESTION_CHARS = 6000      # the new message, packed attachments and references included
@@ -92,7 +92,7 @@ def _tool_line(data: dict) -> str:
     return "[agent used %s%s]" % (name, ": " + what if what else "")
 
 
-def blocks(events: List[dict]) -> List[str]:
+def blocks(events: List[dict], resolve_reply=None) -> List[str]:
     """The thread as USER / AGENT / tool blocks, oldest first, from the last
     compact checkpoint on (its summary leads). Subagent output (sidechain)
     and tool results are left out: they are bulky and rarely what a side
@@ -100,39 +100,23 @@ def blocks(events: List[dict]) -> List[str]:
     whole-text events, the same rule as the Auto mode's context."""
     summary, _ = context_policy.checkpoint(events)
     out = ["[EARLIER IN THE THREAD, SUMMARISED]\n" + summary.strip()] if summary.strip() else []
-    deltas, texts = [], []
-
-    def flush():
-        text = "".join(deltas) or "\n".join(texts)
-        if text.strip():
-            out.append("AGENT: " + _clip_tail(text, REPLY_CHARS))
-        del deltas[:], texts[:]
-
-    for ev in context_policy.remaining_events(events):
-        data = ev.get("data") if isinstance(ev.get("data"), dict) else {}
-        if ev.get("type") == "user_message":
-            flush()
-            words = auto_mode.subject(str(data.get("text") or ""))
-            if words:
-                who = "AUTO (the app, for the user)" if data.get("auto") else "USER"
-                out.append("%s: %s" % (who, auto_mode.clip(words, USER_CHARS)))
-        elif ev.get("type") == "agent" and not data.get("sidechain"):
-            kind = data.get("type")
-            if kind == "text_delta" and data.get("delta"):
-                deltas.append(str(data["delta"]))
-            elif kind == "text" and isinstance(data.get("text"), str):
-                texts.append(data["text"])
-            elif kind == "tool_use":
-                flush()
-                out.append(_tool_line(data))
-    flush()
+    for row in context_policy.records(context_policy.remaining_events(events)):
+        role, body = row["role"], row["text"]
+        if role in ("USER", "AUTO"):
+            words = row["data"].get("userText", auto_mode.subject(body))
+            who = "USER" if role == "USER" else "AUTO (the app, for the user)"
+            out.append("%s: %s" % (who, auto_mode.clip(words, USER_CHARS)))
+        elif role == "ASSISTANT":
+            out.append("AGENT: " + _clip_tail(resolve_reply(body) if resolve_reply else body, REPLY_CHARS))
+        elif role == "TOOL CALL":
+            out.append(_tool_line(row["data"]))
     return out
 
 
-def excerpt(events: List[dict], budget: int = BUDGET) -> str:
+def excerpt(events: List[dict], budget: int = BUDGET, resolve_reply=None) -> str:
     """The newest blocks that fit the budget, plus the thread's first user
     message (what the thread is for), with a marker where blocks are cut."""
-    rows = blocks(events)
+    rows = blocks(events, resolve_reply)
     keep = {}
     left = budget
     first = next((i for i, r in enumerate(rows) if r.startswith("USER: ")), None)
@@ -175,7 +159,7 @@ def _history(messages: Optional[List[dict]]) -> str:
 
 
 def prompt(events: List[dict], question: str, working: bool = False,
-           title: Optional[str] = None, history: Optional[List[dict]] = None) -> str:
+           title: Optional[str] = None, history: Optional[List[dict]] = None, resolve_reply=None) -> str:
     """The one message the side call gets: the thread now, this side chat so
     far (`history`, the chat's messages before this one), the new message."""
     q = (question or "").strip()
@@ -187,7 +171,10 @@ def prompt(events: List[dict], question: str, working: bool = False,
     lines.append("THE AGENT IS %s." % (
         "WORKING ON THE LATEST MESSAGE RIGHT NOW, so its last reply below is still being written"
         if working else "IDLE: its last reply below is finished"))
-    lines += ["", "THE THREAD SO FAR:", "<<<", excerpt(events) or "(nothing yet)", ">>>"]
+    lines += ["", "THE THREAD SO FAR:", "<<<", excerpt(events, resolve_reply=resolve_reply) or "(nothing yet)", ">>>"]
+    evidence = context_policy.recall_for_message(events, q, resolve_reply=resolve_reply)
+    if evidence:
+        lines.append(evidence)
     earlier = _history(history)
     if earlier:
         lines += ["", "THIS SIDE CHAT SO FAR:", "<<<", earlier, ">>>"]

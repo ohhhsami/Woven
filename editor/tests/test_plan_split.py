@@ -444,6 +444,8 @@ class JoinTests(unittest.TestCase):
         os.makedirs(os.path.join(root, "plan-splits"))
         with open(os.path.join(root, "plan-splits", "plan1.json"), "w") as f:
             json.dump({"items": [dict(it, brief="b%d" % i) for i, it in enumerate(ITEMS)]}, f)
+        self.a.split["revision"] = serve.context_artifacts.digest(
+            {"items": [dict(it, brief="b%d" % i) for i, it in enumerate(ITEMS)]})
         self.parent.project_root = root
         self.finish_b()
         serve._split_join_maybe(self.b)

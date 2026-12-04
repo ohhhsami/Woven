@@ -31,7 +31,11 @@ So a split is a GROUP:
 Pure functions only: serve.py owns RUNS and spawning, this owns the shapes and
 the words. Python 3.9-safe (the daemon runs 3.9).
 """
+import json
 import os
+
+import context_artifacts
+import context_policy
 import re
 from typing import List, Optional, Tuple
 
@@ -39,8 +43,6 @@ MAX_ITEMS = 4
 MAX_OWNS = 40
 REPORT_CHARS = 1500
 BRIEF_CHARS = 6000
-PLAN_CHARS = 15000
-ASK_CHARS = 3000
 SIBLING_MARK = "\n\n---\nPARALLEL THREADS"
 # Typed go-aheads in the planning thread are commands, not asks. "split" is
 # the gate's old button word, "execute" its current one.
@@ -309,7 +311,7 @@ def sibling_block(split: dict) -> str:
             "reword a check to fit what you built: one your build fails means the brief and "
             "the drawing disagree, so raise it with a decision card as above."
             % (split["parent"], me, items[me]["title"], CHECK_SOURCE % (split["parent"], me + 1)))
-    return "\n\n" + "\n".join(lines)
+    return "\n\n" + "\n".join(lines).replace("plan-splits/%s.json" % split["parent"], split.get("manifestPath") or "plan-splits/%s.json" % split["parent"])
 
 
 def thread_role(guards, split, split_check, mode=None) -> Optional[dict]:
@@ -321,7 +323,7 @@ def thread_role(guards, split, split_check, mode=None) -> Optional[dict]:
     armed at spawn in `guards`). None otherwise."""
     if isinstance(split, dict) and isinstance(split.get("items"), list):
         return {"role": "split", "index": split.get("index", 0), "count": len(split["items"]),
-                "parent": split.get("parent"), "group": split.get("id")}
+                "parent": split.get("parent"), "group": split.get("id"), **({"card": split["card"]} if split.get("card") else {})}
     if isinstance(split_check, dict):
         return {"role": "check", "parent": split_check.get("parent"), "group": split_check.get("group")}
     if mode is not None:
@@ -392,7 +394,7 @@ def _user_words(text: str) -> str:
     cut = max((text.rfind(tag) + len(tag) for tag in ("</chat-target>", "</selected-nodes>")
                if text.rfind(tag) >= 0), default=0)
     text = text[cut:].strip()
-    return text if len(text) <= ASK_CHARS else "[...] " + text[-ASK_CHARS:]
+    return text
 
 
 def plan_snapshot(events: List[dict]) -> dict:
@@ -402,37 +404,60 @@ def plan_snapshot(events: List[dict]) -> dict:
     The plan is the latest assistant turn that carried a plan gate card and
     has real body (a re-emitted bare card after a typed "split" does not)."""
     turns, cur, asks = [], [], []
-    for e in events or []:
-        d = e.get("data") if isinstance(e.get("data"), dict) else {}
-        if e.get("type") == "user_message":
+    for row in context_policy.records(events or []):
+        if row["role"] == "USER":
             turns.append("".join(cur))
             cur = []
-            t = d.get("text") or ""
+            t = row["data"].get("userText", row["text"])
             if (t and not t.startswith(("[decision:", "[split-reconcile]", "[watchdog]"))
                     and re.sub(r"[^a-z ]", "", t.lower()).strip() not in _APPROVALS):
                 asks.append(_user_words(t))
-        elif d.get("type") == "text_delta":
-            cur.append(d.get("delta") or "")
-        elif d.get("type") == "text" and isinstance(d.get("text"), str):
-            cur.append(d["text"])
+        elif row["role"] == "ASSISTANT":
+            cur.append(row["text"])
     turns.append("".join(cur))
-    carded = [t for t in turns if 'id="plan-next' in t]
-    plan = next((t for t in reversed(carded) if len(t) >= 800), carded[-1] if carded else "")
-    if len(plan) > PLAN_CHARS:
-        plan = plan[:PLAN_CHARS] + " [...]"
-    return {"plan": plan, "asks": [a for a in asks if a][-6:]}
+    carded = [t for t in turns if _GATE.search(t)]
+    card_only = re.compile(r"<decision-request\b[^>]*>[\s\S]*?(?:</decision-request>|$)", re.I)
+    plan = next((t for t in reversed(carded) if card_only.sub("", t).strip()), carded[-1] if carded else "")
+    return {"plan": plan, "asks": [a for a in asks if a]}
+
 
 
 def manifest_current(doc, split: dict) -> bool:
-    """Is the manifest on disk still the one this group was opened from? The
-    planner rewrites it on every re-plan, so a plan revised while the group
-    ran no longer describes it. Same test as the app's: item titles, in order."""
-    items = doc.get("items") if isinstance(doc, dict) else None
-    if not isinstance(items, list):
-        return False
-    titles = [str((it or {}).get("title") or "Plan item").strip()[:60] or "Plan item"
-              for it in items[:MAX_ITEMS] if isinstance(it, dict)]
-    return titles == [it["title"] for it in split.get("items") or []]
+    return bool(split.get("revision") and context_artifacts.digest(doc) == split["revision"])
+
+
+_GATE = re.compile(r"""<decision-request\b[^<>]*?\bid=["'](plan-next(?:-\d+)?)["']""", re.I)
+
+
+def capture_gate(root, owner, tail, data):
+    """Bind the first streamed occurrence of a card to the current manifest."""
+    if data.get("sidechain") or data.get("parentToolUseId"):
+        return None
+    chunk = data.get({"text_delta": "delta", "text": "text", "status": "result"}.get(data.get("type")))
+    if not isinstance(chunk, str) or not chunk:
+        return None
+    matches = [m for m in _GATE.finditer(tail + chunk) if m.end() > len(tail)]
+    if not matches:
+        return None
+    try:
+        path = context_artifacts.project_path(root, "plan-splits/" + owner + ".json")
+        raw = path.read_bytes()
+        doc = json.loads(raw)
+        if not isinstance(doc.get("items"), list) or not doc["items"]:
+            raise ValueError("missing plan items")
+        ref = context_artifacts.retain_bytes(root, owner, raw, "json")
+        binding = {"path": ref, "revision": context_artifacts.digest(doc)}
+    except (OSError, ValueError, AttributeError):
+        binding = {"error": "The manifest was unavailable when this card was emitted. Ask for a revised plan."}
+    return dict(binding, card=matches[-1].group(1))
+
+
+def gate_binding(events, card):
+    for i, event in enumerate(events):
+        bound = (event.get("data") or {}).get("planBinding") or {}
+        if bound.get("card") == card:
+            return i, bound
+    return None, None
 
 
 def _cap(text: str, n: int) -> str:
@@ -473,6 +498,7 @@ def check_brief(split: dict, members: List[dict], snapshot: Optional[dict],
             "re-plan and do not wait for the user: do it in this turn." % n,
             "",
         ]
+    if not in_planner or split.get("card"):
         if snapshot.get("asks"):
             out.append("WHAT THE USER ASKED (their own words, in order):")
             out += ["<<<", "\n---\n".join(snapshot["asks"]), ">>>", ""]
@@ -541,7 +567,7 @@ def check_brief(split: dict, members: List[dict], snapshot: Optional[dict],
         "this turn before the verdicts are written.",
         "Finish with one line per item: its title, its verdict, and what you fixed.",
     ]
-    return "\n".join(out)
+    return "\n".join(out).replace("plan-splits/%s.json" % parent, split.get("manifestPath") or "plan-splits/%s.json" % parent)
 
 
 if __name__ == "__main__":

@@ -332,7 +332,7 @@ class RouteTests(unittest.TestCase):
         listed = {}
         fake = SimpleNamespace(_reply=lambda code, payload: listed.update(payload, _code=code))
         fake._run_side_root = lambda rid, qs: serve.H._run_side_root(fake, rid, qs)
-        with patch.dict(serve.RUNS, {"abc123": state}, clear=True):
+        with patch.dict(serve.RUNS, {"abc123": state}, clear=True), patch.object(serve, "resolve_project_root", return_value=self.root):
             serve.H._run_side_get(fake, "abc123", {})
         self.assertEqual([c["name"] for c in listed["chats"]], ["Pricing questions"])
         self.assertEqual(self.post(state, {"op": "delete", "chatId": chat["id"]}), {"ok": True, "_code": 200})

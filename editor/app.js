@@ -10429,8 +10429,12 @@ function buildLottieSrcDoc(fileUrl, withDiagnostics) {
     '})();</script></body></html>';
 }
 
-async function triggerRun({ branch, agentId, kind, prompt, title, meta, model, tier, prototype, guards, mode, critic, modelTier, effort }) {
+async function triggerRun({ branch, agentId, kind, prompt, title, meta, model, tier, prototype, guards, mode, critic, modelTier, effort, userText, turnText, chatSurface, turnContext, handoffFrom }) {
   const project = activeProjectId();
+  if (kind === "freeform" && !turnContext) {
+    turnContext = { surface: chatSurface === "editor" || (!chatSurface && new URLSearchParams(location.search).get("view") !== "workflow")
+      ? "preview" : "canvas", canvasPost: loadCanvasPost() };
+  }
   const saved = newChatExecution();
   const effAgentId = agentId || saved.agentId;
   // modelTier: a Strong / Mid / Economy pick from a thread's model menu; the
@@ -10443,10 +10447,10 @@ async function triggerRun({ branch, agentId, kind, prompt, title, meta, model, t
     // modelChosen: the caller pinned this chat's model (the composer's pick), so
     // the per-part model rows in Settings (model_policy.py) leave it alone.
     // surface: where the chat starts, for the preview / canvas rows.
-    body: JSON.stringify({ branch, agentId: effAgentId, kind, prompt, title, meta, project, model: effModel, tier, prototype, guards, mode, critic, modelTier, effort,
+    body: JSON.stringify({ branch, agentId: effAgentId, kind, prompt, userText, turnText, chatSurface, turnContext, handoffFrom, title, meta, project, model: effModel, tier, prototype, guards, mode, critic, modelTier, effort,
       // Annotate / Flow (Canvas post-update): ask for notes or the flow (loadCanvasPost).
-      canvasNotes: (kind === "freeform" && canvasNotesWanted()) || undefined,
-      modelChosen, surface: (() => { try { return new URLSearchParams(location.search).get("view") === "workflow" ? "canvas" : "preview"; } catch { return undefined; } })() }),
+      canvasNotes: kind === "freeform" ? canvasNotesWanted() || "0" : undefined,
+      modelChosen, surface: turnContext?.surface || (() => { try { return new URLSearchParams(location.search).get("view") === "workflow" ? "canvas" : "preview"; } catch { return undefined; } })() }),
   });
   let body = null;
   try { body = await res.json(); } catch {}
@@ -10628,27 +10632,16 @@ function formatEditorSelectionContext({ frameId, frame, sourceRoot, view } = {})
 function composeModeAwarePrompt(mode, userText) {
   const text = (userText || "").trim();
   if (!text) return text;
-  if (mode === "workflow") {
-    return [
-      "[Context: you're chatting from WORKFLOW MODE of the prototype editor.]",
-      "The canvas holds two kinds of object: (a) workflow NODES + edges - prompt → skill → asset trios that generate ideas + visual content (generate-image, svg-gen, shader, threejs, rembg), AND native interactive app nodes (a live logic graph: input-pointer / touch / keyboard / scroll / gyro / audio / camera / video, vision-detect, operators, if / while / state, and renderable blocks layer / position / effect / shape / Kinetic Type wired into a live composer); and (b) WHITEBOARD ITEMS - the top-level `wb` array (siblings of nodes): text, textbox, sticky (post-it), ink, shape, arrow, image.",
-      "ROUTING - DEFAULT TO ACTING ON THE CANVAS. If the user refers to NODES or ITEMS ON THE CANVAS (any node/edge, or a whiteboard item: sticky / post-it / textbox / text / shape / arrow / image / ink) and asks to add / change / move / connect / arrange / group / convert / delete / run them, that is a CANVAS operation - do it, do NOT route to PROTOTYPE.md and do NOT scaffold a prototype or an interactive-media runtime.html. Node + edge ops: commit to workflow.json via POST `$TH_DAEMON_URL/__workflow/nodes/add?project=$TH_PROJECT_ID` (addNodes / addEdges); update existing specs with node/<id>/status. Whiteboard ops: POST `$TH_DAEMON_URL/__workflow/wb?project=$TH_PROJECT_ID` with {add/update/remove} (never edit workflow.json directly). The app-node / canvas surface is OPT-IN BY EXPLICIT VOCABULARY, never the default. Dispatch the `app-node-orchestrator` subagent ONLY when (a) the user explicitly names the surface - \"use app nodes\", \"build this with logic nodes\", \"on the canvas\", \"in the composer\", \"the logic graph\", \"mm-composer\" - OR (b) the user points at existing app / logic nodes already on the canvas and asks to build / wire / extend an interactive behaviour from them. In those cases FIRST fetch the authoring guide `GET $TH_DAEMON_URL/__logic_guide?project=$TH_PROJECT_ID`, then dispatch `app-node-orchestrator` (never hand-wire a build solo): it decomposes the interaction into slots, classifies each to the nearest primitive, scaffolds the nodes on the canvas, and hands back a manifest so you fan out one `app-node-slot-author` per slot. Each author customises project-local controls, a custom effect, or a sketch. Project agents must never edit the shared editor engine or TH_PROTOCOL_ROOT. If those mechanisms cannot deliver a required behavior, report the precise missing capability and request a separately authorized editor maintenance task. BUT if the user describes an interactive / reactive piece WITHOUT naming the app-node / canvas / logic-graph surface (e.g. \"a camera surface of living ink\", \"a voice-reactive visual\", \"make it interactive\"), do NOT assume the canvas is the deliverable - that is a normal build request: follow `PROTOTYPE.md` and the capabilities routing table EXACTLY as the main chat would (a body / device-driven brief routes to `interactive-media-orchestrator` as a prototype). This matches the \"Surface check FIRST\" rule in capabilities.py: naming the surface is the one thing that opts into the canvas; absent it, fall through to the standard prototype routing.",
-      "Editor data (frames, IA, user flow, entities) is secondary context - only touch editor/data.js or source/ files if the user explicitly asks.",
-      "**If the user asks to generate / build / create / make / scaffold ANY `source/*` build - a WEBSITE / multi-page APP / dashboard / landing / portfolio / mobile UI / DS gallery / editorial spread, AND EQUALLY a GAME / simulation / interactive or reactive experience / narrative piece / any other `source/*` artefact (a 'prototype' here means ANY built artefact under `source/`, NOT only a page: a game or simulation IS a prototype - an owns-surface built inside one - so it goes through the SAME pipeline and the SAME direction pick) (NOT operations on canvas nodes or whiteboard items - see ROUTING above), you MUST first `Read` the repo's prototype discipline file `PROTOTYPE.md` IN FULL (at the protocol/install root - try `$TH_PROTOCOL_ROOT/PROTOTYPE.md`) and follow its pipeline BEFORE any write to `source/<branch>/` and BEFORE deciding a genre / style / aesthetic / palette / typography. Do NOT invoke a `/prototype` slash command - it is disabled in this runtime and the installed copy is stale; `PROTOTYPE.md` plus its sibling `catalog/` and `prototype/` folders are the ONLY source of truth. Do NOT commit a 'genre' or pick a recipe from training-data design vocabulary - the discipline (Step -1 stop-and-ask, the `<direction-options>` three-options pick UI with palette + type + recoloured catalog preview, photo / illust register strips, image-gen availability gating) lives in `PROTOTYPE.md` and the detail files it points to (e.g. `prototype/step-neg1-emit-ui.md`); Read them in full before composing your reply, and emit the real `<direction-options>` XML card - never improvise options in its place, whether as prose OR as an ad-hoc `<question-form>` of your own; a game / simulation / interactive brief goes through this SAME `<direction-options>` direction pick, never a substitute.**",
-      "",
-      text,
-    ].join("\n");
-  }
-  if (mode === "editor") {
-    return [
-      "[Context: you're chatting from EDITOR MODE of the prototype editor.]",
-      "The user is looking at the multi-view design tool (Canvas / Prototype / User flow / IA / Design system / Entities / State machine / Timeline / Grid). Bias your responses toward: prototype source code (source/), the project data file (editor/data.js - frames, lanes, arrows, entities, primitives), the design-system trio (design-systems/<id>/), and Workflow 1/2 operations.",
-      "Workflow node-graph operations (workflow/workflow.json, asset generation) are secondary context - only touch them if the user explicitly asks.",
-      "**If the user asks to generate / build / create / make / scaffold / start / spin up / mock up / draw / design / rebuild / extend / update ANY `source/*` build - a website / app / dashboard / landing / portfolio / mobile UI / DS gallery / editorial spread, AND EQUALLY a GAME / simulation / interactive or reactive experience / narrative piece / any other `source/*` artefact (a 'prototype' here means ANY built artefact under `source/`, NOT only a page: a game or simulation IS a prototype, so it goes through the SAME pipeline and the SAME direction pick), you MUST first `Read` the repo's prototype discipline file `PROTOTYPE.md` IN FULL (at the protocol/install root - try `$TH_PROTOCOL_ROOT/PROTOTYPE.md`) and follow its pipeline BEFORE any write to `source/<branch>/` and BEFORE deciding a genre / style / aesthetic / palette / typography. Do NOT invoke a `/prototype` slash command - it is disabled in this runtime and the installed copy is stale; `PROTOTYPE.md` plus its sibling `catalog/` and `prototype/` folders are the ONLY source of truth. Do NOT commit a 'genre' or pick a recipe from training-data design vocabulary - the discipline (Step -1 stop-and-ask, the `<direction-options>` three-options pick UI with palette + type + recoloured catalog preview, photo / illust register strips, image-gen availability gating) lives in `PROTOTYPE.md` and the detail files it points to (e.g. `prototype/step-neg1-emit-ui.md`); Read them in full before composing your reply, and emit the real `<direction-options>` XML card - never improvise options in its place, whether as prose OR as an ad-hoc `<question-form>` of your own; a game / simulation / interactive brief goes through this SAME `<direction-options>` direction pick, never a substitute.**",
-      "",
-      text,
-    ].join("\n");
-  }
+  const routing = {
+    workflow: "For explicit canvas node, edge or whiteboard operations, use project-scoped workflow endpoints. For interactive app nodes explicitly requested or selected, fetch /__logic_guide and dispatch app-node-orchestrator. Otherwise use prototype routing for builds.",
+    editor: "Use the selected frame, project editor data and bound design system for editor requests. Use workflow nodes only when explicitly requested.",
+  }[mode];
+  if (routing) return [
+    `[Context: you're chatting from ${mode.toUpperCase()} MODE of the prototype editor.]`,
+    routing,
+    "Answer discussions in chat. Before any source build, including games or simulations, read $TH_PROTOCOL_ROOT/PROTOTYPE.md and follow its direction-options and approval pipeline.",
+    "", text,
+  ].join("\n");
   return text;
 }
 
@@ -15428,7 +15421,7 @@ function RightRailDock({ mode }) {
     try { handoff = prepared || await requestChatHandoff(sourceRunId); }
     catch (e) { await uiAlert("Could not prepare handoff: " + e.message); return; }
     const slug = prototype || branch || activePrototypeSlug();
-    pendingScopedRef.current = { ...WovenContext.handoffOptions(handoff.context), tier: "normal", branch: slug, prototype: slug, summary: handoff.summary };
+    pendingScopedRef.current = { ...WovenContext.handoffOptions(handoff.context), tier: "normal", mode: "normal", branch: slug, prototype: slug, summary: handoff.summary };
     setChatRun({ runId: null, isNew: true, title: "Continue", kind: "freeform", branch: slug, tier: "normal", agentId: pickAgentIdForChat() });
     setChatRunFinished(false);
   }, []);
@@ -15454,6 +15447,7 @@ function RightRailDock({ mode }) {
     // falls back to the untargeted default (also normal).
     const scoped = pendingScopedRef.current;
     opts = { ...(scoped || {}), ...(opts || {}) };
+    const userText = opts.userText ?? text;
     if (scoped?.summary) text = WovenContext.handoffPrompt(scoped.summary, text);
     const wrappedPrompt = composeModeAwarePrompt(mode === "workflow" || mode === "ramble" ? "workflow" : "editor", text);
     const titleText = chatTitleText(text);
@@ -15461,10 +15455,10 @@ function RightRailDock({ mode }) {
     const agentDefault = getDefaultForCapability("agent");
     const run = await triggerRun({
       branch: opts.branch || branch, agentId: opts.agentId || pickAgentIdForChat(), kind: "freeform",
-      prompt: wrappedPrompt, title, permissionMode,
+      prompt: wrappedPrompt, userText, turnText: text, chatSurface: mode === "workflow" || mode === "ramble" ? "workflow" : "editor", title, permissionMode,
       model: opts?.modelTier ? undefined : opts?.model || (agentDefault && agentDefault.model) || undefined,
       modelTier: opts?.modelTier || undefined,
-      effort: opts?.effort || undefined,
+      effort: opts?.effort || undefined, turnContext: opts?.turnContext, handoffFrom: opts?.handoffFrom,
       tier: opts.tier || undefined,
       prototype: opts.prototype || undefined,
       // The composer's "Checks" toggles shape the spawn's preamble, so they
@@ -19226,7 +19220,7 @@ function chatStatusReducer(prev, ev) {
 // `variant` (optional) adds a `chat-drawer-<variant>` class to the root for
 // surface-specific layout. Workflow mode passes "dock" so the panel docks
 // BELOW the workflow bar instead of overlaying the full viewport height.
-function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permissionMode, onStartNewChat, preamble, selectionCount, onResizeStart, variant, targetBar, pointTool, onOpenRun, embedded, readOnly, headerExtra }) {
+function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permissionMode, onStartNewChat, preamble, getTurnContext, selectionCount, onResizeStart, variant, targetBar, pointTool, onOpenRun, embedded, readOnly, headerExtra }) {
   // Plan / Split n/N / Plan check, the same mark as the runs list row.
   const planBadge = planRoleBadge(run);
   // Publish WHICH thread is open, so the runs list can mark that row as the one
@@ -20471,7 +20465,7 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
       // A tier pick keeps the thread's runtime and lets the daemon name the
       // tier's model (no pinned model); otherwise the old model carries over.
       await onStartNewChat(prompt, WovenContext.handoffOptions(j.context, {
-        guards: effGuards, mode: effMode, handoffFrom: run.runId,
+        userText: env.text, turnContext: env.turnContext, critic: criticSend, guards: effGuards, mode: effMode, handoffFrom: run.runId,
         ...(tierPick ? { model: undefined, modelTier: tierPick, agentId: runExecution.runtime || j.context?.agent_id } : {}),
         ...(nextEffort !== "default" && runExecution.runtime !== "gemini" ? { effort: nextEffort } : {}),
       }));
@@ -20482,7 +20476,7 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
     } finally {
       setHandoffBusy(false);
     }
-  }, [guardsChanged, isNew, pendingTier, pendingEffort, run?.runId, run?.title, onStartNewChat, effGuards, effMode, status, runExecution]);
+  }, [guardsChanged, isNew, pendingTier, pendingEffort, run?.runId, run?.title, onStartNewChat, effGuards, effMode, criticSend, status, runExecution]);
 
   // Point tool on the transcript (only the drawer that has the tool): while
   // it is armed for this thread a press on a message points at it, and the
@@ -20760,6 +20754,7 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
         side=${!!sideView}
         runId=${run?.runId}
         isNew=${isNew}
+        getTurnContext=${getTurnContext}
         chatMode=${effMode}
         critic=${criticSend}
         interceptSend=${guardsChanged || (!isNew && (pendingTier || pendingEffort)) ? handoffSend : null}
@@ -22330,7 +22325,7 @@ function MdRefHoverCard({ text, kind, rect, onEnter, onLeave, onOpened }) {
     </div>
   `, document.body);
 }
-function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, onResumed, selectionCount, runStatus, onStop, toolbarLeft, toolbarRight, targetBar, agentId, runtimeDriver, userMsgCount, deliveredQueueIds, interceptSend, chatMode, critic, pointTool, dropRef, onSide, side }) {
+function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, onResumed, selectionCount, runStatus, onStop, toolbarLeft, toolbarRight, targetBar, agentId, runtimeDriver, userMsgCount, deliveredQueueIds, interceptSend, chatMode, critic, getTurnContext, pointTool, dropRef, onSide, side }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -22470,7 +22465,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
   const deliveredRef = useRef(new Set());
   deliveredRef.current = new Set((deliveredQueueIds || "").split(",").filter(Boolean));
   const qFromServer = (arr) => (Array.isArray(arr) ? arr : []).filter(e => !deliveredRef.current.has(e.id)).map(e => ({
-    id: e.id,
+    id: e.id, turnContext: e.turnContext, mode: e.mode, critic: e.critic, canvasNotes: e.canvasNotes,
     text: e.text || "",
     attachments: (e.meta && e.meta.attachments) || [],
     uploads:     (e.meta && e.meta.uploads) || [],
@@ -23227,13 +23222,13 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
       const r = await fetch(apiUrl(`/__run/${encodeURIComponent(runId)}/enqueue`), {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          text: env.text || "",
+          text: env.text || "", userText: env.text || "", turnContext: getTurnContext?.(),
           send: composeWithAttachments(env.text || "", env.attachments || [], env.uploads || [], env.fileRefs || [], env.scratchpads || [], env.points || []),
           // The footer mode when this was typed; the daemon applies it on delivery.
           mode: chatMode || undefined,
           // Same for the persona critique armed when it was typed.
           critic: critic || undefined,
-          canvasNotes: canvasNotesWanted() || undefined,
+          canvasNotes: canvasNotesWanted() || "0",
           meta: {
             attachments: env.attachments || [], uploads: env.uploads || [],
             fileRefs: env.fileRefs || [], scratchpads: env.scratchpads || [],
@@ -23261,6 +23256,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
   const dispatch = async (envelope, { steer = false } = {}) => {
     if (!runId) return false;
     const body = composeWithAttachments(envelope.text, envelope.attachments, envelope.uploads, envelope.fileRefs || [], envelope.scratchpads || [], envelope.points || []);
+    const turnContext = envelope.turnContext || getTurnContext?.();
     setBusy(true); setError(null);
     try {
       // Two endpoints, each with its own "wrong endpoint" failure mode. We try
@@ -23284,8 +23280,8 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
         // `mode` = the footer's chat mode; the daemon folds its rules into
         // what the agent receives and stamps it on the echo (_mode_send).
         body: JSON.stringify(steer
-          ? { text: body, steer: true, mode: chatMode || undefined, critic: critic || undefined, canvasNotes: canvasNotesWanted() || undefined }
-          : { text: body, mode: chatMode || undefined, critic: critic || undefined, canvasNotes: canvasNotesWanted() || undefined }),
+          ? { turnContext, userText: envelope.text, queueId: envelope.id, text: body, steer: true, mode: envelope.mode || chatMode || undefined, critic: envelope.critic || critic || undefined, canvasNotes: envelope.canvasNotes || canvasNotesWanted() || "0" }
+          : { turnContext, userText: envelope.text, text: body, mode: chatMode || undefined, critic: critic || undefined, canvasNotes: canvasNotesWanted() || "0" }),
       });
       // Converge, don't one-shot. While a stopped subprocess is mid
       // shutdown the daemon's two guards flip on DIFFERENT requests: /resume
@@ -23479,7 +23475,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
     if (interceptSend) {
       const pts = pointsForSend();
       const env = {
-        text: text.trim(),
+        text: text.trim(), turnContext: getTurnContext?.(),
         send: composeWithAttachments(text.trim(), attachments, uploads, sendRefs(), pads, pts),
         attachments: attachments.slice(), uploads: uploads.slice(),
         fileRefs: sendRefs(), scratchpads: pads.slice(),
@@ -23528,7 +23524,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
       markPointsSent(pts);
       setBusy(true); setError(null);
       try {
-        await onStartNewChat(body);
+        await onStartNewChat(body, { userText: text, turnContext: getTurnContext?.() });
         setText(""); setAttachments([]); setUploads([]); setFileRefs([]); setScratchpads([]); setChips([]);
         if (onSent) onSent(body);
       } catch (e) {
@@ -25202,6 +25198,7 @@ function buildBlocks(events) {
   // runtime emits a successful turn completion. Interrupted output remains
   // visible as literal text, including any unfinished Markdown delimiters.
   let turnTextBlocks = [];
+  let hasReply = false;
   const completeTurnText = () => {
     for (const block of turnTextBlocks) block.complete = true;
     turnTextBlocks = [];
@@ -25214,10 +25211,19 @@ function buildBlocks(events) {
     // A subagent's own tool calls, results (its screenshots and image Reads)
     // and text are its work, not the thread's: they live in its Tasks &
     // subagents entry, never inline in the transcript.
-    if (ev.event === "agent" && d && d.sidechain
-        && ["tool_use", "tool_result", "text_delta", "thinking_delta", "status", "error"].includes(d.type)) continue;
+    if (ev.event === "agent" && d && (d.sidechain || d.parentToolUseId)
+        && ["tool_use", "tool_result", "text", "text_delta", "thinking_delta", "status", "error"].includes(d.type)) continue;
     if (ev.event === "agent" && d) {
+      if (d.type === "text") {
+        hasReply ||= !!d.text;
+        if (openText && openText.text === d.text) continue;
+        closeAll();
+        openText = { kind: "text", text: d.text || "", key: "t-" + i, seq: ev.id, complete: false };
+        turnTextBlocks.push(openText);
+        continue;
+      }
       if (d.type === "text_delta") {
+        hasReply ||= !!d.delta;
         closeThinking(); closeGrid();
         if (!openText) {
           openText = { kind: "text", text: "", key: `t-${i}`, seq: ev.id, complete: false };
@@ -25255,6 +25261,11 @@ function buildBlocks(events) {
         // turn-final status frame (label === "done"/"error" with durationMs
         // and costUsd) carries useful info; render that as the footer.
         if (d.label === "starting") continue;
+        if (d.label === "done" && !d.isError && !hasReply && typeof d.result === "string" && d.result) {
+          closeAll();
+          blocks.push({ kind: "text", text: d.result, key: "t-" + i, seq: ev.id, complete: true });
+          hasReply = true;
+        }
         if (d.label === "done" && !d.isError) completeTurnText();
         else if (d.label === "error" || d.isError) retireTurnText();
         closeAll();
@@ -25327,6 +25338,7 @@ function buildBlocks(events) {
       // A later user message starts a new response. Any prior blocks without
       // a successful completion marker stay plain, which covers stopped runs.
       turnTextBlocks = [];
+      hasReply = false;
       blocks.push({ kind: "user_message", data: d, key: `um-${i}`, seq: ev.id });
       continue;
     }
@@ -26854,7 +26866,7 @@ function ToolResultPane({ result, compact, label }) {
       ${images.length > 0 && html`
         <div className="tool-result-images">
           ${images.map((img, i) => {
-            const src = img.url
+            const src = img.evidencePath ? apiUrl("/" + img.evidencePath) : img.url
               ? img.url
               : ("data:" + (img.mediaType || "image/png") + ";base64," + (img.data || ""));
             // Click opens the in-page lightbox overlay (not a new tab).
@@ -28276,7 +28288,7 @@ function DecisionRequestCard({ decision, runId, answered, onAnswered, processEnd
       const r = await fetch(apiUrl("/__runs"));
       const j = r.ok ? await r.json() : {};
       const mine = (j.runs || []).filter(x => x.planRole && x.planRole.parent === runId);
-      const splits = mine.filter(x => x.planRole.role === "split");
+      const splits = mine.filter(x => x.planRole.role === "split" && (!x.planRole.card || x.planRole.card === decision.id));
       // A re-plan executed again opens a later group; that one is current.
       const latest = splits.reduce((a, x) => (!a || (x.startedAt || 0) > (a.startedAt || 0) ? x : a), null);
       const inGroup = (x) => latest && x.planRole.group === latest.planRole.group;
@@ -28284,7 +28296,7 @@ function DecisionRequestCard({ decision, runId, answered, onAnswered, processEnd
       // card, or before answers stayed on their own thread). They are its
       // own only when they are THIS plan's items: the manifest is rewritten
       // on every re-plan, so a revised plan does not show the old threads.
-      if (latest && !isExecutedPlan) {
+      if (latest && !isExecutedPlan && !latest.planRole.card) {
         const m = await fetch(apiUrl(`/plan-splits/${encodeURIComponent(runId)}.json`) + "&_=" + Date.now(), { cache: "no-store" })
           .then(x => (x.ok ? x.json() : null)).catch(() => null);
         const titles = new Set(splits.filter(inGroup).map(x => x.title));
@@ -28304,7 +28316,7 @@ function DecisionRequestCard({ decision, runId, answered, onAnswered, processEnd
     if (!claimed && splitHeld()) return { ok: false, message: "The split threads are already being started." };
     setSplitBusy(true); setWarning(null); setSplitBlocker(null);
     try {
-      const opened = await spawnPlanSplitRuns(runId);
+      const opened = await spawnPlanSplitRuns(runId, decision.id);
       setSplitRetry(false);
       setSplitNote(`Opened ${opened.length} thread${opened.length === 1 ? "" : "s"}, one per point. When they are all done, this thread checks the result against the plan.`);
       return { ok: true, titles: opened.map(o => o.title) };
@@ -28442,7 +28454,7 @@ function isPlanExecutePick(value) {
 }
 
 
-async function spawnPlanSplitRuns(parentRunId) {
+async function spawnPlanSplitRuns(parentRunId, card) {
   // The project root is served statically, same way DECISION_*.json is read
   // back. Cache-busted: the manifest is rewritten on every re-plan, and a
   // stale copy would fan out the PREVIOUS plan's items.
@@ -28458,8 +28470,16 @@ async function spawnPlanSplitRuns(parentRunId) {
   const run = await fetch(apiUrl(`/__run/${encodeURIComponent(parentRunId)}`))
       .then((x) => (x.ok ? x.json() : null)).catch(() => null);
   const execution = newChatExecution(run);
-  let r = await fetch(apiUrl(`/plan-splits/${encodeURIComponent(parentRunId)}.json`) + bust, { cache: "no-store" });
-  let name = `plan-splits/${parentRunId}.json`;
+  let pinned = null;
+  if (card) {
+    const reply = await fetch(apiUrl(`/__run/${encodeURIComponent(parentRunId)}/plan-revision?card=${encodeURIComponent(card)}`), { cache: "no-store" });
+    const binding = await reply.json();
+    if (!reply.ok) throw new Error(binding.error || "Could not read the saved revision");
+    pinned = binding.path;
+  }
+  let name = pinned || `plan-splits/${parentRunId}.json`;
+  let r = await fetch(apiUrl("/" + name) + bust, { cache: "no-store" });
+  if (pinned && !r.ok) throw new Error("The approved manifest is unavailable");
   if (!r.ok) {
     const legacy = await fetch(apiUrl("/PLAN_SPLIT.json") + bust, { cache: "no-store" }).catch(() => null);
     const written = Date.parse((legacy && legacy.headers.get("Last-Modified")) || "") / 1000;
@@ -28523,7 +28543,7 @@ async function spawnPlanSplitRuns(parentRunId) {
         // which is the live value, not the sticky preference this card can see.
         ...execution,
         parent: parentRunId,
-        split: { id: splitId, index, items: group },
+        split: { id: splitId, index, items: group, card: pinned ? card : undefined },
       }),
     });
     const j = await res.json().catch(() => ({}));
@@ -29989,12 +30009,28 @@ function UsageLimitCard({ limit, runtime, runId, processEnded, canSwitch, autoDe
   </div>`;
 }
 
+function RevisedChatReply({ runId, revision, seq }) {
+  const [view, setView] = useState(null);
+  useEffect(() => {
+    let active = true;
+    fetch(apiUrl("/editor/chat-evidence/runs/" + encodeURIComponent(runId) + "/" + revision + ".md"))
+      .then(response => { if (!response.ok) throw new Error(); return response.text(); })
+      .then(text => { if (active) setView({text}); })
+      .catch(() => { if (active) setView({error: true}); });
+    return () => { active = false; };
+  }, [runId, revision]);
+  if (!view || view.error) return html`<div role="status">${view ? "Saved revision unavailable." : "Loading saved revision..."}</div>`;
+  return html`<${ChatAssistantText} seq=${seq} copyText=${view.text}><${Markdown} text=${view.text}/><//>`;
+}
+
 function ChatBlock({ block, runId, answers, onAnswered, processEnded }) {
   switch (block.kind) {
     case "text": {
       if (block.complete === false) {
         return html`<${ChatAssistantText} copyText=${block.text} seq=${block.seq}><div className="chat-plain-text">${block.text}</div><//>`;
       }
+      const revision = /^\[woven-reply:([a-f0-9]{64})\]$/.exec(block.text.trim());
+      if (revision) return html`<${RevisedChatReply} key=${revision[1]} runId=${runId} revision=${revision[1]} seq=${block.seq}/>`;
       const { segments } = parseQuestionForms(block.text);
       // Hot path - most text has no form; render the simple way to keep
       // the markdown root stable across renders.
@@ -30009,6 +30045,8 @@ function ChatBlock({ block, runId, answers, onAnswered, processEnded }) {
           if (seg.kind === "text") {
             const t = (seg.text || "").trim();
             if (!t) return null;
+            const marker = /^\[woven-reply:([a-f0-9]{64})\]$/.exec(t);
+            if (marker) return html`<${RevisedChatReply} key=${marker[1]} runId=${runId} revision=${marker[1]} seq=${block.seq}/>`;
             return html`<${Markdown} key=${`s${i}`} text=${seg.text}/>`;
           }
           if (seg.kind === "preview") {
@@ -30143,8 +30181,8 @@ function ChatBlock({ block, runId, answers, onAnswered, processEnded }) {
       // A message with block markdown (a pasted reply, a list, a table)
       // renders through the same Markdown as a reply, so it reads the way
       // the agent laid it out. Plain typed text keeps the inline bubble.
-      const rich = !!sent.text && blockTokenize(sent.text).some(tk => tk.kind !== "paragraph");
-      return html`<div className=${"chat-bubble chat-bubble-user" + (rich ? " is-rich" : "")} data-chat-seq=${block.seq != null ? String(block.seq) : null} data-chat-role="user"><${ChatSentImages} paths=${sent.images}/>${
+      const rich = !!(block.data.userText ?? sent.text) && blockTokenize(block.data.userText ?? sent.text).some(tk => tk.kind !== "paragraph");
+      return html`<div className=${"chat-bubble chat-bubble-user" + (rich ? " is-rich" : "")} data-chat-seq=${block.seq != null ? String(block.seq) : null} data-chat-role="user"><${ChatSentImages} paths=${sent.images.map(path => block.data.images?.[path] || path)}/>${
         mode ? html`<span className="chat-bubble-prefix chat-bubble-mode" title=${modeTip}><${Icon[mode.icon]}/>${auto ? "Auto: " + mode.label : mode.label}</span> ` : ""
       }${
         crit ? html`<span className="chat-bubble-prefix chat-bubble-mode" title=${`Persona critique armed${critNames.length ? ": " + critNames.join(", ") : ""} (${crit.how === "simulate" ? "simulated on the page" : "as text"})`}><${Icon.Critic}/>Critique ${crit.personas.length}</span> ` : ""
@@ -30158,7 +30196,7 @@ function ChatBlock({ block, runId, answers, onAnswered, processEnded }) {
         if (!nums.size && block.data.queueId && runId && window.WovenPoints) {
           nums = new Set(window.WovenPoints.list(runId).map(p => p.n));
         }
-        const shown = sent.text;
+        const shown = block.data.userText ?? sent.text;
         if (!nums.size) return shown ? html`<${Markdown} text=${shown} inline=${!rich}/>` : null;
         const parsed = __pointsInMessage(block.data.text);
         const pointFor = (n) => (runId && window.WovenPoints && window.WovenPoints.get(runId, n)) || parsed.get(n) || null;
@@ -30291,7 +30329,7 @@ function ChatEventRow({ ev, runId, answers, onAnswered }) {
   }
   if (ev.event === "user_message" && data) {
     const sent = splitChatImagePreamble(stripChatPreamble(data.text));
-    return html`<div className="chat-row chat-user-msg"><span className="chat-row-tag">${data.auto ? "auto" : "you"}</span> <${ChatSentImages} paths=${sent.images}/>${sent.text}</div>`;
+    return html`<div className="chat-row chat-user-msg"><span className="chat-row-tag">${data.auto ? "auto" : "you"}</span> <${ChatSentImages} paths=${sent.images.map(path => data.images?.[path] || path)}/>${data.userText ?? sent.text}</div>`;
   }
   if (ev.event === "tool_answer" && data) {
     // Compact echo so the chat keeps a clear "you answered X" trail.
@@ -39461,10 +39499,10 @@ function WorkflowCanvas() {
     // the user asks for a genuine new build (see _normal_general_stub).
     const run = await triggerRun({
       branch: opts?.branch || branch, agentId: opts?.agentId || pickAgentIdForChat(), kind: "freeform",
-      prompt: wrappedPrompt, title, permissionMode: chatPermissionMode,
+      prompt: wrappedPrompt, userText: opts?.userText ?? text, turnText: userText, chatSurface: "workflow", title, permissionMode: chatPermissionMode,
       model: opts?.modelTier ? undefined : opts?.model || (agentDefault && agentDefault.model) || undefined,
       modelTier: opts?.modelTier || undefined,
-      effort: opts?.effort || undefined,
+      effort: opts?.effort || undefined, turnContext: opts?.turnContext, handoffFrom: opts?.handoffFrom,
       tier: opts?.tier || (targetSlug ? "scoped" : "normal"),
       prototype: targetSlug || undefined,
       // opts.guards = the staged checks of a thread handing off to this one.
@@ -39495,7 +39533,7 @@ function WorkflowCanvas() {
           + "in dependency order. If the plan conflicts with the user's explicit intent, ask before proceeding.";
         pendingHandoffRef.current = true;
         await spawnWorkflowChat(WovenContext.handoffPrompt(handoff.summary, request),
-          WovenContext.handoffOptions(handoff.context, { tier: "normal", prototype }));
+          WovenContext.handoffOptions(handoff.context, { tier: "normal", mode: "normal", userText: request, prototype }));
       } catch (e) { await uiAlert("Could not continue: " + e.message); }
     };
     window.addEventListener("woven:continue-scoped", on);
@@ -40724,6 +40762,8 @@ function WorkflowCanvas() {
         onStatusChange=${({ status }) => setChatRunFinished(status === "done" || status === "error" || status === "fail")}
         permissionMode=${chatPermissionMode}
         onStartNewChat=${spawnWorkflowChat}
+        getTurnContext=${() => ({surface: activePreviewSlug ? "preview" : "canvas", prototype: activePreviewSlug || resolveChatTargetSlug(selectionRef.current, chatTargetOverrideRef.current), canvasPost: loadCanvasPost(),
+          selection: [formatSelectionContext(selectionRef.current), selectionRef.current?.wbMode ? formatWbContext(selectionRef.current) : ""].filter(Boolean).join("\n\n")})}
         selectionCount=${selectionCount}
         targetBar=${html`<${WorkflowChatTargetBar} summary=${selectionSummary} override=${chatTargetOverride} onChangeOverride=${setChatTargetOverrideBoth} activePreviewSlug=${activePreviewSlug} run=${chatRun} />`}
         pointTool=${true}
@@ -40791,6 +40831,8 @@ function WorkflowCanvas() {
         }}
         permissionMode=${chatPermissionMode}
         onStartNewChat=${spawnWorkflowChat}
+        getTurnContext=${() => ({surface: activePreviewSlug ? "preview" : "canvas", prototype: activePreviewSlug || resolveChatTargetSlug(selectionRef.current, chatTargetOverrideRef.current), canvasPost: loadCanvasPost(),
+          selection: [formatSelectionContext(selectionRef.current), selectionRef.current?.wbMode ? formatWbContext(selectionRef.current) : ""].filter(Boolean).join("\n\n")})}
         selectionCount=${selectionCount}
         targetBar=${html`<${WorkflowChatTargetBar} summary=${selectionSummary} override=${chatTargetOverride} onChangeOverride=${setChatTargetOverrideBoth} activePreviewSlug=${activePreviewSlug} run=${w.run} />`}
       />`}
@@ -67882,7 +67924,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
   };
   turnEndRef.current = async (info) => {
     // Canvas post-update is off, or the turn was started from Preview.
-    const post = loadCanvasPost();
+    const post = info.canvasPost || loadCanvasPost();
     if (!post.on || info.preview) return;
     const cur = updScreensRef.current;
     if (!((cur.data && cur.data.nodes) || []).some(n => n && n.kind === "prototype")) return;
@@ -112849,7 +112891,7 @@ function useWorkflowWorkingPaths(onTurnEnd, inPreview) {
           const mine = fresh.filter(p => !shared.has(p));
           const screens = Array.isArray(run.updatedScreens) ? run.updatedScreens : [];
           if ((mine.length || screens.length) && onTurnEndRef.current) {
-            try { onTurnEndRef.current({ runId: run.runId, turn: run.turnsCompleted || 0, title: run.title || "", touched: mine, screens, opened: Array.isArray(run.openedScreens) ? run.openedScreens : [], preview: !!st.preview }); } catch {}
+            try { onTurnEndRef.current({ runId: run.runId, turn: run.turnsCompleted || 0, title: run.title || "", touched: mine, screens, opened: Array.isArray(run.openedScreens) ? run.openedScreens : [], preview: run.turnContext?.surface ? run.turnContext.surface === "preview" : !!st.preview, canvasPost: run.turnContext?.canvasPost }); } catch {}
           }
         }
         first = false;
@@ -120370,7 +120412,7 @@ function WorkflowAgentChatDialog({ node, wiredSystem, wiredInputs, wiredReadRoot
     const run = await triggerRun({
       branch: opts?.branch || branch, agentId: opts?.agentId || pickAgentIdForChat(), kind: "freeform",
       model: opts?.model, tier: opts?.tier, prototype: opts?.prototype,
-      prompt: fullPrompt, title, permissionMode,
+      prompt: fullPrompt, userText: opts?.userText ?? userText, modelTier: opts?.modelTier, effort: opts?.effort, turnContext: opts?.turnContext, handoffFrom: opts?.handoffFrom, title, permissionMode,
       guards: (opts && opts.guards) || loadChatGuards(),
       mode: (opts && opts.mode) || undefined,
       // The persona critique armed in the footer for this first message.
@@ -127556,7 +127598,8 @@ function App() {
       agentId: opts?.agentId || pickAgentIdForChat(),
       model: opts?.model, tier: opts?.tier, prototype: opts?.prototype,
       kind: "freeform",
-      prompt: wrappedPrompt,
+      prompt: wrappedPrompt, userText: opts?.userText ?? text, turnText: composed, chatSurface: "editor",
+      modelTier: opts?.modelTier, effort: opts?.effort, turnContext: opts?.turnContext, handoffFrom: opts?.handoffFrom,
       title,
       permissionMode,
       // opts.guards = the staged checks of a thread handing off to this one.
@@ -128004,6 +128047,7 @@ function App() {
             onStatusChange=${({ status }) => setRunFinished(status === "done" || status === "error" || status === "fail")}
             permissionMode=${permissionMode}
             onStartNewChat=${spawnFromComposer}
+            getTurnContext=${() => ({surface: "preview", prototype: activePrototypeSlug(), canvasPost: loadCanvasPost(), selection: formatEditorSelectionContext(editorSelectionRef.current)})}
             selectionCount=${editorSelectionCount}
           />` : html`<${LeftChatRunsList}
             onOpenRun=${(run) => {
@@ -128117,7 +128161,8 @@ function App() {
           }}
           permissionMode=${permissionMode}
           onStartNewChat=${spawnFromComposer}
-          selectionCount=${editorSelectionCount}
+          getTurnContext=${() => ({surface: "preview", prototype: activePrototypeSlug(), canvasPost: loadCanvasPost(), selection: formatEditorSelectionContext(editorSelectionRef.current)})}
+            selectionCount=${editorSelectionCount}
         />`}
       />`}
     </div>

@@ -27,7 +27,9 @@
     const c = context || {};
     const options = { branch: c.branch, prototype: c.prototype, tier: c.tier,
       guards: c.guards, model: c.model || (c.agent_id ? c.agent_id + "-default" : undefined),
-      agentId: c.agent_id, ...overrides };
+      agentId: c.agent_id, ...(c.runId ? {handoffFrom: c.runId} : {}),
+      ...(c.execution_profile?.reasoningPicked ? {effort: c.execution_profile.reasoning} : {}),
+      ...(c.mode ? {mode: c.mode} : {}), ...(c.critic ? {critic: c.critic} : {}), ...overrides };
     if (options.prototype) options.branch = options.prototype;
     return options;
   }

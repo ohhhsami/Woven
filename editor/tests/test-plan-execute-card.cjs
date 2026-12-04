@@ -27,7 +27,7 @@ const innerFn = (head) => {          // `  const x = async (...) => {` ... `\n  
 const code = [
   topFn("function isPlanSplitGate("), topFn("function isPlanExecutePick("),
   topFn("async function postRunReply("), topFn("async function spawnPlanSplitRuns("),
-  innerFn("  const runSplitFanOut = async () => {"),
+  innerFn("  const runSplitFanOut = async (claimed) => {"),
   innerFn("  const stopBlockerAndExecute = async () => {"),
   innerFn("  const submit = async (overridePicks) => {"),
 ].join("\n");
@@ -40,8 +40,9 @@ function card({ refuseFirst = 0, busy = { busyRunId: "old1", busyTitle: "Quota r
   const fetch = async (url, opts = {}) => {
     const method = opts.method || "GET";
     calls.push({ method, url: url.split("?")[0], body: opts.body ? JSON.parse(opts.body) : null });
-    if (url.startsWith("/plan-splits/plan1.json"))
-      return { ok: true, text: async () => JSON.stringify({ items: [{ title: "Delivery date", owns: ["a.html"], brief: "b" }] }) };
+    if (url.includes("/plan-revision?")) return { ok: true, json: async () => ({ path: "snapshot.json" }) };
+    if (url.startsWith("/snapshot.json"))
+      return { ok: true, text: async () => JSON.stringify({ items: [{ title: "Award date", owns: ["a.html"], brief: "b" }] }) };
     if (url.startsWith("/__run?") && method === "POST") {
       if (refusals > 0) {
         refusals -= 1;
@@ -54,6 +55,7 @@ function card({ refuseFirst = 0, busy = { busyRunId: "old1", busyTitle: "Quota r
   const scope = {
     apiUrl: (p) => p + "?project=x", fetch, runId: "plan1",
     window: { dispatchEvent() {} }, CustomEvent: function () {},
+    held: () => false, splitHeld: () => false, newChatExecution: () => ({}),
     decision, localPicks: [], isAnswered: false, busy: false, key: "decision:" + decision.id, isSinglePick: true,
     setBusy() {}, setError(e) { state.error = e; }, setOrchNote() {},
     setWarning(w) { state.warning = typeof w === "function" ? w(state.warning) : w; },
@@ -76,9 +78,10 @@ const posts = (calls) => calls.filter((c) => c.method === "POST").map((c) => c.u
   let c = card();
   await c.submit(["execute"]);
   assert.deepStrictEqual(posts(c.calls), ["/__run", "/__run/plan1/user-message", "/__decision/plan-next-4"]);
+  assert.strictEqual(c.calls.find(x => x.url === "/__run" && x.body).body.split.card, "plan-next-4");
   let reply = c.calls.find((x) => x.url === "/__run/plan1/user-message").body;
   assert.strictEqual(reply.text, "[decision:plan-next-4] execute - Execute the plan");
-  assert.ok(reply.send.startsWith(reply.text + "\n\n[app] Opened 1 split thread, one per item: \"Delivery date\"."), reply.send);
+  assert.ok(reply.send.startsWith(reply.text + "\n\n[app] Opened 1 split thread, one per item: \"Award date\"."), reply.send);
   assert.deepStrictEqual(c.state.answered, ["decision:plan-next-4", "execute"]);
 
   // 2. Refused: the planner is told nothing opened, the card offers the stop.

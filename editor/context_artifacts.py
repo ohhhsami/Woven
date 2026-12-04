@@ -1,8 +1,12 @@
 """Lossless context helpers. No model calls, shared state, or project discovery."""
+import base64
+import binascii
 import copy
 import hashlib
 import json
 import os
+import re
+import threading
 from pathlib import Path
 import tempfile
 
@@ -160,3 +164,125 @@ def assemble_contract(draft, defaults):
     if not contains(draft, checked):
         raise ValueError("contract fidelity check failed")
     return checked
+
+# One immutable object per version. A retained run holds a hard link, so
+# deleting a plan cannot collect evidence still used by one of its workers.
+_OBJECT_LOCK = threading.RLock()
+_OBJECT_DIR = "editor/chat-evidence"
+_OWNER = re.compile(r"[A-Za-z0-9_-]{1,120}")
+_OBJECT = re.compile(r"[a-f0-9]{64}\.[a-z0-9]{1,8}")
+
+
+def retain_bytes(root, owner, body, suffix):
+    if not _OWNER.fullmatch(owner) or not re.fullmatch(r"[a-z0-9]{1,8}", suffix):
+        raise ValueError("invalid evidence identity")
+    name = hashlib.sha256(body).hexdigest() + "." + suffix
+    rel = _OBJECT_DIR + "/objects/" + name
+    path = project_path(root, rel)
+    claim = project_path(root, _OBJECT_DIR + "/runs/" + owner + "/" + name)
+    with _OBJECT_LOCK:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        claim.parent.mkdir(parents=True, exist_ok=True)
+        if not path.exists():
+            with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+                staging = f.name
+                try:
+                    f.write(body)
+                    f.flush()
+                    os.chmod(staging, 0o444)
+                    os.replace(staging, path)
+                finally:
+                    if os.path.exists(staging):
+                        os.unlink(staging)
+        if not claim.exists():
+            os.link(path, claim)
+    return rel
+
+
+def release_run(root, owner):
+    if not isinstance(owner, str) or not _OWNER.fullmatch(owner):
+        return
+    claims = project_path(root, _OBJECT_DIR + "/runs/" + owner)
+    with _OBJECT_LOCK:
+        if not claims.is_dir():
+            return
+        for claim in claims.iterdir():
+            if _OBJECT.fullmatch(claim.name):
+                obj = project_path(root, _OBJECT_DIR + "/objects/" + claim.name)
+                claim.unlink()
+                if obj.exists() and obj.stat().st_nlink == 1:
+                    obj.unlink()
+        claims.rmdir()
+
+_IMAGE_TYPES = {"png", "jpg", "jpeg", "webp", "gif", "avif"}
+
+
+def image_versions(root, owner, paths):
+    refs = {}
+    for relative in dict.fromkeys(paths):
+        suffix = Path(relative).suffix.lower()[1:]
+        if suffix in _IMAGE_TYPES:
+            try:
+                body = project_path(root, relative).read_bytes()
+                refs[relative] = retain_bytes(root, owner, body, suffix)
+            except (OSError, ValueError):
+                continue
+    return refs
+
+
+def tool_images(root, owner, images):
+    versions = []
+    for image in images:
+        if not isinstance(image, dict):
+            versions.append(image)
+            continue
+        media = image.get("mediaType") or "image/png"
+        encoded = image.get("data")
+        if str(image.get("url") or "").startswith("data:") and ";base64," in image["url"]:
+            prefix, encoded = image["url"].split(";base64,", 1)
+            media = prefix[5:]
+        suffix = media.split("/")[-1]
+        if isinstance(encoded, str) and suffix in _IMAGE_TYPES:
+            try:
+                body = base64.b64decode(encoded, validate=True)
+                if body:
+                    path = retain_bytes(root, owner, body, suffix)
+                    versions.append({"evidencePath": path, "mediaType": media})
+                    continue
+            except (ValueError, OSError, binascii.Error):
+                pass
+        versions.append(image)
+    return versions
+
+
+def archive_qa(root, owner, directory, report):
+    captures = {}
+    for path in Path(directory).rglob("*"):
+        suffix = path.suffix.lower()[1:]
+        if path.is_file() and not path.is_symlink() and suffix in _IMAGE_TYPES:
+            captures[str(path.relative_to(directory))] = retain_bytes(root, owner, path.read_bytes(), suffix)
+    payload = json.dumps({"report": report, "captures": captures}, ensure_ascii=False).encode()
+    return retain_bytes(root, owner, payload, "json")
+
+def expand_revision(root, owner, body):
+    match = re.match(r"^\s*\[woven-reply:([a-f0-9]{64})\](?=\s|$)", body)
+    if match and _OWNER.fullmatch(owner):
+        path = project_path(root, _OBJECT_DIR + "/runs/" + owner + "/" + match[1] + ".md")
+        try:
+            return path.read_text(encoding="utf-8") + body[match.end():]
+        except OSError:
+            pass
+    return body
+
+def retain_references(root, owner, text):
+    """Propagate ownership when a saved version is passed to a new thread."""
+    names = set(re.findall(r"editor/chat-evidence/objects/([0-9a-f]{64}\.[a-z0-9]{1,8})\b", text))
+    if not names or not _OWNER.fullmatch(owner):
+        return
+    with _OBJECT_LOCK:
+        for name in names:
+            source = project_path(root, _OBJECT_DIR + "/objects/" + name)
+            target = project_path(root, _OBJECT_DIR + "/runs/" + owner + "/" + name)
+            if source.exists() and not target.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                os.link(source, target)

@@ -18,6 +18,7 @@ The file is machine-local (gitignored with chat.jsonl). Stdlib only, 3.9-safe.
 
 from __future__ import annotations
 
+import context_artifacts
 import json
 import os
 import re
@@ -140,13 +141,15 @@ def _append(project_root, row):
             fh.write(line)
 
 
-def record_check(project_root, run_id, job, now=None):
+def record_check(project_root, run_id, job, now=None, captured=None):
     """Parse and log one finished check job. Returns the row written."""
     check = job.get("qaCheck")
     status = job.get("status")
     usage = job.get("usage") if isinstance(job.get("usage"), dict) else {}
-    text = final_text(job.get("outputFile")) if status == "completed" else ""
+    text = final_text(job.get("outputFile")) if captured is None else captured
     parsed = parse(check, text) if text else {"verdict": None, "outcome": "unknown" if status == "completed" else status, "counts": {}, "headline": ""}
+    if status != "completed":
+        parsed["outcome"] = status
     row = {
         "type": "check",
         "ts": now if now is not None else time.time(),
@@ -161,6 +164,11 @@ def record_check(project_root, run_id, job, now=None):
         **parsed,
         "text": text[:TEXT_CAP],
     }
+    if text:
+        try:
+            row["evidence"] = context_artifacts.retain_bytes(project_root, run_id, text.encode(), "txt")
+        except (OSError, ValueError):
+            row["text"] = text
     _append(project_root, row)
     return row
 
@@ -201,16 +209,17 @@ class Watch:
             # another way.
             if status == "completed" and not data.get("outputFile"):
                 return
-            if status not in ("completed", "failed", "stopped", "killed", "cancelled"):
+            if status not in ("completed", "failed", "stopped", "killed", "cancelled", "skipped", "unknown"):
                 return
             self.logged.add(ident)
             if status == "completed":
                 self.open.add(ident)
             job = dict(data)
+            captured = final_text(job.get("outputFile"))
             if self.inline:
-                _safe(record_check, project_root, run_id, job)
+                _safe(record_check, project_root, run_id, job, None, captured)
             else:
-                threading.Thread(target=_safe, args=(record_check, project_root, run_id, job), daemon=True).start()
+                threading.Thread(target=_safe, args=(record_check, project_root, run_id, job, None, captured), daemon=True).start()
             return
         if (kind == "tool_use" and data.get("name") in EDIT_TOOLS
                 and not data.get("sidechain") and not data.get("parentToolUseId") and self.open):

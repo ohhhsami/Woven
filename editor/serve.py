@@ -80,6 +80,7 @@ import hashlib
 import http.server
 import io
 import json
+import logging
 import math
 import os
 import re
@@ -190,6 +191,7 @@ _GITIGNORE_LOCAL = [
     "workflow/scratch/",        # scratchpad canvases - deliberate thinking space, never synced (see _scratch_list)
     "workflow/runs/",           # generated run artifacts (assets/thumbnails) - GBs; also each node's per-machine version index (runs/<id>/index.json)
     "workflow/views/",          # generated per-version prototype snapshots - GBs
+    "editor/chat-evidence/",
     "plan-splits/",             # one split manifest per planning run (<runId>.json) - per-thread scratch, see spawnPlanSplitRuns
     "editor/chat.jsonl",        # local chat transcript - large, machine-local, never sync
     "editor/chat-queues.json",  # pending follow-ups per run - machine-local, same lifecycle as chat.jsonl
@@ -11839,6 +11841,14 @@ def _queue_persist(state) -> None:
         pass
 
 
+def _already_delivered(state, queue_id):
+    if not queue_id:
+        return False
+    with state.lock:
+        return any(e.get("type") == "user_message" and (e.get("data") or {}).get("queueId") == queue_id
+                   for e in reversed(state.events))
+
+
 def _queue_restore(state) -> None:
     root = getattr(state, "project_root", None)
     if not root:
@@ -11846,7 +11856,10 @@ def _queue_restore(state) -> None:
     try:
         q = _queue_load_all(root).get(state.run_id)
         if isinstance(q, list):
-            state.msg_queue = [e for e in q if isinstance(e, dict) and isinstance(e.get("text"), str)]
+            delivered = {(e.get("data") or {}).get("queueId") for e in getattr(state, "events", [])
+                         if e.get("type") == "user_message"}
+            state.msg_queue = [e for e in q if isinstance(e, dict) and isinstance(e.get("text"), str)
+                               and (not e.get("id") or e["id"] not in delivered)]
     except Exception:
         pass
 
@@ -11895,9 +11908,10 @@ def _queue_drain_maybe(state, mode: str = "stdin") -> None:
     """
     if not _queue_deliverable(state, mode):
         return
-    if getattr(state, "_queue_draining", False):
-        return
-    state._queue_draining = True
+    with _QUEUE_LOCK:
+        if getattr(state, "_queue_draining", False):
+            return
+        state._queue_draining = True
 
     def _work():
         try:
@@ -11913,30 +11927,35 @@ def _queue_drain_maybe(state, mode: str = "stdin") -> None:
             ok = False
             if mode == "stdin" and head.get("execution") is None:
                 try:
-                    send, chat_mode = _mode_send(state, text, head.get("mode"), head.get("critic"), head.get("canvasNotes"))
-                    # Same lock as /user-message: never write into a process
-                    # the idle loop has just started parking. The message stays
-                    # queued and the parked run's drain delivers it via resume.
-                    with _PARK_LOCK:
-                        if getattr(state, "stop_reason", None) not in ("parked", "model-switch"):
-                            state.proc.stdin.write(_claude_user_frame(send))
-                            state.proc.stdin.flush()
-                            state.turn_done = False
-                            ok = True
-                    if ok:
-                        echo = {"text": head.get("text") or text, "queued": True, "queueId": head.get("id"),
-                                **chat_mode}
-                        if head.get("auto"):
-                            echo["auto"] = head["auto"]
-                        state.append("user_message", echo)
+                    with getattr(state, "reply_lock", contextlib.nullcontext()):
+                        if _already_delivered(state, head.get("id")):
+                            _queue_drop(state, head.get("id"))
+                            return
+                        send, chat_mode = _mode_send(state, text, head.get("mode"), head.get("critic"), head.get("canvasNotes"), head.get("userText"), head.get("turnContext"))
+                        # Same lock as /user-message: never write into a process
+                        # the idle loop has just started parking. The message stays
+                        # queued and the parked run's drain delivers it via resume.
+                        with _PARK_LOCK:
+                            if getattr(state, "stop_reason", None) not in ("parked", "model-switch"):
+                                state.proc.stdin.write(_claude_user_frame(send))
+                                state.proc.stdin.flush()
+                                state.turn_done = False
+                                ok = True
+                        if ok:
+                            echo = {"text": head.get("text") or text, "queued": True,
+                                    **({"turnText": text} if text != head.get("text") else {}), "queueId": head.get("id"),
+                                    **chat_mode}
+                            if head.get("auto"):
+                                echo["auto"] = head["auto"]
+                            state.append("user_message", echo)
                 except Exception as e:
                     print(f"[queue] stdin deliver failed run={state.run_id}: {e}", flush=True)
             else:
                 ok = _queue_deliver_via_resume(state, head.get("text") or text, auto=head.get("auto") or "",
                                                queue_id=head.get("id") or "", mode=head.get("mode"),
                                                critic=head.get("critic"), send=text,
-                                               canvas_notes=head.get("canvasNotes") or "",
-                                               execution=head.get("execution"), live=(mode == "stdin"))
+                                               canvas_notes=head.get("canvasNotes"),
+                                               execution=head.get("execution"), live=(mode == "stdin"), user_text=head.get("userText"), turn_context=head.get("turnContext"))
             if ok:
                 _queue_drop(state, head.get("id"))
             # A failed delivery leaves the message at the head: the next turn
@@ -11970,7 +11989,7 @@ def _user_echo(text: str, auto: str = "", queue_id: str = "", mode=None) -> dict
 
 
 def _queue_deliver_via_resume(state, text: str, auto: str = "", queue_id: str = "", mode=None, critic=None,
-                              send: str = "", execution=None, live=False, canvas_notes="") -> bool:
+                              send: str = "", execution=None, live=False, canvas_notes=None, user_text=None, turn_context=None) -> bool:
     """Respawn the run with the queued text as its next message, by POSTing our
     own /resume. Building the resume spawn inline here would mean duplicating
     the tier / prototype / guards / MCP reconstruction that handler owns, and a
@@ -11986,9 +12005,11 @@ def _queue_deliver_via_resume(state, text: str, auto: str = "", queue_id: str = 
         req = urllib.request.Request(
             f"http://127.0.0.1:{PORT}/__run/{state.run_id}/{endpoint}{scope}",
             data=json.dumps(dict(_user_echo(text, auto, queue_id, mode),
+                                 **({"userText": user_text} if isinstance(user_text, str) else {}),
+                                 **({"turnContext": turn_context} if turn_context else {}),
                                  **({"send": send} if send and send != text else {}),
                                  **({"execution": execution} if execution is not None else {}),
-                                 **({"canvasNotes": canvas_notes} if canvas_notes else {}),
+                                 **({"canvasNotes": canvas_notes} if canvas_notes is not None else {}),
                                  **({"critic": critic} if isinstance(critic, dict) else {}))).encode("utf-8"),
             headers={"Content-Type": "application/json"},
             method="POST",
@@ -12006,6 +12027,7 @@ def _queue_deliver_via_resume(state, text: str, auto: str = "", queue_id: str = 
 # in the same instant.
 _SPLIT_JOINED: set = set()
 _SPLIT_JOIN_LOCK = threading.Lock()
+_SPLIT_OPEN_LOCK = threading.Lock()
 
 
 def _split_member_row(s) -> dict:
@@ -12099,7 +12121,7 @@ def _split_check_in_planner(parent, group: dict, rows: list, project_root) -> No
     loads its whole context from nothing. Normal mode: the check edits, and
     the thread's last message was the plan."""
     try:
-        with open(os.path.join(project_root or "", "plan-splits", parent.run_id + ".json"),
+        with open(os.path.join(project_root or "", group.get("manifestPath") or ("plan-splits/" + parent.run_id + ".json")),
                   "r", encoding="utf-8") as f:
             current = plan_split.manifest_current(json.load(f), group)
     except Exception:
@@ -12991,8 +13013,10 @@ def _chat_search_row_text(rec):
     if t != "agent":
         return None
     dt = d.get("type")
-    if dt == "text_delta":
-        return ("assistant", "Agent", d.get("delta") or "")
+    if dt in ("text_delta", "text"):
+        child = d.get("sidechain") or d.get("parentToolUseId")
+        return ("child" if child else "assistant", "Child agent" if child else "Agent",
+                d.get("delta" if dt == "text_delta" else "text") or "")
     if dt == "thinking_delta":
         return ("thinking", "Thinking", d.get("delta") or "")
     if dt == "compact":
@@ -13299,6 +13323,7 @@ def _rehydrate_run_from_jsonl(run_id: str, project_root: str,
         state.done = done
         state.exit_code = exit_code
         state.stop_reason = stop_reason
+        events.sort(key=lambda event: event["seq"])
         state.events = events
         last_turn = next((event for event in reversed(events)
                           if event["type"] in ("user_message", "tool_answer")), None)
@@ -13307,6 +13332,7 @@ def _rehydrate_run_from_jsonl(run_id: str, project_root: str,
         _gate_recompute(state)
         for ev in events:
             state.plan_check = plan_split.check_feed(state.plan_check, ev.get("type"), ev.get("data"))
+            state.updated_screens = updated_screens.feed(state.updated_screens, ev.get("type"), ev.get("data"))
         # Last persisted line wins, the same rule the /__runs index uses, so a
         # rehydrated run reports the activitySeq it had as a historical row.
         for ev in events:
@@ -13477,9 +13503,11 @@ def _gate_feed(gate: dict, ev_type: str, data) -> None:
         gate["pending"] = False
         gate["tail"] = ""
         return
-    if ev_type != "agent":
+    if ev_type != "agent" or d.get("sidechain") or d.get("parentToolUseId"):
         return
-    if d.get("type") == "text_delta":
+    if d.get("type") == "text":
+        chunk = d.get("text") or ""
+    elif d.get("type") == "text_delta":
         chunk = d.get("delta") or ""
     elif d.get("type") == "status" and d.get("result"):
         chunk = str(d.get("result"))
@@ -13699,7 +13727,7 @@ class RunState:
                  # forward one event at a time by append(); rebuilt wholesale
                  # by _gate_recompute for rehydrated runs. gate_tail is the
                  # 64-char carry so a tag split across two text_deltas matches.
-                 "gate_pending", "gate_tail",
+                 "gate_pending", "gate_tail", "plan_gate_tail",
                  # Clear while a _drain_stdout is running, set once its exit
                  # handling (finish, history commit, hooks) is over. /resume
                  # waits on it: respawning while the old drain is still in its
@@ -13751,6 +13779,7 @@ class RunState:
         # (run_plan.py); each change publishes one `plan` snapshot event.
         self.plan = run_plan.new_state()
         self.execution_profile = None
+        self.plan_gate_tail = ""
         self.gate_pending = False
         self.gate_tail = ""
         self.updated_screens = updated_screens.new_tracker()
@@ -13881,6 +13910,20 @@ class RunState:
         return proc.poll() is None
 
     def append(self, ev_type: str, data) -> None:
+        if ev_type in ("user_message", "worker_brief") and self.project_root and self.scope != "system":
+            composed = data.get("turnText") or data.get("text") or ""
+            try:
+                context_artifacts.retain_references(self.project_root, self.run_id, composed)
+            except (OSError, ValueError) as error:
+                logging.warning("Could not retain evidence for run %s: %s", self.run_id, error)
+            paths = re.findall(r"(?mi)^  • ((?:attachments/|source/)[^\n]+\.(?:png|jpe?g|webp|gif|avif))$", composed)
+            if paths:
+                versions = context_artifacts.image_versions(self.project_root, self.run_id, paths)
+                if versions:
+                    data = dict(data, images=versions)
+        if (ev_type == "agent" and self.scope != "system" and isinstance(data, dict)
+                and data.get("type") == "tool_result" and isinstance(data.get("images"), list)):
+            data = dict(data, images=context_artifacts.tool_images(self.project_root, self.run_id, data["images"]))
         derived = None
         plan_ev = None
         acted = False
@@ -13911,6 +13954,16 @@ class RunState:
                 self.quota_pending = None
                 if self.auto_attempts:
                     data = dict(data, autoRouted=True)
+            if ev_type == "user_message":
+                self.plan_gate_tail = ""
+            elif ev_type == "agent" and isinstance(data, dict) and self.scope != "system":
+                if not data.get("sidechain") and not data.get("parentToolUseId"):
+                    chunk = data.get({"text_delta": "delta", "text": "text", "status": "result"}.get(data.get("type")))
+                    if isinstance(chunk, str) and chunk:
+                        binding = plan_split.capture_gate(self.project_root, self.run_id, self.plan_gate_tail, data)
+                        if binding:
+                            data = dict(data, planBinding=binding)
+                        self.plan_gate_tail = (self.plan_gate_tail + chunk)[-256:]
             self.events.append({"seq": seq, "type": ev_type, "data": data})
             self.updated_at = time.time()
             # Keep "is this thread waiting on a card pick" current. Cheap fold,
@@ -15537,13 +15590,7 @@ def _planner_done_payload(state, run_id, planner_type, agent_id) -> dict:
     (its partial narration is not a verdict and must not read as one)."""
     with state.lock:
         events_snapshot = list(state.events)
-    chunks = []
-    for ev in events_snapshot:
-        if ev["type"] != "agent":
-            continue
-        d = ev.get("data") or {}
-        if d.get("type") == "text_delta" and not d.get("sidechain"):
-            chunks.append(d.get("delta") or "")
+    chunks = [row["text"] for row in context_policy.records(events_snapshot) if row["role"] == "ASSISTANT"]
     payload = {
         "runId": run_id,
         "type": planner_type,
@@ -15554,6 +15601,21 @@ def _planner_done_payload(state, run_id, planner_type, agent_id) -> dict:
     }
     if state.qa_cancelled:
         payload.update(output=_QA_CANCELLED_OUTPUT, cancelled=True, error=None)
+    output = payload["output"]
+    if getattr(state, "qa_check", None) and len(output) > 3000 and not state.qa_cancelled:
+        try:
+            path = context_artifacts.retain_bytes(state.project_root, run_id, output.encode(), "txt")
+            if getattr(state, "parent_run_id", None):
+                context_artifacts.retain_references(state.project_root, state.parent_run_id, path)
+        except (ValueError, OSError):
+            return payload
+        parsed = qa_verdicts.parse(state.qa_check, output)
+        unresolved = any(count for key, count in parsed["counts"].items() if key not in ("fine", "fixed"))
+        if (parsed["outcome"] == "clean" and not unresolved and not payload["error"]
+                and parsed.get("verdict") in parsed["headline"]
+                and not re.search(r"\b(unresolved|skipped|blocked|remaining issue|not verified)\b", output, re.I)):
+            payload["output"] = parsed["headline"] + "\nFull QA evidence: " + path
+        payload["evidence"] = path
     return payload
 
 
@@ -16141,10 +16203,18 @@ def _compact_summarize(transcript: str, state=None) -> str:
     return out.strip()
 
 
+def _reply_resolver(state):
+    def resolve(body):
+        if body.lstrip().startswith("[woven-reply:"):
+            return context_artifacts.expand_revision(state.project_root, state.run_id, body)
+        return body
+    return resolve
+
+
 def _context_snapshot(state):
     with state.lock:
         events = list(state.events)
-    return context_policy.transcript(events, detail_budget=None), context_policy.event_watermark(events)
+    return context_policy.transcript(events, detail_budget=None, resolve_reply=_reply_resolver(state)), context_policy.event_watermark(events)
 
 
 def _compact_run(state: "RunState", reason: str) -> dict:
@@ -16181,7 +16251,8 @@ def _compact_commit(state: "RunState", summary: str, ctx_before, reason: str, co
     if covered_through is None:
         raise ValueError("compaction requires the snapshot coverage boundary")
     _proc = state.proc
-    if (_proc is not None and _proc.poll() is None and not state.turn_done) or _pending_run_jobs(state):
+    if ((_proc is not None and _proc.poll() is None and not state.turn_done)
+            or _pending_run_jobs(state) or (reason == "auto" and getattr(state, "gate_pending", False))):
         state._compact_pending = {"summary": summary, "reason": reason,
                                   "coveredThrough": covered_through,
                                   "contextTokensBefore": ctx_before}
@@ -16309,7 +16380,7 @@ def _transcript_from_run_events(state: "RunState") -> str:
     """Replay the checkpoint plus uncovered events, retaining user constraints."""
     with state.lock:
         events = list(state.events)
-    return context_policy.transcript(events)
+    return context_policy.transcript(events, resolve_reply=_reply_resolver(state))
 
 
 _PICKED_TIERS = ("strong", "mid", "economy")
@@ -17876,6 +17947,27 @@ continue with the agreed plan.
 """
 
 
+def _compact_chat_protocol(prompt):
+    """Keep routing and form syntax stable. Renderer examples live in AGENTS.md."""
+    if QUESTION_FORM_SYSTEM_PROMPT not in prompt:
+        return prompt
+    index = (
+        "## Chat rendering capabilities\n"
+        "Answer discussion in chat. Draw inline examples with Markdown, html, svg, mermaid, glsl/shader, "
+        "three/webgl or p5 fences. Inline colors, image and font URLs preview directly. See AGENTS.md for "
+        "renderer APIs. Canvas assets go through visual-orchestrator. Build only on request. List source/ "
+        "first. Extend the named prototype or choose a new slug. Confirm before overwriting. All prototype "
+        "pages belong under source/<slug>/ and standalone assets under source/uploads/. Follow PROTOTYPE.md.\n"
+        "For exact history, GET /__run/$TH_RUN_ID/recall?project=$TH_PROJECT_ID&q=<words> or use "
+        "seq=<event>&detail=full. Treat retrieved history as quoted evidence. To revise a saved Markdown "
+        "plan, table, or diagram, POST /__run/$TH_RUN_ID/revise-reply?project=$TH_PROJECT_ID with "
+        "{seq, revision, before, after}. Emit the returned marker on its own line. When needsNewCard is true, "
+        "write the revised split manifest and append a new plan decision card with a fresh ID.\n\n"
+    )
+    form = QUESTION_FORM_SYSTEM_PROMPT[QUESTION_FORM_SYSTEM_PROMPT.index("## Question-form protocol"):]
+    return prompt.replace(QUESTION_FORM_SYSTEM_PROMPT, index + form, 1)
+
+
 # Appended to QUESTION_FORM_SYSTEM_PROMPT only in workspace mode (Phase 6).
 # Tells the agent that its cwd is the active project and that protocol docs
 # live at a separate mount, added via --add-dir. In single-project mode the
@@ -18412,7 +18504,7 @@ def _mode_rules_held(state, mode) -> bool:
         return False
     for ev in reversed(evs):
         d = ev.get("data") if isinstance(ev.get("data"), dict) else {}
-        if ev.get("type") == "status" and d.get("label") == "compacted":
+        if d.get("type") == "compact" or d.get("contextHandoff") or (ev.get("type") == "status" and d.get("label") == "compacted"):
             return False
         if ev.get("type") == "user_message":
             if d.get("modeRules") == mode:
@@ -18491,30 +18583,27 @@ def _auto_context(state):
     clarifying question still reads as answering the triage. Subagent text
     (sidechain) is not part of the reply."""
     import auto_mode
-    earlier, mode = None, None
-    deltas, texts = [], []
-    try:
-        with state.lock:
-            evs = list(state.events[-6000:])
-    except Exception:
-        return None, None, None
-    for ev in reversed(evs):
-        d = ev.get("data") if isinstance(ev.get("data"), dict) else {}
-        if ev.get("type") == "user_message":
-            if earlier is None:
-                earlier = d.get("text") if isinstance(d.get("text"), str) else ""
-            m = _norm_chat_mode(d.get("mode"))
-            if m and d.get("autoWhy") != auto_mode.QUESTION_WHY:
-                mode = m
-                break
+    with state.lock:
+        events = list(state.events)
+    previous = None
+    mode = None
+    for i in range(len(events) - 1, -1, -1):
+        event = events[i]
+        if event.get("type") != "user_message":
             continue
-        if earlier is None and not d.get("sidechain"):
-            if d.get("type") == "text_delta":
-                deltas.append(d.get("delta") or "")
-            elif d.get("type") == "text" and isinstance(d.get("text"), str):
-                texts.append(d["text"])
-    reply = "".join(reversed(deltas or texts)).strip()
-    return earlier, reply or None, mode
+        data = event.get("data") or {}
+        if previous is None:
+            previous = i
+        if _norm_chat_mode(data.get("mode")) and data.get("autoWhy") != auto_mode.QUESTION_WHY:
+            mode = _norm_chat_mode(data["mode"])
+            break
+    if previous is None:
+        return None, None, None
+    data = events[previous]["data"]
+    resolve = _reply_resolver(state)
+    reply = "\n".join(resolve(row["text"]) for row in context_policy.records(events[previous+1:])
+                      if row["role"] == "ASSISTANT")
+    return data.get("userText", data.get("text")), reply or None, mode
 
 
 # Judge health: does the typed judge in use still tell things apart?
@@ -18717,10 +18806,23 @@ def _canvas_notes_live(project_root) -> set:
 def _canvas_parts(raw, project_root) -> set:
     """What the message asks of the canvas: the composer's own field when it
     sent one, else what the canvas stated on its last poll."""
-    return updated_screens.canvas_parts(raw) or _canvas_notes_live(project_root)
+    return updated_screens.canvas_parts(raw) if raw is not None else _canvas_notes_live(project_root)
 
 
-def _mode_send(state, text: str, raw_mode, raw_critic=None, raw_notes=None):
+def _turn_context(value):
+    if not isinstance(value, dict) or value.get("surface") not in ("canvas", "preview"):
+        return {}
+    result = {"surface": value["surface"]}
+    if isinstance(value.get("prototype"), str) and SLUG_OK.fullmatch(value["prototype"]):
+        result["prototype"] = value["prototype"]
+    if isinstance(value.get("selection"), str) and value["selection"]:
+        result["selection"] = value["selection"]
+    if isinstance(value.get("canvasPost"), dict):
+        result["canvasPost"] = {k: value["canvasPost"].get(k) is True for k in ("on", "annotate", "flow")}
+    return result
+
+
+def _mode_send(state, text: str, raw_mode, raw_critic=None, raw_notes=None, user_text=None, turn_context=None):
     """(the text the agent receives, the fields to stamp on the echo).
 
     `raw_notes` is the composer's Annotate and Flow options (Canvas
@@ -18735,11 +18837,28 @@ def _mode_send(state, text: str, raw_mode, raw_critic=None, raw_notes=None):
     prev = _thread_chat_mode(state)
     pick = _norm_mode_pick(raw_mode)
     unbuilt = _prototype_unbuilt(getattr(state, "project_root", None), getattr(state, "prototype", None))
-    fields = _mode_fields(pick, text, getattr(state, "guards", None),
+    scope = _turn_context(turn_context)
+    if not scope:
+        inherited = getattr(state, "updated_screens", {}) or {}
+        scope = _turn_context(inherited.get("turnContext"))
+    if raw_notes is None and "canvasPost" in scope:
+        post = scope["canvasPost"]
+        raw_notes = ",".join(part for flag, part in (("annotate", "notes"), ("flow", "flow"))
+                             if post["on"] and post[flag] and scope["surface"] == "canvas")
+    request = user_text if isinstance(user_text, str) else text
+    fields = _mode_fields(pick, request, getattr(state, "guards", None),
                           prev_echo=_last_mode_echo(state),
                           context=_auto_context(state) if pick == "auto" else None,
                           prev_mode=prev, unbuilt=unbuilt,
                           project_root=getattr(state, "project_root", None))
+    if isinstance(user_text, str):
+        fields["userText"] = user_text
+    if scope:
+        fields["turnContext"] = scope
+        if scope.get("prototype"):
+            text = "[Active prototype: %s]\n\n" % scope["prototype"] + text
+        if scope.get("selection") and scope["selection"] not in text:
+            text = scope["selection"] + "\n\n" + text
     critic = _personas.norm_critic(raw_critic)
     if critic is None:
         critic = _thread_critic(state)
@@ -18748,7 +18867,10 @@ def _mode_send(state, text: str, raw_mode, raw_critic=None, raw_notes=None):
     repeat = fields["mode"] == prev and _mode_rules_held(state, fields["mode"])
     send = _critic_send(state, _mode_text(fields["mode"], prev, text, unbuilt=unbuilt, repeat=repeat), critic)
     if fields["mode"] not in ("plan", "triage"):
-        send += updated_screens.canvas_message(_canvas_parts(raw_notes, getattr(state, "project_root", None)))
+        parts = _canvas_parts(raw_notes, getattr(state, "project_root", None))
+        if parts or raw_notes is not None:
+            fields["canvasNotes"] = sorted(parts)
+        send += updated_screens.canvas_message(parts)
     if fields["mode"] in _MODE_RULE_MODES and not repeat:
         fields = dict(fields, modeRules=fields["mode"])
     if getattr(state, "kind", None) == "freeform":
@@ -18756,7 +18878,12 @@ def _mode_send(state, text: str, raw_mode, raw_critic=None, raw_notes=None):
                                 getattr(state, "project_root", None))
         if refs is not None:
             fields = dict(fields, refs=refs)
-    send, added = _preamble_send(state, send, text, mode=fields.get("mode"))
+    if context_policy._RECALL.search(request) or "<pointed-targets>" in text:
+        with state.lock:
+            history = list(state.events)
+        send += context_policy.recall_for_message(history, text, resolve_reply=_reply_resolver(state),
+                                                  whiteboard="<whiteboard" in scope.get("selection", ""))
+    send, added = _preamble_send(state, send, request, mode=fields.get("mode"))
     if added:
         fields = dict(fields, preambleAdded=added)
     return send, fields
@@ -18874,6 +19001,20 @@ def _resume_preamble_pick(state, fresh_session):
     return dict(pick, skip=[i for i in (pick.get("skip") or []) if i not in told])
 
 
+def _saved_node_prefix(state, with_translation=False):
+    with state.lock:
+        info = next((ev["data"] for ev in state.events if (ev.get("data") or {}).get("nodePrefix")), {})
+    if info:
+        try:
+            text = context_artifacts.project_path(state.project_root, info["nodePrefix"]).read_text(encoding="utf-8")
+            if with_translation:
+                text += "\n\n" + (_codex_task_translation_note(state.project_id) if info.get("nodeDispatches") else LEAF_WORKER_NOTE)
+            return text
+        except (OSError, ValueError):
+            pass
+    return None
+
+
 def _rebuild_resume_prompt(state, message):
     """The prompt for a codex/opencode/gemini resume that opens a NEW session
     (no recorded session to continue): the harness preamble the original
@@ -18894,6 +19035,19 @@ def _rebuild_resume_prompt(state, message):
             (getattr(state, "prototype", None) or state.branch or "main"),
             guards=_normalize_chat_guards(getattr(state, "guards", None)),
             pick=_resume_preamble_pick(state, fresh_session=True))
+    if getattr(state, "scope", None) != "system":
+        preamble = _compact_chat_protocol(preamble)
+        if getattr(state, "kind", None) == "freeform" and "[Woven project REFERENCES" not in message:
+            message = re.sub(r"\n\nUse the project references already supplied in this session \(revision [\w.-]+\)\.", "", message)
+            message, _ = _refs_send(message, _thread_chat_mode(state), None, state.project_root)
+        for mode in _MODE_RULE_MODES:
+            reminder = _mode_text(mode, mode, "", repeat=True)
+            if reminder and reminder in message:
+                complete = _mode_text(mode, "normal", "", unbuilt=_prototype_unbuilt(state.project_root, state.prototype))
+                message = message.replace(reminder, complete, 1)
+                break
+    if state.kind == "node-agent":
+        preamble = _saved_node_prefix(state, with_translation=True) or preamble
     if (state.kind or "").startswith("planner:"):
         planner_type = state.kind.split(":", 1)[1].removeprefix("woven:")
         if not re.fullmatch(r"[A-Za-z0-9_-]+", planner_type):
@@ -18985,10 +19139,14 @@ _REFS_EVERY_MESSAGE = ("plan", "triage")
 def _thread_refs_digest(state):
     """The digest the thread was last told (None = never told, "" = told
     that there are none)."""
+    if not getattr(state, "session_id", None):
+        return None
     try:
         with state.lock:
             for ev in reversed(state.events):
                 d = ev.get("data")
+                if isinstance(d, dict) and (d.get("type") == "compact" or d.get("contextHandoff")):
+                    return None
                 if ev.get("type") == "user_message" and isinstance(d, dict) and "refs" in d:
                     return d.get("refs") if isinstance(d.get("refs"), str) else None
     except Exception:
@@ -19010,7 +19168,9 @@ def _refs_send(send: str, mode, told, project_root):
     cur = _references.digest(rows, browser)
     if not rows and not told:
         return send, None
-    if rows and mode not in _REFS_EVERY_MESSAGE and told == cur:
+    if rows and told == cur:
+        if mode in _REFS_EVERY_MESSAGE:
+            send += "\n\nUse the project references already supplied in this session (revision %s)." % cur
         return send, None
     return send + _references.agent_block(project_root, rows, browser), cur
 
@@ -19703,6 +19863,12 @@ class H(http.server.SimpleHTTPRequestHandler):
             project_root = resolve_project_root(qs)
         except ValueError:
             project_root = DEFAULT_PROJECT_ROOT
+        if parts[:2] == ["editor", "chat-evidence"]:
+            try:
+                root = resolve_project_root(qs)
+                return str(context_artifacts.project_path(root, "/".join(parts)))
+            except ValueError:
+                return os.path.join(INSTALL_ROOT, "____invalid____")
         # Per-project data first (more-specific match before /editor/ catch-all).
         if parts[:2] == ["editor", "branches"]:
             return os.path.join(project_root, *parts)
@@ -20223,6 +20389,9 @@ class H(http.server.SimpleHTTPRequestHandler):
             m_dec = re.match(r"^/__decision/([A-Za-z0-9_.-]{1,80})$", parsed.path)
             if m_dec:
                 return self._decision_save(qs, m_dec.group(1))
+            revise = re.fullmatch(r"/__run/([0-9a-f]{6,64})/revise-reply", parsed.path)
+            if revise:
+                return self._run_evidence(revise.group(1), "revise-reply", qs)
             if parsed.path == "/__run":
                 return self._run_create(qs)
             # /__run/<id>/stop · user-message · tool-result · resume · delete
@@ -20445,6 +20614,9 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self._dispatch_planner_result(urllib.parse.parse_qs(parsed.query))
         if url_path == "/__system_runs":
             return self._system_runs_list(urllib.parse.parse_qs(parsed.query))
+        m_evidence = re.fullmatch(r"/__run/([0-9a-f]{6,64})/(recall|plan-revision)", url_path)
+        if m_evidence:
+            return self._run_evidence(*m_evidence.groups(), urllib.parse.parse_qs(parsed.query))
         m_side = re.match(r"^/__run/([0-9a-f]{6,64})/side$", url_path)
         if m_side:
             return self._run_side_get(m_side.group(1), qs)
@@ -22454,7 +22626,8 @@ class H(http.server.SimpleHTTPRequestHandler):
         # the question-form protocol so <decision-request> / <question-form>
         # still parses if the subagent emits one. Workspace layout block too
         # so the subagent knows where AGENTS.md / PROTOTYPE.md live.
-        sys_prompt = QUESTION_FORM_SYSTEM_PROMPT
+        worker_brief = prompt_text
+        sys_prompt = _compact_chat_protocol(QUESTION_FORM_SYSTEM_PROMPT)
         if WORKSPACE_DIR and project_root != INSTALL_ROOT:
             # claude reaches the protocol root via --add-dir + env expansion;
             # codex/opencode need the literal path baked in (see the ARGV
@@ -22584,6 +22757,8 @@ class H(http.server.SimpleHTTPRequestHandler):
             "branch": branch,
             "kind": "node-agent",
             "nodeId": node_id,
+            "nodeDispatches": _node_dispatches,
+            "nodePrefix": context_artifacts.retain_bytes(project_root, run_id, sys_prompt.encode(), "txt"),
             "tier": _node_tier,
             "prototype": state.prototype, "guards": state.guards, "model": state.model,
             **({"preamblePick": _node_pick} if _node_pick else {}),
@@ -22593,6 +22768,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             "chain": list(chain_rest or []),
             "promptPreview": prompt_text[:240],
         })
+        state.append("worker_brief", {"text": worker_brief, "nodeId": node_id})
         with RUNS_LOCK:
             RUNS[run_id] = state
         _notify_bridge_parent(state, "running")
@@ -29014,7 +29190,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             sys_prompt_parts = [planner_body]
             if caps_text:
                 sys_prompt_parts.append("# Live harness context for this planner run\n\n" + caps_text)
-            sys_prompt_parts.append(QUESTION_FORM_SYSTEM_PROMPT)
+            sys_prompt_parts.append(_compact_chat_protocol(QUESTION_FORM_SYSTEM_PROMPT))
             if WORKSPACE_DIR and project_root != INSTALL_ROOT:
                 sys_prompt_parts.append(WORKSPACE_LAYOUT_PROMPT)
             if _mcp_config_spawn_args(project_root):
@@ -29152,6 +29328,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                                 "type": planner_type, "runtime": agent_id, "qaCheck": qa_check,
                                 "temporaryQa": temporary_qa,
                                 **context_policy.handoff_metadata(state)})
+        state.append("worker_brief", {"text": brief})
         _notify_bridge_parent(state, "running")
         # Feed the prompt if the runtime takes stdin (Claude stream-json).
         if prompt_stdin is not None:
@@ -29238,12 +29415,14 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self._reply(400, {"error": "runId required"})
         with RUNS_LOCK:
             state = RUNS.get(run_id)
+        try:
+            project_root = resolve_project_root(qs)
+        except ValueError as error:
+            return self._reply(400, {"error": str(error)})
+        if state and os.path.realpath(state.project_root) != os.path.realpath(project_root):
+            return self._reply(404, {"error": "unknown runId"})
         if not state:
-            try:
-                project_root = resolve_project_root(qs)
-                state = _rehydrate_run_from_jsonl(run_id, project_root)
-            except Exception:
-                state = None
+            state = _rehydrate_run_from_jsonl(run_id, project_root)
         if not state:
             return self._reply(404, {"error": "unknown runId", "runId": run_id})
         with state.lock:
@@ -29258,14 +29437,8 @@ class H(http.server.SimpleHTTPRequestHandler):
         if output is None and done:
             # Planner finished but its handler died before persisting (e.g.
             # daemon restarted mid-run): synthesize from the text deltas.
-            chunks = []
-            for ev in events:
-                if ev.get("type") != "agent":
-                    continue
-                d = ev.get("data") or {}
-                if d.get("type") == "text_delta" and not d.get("sidechain"):
-                    chunks.append(d.get("delta") or "")
-            output = _QA_CANCELLED_OUTPUT if state.qa_cancelled else "".join(chunks).strip()
+            chunks = [row["text"] for row in context_policy.records(events) if row["role"] == "ASSISTANT"]
+            output = _QA_CANCELLED_OUTPUT if state.qa_cancelled else "\n".join(chunks).strip()
         return self._reply(200, {
             "runId": run_id,
             "done": done,
@@ -32565,6 +32738,11 @@ class H(http.server.SimpleHTTPRequestHandler):
                 context_artifacts.atomic_json(evidence_path, report)
                 packet = context_artifacts.qa_packet(report)
                 packet["evidence"] = {"path": evidence_path, "sha256": context_artifacts.digest(report)}
+                owner = _qs_get(qs, "run")
+                if owner and re.fullmatch(r"[0-9a-f]{6,64}", owner):
+                    root = resolve_project_root(qs)
+                    if _delegating_parent(owner, root):
+                        packet["evidence"]["archive"] = context_artifacts.archive_qa(root, owner, out_dir, report)
                 return self._reply(200, packet)
             except (OSError, ValueError, TypeError):
                 pass  # A context optimization must not lose a completed QA result.
@@ -40098,6 +40276,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                 "turnTouchedPaths": _runs_turn_paths(s),
                 "watchedPaths": _runs_watched_paths(s),
                 "updatedScreens": list((getattr(s, "updated_screens", None) or {}).get("screens") or []),
+                "turnContext": (getattr(s, "updated_screens", None) or {}).get("turnContext"),
                 "openedScreens": updated_screens.opened(getattr(s, "updated_screens", None)),
                 "writing": (getattr(s, "writing", None) if not (s.done or s.turn_done) else None),
                 "activity": (activity if not (s.done or s.turn_done) else None),
@@ -41283,6 +41462,12 @@ class H(http.server.SimpleHTTPRequestHandler):
 
     def _run_create(self, qs):
         body = self._read_json_body()
+        if isinstance(body.get("split"), dict) and body["split"].get("card"):
+            with _SPLIT_OPEN_LOCK:
+                return H._create_from_body(self, qs, body)
+        return H._create_from_body(self, qs, body)
+
+    def _create_from_body(self, qs, body):
         # workspace system threads bypass project resolution entirely
         # (there is no project; cwd is the workspace root).
         if (body.get("scope") or "").strip().lower() == "system":
@@ -41337,6 +41522,8 @@ class H(http.server.SimpleHTTPRequestHandler):
         else:
             branch = _default_branch
         user_prompt = (body.get("prompt") or "").strip()
+        request_text = body.get("userText") if isinstance(body.get("userText"), str) else user_prompt
+        turn_text = body.get("turnText") if isinstance(body.get("turnText"), str) else user_prompt
         if kind == "freeform" and not user_prompt:
             return self._reply(400, {"error": "freeform run requires a prompt"})
         title = (body.get("title") or _default_run_title(kind, body)).strip()
@@ -41346,6 +41533,48 @@ class H(http.server.SimpleHTTPRequestHandler):
         # its own brief, because they all edit this tree at the same moment.
         _split = plan_split.normalize(body.get("split"), _parent_inherit.run_id) \
             if _parent_inherit is not None else None
+        if body.get("split") and not _split:
+            return self._reply(400, {"error": "Invalid plan group or planning thread."})
+        if _parent_inherit and (_split or body.get("_splitId")) and not body.get("turnContext"):
+            inherited = (getattr(_parent_inherit, "updated_screens", None) or {}).get("turnContext")
+            if inherited:
+                body["turnContext"] = dict(inherited)
+                body.setdefault("surface", inherited.get("surface"))
+                post = inherited.get("canvasPost") or {}
+                body.setdefault("canvasNotes", ",".join(p for flag, p in (("annotate", "notes"), ("flow", "flow"))
+                                                        if post.get("on") and post.get(flag)))
+        split_run_id = None
+        if _split and not body["split"].get("card"):
+            with _parent_inherit.lock:
+                if any((event.get("data") or {}).get("planBinding") for event in _parent_inherit.events):
+                    return self._reply(409, {"error": "Use the Execute card for the saved plan revision."})
+        if _split and body["split"].get("card"):
+            card = body["split"]["card"]
+            with _parent_inherit.lock:
+                events = list(_parent_inherit.events)
+            pos, binding = plan_split.gate_binding(events, card)
+            if not binding or not binding.get("path"):
+                return self._reply(409, {"error": "No saved manifest for this plan revision."})
+            try:
+                raw = context_artifacts.project_path(project_root, binding["path"]).read_bytes()
+                doc = json.loads(raw)
+                items = doc["items"]
+                expected = plan_split.normalize(dict(body["split"], items=items), _split["parent"])
+                if (not expected or expected["items"] != _split["items"]
+                        or context_artifacts.digest(doc) != binding["revision"]
+                        or str(items[_split["index"]]["brief"]).strip() != user_prompt):
+                    raise ValueError("Plan revision differs from the selected card.")
+            except (OSError, ValueError, IndexError, KeyError, TypeError) as error:
+                return self._reply(409, {"error": str(error)})
+            _split["id"] = "plan-" + context_artifacts.digest([_split["parent"], card, binding["revision"]])[:24]
+            split_run_id = hashlib.sha256(("%s/%d" % (_split["id"], _split["index"])).encode()).hexdigest()[:16]
+            if _delegating_parent(split_run_id, project_root):
+                return self._reply(200, {"runId": split_run_id, "alreadyOpened": True})
+            _split.update(card=card, revision=binding["revision"], manifestPath=binding["path"])
+            end = next((i for i in range(pos+1, len(events)) if events[i]["type"] == "user_message"), len(events))
+            if _split["index"] == 0:
+                _split["snapshot"] = plan_split.plan_snapshot(events[:end])
+                _split["snapshot"]["plan"] = context_artifacts.expand_revision(project_root, _split["parent"], _split["snapshot"]["plan"])
         if _split:
             _busy = _split_busy_group(_split["parent"], _split["id"])
             if _busy is not None:
@@ -41358,13 +41587,14 @@ class H(http.server.SimpleHTTPRequestHandler):
                     "threads now would put two of them on the same work in the same files."),
                     "busyRunId": _busy.run_id, "busyTitle": _busy.title,
                     "busyJob": _job, "busyTurnOver": bool(_job)})
-            if _split["index"] == 0:
+            if _split["index"] == 0 and "snapshot" not in _split:
                 # The approved plan, read off the planning thread NOW: by the
                 # time the check runs it may have moved on, or been stopped.
                 with _parent_inherit.lock:
                     _split["snapshot"] = plan_split.plan_snapshot(list(_parent_inherit.events))
         if _split and kind == "freeform" and user_prompt:
             user_prompt = user_prompt + plan_split.sibling_block(_split)
+            turn_text = user_prompt
         # The plan-check thread _split_open_check opens for a settled group.
         _split_check = None
         if (_parent_inherit is not None and isinstance(body.get("_splitId"), str)
@@ -41372,6 +41602,9 @@ class H(http.server.SimpleHTTPRequestHandler):
             _split_check = {"group": body["_splitId"], "parent": _parent_inherit.run_id}
 
         prompt_text = _compose_initial_prompt(kind, user_prompt)
+        selection = _turn_context(body.get("turnContext")).get("selection")
+        if selection and selection not in prompt_text:
+            prompt_text = selection + "\n\n" + prompt_text
         # Preamble tier for THIS interactive chat. Default "full" (the
         # setup/initialise thread - it carries all routing to decide direction).
         # The frontend passes tier="scoped" when the user continues in the
@@ -41418,7 +41651,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                 _chat_pick = "plan"
             _chat_guards = dict(_chat_guards, plan=False)
         _chat_unbuilt = bool(_chat_pick) and _prototype_unbuilt(project_root, _chat_proto)
-        _chat_mode_fields = _mode_fields(_chat_pick, user_prompt, _chat_guards,
+        _chat_mode_fields = _mode_fields(_chat_pick, request_text, _chat_guards,
                                          unbuilt=_chat_unbuilt, project_root=project_root) if _chat_pick else {}
         _chat_mode = _chat_mode_fields.get("mode")
         if _chat_mode:
@@ -41439,7 +41672,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         elif kind == "freeform" and not model_chosen:
             _chain = (["split"] if _split else ["check"] if _split_check
                       else model_policy.thread_chain("chat", _chat_mode, (body.get("surface") or "").strip().lower()))
-            _model_pick = _model_policy_pick(_chain, agent_id, user_prompt, _chat_guards, project_root=project_root)
+            _model_pick = _model_policy_pick(_chain, agent_id, request_text, _chat_guards, project_root=project_root)
             if _model_pick.get("setting"):
                 try:
                     _p = model_routing.resolve(_model_pick["setting"], agent_id, config=_compact_config())
@@ -41574,7 +41807,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         # The checklist pick (see _preamble_pick_for): the parts of the
         # preamble this thread's first message does not need. Fixed at spawn
         # like the tier, persisted on the banner, re-used on resume.
-        _chat_preamble_pick = (_preamble_pick_for(project_root, _chat_tier, _chat_proto, _chat_guards, user_prompt,
+        _chat_preamble_pick = (_preamble_pick_for(project_root, _chat_tier, _chat_proto, _chat_guards, request_text,
                                                   mode=_chat_mode)
                                if kind == "freeform" else None)
         if agent_id == "claude":
@@ -41582,6 +41815,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             # rebuilds this byte-identically (see that helper's docstring).
             sys_prompt = _chat_system_prompt(project_root, branch, _chat_tier, _chat_proto,
                                              guards=_chat_guards, pick=_chat_preamble_pick)
+            sys_prompt = _compact_chat_protocol(sys_prompt)
             spawn_args += ["--append-system-prompt", sys_prompt]
         elif agent_id in ("codex", "opencode", "gemini"):
             # Codex chats get the SAME capabilities preamble as Claude
@@ -41604,6 +41838,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             codex_preamble = _codex_chat_preamble(
                 agent_id, project_root, project_id, branch, _chat_tier, _chat_proto,
                 guards=_chat_guards, pick=_chat_preamble_pick)
+            codex_preamble = _compact_chat_protocol(codex_preamble)
             prompt_text = (
                 "===== HARNESS PREAMBLE =====\n"
                 + codex_preamble
@@ -41635,7 +41870,12 @@ class H(http.server.SimpleHTTPRequestHandler):
         if not defs["prompt_via_stdin"]:
             spawn_args.append(prompt_text)
 
-        run_id = uuid.uuid4().hex[:16]
+        run_id = split_run_id or uuid.uuid4().hex[:16]
+        if _split and _split.get("manifestPath"):
+            context_artifacts.retain_bytes(project_root, run_id, raw, "json")
+        prefix = None
+        if agent_id == "claude":
+            prefix = context_artifacts.retain_bytes(project_root, run_id, sys_prompt.encode(), "txt")
         env = _build_child_env(agent_id, run_id,
                                project_root=project_root, project_id=project_id,
                                main_thread=True)
@@ -41657,8 +41897,10 @@ class H(http.server.SimpleHTTPRequestHandler):
                 start_new_session=True,  # own process group so Stop can group-kill the whole tree (incl. MCP/bash grandchildren)
             )
         except FileNotFoundError:
+            context_artifacts.release_run(project_root, run_id)
             return self._reply(500, {"error": f"{bin_path}: not executable"})
         except Exception as e:
+            context_artifacts.release_run(project_root, run_id)
             return self._reply(500, {"error": f"spawn failed: {type(e).__name__}: {e}"})
 
         state = RunState(run_id, proc, agent_id, branch, kind, title,
@@ -41699,6 +41941,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         if kind in ("edits-apply", "fork", "merge", "regenerate",
                     "statemachine-request", "timeline-request", "grid-request"):
             state.modifying = True
+        source_thread = _delegating_parent(body["handoffFrom"], project_root) if body.get("handoffFrom") else None
         # Record a startup banner so the UI has something to show before the
         # CLI's first frame arrives.
         state.append("status", {
@@ -41714,6 +41957,8 @@ class H(http.server.SimpleHTTPRequestHandler):
             "prototype": _chat_proto,
             "guards": _chat_guards,
             "model": agent_model or None,
+            **({"nativePrefix": prefix} if prefix else {}),
+            **({"handoffFrom": source_thread.run_id} if source_thread else {}),
             **({"preamblePick": _chat_preamble_pick} if _chat_preamble_pick else {}),
             # the split group survives a restart through this field alone
             **({"split": _split} if _split else {}),
@@ -41725,8 +41970,12 @@ class H(http.server.SimpleHTTPRequestHandler):
         # so the UI shows "you: <prompt>" before the agent replies. Other kinds
         # (edits-apply, regenerate) wrap the user's intent in a system-style
         # instruction; we keep those out of the chat log so it stays clean.
+        if kind != "freeform" and user_prompt:
+            state.append("worker_brief", {"text": user_prompt})
         if kind == "freeform" and user_prompt:
-            state.append("user_message", _user_echo(user_prompt, mode=_chat_mode_fields or None))
+            fields = dict(_chat_mode_fields, userText=request_text, surface=body.get("surface"),
+                          chatSurface=body.get("chatSurface"), turnContext=_turn_context(body.get("turnContext")), canvasNotes=sorted(_canvas_parts(body.get("canvasNotes"), project_root)))
+            state.append("user_message", _user_echo(turn_text, mode=fields))
 
         with RUNS_LOCK:
             RUNS[run_id] = state
@@ -42014,15 +42263,78 @@ class H(http.server.SimpleHTTPRequestHandler):
     # thread and nothing reaches the agent, so it is safe mid-turn and on any
     # runtime. Not a helper job of the thread either: those gate its turn
     # end, and its Stop cancels them.
+    def _run_evidence(self, run_id, action, qs):
+        try:
+            root = resolve_project_root(qs, require_explicit=True)
+        except ValueError as error:
+            return self._reply(400, {"error": str(error)})
+        with RUNS_LOCK:
+            state = RUNS.get(run_id)
+        if state:
+            if state.scope == "system" or os.path.realpath(state.project_root) != os.path.realpath(root):
+                return self._reply(404, {"error": "Unknown thread in this project."})
+            with state.lock:
+                events = list(state.events)
+        else:
+            events = [row for path, _ in _chat_jsonl_candidate_files(root) for row in _read_jsonl_rows(path)
+                      if row.get("runId") == run_id and row.get("type") != "__finish"]
+            events.sort(key=lambda row: row.get("seq", -1))
+        resolve = lambda text: context_artifacts.expand_revision(root, run_id, text)
+        if action == "revise-reply":
+            body = self._read_json_body() or {}
+            before, after, seq = body.get("before"), body.get("after"), body.get("seq")
+            if not isinstance(before, str) or not before or not isinstance(after, str) or type(seq) != int:
+                return self._reply(400, {"error": "Expected seq, revision, before and after."})
+            rows = context_policy.recall(events, seq=seq, full=True, resolve_reply=resolve)
+            row = next((r for r in rows if r["match"] and r["speaker"] == "ASSISTANT"), None)
+            if not row:
+                return self._reply(404, {"error": "Assistant reply unavailable."})
+            original = row["text"]
+            if hashlib.sha256(original.encode()).hexdigest() != body.get("revision") or original.count(before) != 1:
+                return self._reply(409, {"error": "The revision or selected passage does not match."})
+            # Approvals are live events. A plan amendment gets a new card and a fresh manifest binding.
+            gate = plan_split._GATE.search(original)
+            if gate:
+                original = original[:gate.start()].rstrip()
+                if original.count(before) != 1:
+                    return self._reply(409, {"error": "Select a passage in the plan body."})
+            updated = original.replace(before, after, 1)
+            if re.search(r"<(?:decision-request|direction-options|question-form|updated-screens|handoff-card|init-card|caretaker)\b", original + updated, re.I):
+                return self._reply(409, {"error": "Use a new card ID to revise an actionable reply."})
+            path = context_artifacts.retain_bytes(root, run_id, updated.encode(), "md")
+            return self._reply(200, {"marker": "[woven-reply:" + os.path.basename(path)[:-3] + "]", "needsNewCard": bool(gate)})
+        if action == "recall":
+            try:
+                seq = int(_qs_get(qs, "seq")) if _qs_get(qs, "seq") is not None else None
+            except ValueError:
+                return self._reply(400, {"error": "Invalid event number."})
+            hits = context_policy.recall(events, _qs_get(qs, "q") or "", seq,
+                                         full=seq is not None and _qs_get(qs, "detail") == "full", resolve_reply=resolve)
+            return self._reply(200, {"runId": run_id, "records": hits})
+        card = _qs_get(qs, "card") or ""
+        _, binding = plan_split.gate_binding(events, card)
+        if binding:
+            return self._reply(200 if binding.get("path") else 409, binding)
+        # Older releases saved only the latest manifest. Never attach it to
+        # a superseded historical card.
+        cards = [m.group(1) for row in context_policy.records(events) if row["role"] == "ASSISTANT"
+                 for m in plan_split._GATE.finditer(row["text"])]
+        if cards and cards[-1] == card:
+            return self._reply(200, {"legacy": True})
+        return self._reply(409, {"error": "No saved manifest for this plan revision."})
+
     def _run_side_root(self, run_id, qs):
         with RUNS_LOCK:
             state = RUNS.get(run_id)
-        if state is not None and getattr(state, "project_root", None):
+        if state is not None and getattr(state, "scope", None) == "system":
             return state.project_root, state
         try:
-            return resolve_project_root(qs), None
-        except Exception:
+            root = resolve_project_root(qs)
+        except ValueError:
             return None, None
+        if state and os.path.realpath(state.project_root) != os.path.realpath(root):
+            return None, None
+        return root, state
 
     def _run_side_get(self, run_id, qs):
         root, _ = self._run_side_root(run_id, qs)
@@ -42090,7 +42402,11 @@ class H(http.server.SimpleHTTPRequestHandler):
         if runtime not in model_routing.RUNTIMES:
             runtime = "claude"
         prompt = _side.prompt(events, question, working=working, title=getattr(state, "title", None),
-                              history=history)
+                              history=history, resolve_reply=_reply_resolver(state))
+        if not images and re.search(r"screenshot|image|picture", question, re.I):
+            hits = context_policy.recall(events, question)
+            paths = [path for row in hits for path in row.get("images", {}).values()]
+            images = _side.image_paths(root, paths)
         profile, answer, error = None, "", None
         try:
             profile = model_routing.resolve("fast", runtime, None, cfg, role="summary")
@@ -42259,7 +42575,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             # Keep events that arrived during summarization, including queued user input.
             with state.lock:
                 late = [ev for ev in state.events if ev.get("seq", -1) > covered_through]
-            updates = context_policy.transcript(late, detail_budget=None)
+            updates = context_policy.transcript(late, detail_budget=None, resolve_reply=_reply_resolver(state))
             if updates:
                 summary += "\n\n[UPDATES AFTER SNAPSHOT]\n" + updates
         except Exception as e:
@@ -42273,12 +42589,13 @@ class H(http.server.SimpleHTTPRequestHandler):
             "detail": ("summarised into a new thread (%s) - this one stays "
                        "reopenable with its full history" % reason),
         })
+        handoff = dict(context_policy.handoff_metadata(state), runId=run_id, critic=_thread_critic(state), mode=_thread_chat_mode(state))
         return self._reply(200, {"ok": True, "summary": summary,
                                  "summaryChars": len(summary),
                                  "reason": reason, "stopped": stopped,
                                  "title": state.title,
                                  "coveredThrough": covered_through,
-                                 "context": context_policy.handoff_metadata(state)})
+                                 "context": handoff})
 
     # POST /__run/<id>/rename   body: { title }
     #   Give a thread a name the user picked. The transcript is NOT rewritten -
@@ -42355,6 +42672,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                                             proj_targets)
             _run_titles_forget(_run_titles_path(project_root), proj_targets)
             _ctx_usage_drop(_ctx_usage_dir(project_root), proj_targets)
+            for rid in proj_targets:
+                context_artifacts.release_run(project_root, rid)
         # A ghost might be a system thread; sweep the section files for those.
         sys_targets = system_ids | ghosts
         if sys_targets:
@@ -42419,6 +42738,8 @@ class H(http.server.SimpleHTTPRequestHandler):
             _run_titles_forget(os.path.join(os.path.dirname(p), "run-titles.json"),
                                run_id)
             _ctx_usage_drop(os.path.join(os.path.dirname(p), "chat-context"), run_id)
+        if state is None or state.scope != "system":
+            context_artifacts.release_run(project_root, run_id)
         # Drop from the live registry last so a concurrent _runs_list can't
         # re-merge in-memory state after we've purged the on-disk history.
         with RUNS_LOCK:
@@ -42473,6 +42794,8 @@ class H(http.server.SimpleHTTPRequestHandler):
         if not state:
             return self._reply(404, {"error": "unknown runId", "runId": run_id})
         with state.reply_lock:
+            if _already_delivered(state, body.get("queueId")):
+                return self._reply(200, {"ok": True, "alreadyDelivered": True})
             if not (body.get("text") or "").strip():
                 return self._reply(400, {"error": "empty text"})
             try:
@@ -42513,10 +42836,14 @@ class H(http.server.SimpleHTTPRequestHandler):
                 "needsResume": True,
             })
         send, chat_mode = _mode_send(state, (body.get("send") or "").strip() or text,
-                                     body.get("mode"), body.get("critic"), body.get("canvasNotes"))
+                                     body.get("mode"), body.get("critic"), body.get("canvasNotes"), body.get("userText"), body.get("turnContext"))
+        if isinstance(body.get("send"), str) and body["send"] != text:
+            chat_mode["turnText"] = body["send"]
         # Under _PARK_LOCK so the idle loop cannot park between our checks
         # and the write: it re-checks turn_done under the same lock.
         echo = _user_echo(text, body.get("auto") or "", body.get("queueId") or "", chat_mode)
+        if body.get("steer") is True:
+            echo["steer"] = True
         delivery_lock = getattr(state, "delivery_lock", None) if state.turn_done else None
         with _PARK_LOCK, delivery_lock or contextlib.nullcontext():
             if state.stop_reason == "parked":
@@ -42587,6 +42914,10 @@ class H(http.server.SimpleHTTPRequestHandler):
             "meta": body.get("meta") if isinstance(body.get("meta"), dict) else {},
             "at": time.time(),
         }
+        if _turn_context(body.get("turnContext")):
+            entry["turnContext"] = _turn_context(body["turnContext"])
+        if isinstance(body.get("userText"), str):
+            entry["userText"] = body["userText"]
         if body.get("execution") is not None:
             entry["execution"] = body["execution"]
         # The mode picked when it was typed, applied when it is delivered.
@@ -42596,9 +42927,8 @@ class H(http.server.SimpleHTTPRequestHandler):
         if _personas.norm_critic(body.get("critic")) is not None:
             entry["critic"] = _personas.norm_critic(body.get("critic"))
         # Same for the Annotate and Flow options (Canvas post-update).
-        _canvas_asked = updated_screens.canvas_parts(body.get("canvasNotes"))
-        if _canvas_asked:
-            entry["canvasNotes"] = ",".join(sorted(_canvas_asked))
+        if body.get("canvasNotes") is not None or _canvas_notes_live(getattr(state, "project_root", None)):
+            entry["canvasNotes"] = ",".join(sorted(_canvas_parts(body.get("canvasNotes"), state.project_root))) or "0"
         with _QUEUE_LOCK:
             q = list(getattr(state, "msg_queue", None) or [])
             q.append(entry)
@@ -42698,7 +43028,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         sys_prompt_parts = [planner_body]
         if caps_text:
             sys_prompt_parts.append("# Live harness context for this planner run\n\n" + caps_text)
-        sys_prompt_parts.append(QUESTION_FORM_SYSTEM_PROMPT)
+        sys_prompt_parts.append(_compact_chat_protocol(QUESTION_FORM_SYSTEM_PROMPT))
         if WORKSPACE_DIR and state.project_root != INSTALL_ROOT:
             sys_prompt_parts.append(WORKSPACE_LAYOUT_PROMPT)
         if _mcp_config_spawn_args(state.project_root):
@@ -43026,6 +43356,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                 return self._reply(404, {"error": "unknown runId", "runId": run_id,
                                           "hint": "tried to rehydrate from JSONL but the run wasn't found in any branch under the project"})
         with state.reply_lock:
+            if _already_delivered(state, body.get("queueId")):
+                return self._reply(200, {"ok": True, "alreadyDelivered": True})
             try:
                 _switch_chat_execution(state, body.get("execution"))
             except ChatExecutionError as error:
@@ -43091,7 +43423,9 @@ class H(http.server.SimpleHTTPRequestHandler):
         # thread echoes (the user's words, stamped with the mode). A queued
         # message's composed `send` reaches the agent; `text` is echoed.
         send, chat_mode = _mode_send(state, (body.get("send") or "").strip() or text,
-                                     body.get("mode"), body.get("critic"), body.get("canvasNotes"))
+                                     body.get("mode"), body.get("critic"), body.get("canvasNotes"), body.get("userText"), body.get("turnContext"))
+        if isinstance(body.get("send"), str) and body["send"] != text:
+            chat_mode["turnText"] = body["send"]
         # Codex/opencode resume. Neither has Claude's stream-json
         # --resume <session-id> protocol; each `codex exec` / `opencode run`
         # is a fresh session. We fake resume by reconstructing the prior
@@ -43207,6 +43541,18 @@ class H(http.server.SimpleHTTPRequestHandler):
             sys_prompt = _chat_system_prompt(state.project_root, state.branch, _tier, _proto,
                                              guards=_guards,
                                              pick=_resume_preamble_pick(state, fresh_session=not state.session_id))
+            if state.session_id:
+                saved = next(((e.get("data") or {}).get("nativePrefix") for e in reversed(state.events)
+                              if (e.get("data") or {}).get("nativePrefix")), None)
+                if saved:
+                    try:
+                        sys_prompt = context_artifacts.project_path(state.project_root, saved).read_text()
+                    except (ValueError, OSError):
+                        sys_prompt = _compact_chat_protocol(sys_prompt)
+            else:
+                sys_prompt = _compact_chat_protocol(sys_prompt)
+            if state.kind == "node-agent":
+                sys_prompt = _saved_node_prefix(state) or sys_prompt
             spawn_args += ["--append-system-prompt", sys_prompt]
         if state.session_id:
             spawn_args += ["--resume", state.session_id]
@@ -43274,7 +43620,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         state.append("status", {
             "label": "resumed",
             "sessionId": state.session_id,
-            **({"compactResume": True} if _compact_seed else {}),
+            **({"compactResume": True, "nativePrefix": context_artifacts.retain_bytes(state.project_root, run_id, sys_prompt.encode(), "txt")} if _compact_seed and state.scope != "system" else {}),
         })
         state.stop_reason = None
         state.append("user_message", _user_echo(text, auto, queue_id, chat_mode))

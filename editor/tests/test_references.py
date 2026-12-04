@@ -27,7 +27,7 @@ DASHES = ("—", "–")
 
 
 def fake_state(root, kind="freeform"):
-    state = SimpleNamespace(run_id="r1", lock=threading.Lock(), events=[], project_root=root, kind=kind,
+    state = SimpleNamespace(run_id="r1", session_id="fixture-session", lock=threading.Lock(), events=[], project_root=root, kind=kind,
                             guards={"visual": True, "dsGuard": True, "reqQa": False},
                             done=False, stop_reason=None, turn_done=True, msg_queue=[])
 
@@ -78,7 +78,7 @@ class Store(unittest.TestCase):
         edited, rows = references.upsert(self.root, dict(a, location="docs/spec"))
         self.assertEqual(edited["createdAt"], a["createdAt"])
         self.assertEqual(len(rows), 2)
-        self.assertEqual([r["name"] for r in references.move(self.root, b["id"], -1)], ["Spec", "Data dictionary"])
+        self.assertEqual([r["name"] for r in references.arrange(self.root, [b["id"], a["id"]])], ["Spec", "Data dictionary"])
         kinds = {r["name"]: r["kind"] for r in references.listing(self.root)}
         self.assertEqual(kinds, {"Spec": "link", "Data dictionary": "folder"})
         self.assertEqual([r["name"] for r in references.delete(self.root, b["id"])], ["Data dictionary"])
@@ -138,14 +138,15 @@ class Riding(_BrowserSandbox):
         send, _ = say(st, "next")
         self.assertNotIn("REFERENCES", send)
 
-    def test_plan_and_triage_every_message(self):
+    def test_plan_and_triage_repeat_only_in_the_same_session(self):
         st = fake_state(self.root)
-        for mode in ("triage", "triage", "plan", "normal"):
-            send, _ = say(st, "x", mode)
-            if mode == "normal":
-                self.assertNotIn("REFERENCES", send)
-            else:
-                self.assertIn("REFERENCES", send, mode)
+        self.assertIn("Woven project REFERENCES", say(st, "x", "triage")[0])
+        for mode in ("triage", "plan"):
+            send, fields = say(st, "x", mode)
+            self.assertIn("already supplied in this session", send)
+            self.assertNotIn("https://", send)
+        st.session_id = None
+        self.assertIn("Woven project REFERENCES", say(st, "x", "plan")[0])
 
     def test_emptied_list_announced_once(self):
         st = fake_state(self.root)

@@ -96,7 +96,7 @@ class NewChatRoutingTests(unittest.TestCase):
 
         def capture(runtime):
             frame = sys._getframe(1)
-            while frame.f_code.co_name != "_run_create":
+            while frame.f_code.co_name != "_create_from_body":
                 frame = frame.f_back
             seen.update(frame.f_locals["profile"])
             return None
