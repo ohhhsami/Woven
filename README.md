@@ -5,7 +5,6 @@
     <img alt="required: macOS" src="https://img.shields.io/badge/required-macOS-000000?logo=apple&logoColor=white" />
     <img alt="required: Python 3.9+" src="https://img.shields.io/badge/required-Python%203.9%2B-3776AB?logo=python&logoColor=white" />
     <img alt="required: Node.js 18+" src="https://img.shields.io/badge/required-Node.js%2018%2B-339933?logo=nodedotjs&logoColor=white" />
-    <img alt="required: Homebrew" src="https://img.shields.io/badge/required-Homebrew-FBB040?logo=homebrew&logoColor=white" />
     <img alt="supported CLI: Claude · Codex · opencode · Gemini" src="https://img.shields.io/badge/supported%20CLI-Claude%20%C2%B7%20Codex%20%C2%B7%20opencode%20%C2%B7%20Gemini-8A63D2" />
   </p>
 </div>
@@ -42,17 +41,17 @@ This guide covers installation, setup and your first project, a watercolor fores
 
 ## 1. What you need before starting
 
-Here's what you need before launching the editor. On first run the wizard also installs a few local tools for you automatically (see [Local services](#7-local-services)), so there's nothing to install by hand there.
+Here's what Woven needs. You don't have to install the first three yourself: on every start, Woven.app and `editor/serve.command` check them first, show a 0-100% bar, and install whatever is missing before the editor starts (see [Start the editor](#3-start-the-editor)). The wizard then installs a few local tools for you too (see [Local services](#7-local-services)).
 
 | Requirement      | Minimum                                              | Why                                                                          | How to check                          |
 | ---------------- | --------------------------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------- |
 | **macOS**        | a recent version                                     | Woven is macOS-only. The daemon, launch scripts, and setup tooling assume a Mac. | `sw_vers`                             |
-| **Python**       | **3.9 or newer**                                    | The editor daemon (`serve.py` + sibling modules) is pure Python, stdlib only. 3.9 is the floor (it matches the system `python3` on a clean macOS); 3.11+ is fine and what most dev machines already have. | `python3 --version`                   |
+| **Apple Command Line Tools** | any                                       | git (project versioning) and the system `python3`. **Installed for you:** the check opens Apple's installer window and waits; click **Install** there. | `xcode-select -p`                     |
+| **Python**       | **3.9 or newer**                                    | The editor daemon (`serve.py` + sibling modules) is pure Python, stdlib only. 3.9 is the floor (it matches the `python3` the Command Line Tools ship). **Installed for you** if none qualifies (a standalone Python in `~/Woven/runtime/python`). | `python3 --version`                   |
+| **Node.js**      | **18 or newer**                                     | Runs the headless shader render-check (Playwright needs Node 18+; npm ships with Node). **Installed for you** if missing or too old (Node.js LTS in `~/Woven/runtime/node`, no admin password). | `node --version`                      |
 | **A model connection** | **one of:** Claude Code CLI · Codex CLI · opencode CLI · Gemini CLI · an Anthropic / OpenAI API key | At least one way to reach a text model so the agent can run workflows. **A CLI is the required path for agentic workflows** (a pasted API key only powers single-shot "simple prompt" nodes). You'll wire this up when you [connect a model](#4-connect-a-model). | `claude --version` / `codex --version` / `opencode --version` / `gemini --version` |
-| **Homebrew**     | any recent ([brew.sh](https://brew.sh))             | Package manager used to install a model CLI and other tools.                 | `brew --version`                      |
-| **Node.js**      | **18 or newer** ([nodejs.org](https://nodejs.org)) | Runs the headless shader render-check the daemon installs on first launch (Playwright needs Node 18+; npm ships with Node). | `node --version`                      |
 
-The **editor itself** has no build step; it ships as static HTML + pure-Python files (stdlib only). [Homebrew](https://brew.sh) and [Node.js](https://nodejs.org) are used by tools the daemon installs for you on first launch (background removal and a headless shader render-check), so have both ready for a complete setup.
+The **editor itself** has no build step; it ships as static HTML + pure-Python files (stdlib only). Homebrew is not required: the only tool that still uses it is the optional User Testing transcription (whisper-cpp).
 
 ---
 
@@ -67,12 +66,11 @@ The **editor itself** has no build step; it ships as static HTML + pure-Python f
 Navigate into the folder you unzipped, then:
 
 ```bash
-# macOS: double-click in Finder
+# macOS: double-click in Finder, or run it from a terminal
 open editor/serve.command
-
-# or from a terminal
-python3 editor/serve.py
 ```
+
+`serve.command` first checks what Woven needs (Apple Command Line Tools, Python 3.9+, Node.js 18+) with a 0-100% bar, installs anything missing, and only then starts the daemon. Running `python3 editor/serve.py` directly skips that check.
 
 The daemon prints the URL it's listening on (default **http://localhost:5731/editor/**) and a Finder window / browser tab opens automatically.
 
@@ -238,7 +236,7 @@ Try a full visit. Gather two berries, feed one to the creature, then check that 
 
 | Symptom                                              | Fix                                                                                                    |
 | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| Trouble installing (a tool missing or out of date)   | Check the versions first: `python3 --version` · `node --version` · `brew --version`. Update all of them with `brew update && brew upgrade python node` (refreshes Homebrew, then Python + Node). If one is missing entirely, install it with `brew install python node`. |
+| Trouble installing (a tool missing or out of date)   | Start Woven with `editor/serve.command` (or Woven.app): it re-checks Command Line Tools, Python and Node.js and installs what is missing. The check script is `editor/prereqs.sh`; its downloads land in `~/Woven/runtime` (delete that folder to force a fresh install). |
 | Top-right pill stays red after pasting a key         | Click the **gear icon → Test** on that provider row in Settings to verify the key.                     |
 | **Claude CLI missing** chip is amber                 | `which claude`. If empty, run `curl -fsSL https://claude.ai/install.sh \| bash` then `claude login`. (Shows **Codex CLI missing** or **opencode CLI missing** if that's your preferred CLI, install via `curl -fsSL https://chatgpt.com/codex/install.sh \| sh` / `curl -fsSL https://opencode.ai/install \| bash` then its login command.) |
 | **Daemon down** chip is red                          | The Python server crashed or was stopped. Re-run `python3 editor/serve.py` from the unpacked folder.   |

@@ -7,14 +7,31 @@ daemon (`editor/serve.py`), and renders the editor in its own native window
 
 ## What it does
 
-- First launch: downloads the latest Release from GitHub
-  (`heysami/Woven`) into `~/Woven/app/<tag>/` - plain, browsable files,
-  identical to unpacking the zip yourself. Later launches check the release
-  tag at most once per 6 hours and download only when a new tag exists.
-- Runs `python3 serve.py` with the system Python (3.9+, same floor as the
-  zip flow), `TH_WORKSPACE_DIR=~/Documents/Woven`, and the user's login-shell
-  PATH (so the claude/codex/opencode CLIs are found even when launched from
-  Finder).
+- Setup checklist with a 0-100% bar, shown on first launch (until it has
+  reached 100% once) and on any later launch that finds something missing:
+  1. Apple Command Line Tools, Python 3.9+, Node.js 18+ - checked and
+     installed by `editor/prereqs.sh` (bundled into the app, the same script
+     `serve.command` runs). The Command Line Tools come from Apple's own
+     installer window; Node.js and a fallback Python download (pinned,
+     SHA-256 checked, no admin password) into `~/Woven/runtime/`.
+  2. The Woven files - from the tree bundled in the app, else a GitHub
+     release.
+  3. The daemon.
+  4. The local tools (rembg, cloudflared, glslang, shader-verify) through
+     the daemon's own `/__local_install`, for a daemon the app started.
+  The editor opens at 100%. A failed step shows Retry / Quit (local tools:
+  Retry / Continue).
+- The Woven files ship inside the app: `build.sh` packs a `git archive` of
+  HEAD into `Resources/woven-tree.zip`, and the app installs it into
+  `~/Woven/app/v<version>/` when it is newer than what is installed. This is
+  what keeps the app working while the GitHub repo is private with no
+  releases. A GitHub release is still checked on every launch and
+  downloaded only when it is NEWER than what is installed (never a
+  downgrade).
+- Runs `python3 serve.py` with the Python the check found,
+  `TH_WORKSPACE_DIR=~/Documents/Woven`, and the user's login-shell PATH with
+  `~/Woven/runtime/*/bin` in front (so the claude/codex/opencode CLIs and the
+  installed Node.js are found even when launched from Finder).
 - Probes port 5731 before spawning: an already-running daemon (for example
   one you started in Terminal) is attached to, never killed. A foreign
   process on the port gets a friendly error instead of an eviction.
@@ -33,8 +50,17 @@ Requires only the Xcode Command Line Tools (Swift 6+):
 
     macapp/build.sh [version]
 
+Commit first: the bundled tree and `prereqs.sh` come from HEAD, and the
+version argument becomes the bundled tree's tag (`v<version>`), so bump it
+past the installed tag or the app keeps the installed files.
+
 Produces `macapp/dist/Woven.app` (ad-hoc signed) and
 `macapp/dist/Woven-macos.zip` for release upload.
+
+Test only the prerequisite rows (no daemon, no file install; safe beside a
+running daemon):
+
+    macapp/dist/Woven.app/Contents/MacOS/Woven --check-prereqs
 
 For Developer ID signing later:
 
@@ -54,6 +80,7 @@ then notarize + staple (commands are printed by the script).
 
     ~/Woven/app/<tag>/          unpacked release trees (newest 2 kept)
     ~/Woven/app/current         symlink to the active tag (atomic swap)
+    ~/Woven/runtime/            Node.js / fallback Python installed by prereqs.sh
     ~/Library/Application Support/Woven/state.json
     ~/Library/Logs/Woven/daemon.log
     ~/Documents/Woven/          workspace (projects), never touched by updates

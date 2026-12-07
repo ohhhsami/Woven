@@ -1,29 +1,14 @@
 import Foundation
 
-/// Environment probing: Command Line Tools presence, python3 resolution, and
-/// login-shell PATH capture. A Finder-launched app inherits a minimal PATH
+/// Environment probing: python3 resolution and login-shell PATH capture.
+/// (Command Line Tools, Python and Node.js are checked and installed by
+/// editor/prereqs.sh through PrereqRunner.) A Finder-launched app inherits a minimal PATH
 /// (/usr/bin:/bin:/usr/sbin:/sbin); the daemon resolves the agent CLIs
 /// (claude/codex/opencode) via shutil.which only, so the daemon must be
 /// spawned with the user's real login-shell PATH or agent detection breaks.
 enum EnvProbe {
 
     private static var cachedPATH: String?
-
-    // MARK: - Command Line Tools
-
-    /// True when xcode-select reports a developer directory. Checked BEFORE
-    /// ever invoking /usr/bin/python3: on a Mac without CLT, running the
-    /// python3 shim pops Apple's installer dialog at an uncontrolled moment,
-    /// so the app shows its own guidance dialog instead.
-    static func cltInstalled() -> Bool {
-        let r = run("/usr/bin/xcode-select", ["-p"], timeout: 5)
-        return r?.status == 0
-    }
-
-    /// Fires Apple's Command Line Tools installer UI.
-    static func offerCLTInstall() {
-        _ = run("/usr/bin/xcode-select", ["--install"], timeout: 5)
-    }
 
     // MARK: - Python
 
@@ -32,7 +17,7 @@ enum EnvProbe {
     /// candidate order, same version gate.
     static func resolvePython() -> String? {
         let candidates = ["python3", "python3.13", "python3.12", "python3.11", "python3.10", "python3.9"]
-        let dirs = loginShellPATH().split(separator: ":").map(String.init)
+        let dirs = toolPATH().split(separator: ":").map(String.init)
         let fm = FileManager.default
         for cand in candidates {
             for dir in dirs {
@@ -44,6 +29,22 @@ enum EnvProbe {
             }
         }
         return nil
+    }
+
+    // MARK: - PATH for the daemon
+
+    /// The login-shell PATH with the runtimes prereqs.sh installs (Node.js,
+    /// fallback Python under ~/Woven/runtime) in front. Not cached: the
+    /// first-run check may create those dirs after the PATH was captured.
+    static func toolPATH() -> String {
+        let fm = FileManager.default
+        var parts = loginShellPATH().split(separator: ":").map(String.init)
+        for dir in [WovenPaths.runtimeDir + "/python/bin", WovenPaths.runtimeDir + "/node/bin"]
+        where fm.fileExists(atPath: dir) {
+            parts.removeAll { $0 == dir }
+            parts.insert(dir, at: 0)
+        }
+        return parts.joined(separator: ":")
     }
 
     // MARK: - Login-shell PATH

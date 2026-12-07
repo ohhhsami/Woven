@@ -24,6 +24,24 @@ printf 'APPL????' > "$APP/Contents/PkgInfo"
 # editor/favicon.svg. Template = alpha-only black; macOS tints it per theme.
 cp Support/woven-mark-18.png Support/woven-mark-36.png "$APP/Contents/Resources/" 2>/dev/null || true
 
+# The prerequisite check (Command Line Tools, Python, Node.js) the app runs
+# before anything else - the same script serve.command runs for the zip flow.
+# Taken from HEAD so it matches the bundled tree below.
+git -C .. show HEAD:editor/prereqs.sh > "$APP/Contents/Resources/prereqs.sh"
+chmod +x "$APP/Contents/Resources/prereqs.sh"
+
+# The Woven tree itself, as a git archive of HEAD (the same content as a
+# Release zip). The app installs it into ~/Woven/app/v$VERSION when it is
+# newer than what is installed, so the app works with no GitHub release
+# reachable (the repo is private). Commit before building: uncommitted work is
+# not in HEAD and therefore not in the app.
+if [ -n "$(git -C .. status --porcelain -- editor .claude docs design-library catalog 2>/dev/null)" ]; then
+  echo "note: uncommitted changes under editor/, .claude/, docs/, design-library/ or catalog/ are NOT bundled (HEAD only)"
+fi
+git -C .. archive --format=zip --prefix=Woven/ -o "$PWD/$APP/Contents/Resources/woven-tree.zip" HEAD
+printf 'v%s\n' "$VERSION" > "$APP/Contents/Resources/woven-tree-tag.txt"
+echo "Bundled Woven tree v$VERSION from $(git -C .. rev-parse --short HEAD)"
+
 if [ -n "${CODESIGN_IDENTITY:-}" ]; then
   # Developer ID path: hardened runtime + secure timestamp, then notarize.
   codesign --force --options runtime --timestamp \

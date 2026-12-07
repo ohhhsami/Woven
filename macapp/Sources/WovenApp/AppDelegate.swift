@@ -5,8 +5,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusMenu: StatusMenuController!
     private var installManager: InstallManager!
     private var daemonManager: DaemonManager?
+    /// The setup checklist. Created hidden at every launch and shown when the
+    /// setup has never completed, or when a launch finds something to install.
     private var setupWindow: SetupWindowController?
+    /// Separate window for manual "Check for Updates" downloads.
+    private var updateWindow: SetupWindowController?
     private var pythonPath: String?
+    /// True once this launch's checklist reached 100%.
+    private var setupFinished = false
+    /// First run (or an unfinished setup): the editor opens at 100%, not
+    /// as soon as the daemon answers.
+    private var gateEditor = false
+    /// `--check-prereqs`: run only the prerequisite rows, then quit. Starts
+    /// no daemon and installs no Woven files (safe to run beside a daemon).
+    private var checkOnly = false
+    private var creepTimer: Timer?
+
+    // Overall progress bands (percent).
+    private let prereqBand = 0.0...40.0
+    private let filesBand = 40.0...60.0
+    private let daemonBand = 60.0...65.0
+    private let servicesBand = 65.0...100.0
 
     // MARK: - Launch
 
@@ -16,59 +35,150 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         WebWindowController.onWindowCountChange = { [weak self] in
             self?.updateActivationPolicy()
         }
-
-        // 1. Command Line Tools gate. Never touch /usr/bin/python3 before
-        //    this: on a Mac without CLT the shim pops Apple's installer
-        //    dialog at an uncontrolled moment.
-        guard EnvProbe.cltInstalled() else {
-            promptCLTInstall()
-            return
-        }
-
-        // 2. python3 >= 3.9 (mirrors editor/serve.command's find_python).
-        guard let python = EnvProbe.resolvePython() else {
-            fatalAlert(title: "Python 3.9+ not found",
-                       message: "Woven needs Python 3.9 or newer and none was found on this Mac.\n\nInstall one from python.org (or: brew install python@3.12), then open Woven again.")
-            return
-        }
-        pythonPath = python
-
-        // 3. Woven files: reuse the installed tree, or first-run download.
         installManager = InstallManager()
-        if installManager.isInstalled {
-            startDaemon()
-            installManager.backgroundCheck { [weak self] _ in
-                // Update swapped in silently; the menu shows the restart hint
-                // via updateReadyText. Never auto-restart: in-flight agent
-                // runs + tunnels must not be killed.
-                _ = self
-            }
-        } else {
-            runFirstInstall()
+        checkOnly = CommandLine.arguments.contains("--check-prereqs")
+        setupWindow = SetupWindowController()
+        gateEditor = checkOnly || !installManager.setupComplete || !installManager.isInstalled
+        if gateEditor { showSetup() }
+        runPrereqs()
+    }
+
+    // MARK: - Setup checklist
+
+    private func showSetup() {
+        guard let s = setupWindow, !s.isPresented else { return }
+        s.present()
+        updateActivationPolicy()
+    }
+
+    private func progress(_ percent: Double, _ text: String) {
+        setupWindow?.setProgress(percent, text: text)
+    }
+
+    /// Move the bar slowly through a band while waiting on work that reports
+    /// no progress of its own (unpacking, a daemon boot, a pip install).
+    private func startCreep(_ band: ClosedRange<Double>, _ text: String) {
+        stopCreep()
+        let start = Date()
+        progress(band.lowerBound, text)
+        creepTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            let t = Date().timeIntervalSince(start)
+            self?.progress(band.lowerBound + (band.upperBound - band.lowerBound) * t / (t + 25), text)
         }
     }
 
-    private func runFirstInstall() {
-        let setup = SetupWindowController()
-        setupWindow = setup
-        setup.update(fraction: -1, text: "Checking the latest Woven release...")
-        setup.present()
+    private func stopCreep() {
+        creepTimer?.invalidate()
+        creepTimer = nil
+    }
 
+    private func quit() { NSApp.terminate(nil) }
+
+    // 1. Command Line Tools, Python, Node.js (editor/prereqs.sh).
+    private func runPrereqs() {
+        for id in ["clt", "python", "node"] { setupWindow?.setRow(id, .pending) }
+        progress(prereqBand.lowerBound, "Checking what Woven needs...")
+        PrereqRunner.run(onProgress: { [weak self] pct, text in
+            guard let self = self else { return }
+            let b = self.prereqBand
+            self.progress(b.lowerBound + (b.upperBound - b.lowerBound) * Double(pct) / 100, text)
+        }, onStep: { [weak self] id, state, detail in
+            guard let self = self else { return }
+            switch state {
+            case "checking":
+                self.setupWindow?.setRow(id, .working("Checking..."))
+            case "installing", "waiting":
+                self.showSetup()
+                self.setupWindow?.setRow(id, .working(detail))
+            case "ok":
+                self.setupWindow?.setRow(id, .ok(detail))
+            case "failed":
+                self.showSetup()
+                self.setupWindow?.setRow(id, .failed(detail))
+            default:
+                break
+            }
+        }, completion: { [weak self] result in
+            guard let self = self else { return }
+            switch result {
+            case .success(let python):
+                self.pythonPath = python
+                if self.checkOnly {
+                    self.finishCheckOnly()
+                } else {
+                    self.installFiles()
+                }
+            case .failure(let f):
+                self.showSetup()
+                self.setupWindow?.showProblem(f.message,
+                                              primary: ("Retry", { [weak self] in self?.runPrereqs() }),
+                                              secondary: ("Quit", { [weak self] in self?.quit() }))
+            }
+        })
+    }
+
+    private func finishCheckOnly() {
+        for id in ["files", "daemon"] + DaemonManager.localPackages {
+            setupWindow?.setRow(id, .skipped("Not checked by --check-prereqs"))
+        }
+        progress(100, "Prerequisites ready")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { NSApp.terminate(nil) }
+    }
+
+    // 2. The Woven files: the tree bundled in the app, else a GitHub release.
+    private func installFiles() {
+        let im = installManager!
+        if im.bundledTreeIsNewer, let bundled = InstallManager.bundledTree {
+            showSetup()
+            setupWindow?.setRow("files", .working("Installing Woven \(bundled.tag)..."))
+            startCreep(filesBand, "Installing Woven \(bundled.tag)...")
+            im.installBundled { [weak self] r in
+                guard let self = self else { return }
+                self.stopCreep()
+                switch r {
+                case .success(let tag):
+                    self.setupWindow?.setRow("files", .ok("Woven \(tag)"))
+                    self.progress(self.filesBand.upperBound, "Woven \(tag) installed")
+                    self.startDaemon()
+                    im.backgroundCheck { _ in }
+                case .failure(let e):
+                    self.filesFailed(e.localizedDescription) { [weak self] in self?.installFiles() }
+                }
+            }
+        } else if !im.isInstalled {
+            downloadFirstInstall()
+        } else {
+            setupWindow?.setRow("files", .ok("Woven \(im.state.installedTag ?? "installed")"))
+            progress(filesBand.upperBound, "Woven files ready")
+            startDaemon()
+            // Silent: a newer release is swapped in for the next daemon restart.
+            im.backgroundCheck { _ in }
+        }
+    }
+
+    private func downloadFirstInstall() {
+        showSetup()
+        setupWindow?.setRow("files", .working("Checking the latest release..."))
+        progress(filesBand.lowerBound, "Checking the latest Woven release...")
         installManager.resolveLatestRelease { [weak self] result in
             guard let self = self else { return }
             switch result {
             case .failure(let err):
-                self.installErrorRetry(message: err.localizedDescription)
+                self.filesFailed(err.localizedDescription) { [weak self] in self?.downloadFirstInstall() }
             case .success(let release):
-                self.installManager.install(release: release, progress: { frac, text in
-                    self.setupWindow?.update(fraction: frac, text: text)
-                }) { r in
+                self.installManager.install(release: release, progress: { [weak self] frac, text in
+                    guard let self = self else { return }
+                    let b = self.filesBand
+                    if frac >= 0 { self.progress(b.lowerBound + (b.upperBound - b.lowerBound) * frac, text) }
+                    self.setupWindow?.setRow("files", .working(text))
+                }) { [weak self] r in
+                    guard let self = self else { return }
                     switch r {
                     case .failure(let err):
-                        self.installErrorRetry(message: err.localizedDescription)
+                        self.filesFailed(err.localizedDescription) { [weak self] in self?.downloadFirstInstall() }
                     case .success:
-                        self.setupWindow?.dismiss()
-                        self.setupWindow = nil
+                        self.setupWindow?.setRow("files", .ok("Woven \(release.tag)"))
+                        self.progress(self.filesBand.upperBound, "Woven \(release.tag) installed")
                         self.startDaemon()
                     }
                 }
@@ -76,22 +186,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func installErrorRetry(message: String) {
-        setupWindow?.dismiss()
-        let a = NSAlert()
-        a.messageText = "Could not download Woven"
-        a.informativeText = message
-        a.addButton(withTitle: "Retry")
-        a.addButton(withTitle: "Quit")
-        if a.runModal() == .alertFirstButtonReturn {
-            runFirstInstall()
-        } else {
-            NSApp.terminate(nil)
-        }
+    private func filesFailed(_ message: String, retry: @escaping () -> Void) {
+        showSetup()
+        setupWindow?.setRow("files", .failed("Not installed"))
+        setupWindow?.showProblem("Could not install the Woven files: \(message)",
+                                 primary: ("Retry", retry),
+                                 secondary: ("Quit", { [weak self] in self?.quit() }))
     }
 
-    // MARK: - Daemon
-
+    // 3. The daemon.
     private func startDaemon() {
         guard let python = pythonPath else { return }
         // A freshly started daemon always serves the `current` tree, which
@@ -101,21 +204,131 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // TH_WORKSPACE_DIR does not exist, so create it first.
         try? FileManager.default.createDirectory(atPath: WovenPaths.workspaceDir,
                                                  withIntermediateDirectories: true)
+        setupWindow?.setRow("daemon", .working("Starting..."))
+        startCreep(daemonBand, "Starting the Woven daemon...")
         let dm = DaemonManager(pythonPath: python)
         daemonManager = dm
-        dm.onReady = { [weak self] in
-            self?.openEditorWindow()
-            // Self-heal the tree-local services (shader-verify, cloudflared,
-            // glslang, rembg) - a fresh or updated tree may lack them and the
-            // onboarding auto-installer only runs when its wizard is visible.
-            self?.daemonManager?.ensureLocalServices()
-        }
+        dm.onReady = { [weak self] in self?.daemonReady() }
         dm.onStateChange = { [weak self] in
-            if case .failed(let msg) = self?.daemonManager?.state {
-                self?.fatalAlert(title: "Woven daemon problem", message: msg, terminate: false)
+            guard let self = self, case .failed(let msg) = self.daemonManager?.state else { return }
+            if !self.setupFinished, self.setupWindow?.isPresented == true {
+                self.stopCreep()
+                self.setupWindow?.setRow("daemon", .failed("Did not start"))
+                self.setupWindow?.showProblem(msg, primary: ("Retry", { [weak self] in
+                    guard let self = self else { return }
+                    self.setupWindow?.setRow("daemon", .working("Starting..."))
+                    self.startCreep(self.daemonBand, "Starting the Woven daemon...")
+                    self.daemonManager?.start()
+                }), secondary: ("Quit", { [weak self] in self?.quit() }))
+            } else {
+                self.fatalAlert(title: "Woven daemon problem", message: msg, terminate: false)
             }
         }
         dm.start()
+    }
+
+    private func daemonReady() {
+        guard let dm = daemonManager else { return }
+        if setupFinished {
+            // A later start (Restart Daemon, crash respawn): open the editor,
+            // and re-check the local tools - an update swap may lack them.
+            openEditorWindow()
+            checkLocalServices()
+            return
+        }
+        stopCreep()
+        setupWindow?.setRow("daemon", .ok(dm.ownsDaemon
+            ? "Running on port \(dm.port)"
+            : "Using the daemon already on port \(dm.port)"))
+        progress(daemonBand.upperBound, "Woven daemon running")
+        if !gateEditor { openEditorWindow() }
+        checkLocalServices()
+    }
+
+    // 4. The local tools (rembg, cloudflared, glslang, shader-verify),
+    //    through the daemon's own installer endpoints.
+    private func checkLocalServices() {
+        guard let dm = daemonManager else { return }
+        let pkgs = DaemonManager.localPackages
+        guard dm.ownsDaemon else {
+            for p in pkgs { setupWindow?.setRow(p, .skipped("Handled by the daemon you started")) }
+            return finishSetup()
+        }
+        for p in pkgs { setupWindow?.setRow(p, .working("Checking...")) }
+        let checkBand = servicesBand.lowerBound...(servicesBand.lowerBound + 5)
+        if !setupFinished { startCreep(checkBand, "Checking local tools...") }
+        dm.localServiceStatus { [weak self] status in
+            guard let self = self else { return }
+            self.stopCreep()
+            var missing: [String] = []
+            for p in pkgs {
+                switch status[p] ?? nil {
+                case .some(true): self.setupWindow?.setRow(p, .ok("Installed"))
+                case .some(false):
+                    missing.append(p)
+                    self.setupWindow?.setRow(p, .pending)
+                case .none: self.setupWindow?.setRow(p, .skipped("Could not check"))
+                }
+            }
+            if missing.isEmpty { return self.finishSetup() }
+            self.showSetup()
+            self.setupFinished = false
+            self.installServices(missing, index: 0, failed: [],
+                                 band: checkBand.upperBound...self.servicesBand.upperBound)
+        }
+    }
+
+    private func installServices(_ pkgs: [String], index: Int, failed: [String],
+                                 band: ClosedRange<Double>) {
+        guard index < pkgs.count else {
+            if failed.isEmpty { return finishSetup() }
+            let names = failed.map(rowTitle).joined(separator: ", ")
+            progress(band.upperBound, "Some tools did not install")
+            let one = failed.count == 1
+            setupWindow?.showProblem("\(names) did not install. Woven works without \(one ? "it" : "them"); \(one ? "that feature stays" : "those features stay") off until \(one ? "it installs" : "they install") (the editor's setup card can retry too).",
+                                     primary: ("Retry", { [weak self] in
+                                         self?.installServices(failed, index: 0, failed: [], band: band)
+                                     }),
+                                     secondary: ("Continue", { [weak self] in self?.finishSetup() }))
+            return
+        }
+        let pkg = pkgs[index]
+        let span = (band.upperBound - band.lowerBound) / Double(pkgs.count)
+        let lo = band.lowerBound + span * Double(index)
+        setupWindow?.setRow(pkg, .working("Installing..."))
+        startCreep(lo...(lo + span), "Installing \(rowTitle(pkg))...")
+        daemonManager?.installLocalService(pkg) { [weak self] ok, msg in
+            guard let self = self else { return }
+            self.stopCreep()
+            self.setupWindow?.setRow(pkg, ok ? .ok("Installed") : .failed(msg.isEmpty ? "Install failed" : msg))
+            self.progress(lo + span, ok ? "\(self.rowTitle(pkg)) installed" : "\(self.rowTitle(pkg)) did not install")
+            self.installServices(pkgs, index: index + 1, failed: ok ? failed : failed + [pkg], band: band)
+        }
+    }
+
+    private func rowTitle(_ id: String) -> String {
+        SetupWindowController.setupRows.first { $0.id == id }?.title ?? id
+    }
+
+    // 5. 100%: close the checklist, open the editor if it waited.
+    private func finishSetup() {
+        stopCreep()
+        let openEditor = gateEditor && !setupFinished
+        setupFinished = true
+        gateEditor = false
+        installManager.setupComplete = true
+        progress(100, "Woven is ready")
+        let close = { [weak self] in
+            guard let self = self else { return }
+            self.setupWindow?.dismiss()
+            if openEditor { self.openEditorWindow() }
+            self.updateActivationPolicy()
+        }
+        if setupWindow?.isPresented == true {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: close)
+        } else {
+            close()
+        }
     }
 
     private func openEditorWindow() {
@@ -124,7 +337,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func updateActivationPolicy() {
-        let hasWindows = WebWindowController.openWindowCount > 0 || setupWindow != nil
+        let hasWindows = WebWindowController.openWindowCount > 0
+            || setupWindow?.isPresented == true || updateWindow?.isPresented == true
         NSApp.setActivationPolicy(hasWindows ? .regular : .accessory)
     }
 
@@ -249,28 +463,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func manualUpdateCheck() {
+        let installed = installManager.state.installedTag ?? "unknown"
         installManager.resolveLatestRelease { [weak self] result in
             guard let self = self else { return }
             switch result {
             case .failure(let err):
-                self.fatalAlert(title: "Update check failed", message: err.localizedDescription, terminate: false)
+                if InstallManager.bundledTree != nil {
+                    // Expected while the repo has no public releases: this app
+                    // carries its own Woven files.
+                    let a = NSAlert()
+                    a.messageText = "Woven \(installed) is installed"
+                    a.informativeText = "No newer version was found online. This Woven.app carries its own copy of Woven; a newer Woven.app brings the next version.\n\n(\(err.localizedDescription))"
+                    a.runModal()
+                } else {
+                    self.fatalAlert(title: "Update check failed", message: err.localizedDescription, terminate: false)
+                }
             case .success(let release):
-                if release.tag == self.installManager.state.installedTag {
+                guard self.installManager.isNewerThanInstalled(release.tag) else {
                     let a = NSAlert()
                     a.messageText = "Woven is up to date"
-                    a.informativeText = "Installed: \(release.tag)"
+                    a.informativeText = "Installed: \(installed)"
                     a.runModal()
                     return
                 }
-                let setup = SetupWindowController(title: "Updating Woven")
-                self.setupWindow = setup
-                setup.update(fraction: -1, text: "Downloading Woven \(release.tag)...")
-                setup.present()
+                let win = SetupWindowController(title: "Updating Woven", showRows: false)
+                self.updateWindow = win
+                win.update(fraction: 0, text: "Downloading Woven \(release.tag)...")
+                win.present()
+                self.updateActivationPolicy()
                 self.installManager.install(release: release, progress: { frac, text in
-                    setup.update(fraction: frac, text: text)
+                    win.update(fraction: frac, text: text)
                 }) { r in
-                    setup.dismiss()
-                    self.setupWindow = nil
+                    win.dismiss()
+                    self.updateWindow = nil
                     self.updateActivationPolicy()
                     switch r {
                     case .failure(let err):
@@ -305,20 +530,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     // MARK: - Alerts
-
-    private func promptCLTInstall() {
-        let a = NSAlert()
-        a.messageText = "Woven needs Python 3"
-        a.informativeText = "Python 3 ships with Apple's Command Line Tools, which are not installed yet.\n\nClick Install and accept Apple's dialog; when it finishes, open Woven again."
-        a.addButton(withTitle: "Install...")
-        a.addButton(withTitle: "Quit")
-        NSApp.setActivationPolicy(.regular)
-        NSApp.activate(ignoringOtherApps: true)
-        if a.runModal() == .alertFirstButtonReturn {
-            EnvProbe.offerCLTInstall()
-        }
-        NSApp.terminate(nil)
-    }
 
     private func fatalAlert(title: String, message: String, terminate: Bool = true) {
         NSApp.activate(ignoringOtherApps: true)

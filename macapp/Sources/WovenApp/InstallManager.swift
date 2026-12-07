@@ -12,6 +12,12 @@ enum WovenPaths {
     static let supportDir = NSHomeDirectory() + "/Library/Application Support/Woven"
     static let stateFile = supportDir + "/state.json"
 
+    /// Runtimes prereqs.sh installs when the Mac lacks them (Node.js, a
+    /// fallback Python). Shared with the zip flow's serve.command. The
+    /// WOVEN_RUNTIME_DIR override (same as the script's) is for testing.
+    static let runtimeDir = ProcessInfo.processInfo.environment["WOVEN_RUNTIME_DIR"]
+        ?? NSHomeDirectory() + "/Woven/runtime"
+
     static let logsDir = NSHomeDirectory() + "/Library/Logs/Woven"
     static let daemonLog = logsDir + "/daemon.log"
 
@@ -40,6 +46,9 @@ final class InstallManager: NSObject, URLSessionDownloadDelegate {
         var installedTag: String?
         var lastCheckAt: Date?
         var pendingTag: String?
+        /// Set once the setup checklist has reached 100%. Until then every
+        /// launch shows the setup window from the start.
+        var setupComplete: Bool?
     }
 
     struct Release {
@@ -90,6 +99,90 @@ final class InstallManager: NSObject, URLSessionDownloadDelegate {
 
     var isInstalled: Bool {
         FileManager.default.fileExists(atPath: WovenPaths.currentServePy)
+    }
+
+    var setupComplete: Bool {
+        get { state.setupComplete ?? false }
+        set { state.setupComplete = newValue; saveState() }
+    }
+
+    // MARK: - Bundled tree
+
+    /// The Woven tree build.sh packs into the app (Resources/woven-tree.zip,
+    /// a `git archive` of HEAD, tagged by woven-tree-tag.txt). The app
+    /// installs from it with no network, which is what keeps the app working
+    /// while the GitHub repo is private and has no releases.
+    struct BundledTree {
+        let tag: String
+        let zip: URL
+    }
+
+    static var bundledTree: BundledTree? {
+        guard let zip = Bundle.main.url(forResource: "woven-tree", withExtension: "zip"),
+              let tagURL = Bundle.main.url(forResource: "woven-tree-tag", withExtension: "txt"),
+              let raw = try? String(contentsOf: tagURL, encoding: .utf8) else { return nil }
+        let tag = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return tag.isEmpty ? nil : BundledTree(tag: tag, zip: zip)
+    }
+
+    /// True when the bundled tree should replace what is installed: nothing
+    /// installed yet, or the bundle is a newer version.
+    var bundledTreeIsNewer: Bool {
+        guard let b = Self.bundledTree else { return false }
+        guard isInstalled, let installed = state.installedTag else { return true }
+        return Self.compareTags(b.tag, installed) > 0
+    }
+
+    /// Unpack the bundled tree and make it `current`. Unpacking ~260 MB has no
+    /// progress to report, so the caller animates its own bar.
+    func installBundled(completion: @escaping (Result<String, Error>) -> Void) {
+        guard let b = Self.bundledTree else {
+            return completion(.failure(InstallError.unpackFailed("this app has no bundled Woven files")))
+        }
+        guard !isInstalling else { return }
+        isInstalling = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                // The zip sits inside the signed app bundle: never delete it.
+                try self.unpackAndSwap(zip: b.zip, tag: b.tag, deleteZip: false)
+                DispatchQueue.main.async {
+                    self.state.installedTag = b.tag
+                    self.state.pendingTag = nil
+                    self.saveState()
+                    self.prune()
+                    self.isInstalling = false
+                    completion(.success(b.tag))
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    self.isInstalling = false
+                    completion(.failure(error))
+                }
+            }
+        }
+    }
+
+    /// Numeric compare of tags like "v0.1.57": >0 when a is newer than b.
+    static func compareTags(_ a: String, _ b: String) -> Int {
+        func nums(_ t: String) -> [Int] {
+            t.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
+                .split(whereSeparator: { !$0.isNumber })
+                .map { Int($0) ?? 0 }
+        }
+        let x = nums(a), y = nums(b)
+        for i in 0..<max(x.count, y.count) {
+            let l = i < x.count ? x[i] : 0, r = i < y.count ? y[i] : 0
+            if l != r { return l < r ? -1 : 1 }
+        }
+        return 0
+    }
+
+    /// A release is worth downloading only when it is newer than what is
+    /// installed - an app carrying a newer bundled tree must never be
+    /// "updated" back to an older GitHub release.
+    func isNewerThanInstalled(_ tag: String) -> Bool {
+        guard let installed = state.installedTag else { return true }
+        return Self.compareTags(tag, installed) > 0
     }
 
     private func saveState() {
@@ -250,12 +343,12 @@ final class InstallManager: NSObject, URLSessionDownloadDelegate {
             guard case .success(let tag) = result else { return }
             self.state.lastCheckAt = Date()
             self.saveState()
-            guard tag != self.state.installedTag else { return }
+            guard self.isNewerThanInstalled(tag) else { return }
             // Only now, with a genuinely new tag, resolve the asset - API
             // first, derived URL if the API cannot be reached.
             self.resolveLatestRelease { r2 in
                 guard case .success(let rel) = r2 else { return }
-                guard rel.tag != self.state.installedTag else { return }
+                guard self.isNewerThanInstalled(rel.tag) else { return }
                 self.install(release: rel, progress: { _, _ in }) { r in
                     if case .success = r {
                         self.updateReadyTag = rel.tag
@@ -343,7 +436,7 @@ final class InstallManager: NSObject, URLSessionDownloadDelegate {
 
     // MARK: - Unpack + atomic swap
 
-    private func unpackAndSwap(zip: URL, tag: String) throws {
+    private func unpackAndSwap(zip: URL, tag: String, deleteZip: Bool = true) throws {
         let fm = FileManager.default
         try fm.createDirectory(atPath: WovenPaths.installRoot, withIntermediateDirectories: true)
         // Unpack on the destination volume so the final move is a rename.
@@ -360,7 +453,7 @@ final class InstallManager: NSObject, URLSessionDownloadDelegate {
             let msg = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
             throw InstallError.unpackFailed(msg.isEmpty ? "ditto exit \(ditto.terminationStatus)" : msg)
         }
-        try? fm.removeItem(at: zip)
+        if deleteZip { try? fm.removeItem(at: zip) }
 
         // Locate the tree root: GitHub zipballs wrap everything in one
         // heysami-Woven-<sha>/ dir; a git-archive asset may not.

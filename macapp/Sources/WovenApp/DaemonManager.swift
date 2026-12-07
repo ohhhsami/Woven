@@ -117,7 +117,8 @@ final class DaemonManager {
         var env = ProcessInfo.processInfo.environment
         env["EDITOR_PORT"] = String(port)
         env["TH_WORKSPACE_DIR"] = WovenPaths.workspaceDir
-        env["PATH"] = EnvProbe.loginShellPATH()
+        env["PATH"] = EnvProbe.toolPATH()
+        env["WOVEN_RUNTIME_DIR"] = WovenPaths.runtimeDir
         // Marker the daemon surfaces via /__healthz {launcher: "macapp"} so
         // the editor shows app-appropriate restart instructions (menu bar
         // icon, not a terminal command) when the daemon goes down.
@@ -271,44 +272,64 @@ final class DaemonManager {
         }
     }
 
-    // MARK: - Local services (first-boot self-heal)
+    // MARK: - Local services (setup checklist)
 
-    /// Ensure the tree-local services are installed, via the daemon's own
-    /// installer endpoints (the exact calls the onboarding "Install" buttons
-    /// make). The product installs these into editor/tools/ from the
-    /// onboarding wizard - but the wizard only mounts on an empty landing, so
-    /// an app-managed install could sit with "+ New project" disabled on
-    /// "Install shader-verify first" and no visible way to fix it. The app
-    /// owns its daemon's tree, so it owns keeping the tree serviceable:
-    /// probe each package, install what is missing, log the outcome.
-    /// Skipped for attached daemons (their tree is user-managed).
-    func ensureLocalServices() {
-        guard ownsDaemon else { return }
-        let packages = ["rembg", "cloudflared", "glslang", "shader-verify"]
+    /// The tree-local services the editor's onboarding installs into
+    /// editor/tools (the exact packages its "Install" buttons call). The app
+    /// owns its daemon's tree, so it checks and installs them itself during
+    /// setup: a fresh or updated tree may lack them, and the onboarding
+    /// auto-installer only runs while its wizard is visible (empty landing),
+    /// which once left "+ New project" gated with no visible fix.
+    /// Only for the daemon the app spawned - an attached daemon's tree is
+    /// user-managed.
+    static let localPackages = ["rembg", "cloudflared", "glslang", "shader-verify"]
+
+    /// GET /__local_status for every package at once. Completion on main:
+    /// package -> installed (nil when the daemon could not say).
+    func localServiceStatus(completion: @escaping ([String: Bool?]) -> Void) {
         let base = "http://127.0.0.1:\(port)"
-        DispatchQueue.global(qos: .utility).async { [weak self] in
-            for pkg in packages {
-                guard let self = self else { return }
-                guard let status = self.syncJSON(url: base + "/__local_status?package=\(pkg)", timeout: 20),
-                      (status["installed"] as? Bool) == false else { continue }
-                self.logLine("[app] local service \(pkg) missing - installing via /__local_install")
-                var req = URLRequest(url: URL(string: base + "/__local_install")!, timeoutInterval: 900)
-                req.httpMethod = "POST"
-                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                req.httpBody = try? JSONSerialization.data(withJSONObject: ["package": pkg])
-                let sem = DispatchSemaphore(value: 0)
-                var ok = false
-                URLSession.shared.dataTask(with: req) { data, _, _ in
-                    if let data = data,
-                       let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
-                        ok = (obj["ok"] as? Bool) ?? false
-                    }
-                    sem.signal()
-                }.resume()
-                _ = sem.wait(timeout: .now() + 900)
-                self.logLine("[app] local service \(pkg) install \(ok ? "succeeded" : "failed - see onboarding card")")
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var out: [String: Bool?] = [:]
+        for pkg in Self.localPackages {
+            group.enter()
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                let status = self?.syncJSON(url: base + "/__local_status?package=\(pkg)", timeout: 70)
+                lock.lock()
+                out[pkg] = status?["installed"] as? Bool
+                lock.unlock()
+                group.leave()
             }
         }
+        group.notify(queue: .main) { completion(out) }
+    }
+
+    /// POST /__local_install for one package (can take minutes: pip wheels,
+    /// a Playwright browser). Completion on main: ok + a short error.
+    func installLocalService(_ pkg: String, completion: @escaping (Bool, String) -> Void) {
+        logLine("[app] local service \(pkg) missing - installing via /__local_install")
+        var req = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/__local_install")!, timeoutInterval: 900)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["package": pkg])
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 900
+        cfg.timeoutIntervalForResource = 900
+        URLSession(configuration: cfg).dataTask(with: req) { [weak self] data, _, err in
+            var ok = false
+            var msg = err?.localizedDescription ?? ""
+            if let data = data,
+               let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+                ok = (obj["ok"] as? Bool) ?? false
+                if !ok {
+                    msg = (obj["error"] as? String)
+                        ?? (obj["stderr"] as? String).map { String($0.suffix(300)) }
+                        ?? "install failed"
+                }
+            }
+            self?.logLine("[app] local service \(pkg) install \(ok ? "succeeded" : "failed: \(msg)")")
+            DispatchQueue.main.async { completion(ok, msg) }
+        }.resume()
     }
 
     private func syncJSON(url: String, timeout: TimeInterval) -> [String: Any]? {

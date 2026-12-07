@@ -899,6 +899,16 @@ DEFAULT_COMPONENT_DS_DIR = os.path.join(EDITOR_DIR, "default-component-design-sy
 # clear the onboarding gate. Gitignored (editor/tools/.gitignore) - never synced.
 TOOLS_BIN_DIR = os.path.join(EDITOR_DIR, "tools", "bin")
 
+# Runtimes prereqs.sh installs when the Mac lacks them (Node.js for the shader
+# render check, a fallback Python). Put first on PATH so every subprocess
+# finds them - npm's own `#!/usr/bin/env node` shebang included - however the
+# daemon was started (serve.command, Woven.app, or a bare `python3 serve.py`).
+WOVEN_RUNTIME_DIR = os.environ.get("WOVEN_RUNTIME_DIR") or os.path.join(os.path.expanduser("~"), "Woven", "runtime")
+for _rt_bin in (os.path.join(WOVEN_RUNTIME_DIR, "python", "bin"), os.path.join(WOVEN_RUNTIME_DIR, "node", "bin")):
+    _path_parts = (os.environ.get("PATH") or "").split(os.pathsep)
+    if os.path.isdir(_rt_bin) and _rt_bin not in _path_parts:
+        os.environ["PATH"] = os.pathsep.join([_rt_bin] + [p for p in _path_parts if p])
+
 _workspace_env = os.environ.get("TH_WORKSPACE_DIR")
 _single_env = (os.environ.get("TH_SINGLE_PROJECT") or "").strip().lower()
 _single_optout = _single_env in {"1", "true", "yes", "on"}
