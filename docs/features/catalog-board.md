@@ -93,7 +93,13 @@ and why. Agents read that taste when they pick a direction, imagery or type.
   Drag around a group to name it as a region of your taste.
 - **Caretaker**: the spark button in the title bar slides its chat in; "Ask
   Caretaker about this" in a card's detail opens it with the card named.
-  Its schedules, jobs and runs are under Capabilities > Caretaker.
+  Its schedules, jobs and runs are under Capabilities > Caretaker. When the
+  Caretaker's check of a run's finds fails before it finishes (an API error,
+  a dead stream), the run goes back in the review queue and is tried again
+  with no limit, waiting 5, 10, 20, then 60 minutes between tries
+  (`_queue_review_retry` in `caretaker.py`); its drafts never end up hidden.
+  While a check is being retried, a toast at the top of the editor says so
+  (`CaretakerRetryToast`, from `reviewRetries` in `/__caretaker?lite=1`).
 - **Brands**: the taste picker after the list switch ("Mine") switches
   whose taste Suggestions and My taste show: the user's own or a brand (a
   client's or a product's eye). New brand… creates one. With a brand shown,

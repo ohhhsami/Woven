@@ -128821,7 +128821,7 @@ function DialogHost() {
   }).observe(document.documentElement, { childList: true, subtree: true });
 })();
 
-createRoot(document.getElementById("root")).render(html`<${React.Fragment}><${Root}/><${DialogHost}/><//>`);
+createRoot(document.getElementById("root")).render(html`<${React.Fragment}><${Root}/><${DialogHost}/>${typeof CaretakerRetryToast === "function" && html`<${CaretakerRetryToast}/>`}<//>`);
 
 /* Drive the slider fill (--wv-fill) on every range input so the custom track
    actually fills to its value in Chrome (it can't auto-fill a styled track).

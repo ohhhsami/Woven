@@ -163,6 +163,97 @@ class WorkerFailureTests(Base):
         self.assertEqual(res["verdict"], "The image checker could not run: " + AUTH)
 
 
+BAD_GATEWAY = "API Error: 502 Error response. This is a server-side issue, usually temporary."
+
+
+class ReviewRetryTests(Base):
+    """A review whose turn failed is tried again, with no limit, instead of
+    closing the run with its drafts hidden for good."""
+
+    def reviewing_run(self, manager_events):
+        key = caretaker._run_record("muse", "scheduled")
+        d = caretaker.load()
+        d["state"]["runs"][key].update(status="reviewing", wokenAt=time.time() - 600)
+        st = serve.RunState("mgr0000000000001", None, "claude", "main", "freeform", "Caretaker", project_root="/tmp")
+        st.scope, st.section, st.turn_done = "system", "caretaker", True
+        st.append("user_message", {"text": "Muse finished run `%s`: 1 draft to check." % key, "auto": "caretaker"})
+        for typ, data in manager_events:
+            st.append(typ, data)
+        serve.RUNS[st.run_id] = st
+        self.addCleanup(serve.RUNS.pop, st.run_id, None)
+        d["state"]["threadRunId"] = st.run_id
+        caretaker.save(d)
+        caretaker._save_prop({"id": "sample-draft-r", "kind": "entry", "runKey": key, "job": "muse",
+                              "status": "draft", "createdAt": time.time(), "title": "Sample"})
+        return key
+
+    def failed_turn(self):
+        return [("agent", {"type": "status", "label": "done", "subtype": "success", "result": BAD_GATEWAY,
+                           "isError": True, "sidechain": False})]
+
+    def test_a_review_that_failed_goes_back_in_the_queue(self):
+        key = self.reviewing_run(self.failed_turn())
+        caretaker._reconcile_runs()
+        d = caretaker.load()
+        run = d["state"]["runs"][key]
+        self.assertEqual(run["status"], "reviewing", "the old rule ended it: 1 draft left unreviewed")
+        self.assertIn(key, d["state"]["reviewQueue"])
+        self.assertEqual(run["reviewRetries"], 1)
+        self.assertGreater(run["retryAt"], time.time())
+        self.assertTrue(run["retryReason"].startswith("API Error: 502"))
+        rows = caretaker.review_retries()
+        self.assertEqual([r["key"] for r in rows], [key])
+        self.assertEqual(caretaker.status(lite=True)["reviewRetries"][0]["key"], key)
+
+    def test_retries_have_no_limit_and_wait_longer_each_time(self):
+        key = self.reviewing_run(self.failed_turn())
+        waits = []
+        for _ in range(8):
+            d = caretaker.load()
+            d["state"]["reviewQueue"] = []
+            d["state"]["runs"][key]["wokenAt"] = time.time() - 600
+            caretaker.save(d)
+            caretaker._reconcile_runs()
+            run = caretaker.load()["state"]["runs"][key]
+            waits.append(round(run["retryAt"] - time.time()))
+        self.assertEqual(caretaker.load()["state"]["runs"][key]["status"], "reviewing")
+        self.assertEqual(caretaker.load()["state"]["runs"][key]["reviewRetries"], 8)
+        self.assertEqual(waits[0], 300)
+        self.assertEqual(waits[-1], 3600)
+
+    def test_the_retry_waits_its_turn_and_tells_the_caretaker_what_failed(self):
+        key = self.reviewing_run(self.failed_turn())
+        caretaker._reconcile_runs()
+        woken = []
+        with patch.object(caretaker, "_manager_busy", return_value=False), \
+                patch.object(caretaker, "availability", return_value={"muse": {"ok": True}}), \
+                patch.object(caretaker, "_wake_manager",
+                             side_effect=lambda k, text, label: woken.append(text) or {"ok": True}):
+            self.real_try_reviews()
+            self.assertEqual(woken, [], "woken before its retry delay")
+            d = caretaker.load()
+            d["state"]["runs"][key]["retryAt"] = time.time() - 1
+            caretaker.save(d)
+            self.real_try_reviews()
+        self.assertEqual(len(woken), 1)
+        self.assertIn("Your last check of this run failed", woken[0])
+        self.assertIn("API Error: 502", woken[0])
+
+    def test_a_review_that_ended_normally_still_ends(self):
+        done = [("agent", {"type": "text_delta", "delta": "Checked."}),
+                ("agent", {"type": "status", "label": "done", "subtype": "success", "result": "Checked.",
+                           "sidechain": False})]
+        key = self.reviewing_run(done)
+        caretaker._reconcile_runs()
+        run = caretaker.load()["state"]["runs"][key]
+        self.assertEqual(run["status"], "ended")
+        self.assertNotIn(key, caretaker.load()["state"].get("reviewQueue") or [])
+
+    def setUp(self):
+        self.real_try_reviews = caretaker._try_reviews
+        super().setUp()
+
+
 class LoginProbeTests(Workspace):
     def probe(self, stdout):
         with patch.object(serve, "detect_agent_bin", return_value="/usr/local/bin/claude"), \

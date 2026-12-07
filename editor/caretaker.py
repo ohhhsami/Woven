@@ -673,12 +673,18 @@ def _try_reviews() -> None:
     queue = list(d["state"].get("reviewQueue") or [])
     if not queue or _manager_busy() or not availability()["muse"]["ok"]:
         return
-    key = queue[0]
+    # a failed review waits out its retry delay; the runs behind it do not
+    key = next((k for k in queue if (d["state"]["runs"].get(k) or {}).get("retryAt", 0) <= time.time()), None)
+    if key is None:
+        return
     run = d["state"]["runs"].get(key)
     drafts = len([p for p in list_proposals("draft") if p.get("runKey") == key])
     if run and (drafts or run.get("trigger") == "chat"):
-        res = _wake_manager(key, _wake_message(key, run["job"], run.get("trigger") or "", drafts),
-                            "%s results, %s" % (job_label(run["job"]), _when(time.time())))
+        text = _wake_message(key, run["job"], run.get("trigger") or "", drafts)
+        if run.get("retryReason"):
+            text += ("\nYour last check of this run failed before it finished (%s). Verdicts you already "
+                     "saved are kept: check only the drafts still waiting." % run["retryReason"])
+        res = _wake_manager(key, text, "%s results, %s" % (job_label(run["job"]), _when(time.time())))
         if not res.get("ok"):
             return   # stays queued; next tick tries again
     elif run:
@@ -702,11 +708,70 @@ def _reconcile_runs() -> None:
                                                         and r.get("job") != "backfill"))]
     if not open_runs or _manager_busy():
         return
+    failed_key, failure = _manager_turn_failure()
     for r in open_runs:
         if time.time() - (r.get("wokenAt") or 0) > 180:
             left = len([p for p in list_proposals("draft") if p.get("runKey") == r["key"]])
+            if left and failure and failed_key == r["key"]:
+                _queue_review_retry(r["key"], failure)
+                continue
             _finish_run(r["key"], "ended", "%d draft%s left unreviewed." % (left, "" if left == 1 else "s")
                         if left else "")
+
+
+# A review whose turn failed (an API error, a dead stream) is tried again,
+# with no limit: drafts left unreviewed never reach the user. The wait grows
+# so a provider outage is not hammered every minute.
+REVIEW_RETRY_WAITS = (300, 600, 1200, 3600)
+
+
+def _manager_turn_failure():
+    """(run key, reason) when the Caretaker's latest turn failed before it
+    finished; (None, "") when it ended normally or is not about a run."""
+    st = _thread()[1]
+    if st is None:
+        return None, ""
+    with st.lock:
+        events = list(st.events)
+    _, failure = _worker_report(st)
+    return (_turn_run_key(events), failure) if failure else (None, "")
+
+
+def _queue_review_retry(key: str, reason: str) -> None:
+    with _LOCK:
+        d = load()
+        r = d["state"]["runs"].get(key)
+        if not r:
+            return
+        tries = int(r.get("reviewRetries") or 0) + 1
+        wait = REVIEW_RETRY_WAITS[min(tries, len(REVIEW_RETRY_WAITS)) - 1]
+        r.update(status="reviewing", reviewRetries=tries, retryAt=time.time() + wait,
+                 retryReason=_undash(reason)[:300])
+        q = d["state"].get("reviewQueue") or []
+        if key not in q:
+            q.append(key)
+        d["state"]["reviewQueue"] = q
+        save(d)
+    print("[caretaker] review of %s failed (%s); trying again in %d min" % (key, reason[:80], wait // 60),
+          flush=True)
+
+
+def review_retries() -> list:
+    """Runs whose review failed and is being tried again, for the UI toast."""
+    d = load()
+    out = []
+    for k in d["state"].get("reviewQueue") or []:
+        r = d["state"]["runs"].get(k) or {}
+        if r.get("retryReason") and r.get("status") in ("reviewing", "running"):
+            out.append({"key": k, "job": job_label(r.get("job") or ""), "reason": r["retryReason"],
+                        "tries": r.get("reviewRetries") or 0, "retryAt": r.get("retryAt") or 0})
+    # a retry in progress: the run was handed back and its turn is running
+    for r in d["state"]["runs"].values():
+        if r.get("retryReason") and r.get("status") == "reviewing" and r["key"] not in (
+                d["state"].get("reviewQueue") or []):
+            out.append({"key": r["key"], "job": job_label(r.get("job") or ""), "reason": r["retryReason"],
+                        "tries": r.get("reviewRetries") or 0, "retryAt": 0, "now": True})
+    return out
 
 
 # ── workers at work: every run is its own background agent ───────────────
@@ -4567,7 +4632,8 @@ def status(lite: bool = False) -> dict:
     pending = list_proposals("pending")
     out = {"ok": True, "pending": len(pending),
            # per kind, for the places that show only theirs (Catalog, Custom fonts)
-           "pendingByKind": {k: sum(1 for p in pending if p.get("deliverable") == k) for k in DELIVERABLES}}
+           "pendingByKind": {k: sum(1 for p in pending if p.get("deliverable") == k) for k in DELIVERABLES},
+           "reviewRetries": review_retries()}
     if lite:
         out["working"] = any(r.get("status") in ("running", "reviewing") for r in d["state"]["runs"].values()) \
             or _manager_busy()

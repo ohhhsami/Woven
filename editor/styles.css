@@ -39753,6 +39753,10 @@ button.critique-row:hover .critique-row-go { color: var(--text-muted); }
 .bd-dropzone { position: fixed; inset: 16px; z-index: 40; display: flex; align-items: center; justify-content: center; border: 2px dashed var(--accent); border-radius: 14px; background: color-mix(in oklab, var(--accent-soft) 75%, transparent); color: var(--accent-text); font-size: 15px; font-weight: 600; pointer-events: none; }
 .bd-toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 60; display: flex; align-items: center; gap: 14px; padding: 8px 10px 8px 14px; border-radius: var(--radius-lg); background: var(--text); color: var(--bg); font-size: 13px; box-shadow: var(--shadow-lg); }
 .bd-toast button { font: inherit; font-size: 13px; font-weight: 600; border: 0; background: none; color: var(--accent); cursor: pointer; padding: 2px 6px; }
+/* Caretaker review retry toast (caretaker.js CaretakerRetryToast): top centre, over everything but dialogs. */
+.ck-retry-toast { position: fixed; left: 50%; top: 14px; transform: translateX(-50%); z-index: 900; display: flex; align-items: center; gap: 10px; width: max-content; max-width: min(640px, calc(100vw - 32px)); padding: 7px 8px 7px 14px; border-radius: var(--radius-lg); background: var(--text); color: var(--bg); font-size: 13px; line-height: 1.35; box-shadow: var(--shadow-lg); }
+.ck-retry-toast button { display: inline-flex; flex: none; border: 0; background: none; color: inherit; opacity: .7; cursor: pointer; padding: 4px; border-radius: var(--radius-sm); }
+.ck-retry-toast button:hover { opacity: 1; }
 
 /* Pin detail: the font-preview modal chrome, image stage left, taste right. */
 .bd-detail { width: min(1240px, 100%); }

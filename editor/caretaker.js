@@ -163,6 +163,41 @@ function useCaretakerPending(kinds) {
   return n;
 }
 
+/* A toast at the top of the editor while a Caretaker review is being tried
+   again (its turn failed, say on an API error). The daemon retries with no
+   limit; this only tells the user it is happening. Hidden per failure: a
+   new failed try shows it again. Mounted once next to DialogHost in app.js. */
+function CaretakerRetryToast() {
+  const [rows, setRows] = useState([]);
+  const [hidden, setHidden] = useState("");
+  const [, tick] = useReducer(x => x + 1, 0);
+  useEffect(() => {
+    if (window.top !== window) return undefined;   // embedded editors: the outer one shows it
+    let alive = true;
+    const load = () => fetch(apiUrl("/__caretaker?lite=1"))
+      .then(r => (r.ok ? r.json() : null))
+      .then(j => { if (alive && j) setRows(j.reviewRetries || []); })
+      .catch(() => {});
+    load();
+    const t = setInterval(load, 30000);
+    const c = setInterval(tick, 20000);          // keeps "in N min" current
+    window.addEventListener("th:caretaker-changed", load);
+    return () => { alive = false; clearInterval(t); clearInterval(c); window.removeEventListener("th:caretaker-changed", load); };
+  }, []);
+  if (!rows.length) return null;
+  const sig = rows.map(r => `${r.key}:${r.tries}`).join(",");
+  if (hidden === sig) return null;
+  const r = rows[0];
+  const reason = String(r.reason || "").split(/(?<=\.)\s/)[0].slice(0, 80);
+  const left = Math.max(0, Math.round((r.retryAt * 1000 - Date.now()) / 60000));
+  const when = r.now || !r.retryAt ? "Trying again now" : left < 1 ? "Trying again in a moment" : `Trying again in ${left} min`;
+  const more = rows.length > 1 ? ` (+${rows.length - 1} more)` : "";
+  return html`<div className="ck-retry-toast" role="status">
+    <span>Caretaker could not finish checking ${r.job}'s finds${more}: ${reason} ${when}.</span>
+    <button type="button" aria-label="Hide" title="Hide" onClick=${() => setHidden(sig)}><${Icon.X}/></button>
+  </div>`;
+}
+
 function caretakerAgo(t) {
   if (!t) return "never";
   const s = Date.now() / 1000 - t;
