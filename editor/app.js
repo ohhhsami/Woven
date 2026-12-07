@@ -55289,6 +55289,11 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
       const wrap = document.querySelector(".workflow-canvas-wrap");
       if (!wrap) { host.style.clipPath = ""; return; }
       const r = wrap.getBoundingClientRect();
+      // The canvas rect for chrome that anchors to the canvas itself rather
+      // than a node (the bottom bar, .wf-dock).
+      host.style.setProperty("--wf-wrap-l", r.left + "px");
+      host.style.setProperty("--wf-wrap-w", r.width + "px");
+      host.style.setProperty("--wf-wrap-b", (window.innerHeight - r.bottom) + "px");
       host.style.clipPath = "inset("
         + Math.max(0, r.top) + "px "
         + Math.max(0, window.innerWidth - r.right) + "px "
@@ -116137,7 +116142,12 @@ function WorkflowCanvasDock({ tool, onTool, browse, onBrowse, toolBar }) {
     { id: "app-nodes", label: "App nodes", icon: html`<${Icon.Cube}/>` },
   ];
   const cur = BROWSE.find(b => b.id === browse);
-  return html`
+  // Portaled into the chrome layer, last child and highest z, so node and
+  // whiteboard chrome (run / branch strips, the ⊕ spawn buttons, selection
+  // bars) slide UNDER the bar and its library instead of floating over them.
+  // Left in the canvas it sat inside .workflow-root's stacking context, which
+  // the body-level chrome layer always out-stacks.
+  return createPortal(html`
     <div className="wf-dock" ref=${rootRef}
       onMouseDown=${(e) => e.stopPropagation()}
       onDoubleClick=${(e) => e.stopPropagation()}>
@@ -116169,7 +116179,7 @@ function WorkflowCanvasDock({ tool, onTool, browse, onBrowse, toolBar }) {
             onClick=${() => onBrowse(browse === b.id ? null : b.id)}
           >${b.icon}<//>`)}
       </div>
-    </div>`;
+    </div>`, wfChromeHost());
 }
 
 /* Replace exposed asset chooser.

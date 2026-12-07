@@ -11285,19 +11285,21 @@ body[data-wf-bulk-active="true"] .workflow-node-bulk-check { opacity: 1; }
 /* ── Canvas bottom bar (WorkflowCanvasDock) ──────────────────────────────
    Floats at the bottom centre of the canvas: icon-only tools, then Nodes and
    App nodes at the right end. The armed tool's style bar and the node library
-   stack ABOVE it. z-index sits above the body-portaled node chrome (40-50)
-   and under the library column (55). */
+   stack ABOVE it. Portaled into #wf-chrome-layer at the top z of that layer,
+   so node / whiteboard chrome passes UNDER the bar and its library; placed
+   from the canvas rect WorkflowSurface writes onto the layer (--wf-wrap-*),
+   and clipped to the canvas column with the rest of the layer. */
 .wf-dock {
-  position: absolute;
-  left: 50%;
-  bottom: 14px;
+  position: fixed;
+  left: calc(var(--wf-wrap-l, 0px) + var(--wf-wrap-w, 100vw) / 2);
+  bottom: calc(var(--wf-wrap-b, 0px) + 14px);
   transform: translateX(-50%);
-  z-index: 54;
+  z-index: 1000;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  max-width: calc(100% - 24px);
+  max-width: calc(var(--wf-wrap-w, 100vw) - 24px);
   pointer-events: none;
 }
 .wf-dock > * { pointer-events: auto; }
