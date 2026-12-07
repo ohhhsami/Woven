@@ -12221,31 +12221,75 @@ function ChatOrchestratorsChip({ orchestrators }) {
   `;
 }
 
+/* Keeps a body-portaled popover glued to a trigger that sits on the workflow
+   canvas, or on node chrome in #wf-chrome-layer. Pan / zoom (a style
+   transform on .workflow-canvas), node drags or resizes (left / top / width
+   on the node or whiteboard-item root) and tracked chrome (a floating panel
+   re-rendering its fixed left / top) move the trigger without firing scroll
+   or resize, so a menu measured once on open stays behind. This watches
+   exactly those style writes (no rAF loop while idle), reads the trigger
+   rect at most once per frame while something moved, and calls
+   onMove(rect). A trigger anywhere else is a no-op. */
+function useCanvasAnchorFollow(anchorRef, active, onMove) {
+  const cb = useRef(onMove);
+  cb.current = onMove;
+  useEffect(() => {
+    if (!active) return;
+    const el = anchorRef.current;
+    const canvas = el && el.closest && el.closest(".workflow-canvas, .canvas, #wf-chrome-layer");
+    if (!canvas) return;
+    let raf = 0;
+    const run = () => {
+      raf = 0;
+      const a = anchorRef.current;
+      if (a && a.isConnected) cb.current(a.getBoundingClientRect());
+    };
+    const schedule = () => { if (!raf) raf = requestAnimationFrame(run); };
+    const mo = new MutationObserver(schedule);
+    const opts = { attributes: true, attributeFilter: ["style"] };
+    // The root and every element between it and the trigger: the node, a
+    // table that holds it, or the chrome panel that carries it.
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      mo.observe(p, opts);
+      if (p === canvas) break;
+    }
+    window.addEventListener("resize", schedule);
+    return () => {
+      mo.disconnect();
+      window.removeEventListener("resize", schedule);
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, [active]);
+}
+
 /* Composer-footer menus PORTAL to <body> and fix-position from the trigger's
    rect: the chat column is overflow-clipped and narrower than a 320-380px
    menu, so an in-flow menu anchored at its trigger loses its right edge (it
    cut the checks and "+" hints mid-sentence). Measured once on open and again
-   on resize / scroll, never per frame. An outside mousedown (trigger and sheet
+   on resize / scroll, never per frame (a trigger on the canvas also follows
+   pan / zoom / node drag through useCanvasAnchorFollow). An outside mousedown (trigger and sheet
    both count as inside) or Escape closes it. Render the sheet only while
    `pos` is set, with `style`. */
 function useFixedMenu(open, setOpen, { openUp, width }) {
   const [pos, setPos] = useState(null);
   const ref = useRef(null);
   const menuRef = useRef(null);
+  const placeAt = (r) => {
+    const GAP = 8;
+    const left = Math.max(GAP, Math.min(r.left, window.innerWidth - width - GAP));
+    // Capped to the room on its side, scrolling inside, so a short window
+    // never pushes the heading off-screen.
+    const next = openUp
+      ? { left, bottom: Math.round(window.innerHeight - r.top + 6), maxHeight: Math.max(120, Math.round(r.top - 6 - GAP)) }
+      : { left, top: Math.round(r.bottom + 6), maxHeight: Math.max(120, Math.round(window.innerHeight - r.bottom - 6 - GAP)) };
+    setPos(p => (p && p.left === next.left && p.top === next.top && p.bottom === next.bottom && p.maxHeight === next.maxHeight) ? p : next);
+  };
+  // A trigger on a canvas node (the testing assistant's persona picker)
+  // moves with pan / zoom / node drag, none of which fire scroll or resize.
+  useCanvasAnchorFollow(ref, open, placeAt);
   useEffect(() => {
     if (!open) { setPos(null); return; }
-    const place = () => {
-      const el = ref.current;
-      if (!el) return;
-      const r = el.getBoundingClientRect();
-      const GAP = 8;
-      const left = Math.max(GAP, Math.min(r.left, window.innerWidth - width - GAP));
-      // Capped to the room on its side, scrolling inside, so a short window
-      // never pushes the heading off-screen.
-      setPos(openUp
-        ? { left, bottom: Math.round(window.innerHeight - r.top + 6), maxHeight: Math.max(120, Math.round(r.top - 6 - GAP)) }
-        : { left, top: Math.round(r.bottom + 6), maxHeight: Math.max(120, Math.round(window.innerHeight - r.bottom - 6 - GAP)) });
-    };
+    const place = () => { if (ref.current) placeAt(ref.current.getBoundingClientRect()); };
     place();
     const off = (e) => {
       if (ref.current && ref.current.contains(e.target)) return;
@@ -50462,7 +50506,8 @@ function WorkflowNodeTopActions({ nodeId, selected, actions, flush }) {
   const [tipState, setTipState] = useState(null);
   // Submenu - an action carrying `menu: [{key,label,icon,onClick}]` opens a
   // dropdown anchored under its button instead of firing directly. Holds
-  // { key, items, left, top } (screen coords of the anchor button) or null.
+  // { key, items, dx, dy } (the anchor's offset from the node rect's top-right,
+  // where the strip is pinned) or null.
   const [menu, setMenu] = useState(null);
   // rAF-tracked rect - no pause on __thCanvasInteracting, so the strip
   // glides with the node through pan/zoom.
@@ -50557,8 +50602,10 @@ function WorkflowNodeTopActions({ nodeId, selected, actions, flush }) {
                 // Toggle the dropdown anchored to this button.
                 if (menu && menu.key === a.key) { setMenu(null); return; }
                 clearTip();
+                // Kept as an offset from the tracked node rect, so the menu
+                // rides along with pan / zoom / node drag like the strip does.
                 const r = e.currentTarget.getBoundingClientRect();
-                setMenu({ key: a.key, items: a.menu, left: r.left, top: r.bottom + 4 });
+                setMenu({ key: a.key, items: a.menu, dx: r.left - rect.right, dy: r.bottom + 4 - rect.top });
                 return;
               }
               if (a.onClick) a.onClick();
@@ -50575,7 +50622,7 @@ function WorkflowNodeTopActions({ nodeId, selected, actions, flush }) {
         <div
           className="workflow-node-top-menu"
           role="menu"
-          style=${{ position: "fixed", left: menu.left + "px", top: menu.top + "px", zIndex: 50 }}
+          style=${{ position: "fixed", left: (rect.right + menu.dx) + "px", top: (rect.top + menu.dy) + "px", zIndex: 50 }}
           onMouseDown=${(e) => e.stopPropagation()}
         >
           ${menu.items.map(it => html`
@@ -50599,24 +50646,22 @@ function WorkflowNodeTopActions({ nodeId, selected, actions, flush }) {
 
 /* A node-bar button that opens a menu under itself (the prototype frame's
    architecture views). The bar scales with the canvas, so the menu is
-   portaled at screen size, like the top-action menus. It closes on an outside
-   press, Escape, or a canvas pan / zoom, which would leave it behind. */
+   portaled at screen size, like the top-action menus, and follows its button
+   through pan / zoom / node drag. It closes on an outside press or Escape. */
 function WorkflowNodeBarMenu({ className, icon, tip, ariaLabel, items }) {
   const [menu, setMenu] = useState(null);
   const anchorRef = useRef(null);
+  useCanvasAnchorFollow(anchorRef, !!menu, (r) => setMenu(m => (m && (m.left !== r.left || m.top !== r.bottom + 4)) ? { left: r.left, top: r.bottom + 4 } : m));
   useEffect(() => {
     if (!menu) return;
     const inside = (t) => t && t.closest && (t.closest(".workflow-node-top-menu") || (anchorRef.current && anchorRef.current.contains(t)));
     const onDown = (e) => { if (!inside(e.target)) setMenu(null); };
     const onKey = (e) => { if (e.key === "Escape") setMenu(null); };
-    const onWheel = (e) => { if (!inside(e.target)) setMenu(null); };
     window.addEventListener("mousedown", onDown, true);
     window.addEventListener("keydown", onKey);
-    window.addEventListener("wheel", onWheel, true);
     return () => {
       window.removeEventListener("mousedown", onDown, true);
       window.removeEventListener("keydown", onKey);
-      window.removeEventListener("wheel", onWheel, true);
     };
   }, [menu]);
   return html`
@@ -90797,6 +90842,10 @@ function WorkflowAssetTextPreview({ src, onError }) {
 function WorkflowAssetBgColorPicker({ nodeId, value, onChange }) {
   const [open, setOpen] = useState(false);
   const [rect, setRect] = useState(null);
+  // The swatch button, kept so the popover follows it through pan / zoom /
+  // node drag (HoverTip takes no ref, so it is caught on open).
+  const anchorRef = useRef(null);
+  useCanvasAnchorFollow(anchorRef, open, (r) => setRect(p => (p && p.top === r.bottom + 6 && p.left === r.left) ? p : { top: r.bottom + 6, left: r.left }));
   // Parse the current value into hex + alpha components for the controls.
   // Any string the user typed by hand passes through unchanged via `text`.
   const parsed = useMemo(() => {
@@ -90836,6 +90885,7 @@ function WorkflowAssetBgColorPicker({ nodeId, value, onChange }) {
   const openPopover = (e) => {
     if (e.altKey) { e.preventDefault(); e.stopPropagation(); onChange(null); return; }
     e.stopPropagation();
+    anchorRef.current = e.currentTarget || null;
     const r = e.currentTarget && e.currentTarget.getBoundingClientRect();
     if (r) setRect({ top: r.bottom + 6, left: r.left });
     setOpen(true);
@@ -111292,6 +111342,13 @@ function WorkflowTableNode({ node, zoom, selected, onSelect, onMove, onRemove, o
   // single-cell SELECTION (hover alone doesn't show them).
   const [hoverCell, setHoverCell] = useState(null);
   const [cellSpawn, setCellSpawn] = useState(null);   // {side,r,c,vx,vy} open ⊕ menu
+  // The ⊕ that opened it: the menu follows it through pan / zoom / table drag.
+  const cellSpawnAnchorRef = useRef(null);
+  useCanvasAnchorFollow(cellSpawnAnchorRef, !!cellSpawn, (br) => setCellSpawn(s => {
+    if (!s) return s;
+    const vx = s.side === "left" ? br.left : br.right, vy = br.top + br.height / 2;
+    return (s.vx === vx && s.vy === vy) ? s : { ...s, vx, vy };
+  }));
   const selSingle = !!selRange && selRange.r0 === selRange.r1 && selRange.c0 === selRange.c1;
   const selMulti = !!selRange && !selSingle;
   // merge-anchor {r,c} of the single selected cell (⊕ buttons key off this).
@@ -111477,6 +111534,7 @@ function WorkflowTableNode({ node, zoom, selected, onSelect, onMove, onRemove, o
         const B = px(20), GAP = px(10);
         const openMenu = (side) => (e) => {
           e.stopPropagation();
+          cellSpawnAnchorRef.current = e.currentTarget;
           const br = e.currentTarget.getBoundingClientRect();
           setCellSpawn(s => (s && s.side === side) ? null : {
             side, r: cr.ar, c: cr.ac,
