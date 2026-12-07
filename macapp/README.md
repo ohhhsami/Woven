@@ -57,6 +57,10 @@ past the installed tag or the app keeps the installed files.
 Produces `macapp/dist/Woven.app` (ad-hoc signed) and
 `macapp/dist/Woven-macos.zip` for release upload.
 
+Pushing a `v*` tag runs `.github/workflows/release.yml`, which does the same
+build on a Mac runner and publishes a release with `Woven-macos.zip` (the
+app) and `Woven-<tag>.zip` (the tree the app updates from).
+
 Test only the prerequisite rows (no daemon, no file install; safe beside a
 running daemon):
 

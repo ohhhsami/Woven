@@ -1,0 +1,66 @@
+# Build Woven.app and publish a GitHub release with it.
+#
+# Push a tag like v0.1.2 (or run this workflow by hand with a tag) and the
+# release gets two assets:
+#   Woven-macos.zip    the Mac app, for people who just want to run Woven
+#   Woven-<tag>.zip    the Woven tree, which installed apps update from
+# The app's updater skips any asset with "macos" in its name, so the two
+# never get mixed up (macapp/Sources/WovenApp/InstallManager.swift).
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, e.g. v0.1.2 (created on the selected branch if it does not exist)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-15
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the tag
+        run: |
+          case "$TAG" in
+            v[0-9]*) ;;
+            *) echo "Tag must look like v1.2.3, got '$TAG'"; exit 1 ;;
+          esac
+
+      - name: Build Woven.app
+        run: macapp/build.sh "${TAG#v}"
+
+      - name: Build the Woven tree zip
+        run: git archive --format=zip --prefix=Woven/ -o "Woven-$TAG.zip" HEAD
+
+      - name: Publish the release
+        run: |
+          cat > notes.md <<'EOF'
+          ## Install on a Mac
+
+          1. Download **Woven-macos.zip** below and double-click it.
+          2. Drag **Woven.app** into Applications and open it.
+          3. The first time, macOS blocks it because it is not notarized yet: open
+             System Settings > Privacy & Security, scroll down and click
+             **Open Anyway** next to Woven.
+          4. Woven checks and installs what it needs (with a progress bar), then
+             opens the editor.
+
+          `Woven-<tag>.zip` is the Woven files on their own, used by installed
+          apps to update. You do not need to download it.
+          EOF
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" macapp/dist/Woven-macos.zip "Woven-$TAG.zip" --clobber
+          else
+            gh release create "$TAG" macapp/dist/Woven-macos.zip "Woven-$TAG.zip" \
+              --target "$GITHUB_SHA" --title "Woven $TAG" --notes-file notes.md
+          fi

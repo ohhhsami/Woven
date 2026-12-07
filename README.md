@@ -57,7 +57,11 @@ The **editor itself** has no build step; it ships as static HTML + pure-Python f
 
 ## 2. Install
 
-**[Download the latest release](https://github.com/heysami/Woven/releases/latest)** and unpack it wherever you like.
+**Easiest (Mac): the app.** From the [latest release](https://github.com/heysami/Woven/releases/latest), download **Woven-macos.zip**, unzip it, drag **Woven.app** into Applications and open it. It is not notarized yet, so the first time macOS blocks it: open System Settings > Privacy & Security and click **Open Anyway** next to Woven. The app checks and installs everything it needs, then opens the editor, so you can skip to [Connect a model](#4-connect-a-model).
+
+**From the files.** Download `Woven-<version>.zip` from the same [latest release](https://github.com/heysami/Woven/releases/latest) and unpack it wherever you like, then follow [Start the editor](#3-start-the-editor).
+
+**Publishing a release (maintainers).** Push a tag like `v0.1.2` (or run the *Release* workflow in the Actions tab with a tag). [.github/workflows/release.yml](.github/workflows/release.yml) builds Woven.app on a Mac runner and attaches both zips to the release. To build the app on your own Mac instead, run `macapp/build.sh <version>`; the zip lands in `macapp/dist/Woven-macos.zip`.
 
 ---
 
