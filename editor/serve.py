@@ -129,6 +129,7 @@ import usertesting_gate as _ut_gate  # user testing gate delegate (/t/ testee, /
 import git_ops as _gitops    # git/GitHub backbone - deliberate commit/publish + fork/PR
 import providers as _providers  # host-side connect store for backend/db providers (Supabase, ...)
 import voicekit as _voicekit  # runtime voice core (dynamic TTS/STT) - daemon + share gate
+import voice_codex as _voice_codex  # Ramble live voice on a ChatGPT plan, through Codex
 import stories as _stories  # user-story sheet (docs/user-stories.xlsx) + prototype location map
 import xlsx_io as _xlsx_io  # dependency-free .xlsx read/write (user-story sheet)
 import personas as _personas  # simulated personas: research profiles + isolated critique runs
@@ -11606,6 +11607,8 @@ def _cleanup_subprocesses(reason: str = "shutdown") -> None:
     except Exception: pass
     try: _screen_capture.stop()
     except Exception: pass
+    try: _voice_codex.stop_all()
+    except Exception: pass
     # Snapshot the run map under the lock, then operate without it (so
     # finish() / append() inside child threads don't deadlock if the
     # cleanup races with a still-active reader).
@@ -20211,6 +20214,9 @@ class H(http.server.SimpleHTTPRequestHandler):
                 return self._voice_realtime_session(qs)
             if parsed.path == "/__voice/gemini/session":
                 return self._voice_gemini_session(qs)
+            if parsed.path in ("/__voice/codex/session", "/__voice/codex/tool_result",
+                               "/__voice/codex/context", "/__voice/codex/stop"):
+                return self._voice_codex_post(parsed.path.rsplit("/", 1)[-1])
             if parsed.path == "/__user_testing_config":
                 return self._user_testing_config_post()
             if parsed.path == "/__tasks/archive":
@@ -20637,6 +20643,14 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self._reply(200, _voicekit.status())
         if url_path == "/__voice/voices":
             return self._reply(200, {"ok": True, "voices": _voicekit.curated_voices()})
+        if url_path == "/__voice/codex/events":
+            q = urllib.parse.parse_qs(parsed.query)
+            sess = _voice_codex.get(_qs_get(q, "id"))
+            if not sess:
+                return self._reply(404, {"ok": False, "closed": True, "error": "no such voice session"})
+            try: since = int(_qs_get(q, "since") or 0)
+            except ValueError: since = 0
+            return self._reply(200, sess.poll(since))
         if url_path == "/__woven-voice.js":
             return self._serve_woven_voice_js()
         if url_path == "/__live_status":
@@ -32192,6 +32206,41 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self._reply(502, {"error": "OpenAI returned no client secret"})
         return self._reply(200, {"ok": True, "value": value, "expiresAt": data.get("expires_at"),
                                  "model": model, "voice": voice})
+
+    # POST /__voice/codex/{session,tool_result,context,stop} - Ramble's live
+    # partner on the user's ChatGPT plan through Codex (voice_codex.py). The
+    # page sends its WebRTC offer and gets Codex's answer; the board tools run
+    # in the page and their results come back through tool_result.
+    def _voice_codex_post(self, op):
+        try:
+            body = self._read_json_body(max_bytes=8 * 1024 * 1024 if op == "tool_result" else 256 * 1024)
+        except ValueError as e:
+            return self._reply(400, {"error": str(e)})
+        if not isinstance(body, dict):
+            body = {}
+        if op == "session":
+            env = dict(os.environ)
+            home = _ensure_sanitised_codex_home()
+            if home:
+                env["CODEX_HOME"] = home
+            try:
+                return self._reply(200, _voice_codex.start_session(body, detect_agent_bin("codex"), env))
+            except _voice_codex.VoiceError as e:
+                return self._reply(e.status, {"error": str(e), "needsKey": e.needs_login})
+            except Exception as e:
+                return self._reply(502, {"error": "Codex voice failed: %s" % str(e)[:300]})
+        if op == "stop":
+            return self._reply(200, {"ok": _voice_codex.stop_session(body.get("id"))})
+        sess = _voice_codex.get(body.get("id"))
+        if not sess:
+            return self._reply(404, {"error": "no such voice session", "closed": True})
+        try:
+            if op == "tool_result":
+                return self._reply(200, {"ok": sess.tool_result(str(body.get("callId") or ""), body.get("result"))})
+            sess.add_context(str(body.get("text") or ""))
+            return self._reply(200, {"ok": True})
+        except Exception as e:
+            return self._reply(502, {"error": str(e)[:300]})
 
     # POST /__voice/gemini/session - mint a single-use Gemini Live ephemeral
     # token for Ramble's live partner from the Gemini key saved in Woven (the

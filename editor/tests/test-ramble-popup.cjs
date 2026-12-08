@@ -82,8 +82,9 @@ const wait = (ms) => new Promise(r => setTimeout(r, ms));
     await page.evaluate(() => { window.EDITOR_DATA = { meta: { project: 'Fixture', prototype: 'demo' }, frames: [], entities: [], tokens: [], primitives: [], library: [] }; });
     for (const name of ['tools/_shared/interaction.js', 'edit-engine.js', 'edit-components.js', 'edit-controls.js', 'context-policy.js', 'kinds/logic_nodes.js', 'points.js', 'caretaker.js']) await page.addScriptTag({ path: path.join(root, name) });
     let app = fs.readFileSync(process.env.APP_JS || path.join(root, 'app.js'), 'utf8');
-    const boot = 'createRoot(document.getElementById("root")).render(html`<${React.Fragment}><${Root}/><${DialogHost}/><//>`);';
-    assert.ok(app.includes(boot), 'app.js boot line found');
+    // The boot line carries other top-level hosts too; swap the whole line.
+    const boot = (app.match(/^createRoot\(document\.getElementById\("root"\)\)\.render\(.*\);$/m) || [''])[0];
+    assert.ok(boot && boot.includes('<${Root}/>'), 'app.js boot line found');
     app = app.replace(boot, 'createRoot(document.getElementById("root")).render(html`<${React.Fragment}><${RamblePopupHarness}/><${DialogHost}/><//>`);') + HARNESS;
     await page.addScriptTag({ content: app });
     // Stands in for the editor's and the canvas's window shortcuts.

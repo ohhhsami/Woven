@@ -504,3 +504,30 @@ Ramble's live voice partner can also run on the **Gemini Live API**
 Gemini key; the page opens the Live WebSocket with it, streams 16 kHz PCM from
 an AudioWorklet, plays the 24 kHz reply, runs the same tools, shows canvas
 snapshots as video frames, and resumes the session across `goAway`.
+
+**ChatGPT plan voice** (`editor/ramble-live-codex.js` + `editor/voice_codex.py`)
+runs the same partner on the user's ChatGPT plan through Codex, with no API
+key. It needs Codex signed in with ChatGPT (an API-key sign-in is refused with
+a pointer to OpenAI voice). The page makes the WebRTC offer and posts it to
+`POST /__voice/codex/session`; the daemon starts `codex app-server` in Woven's
+codex home and opens an ephemeral thread (never listed in the ChatGPT app, no
+environments, read-only, the board rules as its base instructions and Ramble's
+tools as `dynamicTools`). It then calls `thread/realtime/start` with protocol
+`v3` and the `webrtc` transport, and returns the SDP answer. Only v3 works on a
+ChatGPT plan. Audio and the data channel then run straight between the page
+and OpenAI.
+
+v3 gives the voice model no function tools, and its instructions are fixed
+when the call opens. The voice model hands each request to the client
+("delegation"), and Codex runs a turn on the thread. Each tool call
+(`item/tool/call`) reaches the page through `GET /__voice/codex/events`
+(long-poll), runs on the canvas, and goes back with
+`POST /__voice/codex/tool_result`. A result image is passed to Codex as an
+image. A board action therefore waits for a Codex turn, about 2-4 s on the
+account's default model at low effort, against under a second on the API
+engines. The data channel carries only captions (`input_transcript.added`,
+`output_transcript.added`, `turn.created`, `turn.done`). Typed turns and
+barge-in events are not available. Late facts (the prototype list) reach the
+thread with `POST /__voice/codex/context` (`thread/inject_items`). A session
+whose page stops polling for 45 s is stopped, and so is every session when
+the daemon exits.

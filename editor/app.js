@@ -121843,13 +121843,16 @@ function rambleSaveCamProfile(label, patch) {
 }
 const RAMBLE_VISIONCFG_KEY = "th.ramble.visioncfg"; // persisted HUD calibration (palm signs, swap, thresholds)
 const RAMBLE_MAINHAND_KEY = "th.ramble.mainhand"; // "right" | "left" - the drawing hand
-const RAMBLE_VOICE_KEY = "th.ramble.voice";       // "openai" | "gemini" - the live partner's engine
-// Live partner engines. Both modules export the same connect() contract
+const RAMBLE_VOICE_KEY = "th.ramble.voice";       // "openai" | "gemini" | "codex" - the live partner's engine
+// Live partner engines. All modules export the same connect() contract
 // (ramble-live.js = OpenAI Realtime over WebRTC, ramble-live-gemini.js =
-// Gemini Live over WebSocket); each daemon route mints its own ephemeral key.
+// Gemini Live over WebSocket, both on an API key the daemon mints an
+// ephemeral key from; ramble-live-codex.js = the user's ChatGPT plan through
+// Codex, whose voice hands board work to a Codex thread, so actions are slower).
 const RAMBLE_VOICE_ENGINES = {
   openai: { label: "OpenAI voice", module: "ramble-live.js", exportName: "RambleLive", session: "/__voice/realtime/session" },
   gemini: { label: "Gemini voice", module: "ramble-live-gemini.js", exportName: "RambleLiveGemini", session: "/__voice/gemini/session" },
+  codex: { label: "ChatGPT plan voice", module: "ramble-live-codex.js", exportName: "RambleLiveCodex", session: "/__voice/codex/session" },
 };
 // Calibration schema version. v4 = the pinch measured in 3D on the model's
 // world landmarks (ramble-vision.js); saved thresholds from older metrics are

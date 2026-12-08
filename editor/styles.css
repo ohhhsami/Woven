@@ -36574,6 +36574,9 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
   align-content: center; justify-items: center; padding: 12px 6px;
 }
 .ramble-cc-hand, .ramble-cc-voice { grid-column: span 2; justify-content: center; }
+/* Three engines do not fit side by side in a half-width tile: stack them. */
+.ramble-cc-voice .ramble-cc-seg { flex-direction: column; }
+.ramble-cc-voice .ramble-cc-seg button { flex: 0 0 auto; }
 .ramble-cc-pen, .ramble-cc-camera { grid-column: span 4; }
 .ramble-cc-title { font-size: 11px; font-weight: 600; color: var(--text-muted); }
 .ramble-cc-muted { font-size: 11px; font-weight: 400; color: var(--text-muted); }
