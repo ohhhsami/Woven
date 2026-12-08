@@ -8837,6 +8837,8 @@ def _codex_session_file_exists(session_id, env) -> bool:
     if not session_id or not re.match(r"^[0-9a-fA-F-]{8,64}$", str(session_id)):
         return False
     home = (env or {}).get("CODEX_HOME") or os.path.expanduser("~/.codex")
+    if _codex_adopt_session(session_id, home):
+        return True
     pattern = os.path.join(home, "sessions", "*", "*", "*", "*%s.jsonl" % session_id)
     try:
         return bool(glob.glob(pattern))
@@ -9547,6 +9549,9 @@ def _spawn_runtime_process(agent_id, argv, resume_id=None, driver_mode=None, res
         mode = "exec"   # a restricted spawn runs the CLI command, its flags intact
     if runtime == "codex" and "resume" in argv[1:3]:
         resume_id = resume_id or argv[-2]
+    if runtime == "codex" and resume_id:
+        # A thread from before Woven's codex home kept its own threads.
+        _codex_adopt_session(resume_id, env.get("CODEX_HOME"))
     if runtime == "codex" and argv and isinstance(argv[-1], str):
         # The harness preamble is developer instructions on codex, the way it
         # is a system prompt on Claude: as part of the first user message it
@@ -19485,9 +19490,45 @@ def _ensure_harness_settings() -> "str | None":
     return settings_path
 
 
+# Thread storage in a codex home: rollouts, the thread index, the state and
+# thread-history databases, and the desktop app's own database. The ChatGPT
+# app lists every thread it finds in ~/.codex, so Woven's home keeps these
+# for itself instead of linking them, and Woven threads stay out of the app.
+_CODEX_PRIVATE_ENTRY = re.compile(
+    r"^(sessions|archived_sessions|session_index\.jsonl.*|history\.jsonl"
+    r"|thread-writer-locks|sqlite"
+    r"|(state|thread_history|goals|queue)_\d+\.sqlite.*)$")
+
+
+def _codex_adopt_session(session_id, home):
+    """Copy a thread's rollout from ~/.codex into Woven's codex home when the
+    home lacks it, so a thread started before the homes split still resumes.
+    Only for Woven's own home; True when the home holds the rollout after."""
+    if not home or not session_id or not re.match(r"^[0-9a-fA-F-]{8,64}$", str(session_id)):
+        return False
+    pattern = os.path.join("sessions", "*", "*", "*", "*%s.jsonl" % session_id)
+    try:
+        if glob.glob(os.path.join(home, pattern)):
+            return True
+        if os.path.realpath(home) != os.path.realpath(os.path.join(INSTALL_ROOT, ".codex-home")):
+            return False
+        real_home = os.path.expanduser("~/.codex")
+        found = glob.glob(os.path.join(real_home, pattern))
+        if not found:
+            return False
+        src = found[0]
+        dst = os.path.join(home, os.path.relpath(src, real_home))
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copy2(src, dst)
+        return True
+    except Exception:
+        return False
+
+
 def _ensure_sanitised_codex_home():
     """Build a Woven-managed CODEX_HOME that gives codex its auth + config
-    but hides user-level skills.
+    but hides user-level skills and keeps its own thread storage
+    (_CODEX_PRIVATE_ENTRY), so Woven threads never show in the ChatGPT app.
 
     Why: codex CLI has no `--disable-skills` equivalent of Claude's
     `--disable-slash-commands`. User skills live in ~/.codex/skills/ and
@@ -19497,9 +19538,10 @@ def _ensure_sanitised_codex_home():
     breaks the source-agnostic pipeline guarantee.
 
     Strategy: create `<INSTALL_ROOT>/.codex-home/` once at boot. Symlink
-    every entry from the user's real ~/.codex/ into it EXCEPT `skills/`.
-    Codex reads auth.json / config.toml / sessions/ etc. through the
-    symlinks (login persists, sessions accumulate). It looks for skills
+    every entry from the user's real ~/.codex/ into it EXCEPT `skills/`
+    and the thread storage. Codex reads auth.json / config.toml etc.
+    through the symlinks (login persists) and keeps its threads in this
+    home's own sessions/ and databases. It looks for skills
     inside CODEX_HOME/skills/ - which doesn't exist in our dir - and
     finds none.
 
@@ -19533,6 +19575,13 @@ def _ensure_sanitised_codex_home():
                 continue
             src = os.path.join(real_home, name)
             dst = os.path.join(sanitised, name)
+            if _CODEX_PRIVATE_ENTRY.match(name):
+                # Woven's own thread store. Drop a link an older build made;
+                # codex creates the real file or folder here on first use.
+                if os.path.islink(dst):
+                    try: os.unlink(dst)
+                    except OSError: pass
+                continue
             # If dst exists and is a symlink, validate it points to src.
             if os.path.islink(dst):
                 try:
@@ -19677,8 +19726,9 @@ def _build_child_env(agent_id: str, run_id: str, project_root: str = None, proje
     # Codex equivalent. Codex CLI has no `--disable-skills` flag,
     # so we sanitise CODEX_HOME instead: point it at a Woven-managed dir
     # that symlinks everything from the user's real ~/.codex/ EXCEPT the
-    # `skills/` subtree. Codex still finds its auth, config, and sessions
-    # via the symlinks (login persists), but its skill matcher finds no
+    # `skills/` subtree and the thread storage. Codex still finds its auth
+    # and config via the symlinks (login persists), keeps its threads out
+    # of the ChatGPT app's list, and its skill matcher finds no
     # user-level skills like prototype-drawing / grill-me / emil-design-eng.
     # Only the harness preamble (TH_PROTOCOL_ROOT + the prompt we ship)
     # drives the agent.
