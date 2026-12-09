@@ -47,6 +47,10 @@ def diagnostic(value, failure):
     if isinstance(value, dict) and value.get("codexErrorInfo") == "usageLimitExceeded":
         return msg or "Usage limit reached"
     lead = re.sub(r"^(?:■\s*|ERROR:\s*)?(?:Claude AI\s+)?", "", msg, flags=re.I)
+    # Account unusable (payment past due): the CLI closes this turn as a plain
+    # "done" with no error flag and no reset time, so match the message start only.
+    if re.match(r"(?:Claude Code )?can['’]?t use your (?:Claude )?subscription\b", lead, re.I):
+        return msg.splitlines()[0]
     if failure:
         hard = _HARD.search(msg) or (
             re.search(r"quota (?:exceeded|exhausted)", msg, re.I)
