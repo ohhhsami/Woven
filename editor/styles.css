@@ -370,8 +370,7 @@ button {
 }
 
 /* When the daemon reports any run is mid-turn, freeze the workspace so the
-   user can't edit elements the agent is currently modifying (collaborative-
-   style multiplayer awareness). The toolbar, right nav rail, chat drawer, and
+   user can't edit elements the agent is currently modifying (multiplayer awareness). The toolbar, right nav rail, chat drawer, and
    busy banner stay live so the user can still navigate views, open the runs
    panel, or send a follow-up message in the composer. */
 .app[data-agent-busy="true"] > *:not(.toolbar):not(.editor-left-rail):not(.th-right-rail):not(.chat-drawer):not(.agent-busy-banner) {
@@ -795,8 +794,7 @@ button {
      • the light diamond field that lights up in 3D under the cursor.
    The header sits on top of the dark band; the grid + cards float over the
    light field. There is no DOM seam between dark and light, so no hairline
-   leaks at the boundary. Lifted from prototype `landing-demo` - see
-   `landing-demo/README.md` (§1-§5) for the full design rationale.
+   leaks at the boundary.
    ----------------------------------------------------------------------------
    Landing-scoped overrides for the project's existing :root tokens go here,
    not at :root, so the rest of the app (workflow canvas, source editor, etc.)
@@ -3750,8 +3748,7 @@ select.sysadd-input {
    per-project list so the user can jump straight from the gallery into
    the one bookmarked screen they care about. */
 /* Inside the glass card the starred-prototypes panel stays a SOLID opaque
-   white panel so it reads as a crisp focal element (see landing-demo
-   README §4.2). It has its own subtle shadow so it lifts off the frosted
+   white panel so it reads as a crisp focal element. It has its own subtle shadow so it lifts off the frosted
    pane without competing with the card border. */
 .landing-card-stars {
   margin-top: 6px;
@@ -10390,7 +10387,7 @@ body[data-pick-op-pending="true"] iframe[data-asset-id] {
 .workflow-canvas-wrap[data-marquee="true"] .workflow-browser-iframe {
   pointer-events: none !important;
 }
-/* Driven-view tool editors (the app-node family + the Tool/Spline 3D node)
+/* Driven-view tool editors (the app-node family + the tool or 3D node)
    get the SAME drift-through behaviour as prototype iframes: until the node is
    selected, the editor iframe is pointer-events:none so the mouse can pan /
    drag the canvas while hovering INSIDE the editor; selecting flips it to auto
@@ -27720,6 +27717,9 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
 .chat-composer-toolbar .chat-model-trigger[data-open="true"] { color: var(--text); background: var(--accent-soft); }
 .chat-composer-toolbar .chat-model-trigger[data-pending="true"] { color: var(--accent-text); }
 /* The effort row under the tiers: no checkbox column to indent past. */
+/* New thread: the specific-model list scrolls inside the menu. */
+.chat-model-menu.is-new-thread { max-height: min(70vh, 520px); overflow-y: auto; }
+.chat-model-group-head { padding: 4px 10px 2px; font-size: 11px; color: var(--text-muted); }
 .chat-effort-choice { padding: 6px 10px 8px; border-top: 1px solid var(--border); }
 .chat-effort-choice .guards-scope-opt { padding: 2px 6px; }
 
@@ -36536,8 +36536,7 @@ button.chat-active-agent-btn:hover .chat-active-agent-task { color: var(--text);
 .ramble-draw-switch:hover:not(:disabled) { background: var(--surface-2); }
 
 /* Ramble Control Center: the hand, pen, camera and voice settings as rounded
-   tiles on a frosted sheet dropping from the bar's right end (Control
-   Center grammar: modules, round toggles that fill when on, segmented
+   tiles on a frosted sheet dropping from the bar's right end (control panel layout: modules, round toggles that fill when on, segmented
    choices). Portaled to <body> so it sits over the right rail's dock. */
 .ramble-cc {
   position: fixed; z-index: 9700;

@@ -13405,7 +13405,28 @@ function newChatPolicyChoice(cfg, surface, mode) {
   const row = surface && pol[surface] && pol[surface] !== "default" ? pol[surface] : null;
   return row || pol[mode === "plan" || mode === "triage" ? mode : "normal"] || "default";
 }
-function ChatModelPicker({ runModel, runtime, events, execution, pending, pendingEffort, onPick, onPickEffort, openUp, locked, isNewThread, mode, autoOn }) {
+// The specific models a new thread can start on, by runtime (the ones that
+// can run chats on this machine): a pick pins runtime and model.
+function NewChatModelList({ cfg, picked, onPick }) {
+  useRuntimeModelCatalog();
+  const agents = useSteerableAgents();
+  const rows = agents.filter(r => RUNTIME_PROVIDERS[r]).map(r => ({ runtime: r, models: runtimeModelChoices(cfg, r) })).filter(g => g.models.length);
+  if (!rows.length) return null;
+  return html`<div className="chat-model-list">
+    <div className="perm-menu-head">Specific model</div>
+    ${rows.map(g => html`<div key=${g.runtime} className="chat-model-group">
+      <div className="chat-model-group-head">${RUNTIME_NAMES[g.runtime]}</div>
+      ${g.models.map(m => {
+        const on = picked && picked.runtime === g.runtime && picked.model === m.id;
+        return html`<button key=${m.id} type="button" className="perm-item" role="menuitemradio" aria-checked=${!!on} data-active=${!!on}
+          onClick=${() => onPick(on ? null : { runtime: g.runtime, model: m.id })}>
+          <span className="perm-item-body"><span className="perm-item-label">${modelName(m.id, m.label)}</span></span>
+        </button>`;
+      })}
+    </div>`)}
+  </div>`;
+}
+function ChatModelPicker({ runModel, runtime, events, execution, pending, pendingEffort, onPick, onPickEffort, openUp, locked, isNewThread, mode, autoOn, pendingModel, onPickModel }) {
   const [open, setOpen] = useState(false);
   const { ref, menuRef, pos, style } = useFixedMenu(open, setOpen, { openUp, width: 320 });
   const cfg = useChatTierConfig(open);
@@ -13423,9 +13444,9 @@ function ChatModelPicker({ runModel, runtime, events, execution, pending, pendin
   const shownEffort = pendingEffort || effort;
   const tierOptions = isNewThread && policyTier === "auto" ? [{ value: "auto", label: "Auto" }, ...CHAT_MODEL_TIERS] : CHAT_MODEL_TIERS;
   const label = isNewThread
-    ? ((cfg ? tierOptions.find(t => t.value === policyTier) : null) || { label: "Model" }).label
+    ? (() => { const t = cfg ? tierOptions.find(o => o.value === policyTier) : null; return t ? t.label + (names && names[t.value] ? " - " + names[t.value] : "") : "Model"; })()
     : runModel ? modelName(runModel) : "Model";
-  const pendingOpt = pending && tierOptions.find(t => t.value === pending);
+  const pendingOpt = pendingModel ? { label: modelName(pendingModel.model) } : pending && tierOptions.find(t => t.value === pending);
   const effortNote = hasEffort && effort !== "default" ? ", " + chatEffortLabel(effort).toLowerCase() : "";
   // On a new thread the pick is the model it starts on, not a handoff: the
   // chip shows it directly.
@@ -13443,10 +13464,10 @@ function ChatModelPicker({ runModel, runtime, events, execution, pending, pendin
         title=${next ? `Model - ${next} on your next message` : `Model - ${label}${effortNote}`}
         onClick=${() => setOpen(o => !o)}
       >${isNewThread
-        ? `${pendingOpt ? pendingOpt.label : label}${pendingEffort ? ", " + chatEffortLabel(pendingEffort).toLowerCase() : ""}`
+        ? `${pendingOpt ? pendingOpt.label + (!pendingModel && names && names[pending] ? " - " + names[pending] : "") : label}${pendingEffort ? ", " + chatEffortLabel(pendingEffort).toLowerCase() : ""}`
         : next ? `${label}${effortNote} > ${next}` : `${label}${effortNote}`}</button>
       ${open && pos && createPortal(html`
-        <div ref=${menuRef} className="perm-menu chat-model-menu" role="menu" style=${style}>
+        <div ref=${menuRef} className=${"perm-menu chat-model-menu" + (isNewThread ? " is-new-thread" : "")} role="menu" style=${style}>
           <div className="perm-menu-head">Model for this thread</div>
           ${tierOptions.map(opt => html`
             <button
@@ -13454,16 +13475,19 @@ function ChatModelPicker({ runModel, runtime, events, execution, pending, pendin
               type="button"
               className="perm-item"
               role="menuitemradio"
-              aria-checked=${opt.value === shown}
-              data-active=${opt.value === shown}
-              onClick=${() => { setOpen(false); onPick(opt.value === current ? null : opt.value); }}
+              aria-checked=${!pendingModel && opt.value === shown}
+              data-active=${!pendingModel && opt.value === shown}
+              onClick=${() => { setOpen(false); if (pendingModel) onPickModel(null); onPick(opt.value === current ? null : opt.value); }}
             >
               <span className="perm-item-body">
                 <span className="perm-item-label">${opt.label}${opt.value === current ? (isNewThread ? " (default)" : " (now)") : ""}</span>
-                <span className="perm-item-hint">${opt.value === "auto" ? "Typed judgment picks when the thread starts" : names ? names[opt.value] : "..."}</span>
+                <span className="perm-item-hint">${opt.value === "auto"
+                  ? "Typed judgment picks when the thread starts" + (names ? "; likely " + names[mode === "plan" || mode === "triage" ? "strong" : "economy"] : "")
+                  : names ? names[opt.value] : "..."}</span>
               </span>
             </button>
           `)}
+          ${isNewThread && html`<${NewChatModelList} cfg=${cfg} picked=${pendingModel} onPick=${m => { setOpen(false); if (m) onPick(null); onPickModel(m); }}/>`}
           ${hasEffort && html`
             <div className="guards-scope chat-effort-choice">
               <div className="guards-scope-row">
@@ -19425,6 +19449,8 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
   // A Strong / Mid / Economy pick staged the same way (ChatModelPicker).
   const [pendingTier, setPendingTier] = useState(null);
   const [pendingEffort, setPendingEffort] = useState(null);
+  // A specific model ({runtime, model}) picked on the new-thread chip.
+  const [pendingModel, setPendingModel] = useState(null);
   // The new-chat shell's typed-judgment choice (CHAT_JUDGE_OPTIONS): only the
   // toggles the user moved AWAY from Settings, never persisted, cleared with
   // every thread change - so each new chat starts from Settings.
@@ -19435,7 +19461,7 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
   // The handoff summarises a whole thread through the model, which takes real
   // seconds - the note says so rather than leaving Send looking stuck.
   const [handoffBusy, setHandoffBusy] = useState(false);
-  useEffect(() => { setPendingGuards(null); setPendingTier(null); setPendingEffort(null); setHandoffBusy(false); setJudgePick({}); }, [run?.runId]);
+  useEffect(() => { setPendingGuards(null); setPendingTier(null); setPendingEffort(null); setPendingModel(null); setHandoffBusy(false); setJudgePick({}); }, [run?.runId]);
   // The chat mode the user picked in the footer, or null to follow the
   // thread's own (the mode its latest message ran in - see threadMode). This
   // component outlives the run it shows (the drawer is not keyed on the
@@ -20536,10 +20562,11 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
     if (!o.critic && criticArmed) o.critic = effCritic;
     // A tier picked on the new-thread chip: "auto" is the default, so only
     // a Strong / Mid / Economy pick rides (and the judge is skipped).
-    if (!o.modelTier && isNew && pendingTier && pendingTier !== "auto") o.modelTier = pendingTier;
+    if (isNew && pendingModel && !o.model) { o.agentId = pendingModel.runtime; o.model = pendingModel.model; }
+    else if (!o.modelTier && isNew && pendingTier && pendingTier !== "auto") o.modelTier = pendingTier;
     if (!o.effort && isNew && pendingEffort) o.effort = pendingEffort;
     return onStartNewChat(prompt, o);
-  }, [onStartNewChat, effGuards, effMode, criticArmed, effCritic, isNew, pendingTier, pendingEffort]);
+  }, [onStartNewChat, effGuards, effMode, criticArmed, effCritic, isNew, pendingTier, pendingEffort, pendingModel]);
 
   const stageGuards = useCallback((next) => {
     if (isNew) {
@@ -20934,7 +20961,9 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
               autoOn=${autoAvailable}
               pending=${pendingTier}
               pendingEffort=${pendingEffort}
+              pendingModel=${pendingModel}
               onPick=${setPendingTier}
+              onPickModel=${setPendingModel}
               onPickEffort=${setPendingEffort}
               openUp=${true}
             />
@@ -116763,14 +116792,17 @@ function modelName(id, label) {
 /* One runtime's model as a dropdown: the current models Woven knows for that
    runtime, the catalog's (built in, discovered, registered), the saved value
    when it is none of them, and a custom ID. Shown by name, never a raw ID. */
-function RuntimeTierSelect({ config, runtime, current, disabled, onChange, label, emptyLabel }) {
-  useRuntimeModelCatalog();
+function runtimeModelChoices(config, runtime) {
   const provider = RUNTIME_PROVIDERS[runtime];
-  const choices = [
+  return [
     ...(RUNTIME_KNOWN_MODELS[runtime] || []),
     ...((window.TH_MEDIA || {}).textModels || []).filter(m => m.provider === provider && (!m.cliOnly || m.runtimeRegistered) && m.integrated !== false),
     ...(config?.modelCatalog || []).filter(m => m.runtime === runtime),
   ].filter((m, i, all) => all.findIndex(x => x.id === m.id) === i);
+}
+function RuntimeTierSelect({ config, runtime, current, disabled, onChange, label, emptyLabel }) {
+  useRuntimeModelCatalog();
+  const choices = runtimeModelChoices(config, runtime);
   return html`<select className="workflow-default-provider-select" aria-label=${label} disabled=${disabled} value=${current || ""}
     onChange=${async e => {
       const value = e.target.value;
