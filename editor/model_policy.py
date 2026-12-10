@@ -1,10 +1,11 @@
 """model_policy.py - which model each part of Woven runs on.
 
 Settings > Context and cost has one row per part (a kind of thread, a check
-subagent, a background job). A row is one of three tiers:
+subagent, a background job). A row is one of these tiers:
 
   default  the thread's own model: the one the user picked for agents, or
            for a subagent the model of the thread that dispatched it
+  mid      a thread only: the runtime's mid model (else the thread's own)
   economy  the runtime's economy preset (Settings > economy model)
   auto     a thread only: when the thread starts, the typed judge reads the
            work (the request, or a plan's build brief) and picks strong (the
@@ -27,7 +28,7 @@ from __future__ import annotations
 import re
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-DEFAULT, ECONOMY, AUTO = "default", "economy", "auto"
+DEFAULT, MID, ECONOMY, AUTO = "default", "mid", "economy", "auto"
 
 # One row per part, in the order Settings shows them. `kind`:
 #   thread   a thread or run the daemon starts: default / economy / auto
@@ -59,7 +60,7 @@ PARTS: List[Dict[str, Any]] = [
     {"id": "writer", "group": "Other", "label": "Contract and brief writer", "kind": "helper", "default": ECONOMY, "configKey": "contractWriterModel"},
 ]
 _BY_ID = {p["id"]: p for p in PARTS}
-_ALLOWED = {"thread": (DEFAULT, ECONOMY, AUTO), "surface": (DEFAULT, ECONOMY, AUTO),
+_ALLOWED = {"thread": (DEFAULT, MID, ECONOMY, AUTO), "surface": (DEFAULT, MID, ECONOMY, AUTO),
             "agent": (DEFAULT, ECONOMY), "helper": (DEFAULT, ECONOMY)}
 MODE_PARTS = ("normal", "plan", "triage")
 SURFACES = ("preview", "canvas")
@@ -327,6 +328,11 @@ def pick(cfg: Optional[Dict[str, Any]], runtime: str, chain: List[str], text: st
     out = {"part": part, "choice": choice}
     if choice == ECONOMY:
         return dict(out, tier="economy", setting="fast", why="set to the economy model")
+    if choice == MID:
+        mid = ((cfg or {}).get("midModels") or {}).get(runtime) or ""
+        if mid:
+            return dict(out, tier="mid", setting=mid, why="set to the mid model")
+        return dict(out, tier="strong", setting=None, why="set to the mid model, but no mid model is set for " + runtime)
     if choice != AUTO:
         return dict(out, tier="strong", setting=None, why="set to the thread's own model")
     # A surface row on Auto judges the way the thread's mode row would.

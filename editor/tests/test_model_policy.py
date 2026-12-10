@@ -113,6 +113,18 @@ class Pick(unittest.TestCase):
         r = mp.pick({"modelPolicy": {"normal": "economy"}}, "gemini", ["normal"])
         self.assertEqual((r["tier"], r["setting"]), ("economy", "fast"))
 
+    def test_a_row_can_be_mid(self):
+        self.assertIn(mp.MID, mp.allowed("normal"))
+        self.assertIn(mp.MID, mp.allowed("canvas"))
+        self.assertNotIn(mp.MID, mp.allowed("visual-qa"))
+        cfg = {"modelPolicy": {"normal": "mid"}, "midModels": {"claude": "claude-sonnet-5-5"}}
+        r = mp.pick(cfg, "claude", ["normal"])
+        self.assertEqual((r["tier"], r["setting"]), ("mid", "claude-sonnet-5-5"))
+        # No mid model for that runtime: the thread's own model.
+        r = mp.pick(cfg, "codex", ["normal"])
+        self.assertEqual((r["tier"], r["setting"]), ("strong", None))
+        self.assertIn("no mid model is set for codex", r["why"])
+
     def test_auto_picks_a_tier_per_runtime(self):
         r = mp.pick(self.CFG, "claude", ["normal"], "x", judge(0.9, 0.1))
         self.assertEqual((r["tier"], r["setting"]), ("strong", None))
