@@ -918,12 +918,132 @@ def _spawn_worker(key: str, why: str = "start") -> str:
     return run_id
 
 
-# The image checker on codex, opencode and gemini, whose subagents the daemon
-# cannot see into: the Caretaker POSTs the pictures, the daemon runs the
-# visual-verifier as one of its background agents and hands back its text.
+# The image checker. Looking at a picture is the most expensive thing the
+# Caretaker does (every picture an agent opens stays in its context and breaks
+# the prompt cache), so the daemon does it in this order:
+#   1. every picture is shrunk to LOOK_EDGE px on its long edge (a copy);
+#   2. the typed image judge (Clef or any set-up judge) answers two yes/no
+#      questions per picture, one small call each; an unchanged picture asked
+#      the same question again is answered from the cache, not looked at again;
+#   3. only the pictures the judge could not decide go to the visual-verifier,
+#      at most LOOK_AGENT_MAX per check, each to be opened exactly once.
+# A run may start LOOK_MAX_PER_RUN checks, so a draft cannot loop on its own
+# pictures. Runs on every runtime: the Caretaker is told to use it on all.
 LOOK_MAX = 24
 LOOK_WAIT_S = 55
-_LOOKS: dict = {}   # job id -> {"runId", "at"}
+LOOK_EDGE = 720
+LOOK_AGENT_MAX = 8
+LOOK_MAX_PER_RUN = 4
+LOOK_PARALLEL = 4
+_LOOKS: dict = {}        # job id -> {"at", "judging", "lines", "runId", "tmp", "order"}
+_LOOK_CACHE: dict = {}   # (path, mtime_ns, size, question) -> "PASS" | "FAIL: ..."
+_LOOK_RUNS: dict = {}    # run key -> checks started
+_LOOK_CLEAN = ("The picture has no garbled or unreadable text, no brand logo and no watermark.")
+
+
+def _look_copy(src: str, tmp: str, n: int) -> str:
+    """A LOOK_EDGE px JPEG copy of one picture, or the picture itself when it
+    cannot be shrunk (Pillow missing, an odd file)."""
+    try:
+        from PIL import Image
+        img = Image.open(src)
+        img.load()
+        if max(img.size) > LOOK_EDGE:
+            f = LOOK_EDGE / float(max(img.size))
+            img = img.resize((max(1, int(img.width * f)), max(1, int(img.height * f))),
+                             getattr(Image, "LANCZOS", 1))
+        out = os.path.join(tmp, "%02d-%s.jpg" % (n, re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(src))[:60]))
+        img.convert("RGB").save(out, "JPEG", quality=80)
+        return out
+    except Exception:
+        return src
+
+
+def _look_judge_ready() -> bool:
+    """True when a typed image judge is set up and switched on."""
+    try:
+        if not S._compact_config().get("typedJudgeVisual"):
+            return False
+        return S.typed_judge.pick("image", 1, resolve_key=S._resolve_provider_key) is not None
+    except Exception:
+        return False
+
+
+def _look_one(copy: str, question: str):
+    """(verdict, why): ('PASS'|'FAIL'|None, text) from the typed image judge for
+    one picture. None when the judge could not decide or could not answer."""
+    tj = S.typed_judge
+    qs = {"shows": {"type": "noul", "instructions": "The picture shows what this says: " + question[:600]},
+          "clean": {"type": "noul", "instructions": _LOOK_CLEAN}}
+    try:
+        res = tj.judge({"check": "caretaker sample picture"}, qs, tier="image", images=[copy],
+                       kind="caretaker_image", resolve_key=S._resolve_provider_key,
+                       timeout=30, max_retries=1, image_roots=[os.path.dirname(copy)])
+    except Exception as e:
+        return None, "judge unavailable: %s" % str(e)[:80]
+    th = tj.thresholds("caretaker_image", res.get("provider"))
+    bad, unsure = [], False
+    for qid, label in (("shows", "does not show what it should"), ("clean", "garbled text, logo or watermark")):
+        v = tj.noul_verdict((res.get("answers") or {}).get(qid), th)
+        if v["pass"] is None or v["band"] == "escalate":
+            unsure = True
+        elif not v["pass"]:
+            bad.append(label)
+    if bad:
+        return "FAIL", "; ".join(bad)
+    return (None, "the judge was not sure") if unsure else ("PASS", "")
+
+
+def _look_agent(job: dict, pairs: list, question: str, run: str) -> None:
+    """Hand the pictures the judge could not decide, as [(original, copy)], to
+    the visual-verifier: at most LOOK_AGENT_MAX of them."""
+    for orig, _c in pairs[LOOK_AGENT_MAX:]:
+        job["lines"][orig] = "UNCHECKED: too many to look at in one check; decide from its name or drop it"
+    copies = [c for _o, c in pairs[:LOOK_AGENT_MAX]]
+    if not copies:
+        return
+    brief = ("Check these pictures for the Caretaker. Open each one EXACTLY ONCE, in the order listed, and "
+             "judge it with your own eyes (a video's still is its .poster.jpg). Never open a picture twice, "
+             "never resize, copy or tile them, and answer straight after the last one. Answer in text only, "
+             "one line per picture: its path, PASS or FAIL, and why in a few words. Never use em or en "
+             "dashes.\n\nWhat each must show: %s\n\nPictures:\n%s\n" % (question, "\n".join(copies)))
+    run_id, _st = _spawn_agent(_agent_spec("visual-verifier"), brief,
+                               "Image check%s" % (", run %s" % run if run else ""), worker=False)
+    job["runId"] = run_id
+
+
+def _look_job(jid: str, order: list, copies: dict, question: str, run: str, judged: bool) -> None:
+    """Background half of one check: judge every picture, then the agent for the rest."""
+    job = _LOOKS[jid]
+    try:
+        todo = []
+        if judged:
+            from concurrent.futures import ThreadPoolExecutor
+            def one(orig):
+                st = os.stat(orig)
+                key = (orig, st.st_mtime_ns, st.st_size, question)
+                hit = _LOOK_CACHE.get(key)
+                if hit:
+                    return orig, hit, key
+                verdict, why = _look_one(copies[orig], question)
+                line = None if verdict is None else (verdict if verdict == "PASS" else "FAIL: " + why)
+                return orig, line, key
+            with ThreadPoolExecutor(max_workers=LOOK_PARALLEL) as ex:
+                for orig, line, key in ex.map(one, order):
+                    if line:
+                        _LOOK_CACHE[key] = line
+                        job["lines"][orig] = line
+                    else:
+                        todo.append(orig)
+        else:
+            todo = list(order)
+        if todo:
+            _look_agent(job, [(o, copies[o]) for o in todo], question, run)
+    except Exception as e:
+        for o in order:
+            job["lines"].setdefault(o, "UNCHECKED: the image check failed (%s)" % str(e)[:80])
+    finally:
+        job["judging"] = False
 
 
 def start_look(body: dict) -> dict:
@@ -938,19 +1058,27 @@ def start_look(body: dict) -> dict:
         rp = os.path.realpath(str(p))
         if not os.path.isfile(rp) or not any(rp.startswith(r + os.sep) for r in roots):
             raise ValueError("not a picture the Caretaker keeps: %s" % p)
-        real.append(rp)
+        if rp not in real:
+            real.append(rp)
     question = _undash(str(body.get("question") or "Does each picture show what its caption says?"))[:2000]
     run = str(body.get("run") or "")[:80]
-    brief = ("Check these pictures for the Caretaker. Open every one (a video's still is its .poster.jpg) "
-             "and judge it with your own eyes. Answer in text only, one line per picture: its path, PASS or "
-             "FAIL, and why in a few words. Never use em or en dashes.\n\nWhat each must show: %s\n\n"
-             "Pictures:\n%s\n" % (question, "\n".join(real)))
-    run_id, _st = _spawn_agent(_agent_spec("visual-verifier"), brief,
-                               "Image check%s" % (", run %s" % run if run else ""), worker=False)
+    if run:
+        _LOOK_RUNS[run] = _LOOK_RUNS.get(run, 0) + 1
+        if _LOOK_RUNS[run] > LOOK_MAX_PER_RUN:
+            raise ValueError("this run has had %d image checks already: decide with the verdicts you "
+                             "have, or drop what you cannot tell" % LOOK_MAX_PER_RUN)
+    tmp = tempfile.mkdtemp(prefix="woven-caretaker-look-")
+    copies = {rp: _look_copy(rp, tmp, i) for i, rp in enumerate(real)}
     jid = uuid.uuid4().hex[:12]
     for k in [k for k, v in _LOOKS.items() if time.time() - v["at"] > 3600]:
-        _LOOKS.pop(k, None)
-    _LOOKS[jid] = {"runId": run_id, "at": time.time()}
+        shutil.rmtree((_LOOKS.pop(k, None) or {}).get("tmp") or "", ignore_errors=True)
+    _LOOKS[jid] = {"at": time.time(), "judging": True, "lines": {}, "tmp": tmp, "order": real}
+    judged = _look_judge_ready()
+    if judged:
+        threading.Thread(target=_look_job, args=(jid, real, copies, question, run, True),
+                         daemon=True, name="caretaker-look-%s" % jid).start()
+    else:
+        _look_job(jid, real, copies, question, run, False)   # no judge: the agent, at once
     return {"ok": True, "job": jid, "done": False,
             "next": "GET /__caretaker/look?job=%s&wait=50 until done is true" % jid}
 
@@ -959,15 +1087,26 @@ def look_wait(jid: str, wait: float) -> dict:
     job = _LOOKS.get(jid)
     if not job:
         return {"ok": False, "error": "unknown image check"}
+    again = {"ok": True, "done": False, "job": jid,
+             "next": "GET /__caretaker/look?job=%s&wait=50 until done is true" % jid}
     deadline = time.time() + max(0.0, min(wait, LOOK_WAIT_S))
+    while job.get("judging"):
+        if time.time() >= deadline:
+            return again
+        time.sleep(0.5)
+    got = job.get("lines") or {}
+    lines = ["%s: %s" % (o, got[o]) for o in job.get("order", []) if o in got]
+    run_id = job.get("runId")
+    if not run_id:
+        shutil.rmtree(job.get("tmp") or "", ignore_errors=True)
+        return {"ok": True, "done": True, "failed": False, "verdict": "\n".join(lines)}
     while True:
         with S.RUNS_LOCK:
-            st = S.RUNS.get(job["runId"])
+            st = S.RUNS.get(run_id)
         if st is None or getattr(st, "turn_done", False) or getattr(st, "done", False):
             break
         if time.time() >= deadline:
-            return {"ok": True, "done": False, "job": jid,
-                    "next": "GET /__caretaker/look?job=%s&wait=50 until done is true" % jid}
+            return again
         time.sleep(1)
     report, failed = _worker_report(st) if st is not None else ("", "its agent run was lost")
     try:
@@ -981,6 +1120,9 @@ def look_wait(jid: str, wait: float) -> dict:
         verdict = "The image checker could not run: %s" % failed
     else:
         verdict = report or "The image checker returned nothing: check again once, or say the pictures could not be checked."
+    shutil.rmtree(job.get("tmp") or "", ignore_errors=True)
+    if lines:
+        verdict = "\n".join(lines) + "\n" + verdict
     return {"ok": True, "done": True, "failed": bool(failed or not report), "verdict": verdict}
 
 
@@ -4218,18 +4360,20 @@ CARETAKER_SYSTEM_PROMPT = (
 FRESH_AFTER_IDLE_S = 3 * 3600
 
 
-_IMAGES_CLAUDE = (
-    "- Never Read an image yourself (images break your context cache). Image checks go to the "
-    "`woven:visual-verifier` subagent (or `visual-verifier`, whichever your agent list shows), which "
-    "returns text.\n")
-# Other CLIs have no subagent tool the daemon can see into: the daemon runs the
-# image checker for them (/__caretaker/look).
+# One path on every runtime: the daemon's image checker (/__caretaker/look)
+# judges each picture with the cheap typed image judge and only sends what it
+# cannot decide to an agent. A `visual-verifier` subagent started directly
+# would read every picture itself, with no cap on how often.
 _IMAGES_ARGV = (
-    "- Never look at an image yourself (images break your context cache). Image checks go to the image "
-    "checker, which looks and returns text. Start it with `curl -sS -X POST \"%s/__caretaker/look\" -H "
+    "- Never look at an image yourself (images break your context cache), and never start a "
+    "subagent for pictures. Image checks go to the daemon's image checker, which looks "
+    "and returns text. Start it with `curl -sS -X POST \"%s/__caretaker/look\" -H "
     "'content-type: application/json' -d '{\"run\": \"<run key>\", \"paths\": [\"<absolute path>\", ...], "
     "\"question\": \"<what each picture must show>\"}'`, then `curl -sS \"%s/__caretaker/look?job=<job>&wait=50\"` "
-    "until `done` is true and use its `verdict`.\n" % (URL, URL))
+    "until `done` is true and use its `verdict`. Send every picture of a draft in ONE check, never one by one, "
+    "and never again for pictures you already have a verdict for: a run gets %d checks. A line that says "
+    "UNCHECKED means decide from the name or drop it.\n" % (URL, URL, LOOK_MAX_PER_RUN))
+_IMAGES_CLAUDE = _IMAGES_ARGV
 
 
 def manager_prompt(agent_id: str = "claude") -> str:

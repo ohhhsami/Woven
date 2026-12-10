@@ -277,12 +277,23 @@ opens on Projects instead.
   (docs/features/runtime-portability.md): the thread gets no MCP servers and
   no file edits, web search or subagents; workers get only the read-only
   browser and no subagents; none gets the CLI's own browser, computer use or
-  image generation. There the Caretaker checks pictures through `POST
-  /__caretaker/look {run, paths, question}` (then `GET
-  /__caretaker/look?job=&wait=50` until `done`), which runs the
-  visual-verifier as a background agent; on Claude it keeps its subagent. A
+  image generation. A
   session cannot move between CLIs, so after a switch the old thread is set
   aside once idle and the next message starts a new one.
+- **Image checks** (every runtime, `caretaker.start_look`): what a picture
+  costs a model is its pixel count and, once an agent opens it, every later
+  call rewrites it into the cache, so the Caretaker never looks at pictures
+  itself and never starts a subagent for them. It posts `POST
+  /__caretaker/look {run, paths, question}` (then `GET
+  /__caretaker/look?job=&wait=50` until `done`). The daemon shrinks each
+  picture to 720 px on the long edge (a copy), asks the typed image judge two
+  yes/no questions per picture (does it show what the question says; no
+  garbled text, logo or watermark), and answers PASS or FAIL itself. An
+  unchanged picture asked the same question again is answered from memory.
+  Only the pictures the judge could not decide (or all, when no image judge is
+  set up or typed visual judgment is off) go to the visual-verifier, at most 8
+  per check, each to be opened exactly once; the rest read UNCHECKED. A run
+  may start 4 checks; the fifth is refused.
 - **Failed runs**: a worker's turn is judged by its result frame, not its
   label (a CLI that cannot sign in closes the turn as done with `is_error`
   and the error as its only text), an error result, or a process that exits

@@ -49,6 +49,14 @@ DEFAULT_VIEWPORT = (1280, 800)
 MAX_LOG_ENTRIES = 500          # per-tab console/network ring buffer cap
 ACTION_TIMEOUT_MS = 10000
 SNAPSHOT_MAX_CHARS = 40000
+# What a screenshot costs the model is its pixel count (about w*h/750 tokens),
+# not its file size, so the image sent back is shrunk: SHOT_MAX_EDGE px on the
+# long edge (a whole page is a rough look; ask for a `selector` crop to see
+# detail at full resolution), a full-page shot also at most SHOT_MAX_FULL_H px
+# tall. The file saved on disk keeps its full size.
+SHOT_MAX_EDGE = int(os.environ.get("TH_SHOT_MAX_EDGE") or 720)
+SHOT_MAX_FULL_H = 1500
+SHOT_MAX_CROP_EDGE = 1000
 # Hard cap per tool call. page.evaluate has NO Playwright timeout, so an eval
 # against a CPU-pegged page blocks forever and, because this server answers
 # stdin serially, every later call then dies at the CLI's 120s MCP timeout
@@ -352,13 +360,46 @@ def tool_preview_snapshot(args):
                   "text": (body_text or "")[:max_chars]})
 
 
+def _shrink_for_model(raw, max_edge, max_h=None):
+    """(bytes, w, h, scaled): the screenshot as the model should see it. Falls
+    back to the original bytes when Pillow is missing."""
+    try:
+        import io
+        from PIL import Image
+        img = Image.open(io.BytesIO(raw))
+        w, h = img.size
+        f = min(1.0, max_edge / float(max(w, h)))
+        if max_h:
+            f = min(f, max_h / float(h), max_edge / float(w))
+        if f >= 1.0:
+            return raw, w, h, False
+        img = img.convert("RGB").resize((max(1, int(w * f)), max(1, int(h * f))),
+                                        getattr(Image, "LANCZOS", 1))
+        out = io.BytesIO()
+        img.save(out, "JPEG", quality=80)
+        return out.getvalue(), img.width, img.height, True
+    except Exception:
+        return raw, 0, 0, False
+
+
 def tool_preview_screenshot(args):
     tab = BROWSER.tab(args.get("tabId"))
     os.makedirs(SHOT_DIR, exist_ok=True)
     path = args.get("path") or os.path.join(
         SHOT_DIR, "%s-%d.jpg" % (tab.id, int(time.time() * 1000)))
-    raw = tab.page.screenshot(path=path, type="jpeg", quality=70,
-                              full_page=bool(args.get("fullPage")))
+    selector = args.get("selector")
+    if selector:
+        # A crop of one element at full resolution: the way to read detail
+        # without paying for the whole page.
+        raw = tab.page.locator(selector).first.screenshot(path=path, type="jpeg", quality=70,
+                                                          timeout=ACTION_TIMEOUT_MS)
+        edge = int(args.get("maxEdge") or SHOT_MAX_CROP_EDGE)
+        sent, sw, sh, scaled = _shrink_for_model(raw, edge)
+    else:
+        full = bool(args.get("fullPage"))
+        raw = tab.page.screenshot(path=path, type="jpeg", quality=70, full_page=full)
+        edge = int(args.get("maxEdge") or SHOT_MAX_EDGE)
+        sent, sw, sh, scaled = _shrink_for_model(raw, edge, SHOT_MAX_FULL_H if full else None)
     # TH_VISUAL_DENY=1 marks a long-lived MAIN CHAT on a runtime without a
     # tool-permission hook (codex/opencode): pixels ingested there are
     # re-sent on every later turn and bloat the thread's prompt cache, so
@@ -375,10 +416,14 @@ def tool_preview_screenshot(args):
             "self-contained brief naming this file/URL and what must be "
             "true, or use GET $TH_DAEMON_URL/__qa/run?...&judge=<expected> "
             "for a daemon-side vision verdict." % path)
+    note = "saved to %s" % path
+    if scaled:
+        note += " (full size on disk; sent to you at %dx%d - pass `selector` for a full-resolution crop " \
+                "of one element, or `maxEdge` for a larger look)" % (sw, sh)
     return {"content": [
-        {"type": "image", "data": base64.b64encode(raw).decode("ascii"),
+        {"type": "image", "data": base64.b64encode(sent).decode("ascii"),
          "mimeType": "image/jpeg"},
-        {"type": "text", "text": "saved to %s" % path},
+        {"type": "text", "text": note},
     ]}
 
 
@@ -466,12 +511,17 @@ TOOLS = [
       "properties": {"max_chars": {"type": "number"}, "tabId": TAB_PROP}},
      tool_preview_snapshot),
     ("preview_screenshot",
-     "Screenshot the tab (JPEG). Returns the image inline plus the saved "
-     "file path. In a main chat thread on a non-Claude runtime the image "
+     "Screenshot the tab (JPEG). Returns the image inline, shrunk to keep it "
+     "cheap (long edge 720 px by default; the saved file is full size), plus "
+     "the saved file path. Prefer preview_snapshot / preview_eval for text and "
+     "layout questions; for detail pass `selector` to get a full-resolution "
+     "crop of one element. In a main chat thread on a non-Claude runtime the image "
      "is withheld and only the saved path returns (dispatch a "
      "visual-verifier subagent, or /__qa/run with judge=, to look at it).",
      {"type": "object",
-      "properties": {"fullPage": {"type": "boolean", "description": "capture full page height"},
+      "properties": {"fullPage": {"type": "boolean", "description": "capture full page height (the image sent is capped at 1500 px tall)"},
+                     "selector": {"type": "string", "description": "CSS selector: crop to this element, sent near full resolution"},
+                     "maxEdge": {"type": "number", "description": "long edge in px of the image sent (default 720)"},
                      "path": {"type": "string", "description": "save path (default temp dir)"},
                      "tabId": TAB_PROP}},
      tool_preview_screenshot),

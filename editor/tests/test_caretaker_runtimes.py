@@ -279,8 +279,8 @@ class CaretakerOnCodexTests(ResearchWorkspace):
         self.assertNotIn("visual-verifier", argv)
         self.assertIn("## Your tools on this CLI", argv)
         claude = caretaker.manager_prompt()
-        self.assertIn("woven:visual-verifier", claude)
-        self.assertNotIn("/__caretaker/look", claude)
+        self.assertIn("/__caretaker/look", claude)
+        self.assertNotIn("visual-verifier", claude)
         self.assertNotIn("{images}", claude + argv)
         self.assertEqual(caretaker.spawn_restrict("caretaker")["off"], list(caretaker.MANAGER_OFF))
         self.assertIsNone(caretaker.spawn_restrict("orchestrators"))
@@ -341,6 +341,120 @@ class CaretakerOnCodexTests(ResearchWorkspace):
 
 
 class LookTests(CaretakerOnCodexTests):
+    def setUp(self):
+        super().setUp()
+        caretaker._LOOK_CACHE.clear()
+        caretaker._LOOK_RUNS.clear()
+        # No judge unless a test turns one on, whatever this machine has set up.
+        p = patch.object(caretaker, "_look_judge_ready", return_value=False)
+        p.start()
+        self.patches.append(p)
+
+    def big_picture(self, name, size=(2000, 1000)):
+        from PIL import Image
+        d = os.path.join(caretaker._root(), "proposals", "p2")
+        os.makedirs(d, exist_ok=True)
+        path = os.path.join(d, name)
+        Image.new("RGB", size, (200, 40, 40)).save(path, "PNG")
+        return path
+
+    def wait_done(self, job):
+        for _ in range(100):
+            out = caretaker.look_wait(job, 1)
+            if out["done"] or caretaker._LOOKS[job].get("runId"):
+                return out
+        raise AssertionError("the check never finished")
+
+    def test_pictures_are_shrunk_before_anything_looks_at_them(self):
+        from PIL import Image
+        path = self.big_picture("wide.png")
+        copy = caretaker._look_copy(path, tempfile.mkdtemp(), 0)
+        self.assertEqual(Image.open(copy).size, (caretaker.LOOK_EDGE, caretaker.LOOK_EDGE // 2))
+        self.assertEqual(Image.open(path).size, (2000, 1000), "the original is untouched")
+
+    def test_the_judge_answers_and_only_the_unsure_go_to_an_agent(self):
+        agents = os.path.join(serve.INSTALL_ROOT, ".claude", "agents")
+        os.makedirs(agents, exist_ok=True)
+        with open(os.path.join(agents, "visual-verifier.md"), "w") as f:
+            f.write("---\nname: visual-verifier\n---\nYOU LOOK.")
+        a, b, c = (self.big_picture(n) for n in ("a.png", "b.png", "c.png"))
+        seen = []
+
+        def one(copy, question):
+            seen.append(os.path.basename(copy))
+            if "b.png" in copy:
+                return None, "the judge was not sure"
+            return ("FAIL", "garbled text, logo or watermark") if "c.png" in copy else ("PASS", "")
+
+        with patch.object(caretaker, "_look_judge_ready", return_value=True), \
+             patch.object(caretaker, "_look_one", side_effect=one):
+            res = caretaker.start_look({"run": "muse-1", "paths": [a, b, c], "question": "a springy button"})
+            self.wait_done(res["job"])
+        self.assertEqual(len(seen), 3)
+        self.assertEqual(len(self.spawned), 1, "one agent, for the one the judge could not decide")
+        brief = self.spawned[-1]["argv"][-1]
+        self.assertIn("b.png", brief)
+        self.assertNotIn("a.png", brief)
+        self.assertNotIn("c.png", brief)
+        self.assertIn("EXACTLY ONCE", brief)
+        self.assertNotIn(os.path.realpath(b), brief, "the agent opens the shrunk copy")
+        st = serve.RUNS[caretaker._LOOKS[res["job"]]["runId"]]
+        st.append("agent", {"type": "text_delta", "delta": "b.png PASS: fine"})
+        st.done = True
+        out = caretaker.look_wait(res["job"], 0)
+        self.assertTrue(out["done"])
+        self.assertIn("a.png: PASS", out["verdict"].replace(os.path.dirname(os.path.realpath(a)) + os.sep, ""))
+        self.assertIn("FAIL: garbled text, logo or watermark", out["verdict"])
+        self.assertIn("b.png PASS: fine", out["verdict"])
+
+    def test_a_decided_check_starts_no_agent_and_an_unchanged_picture_is_not_asked_twice(self):
+        a = self.big_picture("a.png")
+        calls = []
+
+        def one(copy, question):
+            calls.append(copy)
+            return "PASS", ""
+
+        with patch.object(caretaker, "_look_judge_ready", return_value=True), \
+             patch.object(caretaker, "_look_one", side_effect=one):
+            first = caretaker.start_look({"run": "r1", "paths": [a, a], "question": "q"})
+            out = self.wait_done(first["job"])
+            self.assertTrue(out["done"])
+            self.assertEqual(len(calls), 1, "a path listed twice is judged once")
+            again = caretaker.start_look({"run": "r1", "paths": [a], "question": "q"})
+            out2 = self.wait_done(again["job"])
+            self.assertEqual(len(calls), 1, "unchanged and asked the same: answered from memory")
+            self.assertIn("PASS", out2["verdict"])
+            other = caretaker.start_look({"run": "r1", "paths": [a], "question": "something else"})
+            self.wait_done(other["job"])
+            self.assertEqual(len(calls), 2, "a different question is a new look")
+        self.assertEqual(self.spawned, [])
+
+    def test_a_run_gets_a_limited_number_of_checks(self):
+        a = self.big_picture("a.png")
+        with patch.object(caretaker, "_look_judge_ready", return_value=True), \
+             patch.object(caretaker, "_look_one", return_value=("PASS", "")):
+            for _ in range(caretaker.LOOK_MAX_PER_RUN):
+                caretaker.start_look({"run": "loopy", "paths": [a], "question": "q"})
+            with self.assertRaises(ValueError):
+                caretaker.start_look({"run": "loopy", "paths": [a], "question": "q"})
+            caretaker.start_look({"run": "another", "paths": [a], "question": "q"})
+
+    def test_no_more_than_a_few_pictures_ever_reach_an_agent(self):
+        paths = [self.big_picture("p%d.png" % i, (900, 600)) for i in range(caretaker.LOOK_AGENT_MAX + 3)]
+        agents = os.path.join(serve.INSTALL_ROOT, ".claude", "agents")
+        os.makedirs(agents, exist_ok=True)
+        with open(os.path.join(agents, "visual-verifier.md"), "w") as f:
+            f.write("---\nname: visual-verifier\n---\nYOU LOOK.")
+        res = caretaker.start_look({"paths": paths, "question": "q"})
+        brief = self.spawned[-1]["argv"][-1]
+        self.assertEqual(brief.count("woven-caretaker-look-"), caretaker.LOOK_AGENT_MAX)
+        self.wait_done(res["job"])
+        st = serve.RUNS[caretaker._LOOKS[res["job"]]["runId"]]
+        st.done = True
+        out = caretaker.look_wait(res["job"], 0)
+        self.assertEqual(out["verdict"].count("UNCHECKED"), 3)
+
     def picture(self, name="a.png"):
         d = os.path.join(caretaker._root(), "proposals", "p1")
         os.makedirs(d, exist_ok=True)

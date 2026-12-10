@@ -148,3 +148,11 @@ Whether the judge in use still tells things apart is a separate, automatic check
 | thresholds, calibration | `editor/tools/qa/jev_thresholds.json`, `editor/tools/qa/jev_calibrate.py` |
 | preamble block | `typed_judgment_block`, `_typed_judgment_state` in `editor/kinds/capabilities.py` |
 | preamble pick | `editor/kinds/preamble_checklist.py`, `editor/preamble_pick.py` |
+
+## Screenshots sent to a model
+
+`preview_screenshot` (editor/tools/qa/preview_mcp.py) sends the model an image
+shrunk to 720 px on the long edge (a full-page shot also at most 1500 px tall);
+the file on disk stays full size. `selector` returns a near-full-resolution
+crop of one element, `maxEdge` a larger look. Cost follows pixel count
+(about width x height / 750 tokens), not file size or JPEG quality.
