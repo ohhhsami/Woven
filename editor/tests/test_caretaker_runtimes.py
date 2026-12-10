@@ -343,7 +343,6 @@ class CaretakerOnCodexTests(ResearchWorkspace):
 class LookTests(CaretakerOnCodexTests):
     def setUp(self):
         super().setUp()
-        caretaker._LOOK_CACHE.clear()
         caretaker._LOOK_RUNS.clear()
         # No judge unless a test turns one on, whatever this machine has set up.
         p = patch.object(caretaker, "_look_judge_ready", return_value=False)
@@ -427,18 +426,112 @@ class LookTests(CaretakerOnCodexTests):
             self.assertIn("PASS", out2["verdict"])
             other = caretaker.start_look({"run": "r1", "paths": [a], "question": "something else"})
             self.wait_done(other["job"])
-            self.assertEqual(len(calls), 2, "a different question is a new look")
+            self.assertEqual(len(calls), 1, "a different question does not look again either")
+            self.assertTrue(os.path.isfile(caretaker._look_store_path()), "the verdict is kept on disk")
+            forced = caretaker.start_look({"run": "r1", "paths": [a], "question": "q", "force": True})
+            self.wait_done(forced["job"])
+            self.assertEqual(len(calls), 2, "only force looks again")
+            os.utime(a, (1, 1))
+            changed = caretaker.start_look({"run": "r1", "paths": [a], "question": "q"})
+            self.wait_done(changed["job"])
+            self.assertEqual(len(calls), 3, "a picture that changed is looked at again")
         self.assertEqual(self.spawned, [])
 
-    def test_a_run_gets_a_limited_number_of_checks(self):
+    def clip(self, name, moving=True):
+        import shutil
+        import subprocess
+        if not shutil.which("ffmpeg"):
+            self.skipTest("ffmpeg missing")
+        d = os.path.join(caretaker._root(), "proposals", "p3")
+        os.makedirs(d, exist_ok=True)
+        path = os.path.join(d, name + ".mp4")
+        src = "testsrc=size=320x200:rate=10:duration=4" if moving else "color=c=red:size=320x200:rate=10:duration=4"
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", src, "-pix_fmt", "yuv420p", path],
+                       check=True)
+        from PIL import Image
+        Image.new("RGB", (320, 200), (9, 9, 9)).save(os.path.join(d, name + ".poster.jpg"), "JPEG")
+        return path, os.path.join(d, name + ".poster.jpg")
+
+    def test_a_video_is_checked_across_its_frames(self):
+        video, poster = self.clip("m1")
+        seen = []
+
+        def answers(copy, question):
+            seen.append(copy)
+            return {"shows": True, "clean": True}
+
+        with patch.object(caretaker, "_look_judge_ready", return_value=True), \
+             patch.object(caretaker, "_look_answers", side_effect=answers):
+            res = caretaker.start_look({"run": "v1", "paths": [poster], "question": "moving test pattern"})
+            out = self.wait_done(res["job"])
+        self.assertEqual(len(seen), caretaker.LOOK_FRAMES, "its poster stands for the clip: 4 frames, not the still")
+        self.assertTrue(all("f" in os.path.basename(f) for f in seen))
+        self.assertIn("PASS", out["verdict"])
+        self.assertEqual(self.spawned, [])
+
+    def test_a_frame_with_chrome_fails_the_clip_and_a_still_clip_fails_too(self):
+        video, poster = self.clip("m2")
+        calls = []
+
+        def answers(copy, question):
+            calls.append(copy)
+            return {"shows": True, "clean": len(calls) != 3}
+
+        with patch.object(caretaker, "_look_judge_ready", return_value=True), \
+             patch.object(caretaker, "_look_answers", side_effect=answers):
+            out = self.wait_done(caretaker.start_look({"paths": [video], "question": "q"})["job"])
+        self.assertIn("FAIL: frame 3 has", out["verdict"])
+        still, still_poster = self.clip("m3", moving=False)
+        with patch.object(caretaker, "_look_judge_ready", return_value=True), \
+             patch.object(caretaker, "_look_answers", return_value={"shows": True, "clean": True}):
+            out = self.wait_done(caretaker.start_look({"paths": [still_poster], "question": "q"})["job"])
+        self.assertIn("FAIL: no movement", out["verdict"])
+
+    def test_an_undecided_clip_goes_to_the_agent_as_one_contact_sheet(self):
+        video, poster = self.clip("m4")
+        agents = os.path.join(serve.INSTALL_ROOT, ".claude", "agents")
+        os.makedirs(agents, exist_ok=True)
+        with open(os.path.join(agents, "visual-verifier.md"), "w") as f:
+            f.write("---\nname: visual-verifier\n---\nYOU LOOK.")
+        with patch.object(caretaker, "_look_judge_ready", return_value=True), \
+             patch.object(caretaker, "_look_answers", return_value={"shows": None, "clean": True}):
+            res = caretaker.start_look({"paths": [poster], "question": "q"})
+            self.wait_done(res["job"])
+        brief = self.spawned[-1]["argv"][-1]
+        self.assertEqual(brief.count("sheet-"), 2, "one sheet, named in the note and in the list")
+        self.assertIn("contact sheet of 4 frames", brief)
+
+    def test_the_agents_verdict_is_kept_so_it_is_not_asked_again(self):
+        agents = os.path.join(serve.INSTALL_ROOT, ".claude", "agents")
+        os.makedirs(agents, exist_ok=True)
+        with open(os.path.join(agents, "visual-verifier.md"), "w") as f:
+            f.write("---\nname: visual-verifier\n---\nYOU LOOK.")
         a = self.big_picture("a.png")
+        res = caretaker.start_look({"run": "k1", "paths": [a], "question": "q"})
+        copy = [x for x in self.spawned[-1]["argv"][-1].splitlines() if x.endswith(".jpg")][-1]
+        st = serve.RUNS[caretaker._LOOKS[res["job"]]["runId"]]
+        st.append("agent", {"type": "text_delta", "delta": "%s PASS: reads as a real screen" % copy})
+        st.done = True
+        out = caretaker.look_wait(res["job"], 0)
+        self.assertIn(os.path.realpath(a), out["verdict"], "named by the picture the caller sent, not the copy")
+        n = len(self.spawned)
+        again = caretaker.start_look({"run": "k1", "paths": [a], "question": "q"})
+        done = caretaker.look_wait(again["job"], 0)
+        self.assertTrue(done["done"])
+        self.assertIn("PASS", done["verdict"])
+        self.assertEqual(len(self.spawned), n, "no second agent for the same picture")
+
+    def test_a_run_gets_a_limited_number_of_checks(self):
+        # Checks that needed a look count; one answered from memory does not.
+        pics = [self.big_picture("n%d.png" % i) for i in range(caretaker.LOOK_MAX_PER_RUN + 2)]
         with patch.object(caretaker, "_look_judge_ready", return_value=True), \
              patch.object(caretaker, "_look_one", return_value=("PASS", "")):
-            for _ in range(caretaker.LOOK_MAX_PER_RUN):
-                caretaker.start_look({"run": "loopy", "paths": [a], "question": "q"})
+            for p in pics[:caretaker.LOOK_MAX_PER_RUN]:
+                caretaker.start_look({"run": "loopy", "paths": [p], "question": "q"})
+            caretaker.start_look({"run": "loopy", "paths": [pics[0]], "question": "q"})   # from memory: free
             with self.assertRaises(ValueError):
-                caretaker.start_look({"run": "loopy", "paths": [a], "question": "q"})
-            caretaker.start_look({"run": "another", "paths": [a], "question": "q"})
+                caretaker.start_look({"run": "loopy", "paths": [pics[-1]], "question": "q"})
+            caretaker.start_look({"run": "another", "paths": [pics[-1]], "question": "q"})
 
     def test_no_more_than_a_few_pictures_ever_reach_an_agent(self):
         paths = [self.big_picture("p%d.png" % i, (900, 600)) for i in range(caretaker.LOOK_AGENT_MAX + 3)]

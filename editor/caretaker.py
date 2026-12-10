@@ -920,25 +920,87 @@ def _spawn_worker(key: str, why: str = "start") -> str:
 
 # The image checker. Looking at a picture is the most expensive thing the
 # Caretaker does (every picture an agent opens stays in its context and breaks
-# the prompt cache), so the daemon does it in this order:
+# the prompt cache), so a picture is looked at ONCE and the daemon works in
+# this order:
+#   0. a picture (or video) already checked and unchanged since is answered
+#      from the stored verdict (<caretaker>/looks.json, whatever the question
+#      and across restarts); only `force` looks again;
 #   1. every picture is shrunk to LOOK_EDGE px on its long edge (a copy);
 #   2. the typed image judge (Clef or any set-up judge) answers two yes/no
-#      questions per picture, one small call each; an unchanged picture asked
-#      the same question again is answered from the cache, not looked at again;
-#   3. only the pictures the judge could not decide go to the visual-verifier,
-#      at most LOOK_AGENT_MAX per check, each to be opened exactly once.
-# A run may start LOOK_MAX_PER_RUN checks, so a draft cannot loop on its own
-# pictures. Runs on every runtime: the Caretaker is told to use it on all.
+#      questions per picture, one small call each. A video (its file, or its
+#      .poster.jpg beside it) is checked across LOOK_FRAMES frames spread over
+#      the clip: no frame may show chrome, a pop-up, garbled text, a logo or a
+#      watermark, the effect must show in most frames, and the frames must
+#      differ (code measures that, a still clip fails);
+#   3. only what the judge could not decide goes to the visual-verifier, at
+#      most LOOK_AGENT_MAX per check, each opened exactly once (a video as one
+#      contact sheet of its frames).
+# A run may start LOOK_MAX_PER_RUN checks that needed a look. Runs on every
+# runtime: the Caretaker is told to use it on all.
 LOOK_MAX = 24
 LOOK_WAIT_S = 55
 LOOK_EDGE = 720
 LOOK_AGENT_MAX = 8
 LOOK_MAX_PER_RUN = 4
 LOOK_PARALLEL = 4
-_LOOKS: dict = {}        # job id -> {"at", "judging", "lines", "runId", "tmp", "order"}
-_LOOK_CACHE: dict = {}   # (path, mtime_ns, size, question) -> "PASS" | "FAIL: ..."
+LOOK_FRAMES = 4
+LOOK_MOVE_MIN = 1.5      # mean grey difference (0-255) between two frames that counts as movement
+LOOK_STORE_MAX = 5000
+_VIDEO_EXT = (".mp4", ".webm", ".mov", ".m4v")
+_LOOKS: dict = {}        # job id -> {"at", "judging", "lines", "runId", "tmp", "order", "pairs"}
 _LOOK_RUNS: dict = {}    # run key -> checks started
-_LOOK_CLEAN = ("The picture has no garbled or unreadable text, no brand logo and no watermark.")
+_LOOK_CLEAN = ("The picture has no garbled or unreadable text, no brand logo and no watermark, and no "
+               "website header, pop-up, cookie banner or verification box.")
+
+
+def _look_store_path() -> str:
+    return os.path.join(_root(), "looks.json")
+
+
+def _look_store() -> dict:
+    try:
+        with open(_look_store_path(), "r", encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _look_key(rp: str) -> str:
+    """A picture or video as it is now: its path, change time and size."""
+    st = os.stat(rp)
+    return "%s|%d|%d" % (rp, st.st_mtime_ns, st.st_size)
+
+
+def _look_remember(entries: dict) -> None:
+    if not entries:
+        return
+    with _LOCK:
+        d = _look_store()
+        d.update(entries)
+        while len(d) > LOOK_STORE_MAX:
+            d.pop(next(iter(d)))
+        try:
+            os.makedirs(_root(), exist_ok=True)
+            tmp = _look_store_path() + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(d, f)
+            os.replace(tmp, _look_store_path())
+        except OSError:
+            pass
+
+
+def _look_video_of(rp: str):
+    """The video a path stands for: itself, or the clip beside its .poster.jpg."""
+    low = rp.lower()
+    if low.endswith(_VIDEO_EXT):
+        return rp
+    if low.endswith(_media.POSTER):
+        base = rp[:-len(_media.POSTER)]
+        for ext in _VIDEO_EXT:
+            if os.path.isfile(base + ext):
+                return base + ext
+    return None
 
 
 def _look_copy(src: str, tmp: str, n: int) -> str:
@@ -959,6 +1021,65 @@ def _look_copy(src: str, tmp: str, n: int) -> str:
         return src
 
 
+def _look_frames(video: str, tmp: str, n: int = LOOK_FRAMES) -> list:
+    """n frame files spread over the clip (ffmpeg), [] when it cannot be read."""
+    ff = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
+    fp = shutil.which("ffprobe") or "/opt/homebrew/bin/ffprobe"
+    try:
+        out = subprocess.run([fp, "-v", "error", "-show_entries", "format=duration", "-of",
+                              "default=nw=1:nk=1", video], capture_output=True, text=True, timeout=20).stdout
+        dur = float((out or "0").strip() or 0)
+    except Exception:
+        dur = 0.0
+    times = [dur * (i + 0.5) / n for i in range(n)] if dur > 0 else [0.0]
+    base = re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(video))[:40]
+    frames = []
+    for i, t in enumerate(times):
+        dest = os.path.join(tmp, "f%d-%s.jpg" % (i + 1, base))
+        try:
+            subprocess.run([ff, "-loglevel", "error", "-y", "-ss", "%.2f" % t, "-i", video, "-frames:v", "1",
+                            "-vf", "scale='min(%d,iw)':-2" % LOOK_EDGE, "-q:v", "4", dest],
+                           capture_output=True, timeout=40)
+        except Exception:
+            continue
+        if os.path.isfile(dest) and os.path.getsize(dest) > 0:
+            frames.append(dest)
+    return frames
+
+
+def _look_moves(frames: list) -> bool:
+    """True when two of the frames differ: code measures movement, the judge cannot."""
+    try:
+        from PIL import Image, ImageChops, ImageStat
+        grey = [Image.open(f).convert("L").resize((64, 64)) for f in frames]
+        return any(ImageStat.Stat(ImageChops.difference(a, b)).mean[0] >= LOOK_MOVE_MIN
+                   for a, b in zip(grey, grey[1:]))
+    except Exception:
+        return True      # cannot measure: do not call a clip still
+
+
+def _look_sheet(frames: list, tmp: str, name: str) -> str:
+    """One contact sheet of a clip's frames (left to right, top to bottom)."""
+    try:
+        from PIL import Image
+        cell = LOOK_EDGE // 2
+        imgs = []
+        for f in frames:
+            im = Image.open(f).convert("RGB")
+            k = cell / float(im.width)
+            imgs.append(im.resize((cell, max(1, int(im.height * k)))))
+        rows = (len(imgs) + 1) // 2
+        rh = max(i.height for i in imgs)
+        sheet = Image.new("RGB", (cell * 2, rh * rows), (16, 16, 24))
+        for i, im in enumerate(imgs):
+            sheet.paste(im, ((i % 2) * cell, (i // 2) * rh))
+        out = os.path.join(tmp, "sheet-%s.jpg" % re.sub(r"[^A-Za-z0-9._-]", "_", name)[:50])
+        sheet.save(out, "JPEG", quality=80)
+        return out
+    except Exception:
+        return frames[0]
+
+
 def _look_judge_ready() -> bool:
     """True when a typed image judge is set up and switched on."""
     try:
@@ -969,9 +1090,9 @@ def _look_judge_ready() -> bool:
         return False
 
 
-def _look_one(copy: str, question: str):
-    """(verdict, why): ('PASS'|'FAIL'|None, text) from the typed image judge for
-    one picture. None when the judge could not decide or could not answer."""
+def _look_answers(copy: str, question: str) -> dict:
+    """{"shows": True|False|None, "clean": ...} from the typed image judge for
+    one picture; None is "could not decide" (or no answer)."""
     tj = S.typed_judge
     qs = {"shows": {"type": "noul", "instructions": "The picture shows what this says: " + question[:600]},
           "clean": {"type": "noul", "instructions": _LOOK_CLEAN}}
@@ -979,66 +1100,113 @@ def _look_one(copy: str, question: str):
         res = tj.judge({"check": "caretaker sample picture"}, qs, tier="image", images=[copy],
                        kind="caretaker_image", resolve_key=S._resolve_provider_key,
                        timeout=30, max_retries=1, image_roots=[os.path.dirname(copy)])
-    except Exception as e:
-        return None, "judge unavailable: %s" % str(e)[:80]
+    except Exception:
+        return {"shows": None, "clean": None}
     th = tj.thresholds("caretaker_image", res.get("provider"))
-    bad, unsure = [], False
-    for qid, label in (("shows", "does not show what it should"), ("clean", "garbled text, logo or watermark")):
+    out = {}
+    for qid in ("shows", "clean"):
         v = tj.noul_verdict((res.get("answers") or {}).get(qid), th)
-        if v["pass"] is None or v["band"] == "escalate":
-            unsure = True
-        elif not v["pass"]:
-            bad.append(label)
+        out[qid] = None if (v["pass"] is None or v["band"] == "escalate") else bool(v["pass"])
+    return out
+
+
+_LOOK_BAD = {"shows": "does not show what it should", "clean": "garbled text, logo, watermark or site chrome"}
+
+
+def _look_one(copy: str, question: str):
+    """(verdict, why): ('PASS'|'FAIL'|None, text) for one picture. None when the
+    judge could not decide or could not answer."""
+    a = _look_answers(copy, question)
+    bad = [_LOOK_BAD[k] for k in ("shows", "clean") if a.get(k) is False]
     if bad:
         return "FAIL", "; ".join(bad)
-    return (None, "the judge was not sure") if unsure else ("PASS", "")
+    return (None, "the judge was not sure") if None in a.values() else ("PASS", "")
 
 
-def _look_agent(job: dict, pairs: list, question: str, run: str) -> None:
-    """Hand the pictures the judge could not decide, as [(original, copy)], to
-    the visual-verifier: at most LOOK_AGENT_MAX of them."""
+def _look_video(frames: list, question: str):
+    """(verdict, why) for one clip from its frames: any frame with chrome or
+    garbage fails it, the effect must show in most frames, and the frames must
+    differ."""
+    if not frames:
+        return None, "no frames could be read"
+    answers = [_look_answers(f, question) for f in frames]
+    for i, a in enumerate(answers):
+        if a.get("clean") is False:
+            return "FAIL", "frame %d has %s" % (i + 1, _LOOK_BAD["clean"])
+    seen = [a["shows"] for a in answers if a.get("shows") is not None]
+    if len(seen) < len(answers) or any(a.get("clean") is None for a in answers):
+        return None, "the judge was not sure"
+    if sum(1 for s in seen if s) * 2 < len(seen):
+        return "FAIL", "the effect is not visible in most frames"
+    if len(frames) > 1 and not _look_moves(frames):
+        return "FAIL", "no movement across %d frames" % len(frames)
+    return "PASS", ""
+
+
+def _look_agent(job: dict, pairs: list, question: str, run: str, sheets: set) -> None:
+    """Hand what the judge could not decide, as [(original, file)], to the
+    visual-verifier: at most LOOK_AGENT_MAX of them."""
     for orig, _c in pairs[LOOK_AGENT_MAX:]:
         job["lines"][orig] = "UNCHECKED: too many to look at in one check; decide from its name or drop it"
-    copies = [c for _o, c in pairs[:LOOK_AGENT_MAX]]
-    if not copies:
+    pairs = pairs[:LOOK_AGENT_MAX]
+    if not pairs:
         return
+    job["pairs"] = pairs
+    copies = [c for _o, c in pairs]
+    sheet_note = ""
+    if any(c in sheets for c in copies):
+        sheet_note = ("A picture named sheet-* is a contact sheet of 4 frames spread over one video (left to "
+                      "right, top to bottom): judge that the effect is clearly visible and moving across them "
+                      "and that NO frame shows a site header, pop-up, cookie banner, verification box or "
+                      "watermark. ")
     brief = ("Check these pictures for the Caretaker. Open each one EXACTLY ONCE, in the order listed, and "
-             "judge it with your own eyes (a video's still is its .poster.jpg). Never open a picture twice, "
-             "never resize, copy or tile them, and answer straight after the last one. Answer in text only, "
-             "one line per picture: its path, PASS or FAIL, and why in a few words. Never use em or en "
-             "dashes.\n\nWhat each must show: %s\n\nPictures:\n%s\n" % (question, "\n".join(copies)))
+             "judge it with your own eyes. Never open a picture twice, never resize, copy or tile them, and "
+             "answer straight after the last one. %sAnswer in text only, one line per picture: its path, PASS "
+             "or FAIL, and why in a few words. Never use em or en dashes.\n\nWhat each must show: %s\n\n"
+             "Pictures:\n%s\n" % (sheet_note, question, "\n".join(copies)))
     run_id, _st = _spawn_agent(_agent_spec("visual-verifier"), brief,
                                "Image check%s" % (", run %s" % run if run else ""), worker=False)
     job["runId"] = run_id
 
 
-def _look_job(jid: str, order: list, copies: dict, question: str, run: str, judged: bool) -> None:
-    """Background half of one check: judge every picture, then the agent for the rest."""
+def _look_job(jid: str, order: list, prep: dict, question: str, run: str, judged: bool) -> None:
+    """Background half of one check: judge every picture, then the agent for the rest.
+    prep[orig] = {"copy": file the agent would open, "frames": [..] or None}."""
     job = _LOOKS[jid]
     try:
-        todo = []
+        todo, sheets = [], set()
         if judged:
             from concurrent.futures import ThreadPoolExecutor
+
             def one(orig):
-                st = os.stat(orig)
-                key = (orig, st.st_mtime_ns, st.st_size, question)
-                hit = _LOOK_CACHE.get(key)
-                if hit:
-                    return orig, hit, key
-                verdict, why = _look_one(copies[orig], question)
-                line = None if verdict is None else (verdict if verdict == "PASS" else "FAIL: " + why)
-                return orig, line, key
+                p = prep[orig]
+                if p.get("frames") is not None:
+                    return orig, _look_video(p["frames"], question)
+                return orig, _look_one(p["copy"], question)
             with ThreadPoolExecutor(max_workers=LOOK_PARALLEL) as ex:
-                for orig, line, key in ex.map(one, order):
-                    if line:
-                        _LOOK_CACHE[key] = line
-                        job["lines"][orig] = line
-                    else:
-                        todo.append(orig)
+                results = list(ex.map(one, order))
         else:
-            todo = list(order)
+            results = [(o, (None, "")) for o in order]
+        keep = {}
+        for orig, (verdict, why) in results:
+            if verdict is None:
+                todo.append(orig)
+                continue
+            line = verdict if verdict == "PASS" else "FAIL: " + why
+            job["lines"][orig] = line
+            keep[prep[orig]["key"]] = line
+        _look_remember(keep)
         if todo:
-            _look_agent(job, [(o, copies[o]) for o in todo], question, run)
+            pairs = []
+            for o in todo:
+                p = prep[o]
+                if p.get("frames"):
+                    sheet = _look_sheet(p["frames"], job["tmp"], os.path.basename(o))
+                    sheets.add(sheet)
+                    pairs.append((o, sheet))
+                else:
+                    pairs.append((o, p["copy"]))
+            _look_agent(job, pairs, question, run, sheets)
     except Exception as e:
         for o in order:
             job["lines"].setdefault(o, "UNCHECKED: the image check failed (%s)" % str(e)[:80])
@@ -1062,25 +1230,55 @@ def start_look(body: dict) -> dict:
             real.append(rp)
     question = _undash(str(body.get("question") or "Does each picture show what its caption says?"))[:2000]
     run = str(body.get("run") or "")[:80]
-    if run:
-        _LOOK_RUNS[run] = _LOOK_RUNS.get(run, 0) + 1
-        if _LOOK_RUNS[run] > LOOK_MAX_PER_RUN:
-            raise ValueError("this run has had %d image checks already: decide with the verdicts you "
-                             "have, or drop what you cannot tell" % LOOK_MAX_PER_RUN)
-    tmp = tempfile.mkdtemp(prefix="woven-caretaker-look-")
-    copies = {rp: _look_copy(rp, tmp, i) for i, rp in enumerate(real)}
+    force = bool(body.get("force"))
+    # What was checked before and has not changed is not looked at again.
+    store = {} if force else _look_store()
+    lines, need, keys = {}, [], {}
+    for rp in real:
+        video = _look_video_of(rp)
+        try:
+            keys[rp] = _look_key(video or rp)
+        except OSError:
+            keys[rp] = rp
+        if keys[rp] in store:
+            lines[rp] = store[keys[rp]]
+        else:
+            need.append(rp)
     jid = uuid.uuid4().hex[:12]
     for k in [k for k, v in _LOOKS.items() if time.time() - v["at"] > 3600]:
         shutil.rmtree((_LOOKS.pop(k, None) or {}).get("tmp") or "", ignore_errors=True)
-    _LOOKS[jid] = {"at": time.time(), "judging": True, "lines": {}, "tmp": tmp, "order": real}
+    tmp = tempfile.mkdtemp(prefix="woven-caretaker-look-")
+    _LOOKS[jid] = {"at": time.time(), "judging": bool(need), "lines": lines, "tmp": tmp, "order": real}
+    nxt = {"ok": True, "job": jid, "done": False,
+           "next": "GET /__caretaker/look?job=%s&wait=50 until done is true" % jid}
+    if not need:
+        return nxt          # all answered from before: no look, no count against the run
+    if run:
+        _LOOK_RUNS[run] = _LOOK_RUNS.get(run, 0) + 1
+        if _LOOK_RUNS[run] > LOOK_MAX_PER_RUN:
+            _LOOKS.pop(jid, None)
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise ValueError("this run has had %d image checks already: decide with the verdicts you "
+                             "have, or drop what you cannot tell" % LOOK_MAX_PER_RUN)
+    prep = {}
+    for i, rp in enumerate(need):
+        video = _look_video_of(rp)
+        frames = _look_frames(video, tmp) if video else None
+        if video and not frames:
+            frames = None   # the clip cannot be read: judge its still like a picture
+        prep[rp] = {"copy": _look_copy(rp, tmp, i), "frames": frames, "key": keys[rp]}
     judged = _look_judge_ready()
     if judged:
-        threading.Thread(target=_look_job, args=(jid, real, copies, question, run, True),
+        threading.Thread(target=_look_job, args=(jid, need, prep, question, run, True),
                          daemon=True, name="caretaker-look-%s" % jid).start()
     else:
-        _look_job(jid, real, copies, question, run, False)   # no judge: the agent, at once
-    return {"ok": True, "job": jid, "done": False,
-            "next": "GET /__caretaker/look?job=%s&wait=50 until done is true" % jid}
+        _look_job(jid, need, prep, question, run, False)   # no judge: the agent, at once
+    return nxt
+
+
+def _look_lines(job: dict) -> list:
+    got = job.get("lines") or {}
+    return ["%s: %s" % (o, got[o]) for o in job.get("order", []) if o in got]
 
 
 def look_wait(jid: str, wait: float) -> dict:
@@ -1094,12 +1292,10 @@ def look_wait(jid: str, wait: float) -> dict:
         if time.time() >= deadline:
             return again
         time.sleep(0.5)
-    got = job.get("lines") or {}
-    lines = ["%s: %s" % (o, got[o]) for o in job.get("order", []) if o in got]
     run_id = job.get("runId")
     if not run_id:
         shutil.rmtree(job.get("tmp") or "", ignore_errors=True)
-        return {"ok": True, "done": True, "failed": False, "verdict": "\n".join(lines)}
+        return {"ok": True, "done": True, "failed": False, "verdict": "\n".join(_look_lines(job))}
     while True:
         with S.RUNS_LOCK:
             st = S.RUNS.get(run_id)
@@ -1114,6 +1310,23 @@ def look_wait(jid: str, wait: float) -> dict:
             st.proc.stdin.close()      # one turn: let a claude checker exit
     except Exception:
         pass
+    # What the agent saw were copies: name them by the picture the caller sent,
+    # and keep each verdict so that picture is never looked at again.
+    keep = {}
+    out_lines = []
+    for ln in (report or "").splitlines():
+        for orig, copy in job.get("pairs") or []:
+            if os.path.basename(copy) in ln or copy in ln:
+                ln = ln.replace(copy, orig).replace(os.path.basename(copy), os.path.basename(orig))
+                if not failed and re.search(r"\b(PASS|FAIL)\b", ln):
+                    try:
+                        keep[_look_key(_look_video_of(orig) or orig)] = re.search(r"\b(PASS|FAIL)\b.*", ln).group(0)
+                    except OSError:
+                        pass
+                break
+        out_lines.append(ln)
+    _look_remember(keep)
+    report = "\n".join(out_lines)
     if failed and report and report != failed:
         verdict = "%s\n(The image checker's turn then failed: %s)" % (report, failed)
     elif failed:
@@ -1121,8 +1334,9 @@ def look_wait(jid: str, wait: float) -> dict:
     else:
         verdict = report or "The image checker returned nothing: check again once, or say the pictures could not be checked."
     shutil.rmtree(job.get("tmp") or "", ignore_errors=True)
-    if lines:
-        verdict = "\n".join(lines) + "\n" + verdict
+    mine = _look_lines(job)
+    if mine:
+        verdict = "\n".join(mine) + "\n" + verdict
     return {"ok": True, "done": True, "failed": bool(failed or not report), "verdict": verdict}
 
 
@@ -4371,8 +4585,11 @@ _IMAGES_ARGV = (
     "'content-type: application/json' -d '{\"run\": \"<run key>\", \"paths\": [\"<absolute path>\", ...], "
     "\"question\": \"<what each picture must show>\"}'`, then `curl -sS \"%s/__caretaker/look?job=<job>&wait=50\"` "
     "until `done` is true and use its `verdict`. Send every picture of a draft in ONE check, never one by one, "
-    "and never again for pictures you already have a verdict for: a run gets %d checks. A line that says "
-    "UNCHECKED means decide from the name or drop it.\n" % (URL, URL, LOOK_MAX_PER_RUN))
+    "and never again for pictures you already have a verdict for: a picture or video that was checked and has "
+    "not changed is answered from its stored verdict, never looked at twice (add `\"force\": true` only after "
+    "the file itself was redrawn). A video, or the .poster.jpg beside it, is checked across 4 frames of the "
+    "clip. A run gets %d checks that need a look. A line that says UNCHECKED means decide from the name or "
+    "drop it.\n" % (URL, URL, LOOK_MAX_PER_RUN))
 _IMAGES_CLAUDE = _IMAGES_ARGV
 
 

@@ -283,17 +283,27 @@ opens on Projects instead.
 - **Image checks** (every runtime, `caretaker.start_look`): what a picture
   costs a model is its pixel count and, once an agent opens it, every later
   call rewrites it into the cache, so the Caretaker never looks at pictures
-  itself and never starts a subagent for them. It posts `POST
-  /__caretaker/look {run, paths, question}` (then `GET
-  /__caretaker/look?job=&wait=50` until `done`). The daemon shrinks each
-  picture to 720 px on the long edge (a copy), asks the typed image judge two
-  yes/no questions per picture (does it show what the question says; no
-  garbled text, logo or watermark), and answers PASS or FAIL itself. An
-  unchanged picture asked the same question again is answered from memory.
-  Only the pictures the judge could not decide (or all, when no image judge is
-  set up or typed visual judgment is off) go to the visual-verifier, at most 8
-  per check, each to be opened exactly once; the rest read UNCHECKED. A run
-  may start 4 checks; the fifth is refused.
+  itself and never starts a subagent for them, and a picture is looked at
+  ONCE. It posts `POST /__caretaker/look {run, paths, question}` (then `GET
+  /__caretaker/look?job=&wait=50` until `done`).
+  - **Memory:** a picture or video that was checked and has not changed (path,
+    change time, size) is answered from its stored verdict in
+    `.caretaker/looks.json`, whatever the question and across restarts. Only
+    `"force": true` looks again. A check answered wholly from memory does not
+    count against the run.
+  - **Pictures:** the daemon shrinks each to 720 px on the long edge (a copy)
+    and asks the typed image judge two yes/no questions (does it show what the
+    question says; no garbled text, logo, watermark or site chrome).
+  - **Videos:** a video, or the `.poster.jpg` beside it, is checked across 4
+    frames spread over the clip: no frame may show chrome, a pop-up or
+    garbage, the effect must show in most frames, and code measures that the
+    frames differ (a still clip fails).
+  - **Agent fallback:** only what the judge could not decide (or all of it
+    when no image judge is set up or typed visual judgment is off) goes to the
+    visual-verifier: at most 8 per check, each opened exactly once, a video as
+    one contact sheet of its frames; the rest read UNCHECKED. Its verdicts are
+    stored too, named by the picture the caller sent. A run may start 4 checks
+    that needed a look.
 - **Failed runs**: a worker's turn is judged by its result frame, not its
   label (a CLI that cannot sign in closes the turn as done with `is_error`
   and the error as its only text), an error result, or a process that exits
