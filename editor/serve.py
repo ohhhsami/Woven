@@ -18302,6 +18302,8 @@ def _normalize_chat_guards(raw) -> dict:
             out[k] = v if isinstance(v, bool) else None
         v = raw.get("dsScope") if isinstance(raw, dict) else None
         out["dsScope"] = v if v in ("auto", "changes", "pages", "prototype") else "auto"
+        v = raw.get("visualMode") if isinstance(raw, dict) else None
+        out["visualMode"] = v if v in ("full", "quick") else "full"
         return out
 
 

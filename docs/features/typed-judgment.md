@@ -47,6 +47,15 @@ Settings, Context and cost, Typed judgment:
 
 Keys live in `COMPACT_DEFAULTS` and both compact save whitelists in `editor/serve.py`, validated by `typed_judge.valid_setting`. Provider keys and extra fields (Cloudflare account ID, Local Clef endpoint) are rows under Model Config, API keys. A row's Test sends one text noul; on an image-capable judge it also sends a solid red and a solid blue PNG with "The image is mostly red" and passes only when red is high and blue is low, writing `<provider>.imagesVerified` to media-config. The row then shows "Reads images", "Text only" or "Not checked".
 
+## Visual verification look mode
+
+The Visual verification row of the Checks menu (and Settings > Preferences) has a **Look** choice saved as the thread guard `visualMode`:
+
+- **Full** (default): the end-of-turn checks dispatch `visual-qa` and the `visual-verifier` look-loop subagent.
+- **Quick**: the checks dispatch `visual-qa` alone, and the image judge scores each changed screen inside it. The verifier runs only when the user asks the agent to look, or when the `VISUAL-QA` verdict says a screen could not be judged. The agent still never screenshots or reads an image itself.
+
+Quick applies only while an image judge answers for the thread (the thread's own judgment switch, else `typedJudgeVisual`, with a judge set up). Otherwise the thread runs as Full and the menu offers no Quick, so the saved choice is safe to keep. Code: `VISUAL_MODES` and `end_checks_block(visual_quick=...)` in `editor/kinds/capabilities.py`, `VisualModeChoice` in `editor/app.js`, tests in `editor/tests/test_visual_mode.py`. The Caretaker's image checks do not use this setting.
+
 ## Endpoints
 
 - `POST /__judge` body `{state, questions, kind?, tier?, images?: [{path}|{node}], provider?}` returns 200 `{ok, answers, thresholds, provider, model, tier}`, 503 `{reason: off|no-key|no-image-judge, hint}`, or 400 for shape or limit errors.

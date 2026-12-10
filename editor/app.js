@@ -12846,13 +12846,34 @@ function dsScopeShown(g, textJudge) {
 function dsScopeLabel(v) {
   return (DS_SCOPE_OPTIONS.find(o => o.value === v) || DS_SCOPE_OPTIONS[0]).label;
 }
+/* The visual check's LOOK MODE (kinds/capabilities.py VISUAL_MODES): Full runs
+   the look-loop subagent beside the screenshot QA; Quick runs the screenshot QA
+   alone, scored by the image judge. Quick needs an image judge answering for
+   the chat (`imageJudge`, its name), so without one it is shown and run as
+   Full while "quick" stays saved for when a judge is back. */
+const VISUAL_MODE_OPTIONS = [
+  { value: "full",  label: "Full",  hint: () => "A subagent looks at the screens, beside the screenshot QA. Most thorough, costs the most." },
+  { value: "quick", label: "Quick", hint: who => `${who} scores each changed screen in the screenshot QA, with no look-loop. A subagent looks only if asked or if a screen can't be judged.` },
+];
+const VISUAL_MODE_DEFAULT = "full";
+function visualModeOf(g) {
+  const v = (g || {}).visualMode;
+  return VISUAL_MODE_OPTIONS.some(o => o.value === v) ? v : VISUAL_MODE_DEFAULT;
+}
+function visualModeShown(g, imageJudge) {
+  const v = visualModeOf(g);
+  return v === "quick" && !imageJudge ? "full" : v;
+}
+function visualModeLabel(v) {
+  return (VISUAL_MODE_OPTIONS.find(o => o.value === v) || VISUAL_MODE_OPTIONS[0]).label;
+}
 // The spawn defaults, mirroring kinds/capabilities.py GUARD_DEFAULTS: not all
 // guards default the same way (the two always-on gates catch silent, expensive
 // failures; requirement QA is opt-in because most threads have no requirement
 // document to check against). Also what a thread runs with when its spawn event
 // carries no `guards` at all - spawned before the flags shipped, or by a caller
 // that passes none, which is exactly what the daemon defaults such a spawn to.
-const GUARD_SPAWN_DEFAULTS = { ...Object.fromEntries(CHAT_SPAWN_FLAGS.map(o => [o.key, !!o.def])), dsScope: DS_SCOPE_DEFAULT };
+const GUARD_SPAWN_DEFAULTS = { ...Object.fromEntries(CHAT_SPAWN_FLAGS.map(o => [o.key, !!o.def])), dsScope: DS_SCOPE_DEFAULT, visualMode: VISUAL_MODE_DEFAULT };
 /* TYPED JUDGMENT, per thread. Settings > Context and cost holds two global
    switches (typed judgment for text checks, for visual checks), and every new
    chat follows them. These two toggles, at the top of the checks menu, let ONE
@@ -12989,10 +13010,11 @@ function loadChatGuards() {
     out[o.key] = (raw && typeof raw === "object" && o.key in raw) ? !!raw[o.key] : !!o.def;
   }
   out.dsScope = dsScopeOf(raw);
+  out.visualMode = visualModeOf(raw);
   return out;
 }
 function saveChatGuards(next) {
-  const persist = { dsScope: dsScopeOf(next) };
+  const persist = { dsScope: dsScopeOf(next), visualMode: visualModeOf(next) };
   for (const o of CHAT_SPAWN_FLAGS) persist[o.key] = !!next[o.key];
   saveSettings({ chatGuards: persist });
   // Two surfaces edit this: the composer dropdown and Settings > Preferences.
@@ -13005,6 +13027,7 @@ function sameChatGuards(a, b, judgeDefaults) {
   if (!a || !b) return false;
   return CHAT_SPAWN_FLAGS.every(o => !!a[o.key] === !!b[o.key])
     && dsScopeOf(a) === dsScopeOf(b)
+    && visualModeOf(a) === visualModeOf(b)
     && CHAT_JUDGE_OPTIONS.every(o => chatJudgeOn(a, o.key, judgeDefaults) === chatJudgeOn(b, o.key, judgeDefaults));
 }
 // Human-readable diff for the staged-change note: only the flags that
@@ -13017,9 +13040,11 @@ function chatGuardsDiffLabel(from, to, judgeDefaults) {
   const judged = CHAT_JUDGE_OPTIONS.filter(o =>
     chatJudgeOn(from, o.key, judgeDefaults) !== chatJudgeOn(to, o.key, judgeDefaults));
   const scope = dsScopeOf(from) !== dsScopeOf(to) ? [`DS lint scope ${dsScopeLabel(dsScopeOf(to))}`] : [];
+  const look = visualModeOf(from) !== visualModeOf(to) ? [`visual verification ${visualModeLabel(visualModeOf(to)).toLowerCase()}`] : [];
   return [
     ...moved.map(o => `${o.label} ${to[o.key] ? "on" : "off"}`),
     ...scope,
+    ...look,
     ...judged.map(o => `typed judgment for ${o.label.toLowerCase()} ${chatJudgeOn(to, o.key, judgeDefaults) ? "on" : "off"}`),
   ].join(", ");
 }
@@ -13056,7 +13081,8 @@ function chatGuardsOnList(g) {
 }
 function chatGuardsStateLine(g) {
   return CHAT_GUARD_OPTIONS.map(o => `${o.label} ${(g || {})[o.key] ? "on" : "off"}`
-    + (o.key === "dsGuard" && (g || {})[o.key] ? ` (lint ${dsScopeLabel(dsScopeOf(g)).toLowerCase()})` : "")).join(", ");
+    + (o.key === "dsGuard" && (g || {})[o.key] ? ` (lint ${dsScopeLabel(dsScopeOf(g)).toLowerCase()})` : "")
+    + (o.key === "visual" && (g || {})[o.key] ? ` (${visualModeLabel(visualModeOf(g)).toLowerCase()})` : "")).join(", ");
 }
 
 /* The DS guard row's scope choice: a compact segmented row under it, in the
@@ -13084,6 +13110,34 @@ function DsScopeChoice({ value, textJudge, onPick }) {
         </div>
       </div>
       <span className="perm-item-hint">${cur.hint(textJudge)}</span>
+    </div>
+  `;
+}
+
+/* The Visual verification row's look mode: the same compact segmented row as
+   the DS scope, under it in the checks menu and in Settings > Preferences.
+   Quick is offered only while an image judge answers for the chat. */
+function VisualModeChoice({ value, imageJudge, onPick }) {
+  const shown = visualModeShown(value, imageJudge);
+  const opts = VISUAL_MODE_OPTIONS.filter(o => o.value !== "quick" || imageJudge);
+  const cur = VISUAL_MODE_OPTIONS.find(o => o.value === shown) || VISUAL_MODE_OPTIONS[0];
+  if (opts.length < 2) return null;
+  return html`
+    <div className="guards-scope">
+      <div className="guards-scope-row">
+        <span className="guards-scope-label">Look</span>
+        <div className="guards-scope-seg" role="radiogroup" aria-label="Visual verification mode">
+          ${opts.map(o => html`<button
+            key=${o.value}
+            type="button"
+            role="radio"
+            aria-checked=${shown === o.value ? "true" : "false"}
+            className=${"guards-scope-opt" + (shown === o.value ? " is-active" : "")}
+            onClick=${() => { if (o.value !== shown) onPick(o.value); }}
+          >${o.label}</button>`)}
+        </div>
+      </div>
+      <span className="perm-item-hint">${cur.hint(imageJudge)}</span>
     </div>
   `;
 }
@@ -13207,6 +13261,11 @@ function ChatGuardsPicker({ value, onChange, openUp, locked, running, pending, m
                 <span className="perm-item-hint">${chatGuardHint(opt, judgeNames)}</span>
               </span>
             </button>
+            ${opt.key === "visual" && value.visual && html`<${VisualModeChoice}
+              value=${value}
+              imageJudge=${judgeNames.image}
+              onPick=${v => onChange({ ...value, visualMode: v })}
+            />`}
             ${opt.key === "dsGuard" && value.dsGuard && html`<${DsScopeChoice}
               value=${value}
               textJudge=${judgeNames.text}
@@ -20407,6 +20466,7 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
         for (const o of CHAT_SPAWN_FLAGS) out[o.key] = (o.key in g) ? !!g[o.key] : !!o.def;
         for (const o of CHAT_JUDGE_OPTIONS) out[o.key] = typeof g[o.key] === "boolean" ? g[o.key] : null;
         out.dsScope = dsScopeOf(g);
+        out.visualMode = visualModeOf(g);
         return out;
       }
     }
@@ -20492,7 +20552,7 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
         if (typeof v === "boolean" && !(judgeDefaults && v === judgeDefaults[o.key])) pick[o.key] = v;
       }
       setJudgePick(pick);
-      const checks = { ...Object.fromEntries(CHAT_SPAWN_FLAGS.map(o => [o.key, !!next[o.key]])), dsScope: dsScopeOf(next) };
+      const checks = { ...Object.fromEntries(CHAT_SPAWN_FLAGS.map(o => [o.key, !!next[o.key]])), dsScope: dsScopeOf(next), visualMode: visualModeOf(next) };
       if (!sameChatGuards(checks, chatGuards)) changeChatGuards(checks);
       return;
     }
@@ -117841,6 +117901,10 @@ function WorkflowSendKeySection() {
     const next = { ...loadChatGuards(), dsScope: v };
     setGuards(next); saveChatGuards(next);
   };
+  const pickVisualMode = (v) => {
+    const next = { ...loadChatGuards(), visualMode: v };
+    setGuards(next); saveChatGuards(next);
+  };
   useEffect(() => {
     const on = () => setTheme(loadEditorTheme());
     window.addEventListener("th:editor-theme-changed", on);
@@ -118009,6 +118073,11 @@ function WorkflowSendKeySection() {
               <span className="settings-guard-hint">${chatGuardHint(opt, chatJudgeNames({}, judgeStatus))}</span>
             </span>
           </label>
+          ${opt.key === "visual" && guards.visual && html`<${VisualModeChoice}
+            value=${guards}
+            imageJudge=${chatJudgeNames({}, judgeStatus).image}
+            onPick=${pickVisualMode}
+          />`}
           ${opt.key === "dsGuard" && guards.dsGuard && html`<${DsScopeChoice}
             value=${guards}
             textJudge=${chatJudgeNames({}, judgeStatus).text}

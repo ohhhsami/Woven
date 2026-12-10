@@ -767,6 +767,16 @@ JUDGE_GUARD_TIERS = {"judgeText": "text", "judgeImage": "image"}
 DS_SCOPES = ("auto", "changes", "pages", "prototype")
 DS_SCOPE_DEFAULT = "auto"
 
+# How the visual check looks at a changed screen (`visualMode`, chosen under
+# the Visual verification row of the Checks menu). `full` is the look-loop
+# subagent (`visual-verifier`) beside the screenshot QA. `quick` is the
+# screenshot QA alone, scored by the image judge (Clef / Jev), which costs a
+# fraction of a model that reads screenshots; it only applies while an image
+# judge answers for the thread, and otherwise runs as `full`, so it is safe
+# to leave saved. Not a boolean flag: it rides beside `visual`, like dsScope.
+VISUAL_MODES = ("full", "quick")
+VISUAL_MODE_DEFAULT = "full"
+
 
 def normalize_guards(raw) -> dict:
     """Coerce whatever the client sent onto the known boolean flags.
@@ -785,6 +795,8 @@ def normalize_guards(raw) -> dict:
         out[k] = v if isinstance(v, bool) else None
     v = raw.get("dsScope") if isinstance(raw, dict) else None
     out["dsScope"] = v if v in DS_SCOPES else DS_SCOPE_DEFAULT
+    v = raw.get("visualMode") if isinstance(raw, dict) else None
+    out["visualMode"] = v if v in VISUAL_MODES else VISUAL_MODE_DEFAULT
     return out
 
 
@@ -837,11 +849,19 @@ The tooling stays available for when the user DOES ask to check something: `GET 
 # (ChecksCard in app.js, which also reads the status words loosely). The
 # verdict lines the blocks above say to relay land in it as points.
 def end_checks_block(slug: Optional[str] = None, ds_subagents: bool = False,
-                     visual: bool = True, req_qa: bool = False, impact_qa: bool = False) -> str:
+                     visual: bool = True, req_qa: bool = False, impact_qa: bool = False,
+                     visual_quick: Optional[str] = None) -> str:
+    """`visual_quick` is the name of the image judge when this thread's visual
+    check runs in quick mode (see VISUAL_MODES), else None: the screenshot QA
+    is then the whole visual check and the look-loop is left out."""
     rows = []
+    quick = bool(visual and visual_quick)
     if visual:
-        rows += ["  - `woven:visual-qa` - the screenshot QA. Its brief and how to act on its `VISUAL-QA` verdict: \"Verify your visual work\" above.",
-                 "  - `woven:visual-verifier` - the look-loop for what this change must show, with a self-contained brief (the block above; name the group anything new was added into)."]
+        rows.append("  - `woven:visual-qa` - the screenshot QA. Its brief and how to act on its `VISUAL-QA` verdict: \"Verify your visual work\" above.")
+        if quick:
+            rows.append("  - Visual verification is in QUICK mode for this thread: %s scores each changed screen inside `woven:visual-qa`, so that is the whole visual check and you do NOT dispatch `woven:visual-verifier` for it (this replaces the look-loop the blocks above describe). Dispatch the verifier only when the user asks you to look at something, or when the `VISUAL-QA` verdict says it could not judge a screen or state (it could not reach it, or the capture was unreadable); give it a self-contained brief for just that. You still never take a screenshot or Read an image yourself." % visual_quick)
+        else:
+            rows.append("  - `woven:visual-verifier` - the look-loop for what this change must show, with a self-contained brief (the block above; name the group anything new was added into).")
     if ds_subagents:
         rows.append("  - `woven:ds-compare`, plus the DS lint you run yourself in that same message - the design-system gate (DS GUARD above). `woven:ds-guardian` follows only when the lint line is not `errors=0 warns=0`.")
     if req_qa:
@@ -861,7 +881,7 @@ def end_checks_block(slug: Optional[str] = None, ds_subagents: bool = False,
     if req_qa:
         example.append("## Requirement QA: skipped\nThis thread names no requirement source.")
     if len(example) < 2 and visual:
-        example.append("## Visual verifier: pass\n- pass: The new column lines up with its header at both widths.")
+        example.append("## Visual %s: pass\n- pass: The new column lines up with its header at both widths." % ("QA" if quick else "verifier"))
     text = """
 
 ### The checks before you say a changed screen is done (mandatory)
@@ -4090,8 +4110,12 @@ Rule of thumb: when in doubt, `curl $TH_DAEMON_URL/__capabilities` before saying
     # bound DS adds its two subagents.
     if _g["visual"]:
         _ds_subagents = bool(_ds_block) and not (_ds_bound and _ds_bound.get("kind") == "component")
+        # Quick mode needs an image judge answering for this thread; without
+        # one the saved choice runs as full, so nothing is ever left unchecked.
+        _quick_judge = (_tj_state.get("image") if (_g["visualMode"] == "quick" and isinstance(_tj_state, dict)) else None) or None
         _visual_block = VISUAL_DELEGATION_DISCIPLINE + end_checks_block(
-            prototype, _ds_subagents, req_qa=_g["reqQa"], impact_qa=_g["impactQa"])
+            prototype, _ds_subagents, req_qa=_g["reqQa"], impact_qa=_g["impactQa"],
+            visual_quick=_quick_judge)
     else:
         _visual_block += end_checks_block(prototype, visual=False, req_qa=_g["reqQa"], impact_qa=_g["impactQa"])
     # Accept the legacy cost-name aliases full/slim for the setup/leaf paths.
