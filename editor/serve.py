@@ -19683,28 +19683,56 @@ _CODEX_PRIVATE_ENTRY = re.compile(
     r"|(state|thread_history|goals|queue)_\d+\.sqlite.*)$")
 
 
+def _woven_codex_home():
+    # The Mac launcher replaces the installation on each update. Its runtime
+    # directory survives both the current symlink swap and old release pruning.
+    root = WOVEN_RUNTIME_DIR if os.environ.get("WOVEN_MACAPP") == "1" else INSTALL_ROOT
+    return os.path.join(root, ".codex-home")
+
+
+def _legacy_codex_homes():
+    if os.environ.get("WOVEN_MACAPP") == "1":
+        # Older Mac releases kept private sessions inside each release.
+        # Only consider the launcher's version folders, never other projects.
+        app = os.path.dirname(INSTALL_ROOT)
+        yield os.path.join(INSTALL_ROOT, ".codex-home")
+        for release in glob.glob(os.path.join(glob.escape(app), "v[0-9]*")):
+            if not os.path.islink(release):
+                yield os.path.join(release, ".codex-home")
+    yield os.path.expanduser("~/.codex")
+
+
 def _codex_adopt_session(session_id, home):
-    """Copy a thread's rollout from ~/.codex into Woven's codex home when the
-    home lacks it, so a thread started before the homes split still resumes.
-    Only for Woven's own home; True when the home holds the rollout after."""
+    """Recover just the requested rollout from an earlier Woven or Codex home.
+    Never import another user's history into a guest home."""
     if not home or not session_id or not re.match(r"^[0-9a-fA-F-]{8,64}$", str(session_id)):
         return False
     pattern = os.path.join("sessions", "*", "*", "*", "*%s.jsonl" % session_id)
     try:
-        if glob.glob(os.path.join(home, pattern)):
+        if glob.glob(os.path.join(glob.escape(home), pattern)):
             return True
-        if os.path.realpath(home) != os.path.realpath(os.path.join(INSTALL_ROOT, ".codex-home")):
+        if os.path.realpath(home) != os.path.realpath(_woven_codex_home()):
             return False
-        real_home = os.path.expanduser("~/.codex")
-        found = glob.glob(os.path.join(real_home, pattern))
+        found = [(old, path) for old in _legacy_codex_homes()
+                 for path in glob.glob(os.path.join(glob.escape(old), pattern))
+                 if os.path.isfile(path)]
         if not found:
             return False
-        src = found[0]
-        dst = os.path.join(home, os.path.relpath(src, real_home))
-        os.makedirs(os.path.dirname(dst), exist_ok=True)
-        shutil.copy2(src, dst)
-        return True
-    except Exception:
+        old, src = max(found, key=lambda entry: os.path.getmtime(entry[1]))
+        dst = os.path.join(home, os.path.relpath(src, old))
+        folder = os.path.dirname(dst)
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        # Publish a complete copy without overwriting a concurrent resume.
+        with tempfile.NamedTemporaryFile(dir=folder) as tmp:
+            with open(src, "rb") as source:
+                shutil.copyfileobj(source, tmp)
+            tmp.flush()
+            try:
+                os.link(tmp.name, dst)
+            except FileExistsError:
+                pass
+        return os.path.isfile(dst)
+    except OSError:
         return False
 
 
@@ -19720,7 +19748,8 @@ def _ensure_sanitised_codex_home():
     user skills like prototype-drawing leak in mixes vocabularies and
     breaks the source-agnostic pipeline guarantee.
 
-    Strategy: create `<INSTALL_ROOT>/.codex-home/` once at boot. Symlink
+    Strategy: create a private .codex-home in the Mac runtime directory
+    or the standalone installation. Symlink
     every entry from the user's real ~/.codex/ into it EXCEPT `skills/`
     and the thread storage. Codex reads auth.json / config.toml etc.
     through the symlinks (login persists) and keeps its threads in this
@@ -19741,9 +19770,9 @@ def _ensure_sanitised_codex_home():
         # User hasn't run codex yet; nothing to gate. Codex will pick its
         # own default ($HOME/.codex), which won't have skills either.
         return None
-    sanitised = os.path.join(INSTALL_ROOT, ".codex-home")
+    sanitised = _woven_codex_home()
     try:
-        os.makedirs(sanitised, exist_ok=True)
+        os.makedirs(sanitised, mode=0o700, exist_ok=True)
     except Exception:
         return None
     # Re-link any entries that have appeared in the user's real ~/.codex/
@@ -43753,21 +43782,30 @@ class H(http.server.SimpleHTTPRequestHandler):
                 spawn_args += _codex_mcp_spawn_args(visual_deny=_main_thread, project_root=state.project_root)
             # A recorded session already holds the preamble; a new one gets it
             # rebuilt like the transcript path below.
-            if state.session_id:
+            resume_id = state.session_id
+            while True:
                 prompt = send or text
-            else:
+                if not resume_id:
+                    try:
+                        prompt = _rebuild_resume_prompt(state, prompt)
+                    except ValueError as e:
+                        return self._reply(400, {"error": str(e)})
+                    except OSError as e:
+                        return self._reply(500, {"error": "could not restore planner spec: " + str(e)})
                 try:
-                    prompt = _rebuild_resume_prompt(state, send or text)
-                except ValueError as e:
-                    return self._reply(400, {"error": str(e)})
-                except OSError as e:
-                    return self._reply(500, {"error": "could not restore planner spec: " + str(e)})
-            try:
-                proc = _spawn_runtime_process(state.agent_id, [bin_path, *spawn_args, prompt],
-                    resume_id=state.session_id, driver_mode=frozen_mode, **rkw,
-                    cwd=state.project_root, env=env)
-            except Exception as error:
-                return self._reply(502, {"error": str(error)[:500]})
+                    proc = _spawn_runtime_process(state.agent_id, [bin_path, *spawn_args, prompt],
+                        resume_id=resume_id, driver_mode=frozen_mode, **rkw,
+                        cwd=state.project_root, env=env)
+                    break
+                except runtime_drivers.MissingCodexRollout as error:
+                    # Only thread/resume can raise this, before turn/start.
+                    # Rebuild once from the saved chat. Never retry an ambiguous send.
+                    if not resume_id:
+                        return self._reply(502, {"error": str(error)[:500]})
+                    resume_id = None
+                except Exception as error:
+                    return self._reply(502, {"error": str(error)[:500]})
+            state.session_id = resume_id
             state.proc, state.done, state.exit_code, state.turn_done, state.stop_reason = proc, False, None, False, None
             state.append("status", {"label": "resumed", "runtimeMode": frozen_mode, "resume": "session" if state.session_id else "handoff"})
             state.append("user_message", _user_echo(text, auto, queue_id, mode))

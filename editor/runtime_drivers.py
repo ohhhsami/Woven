@@ -109,6 +109,10 @@ class ProcessDriver:
         threading.Thread(target=work, daemon=True).start()
 
 
+class MissingCodexRollout(RuntimeError):
+    """Codex rejected thread/resume before a turn could be sent."""
+
+
 class CodexDriver(ProcessDriver):
     mode = "app-server"
     steerable = True
@@ -160,6 +164,11 @@ class CodexDriver(ProcessDriver):
             except queue.Empty:
                 raise TimeoutError(method + " timed out; delivery is unknown, no retry was sent")
             if "error" in value:
+                error = value["error"]
+                if (method == "thread/resume" and isinstance(error, dict)
+                        and error.get("code") == -32600
+                        and str(error.get("message", "")).lower().startswith("no rollout found for thread id")):
+                    raise MissingCodexRollout(str(error)[:600])
                 raise RuntimeError(str(value["error"])[:600])
             return value.get("result") or {}
         finally:
