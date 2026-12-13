@@ -363,7 +363,7 @@ class DriverReplayTests(unittest.TestCase):
     def codex(self):
         driver = drivers.CodexDriver.__new__(drivers.CodexDriver)
         drivers.ProcessDriver.__init__(driver)
-        driver.session_id, driver.model, driver.streamed = "root", "gpt-6-astra", set()
+        driver.session_id, driver.model = "root", "gpt-6-astra"
         driver.completed_turns = set()
         driver.emit = Mock()
         return driver
@@ -387,12 +387,14 @@ class DriverReplayTests(unittest.TestCase):
         driver.notification("turn/completed", {"threadId": "child", "turn": {"status": "completed"}})
         self.assertEqual(driver.emit.call_args.args[0]["jobId"], "child")
 
-    def test_codex_text_never_parsed_as_tools(self):
+    def test_codex_text_publishes_only_complete_messages(self):
         driver = self.codex()
-        driver.notification("item/agentMessage/delta", {"threadId": "root", "itemId": "m", "delta": "search\nexec\ncodex"})
-        self.assertEqual(driver.emit.call_args.args[0]["type"], "text_delta")
-        driver.notification("item/completed", {"threadId": "root", "item": {"type": "agentMessage", "id": "m", "text": "search\nexec\ncodex"}})
-        self.assertEqual(driver.emit.call_count, 1)
+        driver.notification("item/agentMessage/delta", {"threadId": "root", "itemId": "m", "delta": "search\n"})
+        driver.notification("item/agentMessage/delta", {"threadId": "root", "itemId": "m", "delta": "exec\n"})
+        driver.emit.assert_not_called()
+        message = "search\nexec\ncodex"
+        driver.notification("item/completed", {"threadId": "root", "item": {"type": "agentMessage", "id": "m", "text": message}})
+        driver.emit.assert_called_once_with({"type": "text_delta", "delta": message, "complete": True})
 
     def test_opencode_busy_is_queue_not_steer(self):
         driver = drivers.OpenCodeDriver.__new__(drivers.OpenCodeDriver)

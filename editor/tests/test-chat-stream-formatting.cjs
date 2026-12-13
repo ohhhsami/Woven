@@ -19,6 +19,17 @@ const live = buildBlocks([
 ]);
 assert.deepEqual(live.filter(b => b.kind === 'text' || b.kind === 'thinking').map(b => b.complete), [false, false]);
 
+const completeMessages = [
+  agent({ type: 'text_delta', delta: 'I’ll **check** this.', complete: true }),
+  agent({ type: 'text_delta', delta: 'The **result** is ready.', complete: true }),
+];
+const completeText = blocks => blocks.filter(b => b.kind === 'text').map(b => [b.text, b.complete]);
+assert.deepEqual(completeText(buildBlocks(completeMessages)), completeMessages.map(e => [e.data.delta, true]),
+  'complete messages format immediately without waiting for the turn to end');
+assert.deepEqual(completeText(buildBlocks([...completeMessages,
+  agent({ type: 'status', label: 'done', result: completeMessages[1].data.delta }),
+])), completeMessages.map(e => [e.data.delta, true]), 'the turn result does not duplicate completed text');
+
 const completedEvents = [
   { event: 'user_message', data: { text: 'go' } },
   agent({ type: 'text_delta', delta: 'A **finished** reply' }),

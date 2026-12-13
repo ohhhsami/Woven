@@ -117,7 +117,6 @@ class CodexDriver(ProcessDriver):
         super().__init__()
         self.model, self.cwd = model, cwd
         self.responses, self.response_lock, self.write_lock = {}, threading.Lock(), threading.Lock()
-        self.streamed = set()
         self.completed_turns = set()
         self.proc = subprocess.Popen([binary, "app-server", *config_args], cwd=cwd, env=env,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
@@ -252,9 +251,6 @@ class CodexDriver(ProcessDriver):
         elif method == "turn/plan/updated":
             # update_plan: the whole list every call (run_plan.py).
             self.emit(run_plan.event("codex", run_plan.from_codex(params.get("plan")), params.get("explanation")))
-        elif method == "item/agentMessage/delta":
-            self.streamed.add(params.get("itemId"))
-            self.emit({"type": "text_delta", "delta": params.get("delta", "")})
         elif method in ("item/reasoning/summaryTextDelta", "item/reasoning/textDelta"):
             self.emit({"type": "thinking_delta", "delta": params.get("delta", "")})
         elif method == "thread/tokenUsage/updated":
@@ -264,10 +260,10 @@ class CodexDriver(ProcessDriver):
         elif method in ("item/started", "item/completed"):
             completed = method == "item/completed"
             if kind == "agentMessage":
-                if completed and identity not in self.streamed:
-                    self.emit({"type": "text_delta", "delta": item.get("text", "")})
+                # Publish the full message in one event, ready for rich formatting.
                 if completed and item.get("text"):
                     self.last_message = item["text"]
+                    self.emit({"type": "text_delta", "delta": self.last_message, "complete": True})
                 return
             if kind in ("userMessage", "reasoning"):
                 return

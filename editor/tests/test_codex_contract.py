@@ -363,7 +363,7 @@ class CodexTurnResult(unittest.TestCase):
         import runtime_drivers
         d = runtime_drivers.CodexDriver.__new__(runtime_drivers.CodexDriver)
         runtime_drivers.ProcessDriver.__init__(d)
-        d.session_id, d.streamed, d.completed_turns = "t", set(), set()
+        d.session_id, d.completed_turns = "t", set()
         return d
 
     def statuses(self, d):

@@ -25363,10 +25363,9 @@ function buildBlocks(events) {
   const closeThinking = () => { if (openThinking) { blocks.push(openThinking); openThinking = null; } };
   const closeGrid     = () => { if (openGrid)     { blocks.push(openGrid);     openGrid = null; } };
   const closeAll      = () => { closeText(); closeThinking(); closeGrid(); };
-  // Rich formatting is a completion step, not a streaming renderer. Keep
-  // references to this turn's text blocks and release them only when the
-  // runtime emits a successful turn completion. Interrupted output remains
-  // visible as literal text, including any unfinished Markdown delimiters.
+  // Format complete messages immediately. Keep references to partial blocks
+  // so a successful turn completion can format them together. Interrupted
+  // partial output remains visible as literal text.
   let turnTextBlocks = [];
   let hasReply = false;
   const completeTurnText = () => {
@@ -25394,6 +25393,11 @@ function buildBlocks(events) {
       }
       if (d.type === "text_delta") {
         hasReply ||= !!d.delta;
+        if (d.complete === true) {
+          closeAll();
+          blocks.push({ kind: "text", text: d.delta || "", key: `t-${i}`, seq: ev.id, complete: true });
+          continue;
+        }
         closeThinking(); closeGrid();
         if (!openText) {
           openText = { kind: "text", text: "", key: `t-${i}`, seq: ev.id, complete: false };
