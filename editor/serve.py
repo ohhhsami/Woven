@@ -48,10 +48,12 @@ import context_policy
 import chat_quota
 import context_artifacts
 import contract_writer
+import build_recipes
 import model_routing
 import model_policy
 import run_activity
 import run_jobs
+from kinds import game_progress
 import run_plan
 import qa_verdicts
 import chat_images
@@ -1644,6 +1646,8 @@ def _openai_generate_image(api_key, prompt, model, aspect, options):
     if isinstance(options, dict):
         if options.get("quality"):    body["quality"]    = options["quality"]
         if options.get("background"): body["background"] = options["background"]
+        if options.get("output_format") and model.startswith("gpt-image"):
+            body["output_format"] = options["output_format"]
 
     if model.startswith("gpt-image"):
         body["size"] = _OPENAI_GPT_IMAGE_SIZES.get(aspect, "1024x1024")
@@ -2468,64 +2472,47 @@ def _bfl_generate_image(api_key, prompt, model, aspect, options):
 
 
 def _gemini_extract_image_b64(payload):
-    """Walk either Gemini response shape for the first inline image blob:
-      • /v1beta/interactions   -> steps[].content[].data
-      • :generateContent       -> candidates[].content.parts[].inlineData.data
-    Both nest a base64 string under a handful of known keys, so recurse rather
-    than hard-code one path."""
-    found = []
-
-    def walk(node):
-        if found:
-            return
-        if isinstance(node, dict):
-            for k in ("data", "b64_json", "bytesBase64Encoded"):
-                v = node.get(k)
-                # An image blob is long; a short string here is a mime/type tag.
-                if isinstance(v, str) and len(v) > 256:
-                    found.append(v)
-                    return
-            inline = node.get("inlineData") or node.get("inline_data")
-            if isinstance(inline, dict):
-                walk(inline)
-            for v in node.values():
-                walk(v)
-        elif isinstance(node, list):
-            for v in node:
-                walk(v)
-
-    walk(payload)
-    if not found:
-        raise RuntimeError(
-            f"nanobanana: no image data in response: {json.dumps(payload)[:300]}")
-    return base64.b64decode(found[0])
+    """Read model output only. An interaction can also echo input images."""
+    parts = [
+        part for step in payload.get("steps", [])
+        if step.get("type", "model_output") == "model_output"
+        for part in step.get("content", [])
+        if part.get("type", "image") == "image"
+    ]
+    for candidate in payload.get("candidates", []):
+        for part in candidate.get("content", {}).get("parts", []):
+            parts.append(part.get("inlineData") or part.get("inline_data") or {})
+    if payload.get("mimeType", "").startswith("image/"):
+        parts.append(payload)
+    for part in parts:
+        if part.get("data"):
+            return base64.b64decode(part["data"], validate=True)
+    raise RuntimeError("nanobanana: no image in the model output")
 
 
 def _gemini_generate_image(api_key, prompt, model, aspect, options):
-    """Google Gemini image generation ("nano banana").
-    DOCS (ai.google.dev/gemini-api/docs/image-generation):
-      POST https://generativelanguage.googleapis.com/v1beta/interactions
-      header x-goog-api-key: <key>
-      body { model, input: [{ type: "text", text: <prompt> }] }
-      -> steps[0].content[0].data (base64)
-    Falls back to the older :generateContent endpoint (inlineData.data) when
-    the interactions route answers 404/400 - Gemini has moved this surface
-    before, and an image provider that silently stops working is worse than
-    one extra request on the error path.
-    Aspect: the docs list supported ratios per model but not the REST field
-    name, so it rides in the prompt unless the caller passes options.aspect."""
+    """Use the versioned Interactions format for Nano Banana 3."""
     mid = model or "gemini-3.1-flash-image"
+    opts = options or {}
     headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
-    body = {"model": mid, "input": [{"type": "text", "text": prompt}]}
-    if isinstance(options, dict) and options.get("input_extra"):
-        body["input"].append(options["input_extra"])
+    parts = [opts["input_extra"]] if opts.get("input_extra") else []
+    parts.append({"type": "text", "text": prompt})
+    body = {"model": mid, "input": parts}
+    if mid == "gemini-nano-banana-3":
+        headers["Api-Revision"] = "2026-05-20"
+        fmt = {"type": "image", "aspect_ratio": aspect or "1:1", "mime_type": "image/png"}
+        if opts.get("background"):
+            fmt["background"] = opts["background"]
+        if opts.get("output_format"):
+            fmt["mime_type"] = "image/" + opts["output_format"]
+        body["response_format"] = fmt
     try:
         payload = _json_post(
             "https://generativelanguage.googleapis.com/v1beta/interactions",
             headers, body, timeout=300)
         return _gemini_extract_image_b64(payload)
     except urllib.error.HTTPError as e:
-        if e.code not in (400, 404, 405):
+        if mid == "gemini-nano-banana-3" or opts.get("input_extra") or e.code not in (400, 404, 405):
             raise
     payload = _json_post(
         f"https://generativelanguage.googleapis.com/v1beta/models/{mid}:generateContent",
@@ -2811,7 +2798,9 @@ def _availability_failure_reason(exc):
     if isinstance(exc, urllib.error.HTTPError):
         status = exc.code
         try:
-            body = exc.read().decode("utf-8", "replace")
+            body = getattr(exc, "_th_body", None)
+            if body is None:
+                body = exc.read().decode("utf-8", "replace")
         except Exception:
             body = ""
         # The body is consumed by the read above; stash it so the caller's
@@ -3810,12 +3799,14 @@ _GENERATE_DISPATCH = {
     # appends the geometry contract, generates, rembg's, and auto-slices, all
     # internally (_slice9_oneshot), so the user drives it from a single node.
     ("slice9-frame",   "openai"): "slice9_oneshot",
+    ("slice9-frame",   "nanobanana"): "slice9_oneshot",
     ("slice9-frame",   "fal"):    "slice9_oneshot",
     # pose-subject is identity-preserving image-to-image: same renderer family
     # as generate-image (always an OpenAI gpt-image edit, since it ships a
     # subject image + a compiled pose prompt). The i2i branch in _asset_generate
     # is keyed on provider=openai + a gpt-image model, not on the skill name, so
     # routing here is all that's needed for the edit endpoint to fire.
+    ("pose-subject",   "nanobanana"): "gemini_image",
     ("pose-subject",   "openai"): "openai_image",
     # Pathway-A SVG generation via Quiver. When the user runs an svg-gen
     # node and a Quiver key is configured, the editor routes here instead
@@ -3896,6 +3887,10 @@ def _local_rembg(input_abs_path, model_name, options):
         raise RuntimeError(f"input image not found: {input_abs_path}")
     with open(input_abs_path, "rb") as f:
         input_bytes = f.read()
+    return _local_rembg_bytes(input_bytes, model_name)
+
+
+def _local_rembg_bytes(input_bytes, model_name="u2net"):
     name = (model_name or "u2net").strip()
     # Tiny driver script piped via stdin/stdout. Keeps the daemon agnostic of
     # rembg's actual import path and version-specific API differences.
@@ -3924,6 +3919,63 @@ def _local_rembg(input_abs_path, model_name, options):
             )
         raise RuntimeError(f"rembg failed: {stderr.strip()[:500]}")
     return result.stdout
+
+
+def _has_cutout_alpha(data):
+    """A cutout needs a clear area and a visible subject. P-mode can carry alpha."""
+    from io import BytesIO
+    from PIL import Image
+    with Image.open(BytesIO(data)) as image:
+        lo, hi = image.convert("RGBA").getchannel("A").getextrema()
+        return lo < 16 and hi > 16
+
+
+def _finish_cutout(data, output_format="png"):
+    from io import BytesIO
+    from PIL import Image
+    if not _has_cutout_alpha(data):
+        data = _local_rembg_bytes(data)
+        if not _has_cutout_alpha(data):
+            raise ValueError("Background removal produced no visible cutout with a transparent area")
+    with Image.open(BytesIO(data)) as image:
+        if image.format.lower() == output_format:
+            return data
+        out = BytesIO()
+        image.convert("RGBA").save(out, format=output_format)
+        return out.getvalue()
+
+
+def _image_model_row(model):
+    from kinds.capabilities import _parse_media_models
+    return next((row for row in _parse_media_models()["imageModels"] if row["id"] == model), {})
+
+
+def _image_options(provider, model, options, native=True):
+    opts = dict(options)
+    if opts.pop("cutout", False):
+        row = _image_model_row(model)
+        if native and row.get("provider") == provider and "alpha" in row.get("caps", []):
+            opts.update(background="transparent", output_format="png")
+        else:
+            opts.pop("background", None)
+            opts.pop("output_format", None)
+    return opts
+
+
+def _reference_edit_supported(provider, model, masked=False):
+    if provider == "openai":
+        return model.startswith("gpt-image")
+    return provider == "nanobanana" and model == "gemini-nano-banana-3" and not masked
+
+
+def _preview_rejected_alpha(error):
+    if error.code != 400:
+        return False
+    # Preserve the vendor response for normal error reporting.
+    _availability_failure_reason(error)
+    reason = error._th_body.lower()
+    return ("background" in reason and "transparent" in reason
+            and any(word in reason for word in ("unsupported", "not supported", "not available", "does not support")))
 
 
 # Phase 4c - local slice-9 normalisation. Mirrors _local_rembg's subprocess
@@ -3995,42 +4047,32 @@ SLICE9_FRAME_CONTRACT = (
 # drive the whole thing from ONE node with just a prompt. Returns the final PNG
 # bytes; the normalise step writes the atlas sidecar next to out_abs.
 def _slice9_oneshot(api_key, provider, model, prompt, aspect, options,
-                    out_abs, project_root, use_codex=False):
+                    out_abs, project_root, use_codex=False, native=True, require_cutout=False):
     full = (prompt or "").strip() + SLICE9_FRAME_CONTRACT
+    options = _image_options(provider, model, dict(options or {}, cutout=True), native and not use_codex)
     if provider == "openai":
         if use_codex:
             raw = _codex_cli_generate_image(full, model, aspect, project_root, timeout=300)
         else:
             raw = _openai_generate_image(api_key, full, model, aspect, options)
+    elif provider == "nanobanana":
+        raw = _gemini_generate_image(api_key, full, model, aspect, options)
     elif provider == "fal":
         raw = _fal_generate_image(api_key, full, model, aspect, options)
     else:
-        raise RuntimeError(f"slice9-frame supports openai or fal image models (got {provider})")
+        raise RuntimeError(f"slice9-frame supports openai, nanobanana or fal image models (got {provider})")
     os.makedirs(os.path.dirname(out_abs), exist_ok=True)
-    raw_path = out_abs + ".s9raw.png"
-    cut_path = out_abs + ".s9cut.png"
-    with open(raw_path, "wb") as f:
-        f.write(raw)
-    src_for_norm = raw_path
     try:
-        cut = _local_rembg(raw_path, "u2net", options)
-        with open(cut_path, "wb") as f:
-            f.write(cut)
-        src_for_norm = cut_path
-    except Exception:
-        # rembg unavailable/failed - many models already honour "transparent
-        # background", and the detector's filled-frame fallback still yields a
-        # usable slice. The frame just won't be alpha-clean.
-        pass
-    try:
-        final = _local_slice9(src_for_norm, out_abs, options)
-    finally:
-        for p in (raw_path, cut_path):
-            try:
-                os.remove(p)
-            except Exception:
-                pass
-    return final
+        frame = _finish_cutout(raw)
+    except (RuntimeError, ValueError):
+        # A traditional filled button can be sliced from an opaque image.
+        if require_cutout:
+            raise
+        frame = raw
+    with tempfile.NamedTemporaryFile(suffix=".png", dir=os.path.dirname(out_abs)) as tmp:
+        tmp.write(frame)
+        tmp.flush()
+        return _local_slice9(tmp.name, out_abs, options)
 
 
 # ── SAM 3D Objects: image → Gaussian-splat (.ply) via an external GPU service ─
@@ -6203,9 +6245,13 @@ _PIPELINE_TEMPLATES = {
 }
 
 
-def _pipeline_template_phase(orch_id):
+def _pipeline_template_phase(orch_id, recipe_version=build_recipes.VERSION):
     """A fresh phase dict for a picked orchestrator. Unknown ids get a generic
     research->build->final-gate phase so enforcement always applies."""
+    if recipe_version == build_recipes.VERSION:
+        compact = build_recipes.phase(orch_id)
+        if compact is not None:
+            return compact
     t = _PIPELINE_TEMPLATES.get(orch_id)
     if t:
         return {"id": orch_id, "orchestrator": orch_id, "title": t["title"],
@@ -6434,7 +6480,7 @@ def _pipeline_enrichers_first(phases):
     return rest[:i] + pre + rest[i:]
 
 
-def _pipeline_assemble(orchestrators, resolution=None):
+def _pipeline_assemble(orchestrators, resolution=None, recipe_version=build_recipes.VERSION):
     """Build phases[] from the picked orchestrator ids, RECONCILED by archetype.
 
     A base 'Prototype build' phase is always present; art-director (pre-build)
@@ -6461,7 +6507,7 @@ def _pipeline_assemble(orchestrators, resolution=None):
 
     phases = []
     if "art-director-orchestrator" in picks:
-        phases.append(_pipeline_template_phase("art-director-orchestrator"))
+        phases.append(_pipeline_template_phase("art-director-orchestrator", recipe_version))
     phases.append({"id": "prototype", "orchestrator": None,
                    "title": "Prototype build (app/site shell)" if owns else "Prototype build",
                    "steps": [
@@ -6480,7 +6526,7 @@ def _pipeline_assemble(orchestrators, resolution=None):
         # `whole` app: the website enrichers have no page to enrich - drop them.
         if drop_page and not is_owns and impacts.get(o, "fills-slots") in _PAGE_BUILD_IMPACTS:
             continue
-        ph = _pipeline_template_phase(o)
+        ph = _pipeline_template_phase(o, recipe_version)
         if is_owns:
             if rec["required"]:
                 ph["unresolved"] = True                       # provisional - gate not answered
@@ -6497,7 +6543,10 @@ def _pipeline_assemble(orchestrators, resolution=None):
             # orchestrator's dispatch brief; the host co-dispatches the layer.
             ph["renderLayers"] = [{
                 "orchestrator": s,
-                "directive": ("user-escalated render layer: commit the 3d-environment "
+                "directive": ("Build the requested host-driven 3D environment within this surface. "
+                              "Keep the shared scene API and split independently renderable parts as needed."
+                              if ph.get("recipeVersion") == build_recipes.VERSION else
+                              "user-escalated render layer: commit the 3d-environment "
                               "paradigm and co-dispatch " + s + " host-driven from this "
                               "orchestrator; never dispatch it as its own surface"),
             } for s in subs]
@@ -6525,7 +6574,8 @@ def _pipeline_outstanding(manifest):
                     "title": "Archetype reconciliation (whole / section / separate)"})
     for ph in (manifest.get("phases") or []):
         for s in (ph.get("steps") or []):
-            if s.get("kind") in _PIPELINE_GATE_KINDS and s.get("status") != "done":
+            required = s.get("kind") in _PIPELINE_GATE_KINDS or ph.get("recipeVersion") == build_recipes.VERSION
+            if required and s.get("status") != "done" and not (ph.get("deferred") and ph.get("recipeVersion") == build_recipes.VERSION):
                 out.append({"phaseId": ph.get("id"), "stepId": s.get("id"), "title": s.get("title")})
     return out
 
@@ -6533,6 +6583,52 @@ def _pipeline_outstanding(manifest):
 # The fix-loop cap: a failing gate is re-attempted at most this many times before
 # the driver must escalate to the human accept/push/replace decision.
 _PIPELINE_GATE_CAP = 3
+
+
+# Serialize ledger read-modify-write across gate commits, slot runs and plan edits.
+_PIPELINE_MUTATION_LOCK = threading.RLock()
+
+
+def _pipeline_mutation(fn):
+    import functools
+    @functools.wraps(fn)
+    def synchronized(*args, **kwargs):
+        with _PIPELINE_MUTATION_LOCK:
+            return fn(*args, **kwargs)
+    return synchronized
+
+
+@_pipeline_mutation
+def _record_game_progress(project_root, node, stage):
+    if not (game_progress.is_builder(node) or node.get("kind") == "game-experience"):
+        return
+    path = os.path.join(project_root, "pipeline.json")
+    manifest = game_progress.read_json(path)
+    phase = game_progress.active_phase(manifest, node)
+    if phase is not None and game_progress.record(phase, node, stage):
+        _write_json_atomic(path, manifest)
+
+
+@_pipeline_mutation
+def _register_game_slots(root, builders):
+    path = os.path.join(root, "pipeline.json")
+    manifest = game_progress.read_json(path)
+    phase = game_progress.compact_phase(manifest)
+    selected = [n for n in builders if n.get("planId") == manifest.get("planId")]
+    if phase is not None and selected:
+        game_progress.register_slots(phase, selected)
+        _write_json_atomic(path, manifest)
+
+
+@_pipeline_mutation
+def _record_game_checks(root, run_id, page, report, report_id):
+    path = os.path.join(root, "pipeline.json")
+    manifest = game_progress.read_json(path)
+    phase = game_progress.compact_phase(manifest)
+    if phase is not None and game_progress.record_checks(phase, run_id, page, report, report_id):
+        _write_json_atomic(path, manifest)
+        return next((v["qaReport"] for v in phase["slotRuns"].values()
+                     if v.get("runId") == run_id and v.get("qaReport")), None)
 
 
 def _pipeline_remediation(manifest):
@@ -6565,6 +6661,9 @@ def _pipeline_remediation(manifest):
                 f"Cap reached ({iteration}/{_PIPELINE_GATE_CAP}). Stop looping - emit "
                 f"<decision-request id='cp_{ph.get('id')}_gate'> Accept / Push deeper / Replace and honour the pick."
                 if cap_reached else
+                "Send the failed checks and evidence to the owner of the affected files. "
+                "Preserve approved inputs, rerun the affected checks and review the updated result."
+                if ph.get("recipeVersion") == 2 else
                 "Do NOT hand the drawer a bare diagnosis and do NOT re-post this gate as done. "
                 "1) Dispatch solution-proposer on the code-fixable failures (asset-generation failures route to the "
                 "asset drawer / visual-orchestrator instead). 2) Apply its FIX_PROPOSALS.json by re-dispatching the "
@@ -13375,7 +13474,7 @@ def _rehydrate_run_from_jsonl(run_id: str, project_root: str,
                 state.split = data["split"]
             if data.get("label") == "spawned" and isinstance(data.get("splitCheck"), dict):
                 state.split_check = data["splitCheck"]
-            if data.get("label") == "spawned" and isinstance(data.get("preamblePick"), dict):
+            if data.get("label") in ("spawned", "planner-dispatched") and isinstance(data.get("preamblePick"), dict):
                 state.preamble_pick = data["preamblePick"]
         for job in state.jobs.values():
             if job.get("status") not in run_jobs.TERMINAL:
@@ -15161,7 +15260,12 @@ def _maybe_advance_build_chain(state):
             _wf = json.load(f)
         _nn = next((n for n in (_wf.get("nodes") or [])
                     if isinstance(n, dict) and n.get("id") == nxt), None)
-        if _nn is not None and _nn.get("runStatus") in ("running", "done"):
+        previous_id = getattr(state, "workflow_node_id", "") or ""
+        game_gate = previous_id.startswith("game_build_") and nxt == "qa_gate_" + previous_id[len("game_build_"):]
+        if game_gate and _nn and _nn.get("runStatus") == "running":
+            if _nn.get("reviewingBuilderRunId") == state.run_id:
+                return
+        if not game_gate and _nn is not None and _nn.get("runStatus") in ("running", "done"):
             print(f"[auto-chain] {nxt} already {_nn.get('runStatus')}; skipping dispatch", flush=True)
             nxt, remaining = (remaining[0], remaining[1:]) if remaining else (None, [])
             if not nxt:
@@ -15261,12 +15365,32 @@ def _fire_node_completion_hook(state, *, exit_code, error_detail=None, stopped=F
     # subprocess completion hook would race the editor's debounced save,
     # writing stale snapshot back over a user edit.
     project_id = state.project_id or os.path.basename(state.project_root.rstrip("/"))
-    with _workflow_lock(project_id):
+    with _workflow_lock(os.path.basename(state.project_root.rstrip("/"))):
      with open(wf_path, "r", encoding="utf-8") as f:
         wf = json.load(f)
      nodes = wf.get("nodes") or []
      target = next((n for n in nodes if isinstance(n, dict) and n.get("id") == wf_node_id), None)
      if target is None: return
+     if target.get("kind") == "agent" and target.get("runId") and target["runId"] != state.run_id:
+        return
+     if build_recipes.is_surface(target):
+        if target.get("runId") != state.run_id:
+            return
+        if not stopped and exit_code == 0 and target.get("runStatus") != "done":
+            exit_code = 1
+            error_detail = "The surface worker exited without a validated commit for this attempt"
+     if game_progress.is_builder(target):
+        if exit_code == 0 and not stopped:
+            from kinds.validate import validate_node
+            issues = validate_node(target, "commit", project_root=state.project_root)
+            if target.get("planId") and (target.get("outputs") or {}).get("builderRunId") != state.run_id:
+                issues.append({"message": "game builder exited without committing this attempt"})
+            if issues:
+                exit_code = 1
+                error_detail = "; ".join(v["message"] for v in issues)
+            else:
+                target["runId"] = state.run_id
+                _record_game_progress(state.project_root, target, "built")
      if stopped:
         # A stop is not a verdict. Leave the node idle (no badge, no error) so
         # the user can just press Run again. Before this, a stopped node kept
@@ -18944,6 +19068,45 @@ def _model_policy_pick(chain, runtime, text="", guards=None, project_root=None):
     return out
 
 
+def _refresh_surface_progress(project_root, manifest):
+    if any(ph.get("execution", {}).get("owner") == "surface" and ph.get("id") != game_progress.PHASE
+           for ph in manifest.get("phases", [])):
+        workflow = game_progress.read_json(os.path.join(project_root, "workflow", "workflow.json"))
+        nodes = {node["id"]: node for node in workflow.get("nodes", []) if node.get("id")}
+        build_recipes.refresh_progress(manifest, nodes)
+
+
+@_pipeline_mutation
+def _use_legacy_surface_phase(root, surface):
+    path = os.path.join(root, "pipeline.json")
+    manifest = game_progress.read_json(path)
+    if manifest.get("planId") != surface["planId"]:
+        return False
+    for phase in manifest.get("phases", []):
+        if phase["id"] == surface["family"] + "-orchestrator" and not phase.get("surfaceNodes"):
+            phase.update(_pipeline_template_phase(phase["id"], 1))
+            phase.pop("execution", None)
+            phase.update(recipeVersion=1, usesSavedGraph=True)
+            _write_json_atomic(path, manifest)
+            return True
+    return False
+
+
+@_pipeline_mutation
+def _register_surface(project_root, surface):
+    path = os.path.join(project_root, "pipeline.json")
+    plan = game_progress.read_json(path)
+    phase = next((p for p in plan.get("phases", []) if p.get("id") == surface["family"] + "-orchestrator"), {})
+    if (surface["planId"] != plan.get("planId") or phase.get("recipeVersion") != build_recipes.VERSION
+            or phase.get("deferred") or plan.get("reconciliation", {}).get("required")):
+        return False
+    expected = phase.setdefault("surfaceNodes", [])
+    if surface["builderNode"] not in expected:
+        expected.append(surface["builderNode"])
+        _write_json_atomic(path, plan)
+    return True
+
+
 def _pipeline_open(project_root):
     """True while the project's pipeline.json is locked and still has gates
     to pass, False when there is none or it is complete, None when it cannot
@@ -18954,6 +19117,7 @@ def _pipeline_open(project_root):
             return False
         with open(path, encoding="utf-8") as f:
             manifest = json.load(f)
+        _refresh_surface_progress(project_root, manifest)
         return bool(_pipeline_outstanding(manifest))
     except Exception:
         return None
@@ -18965,9 +19129,20 @@ def _preamble_facts(project_root):
     return {"plan_open": _pipeline_open(project_root) if project_root else None}
 
 
+def _default_preamble_pick():
+    """Persist this version per run so resumes keep the same context policy."""
+    if os.environ.get("WOVEN_PREAMBLE_MODE", "").strip().lower() == "legacy":
+        return None
+    from preamble_pick import COMPACT_PROFILE
+    return {"profile": COMPACT_PROFILE}
+
+
 def _preamble_pick_for(project_root, tier, prototype, guards, message, mode=None):
     """The pick for a spawn whose first message is `message`, sent in chat
     `mode`, or None (the full preamble)."""
+    profile = _default_preamble_pick()
+    if profile:
+        return profile
     judge = _typed_text_judge(guards, "preamble_pick")
     if judge is None or not (message or "").strip():
         return None
@@ -18988,7 +19163,10 @@ def _preamble_pick_for(project_root, tier, prototype, guards, message, mode=None
 
 def _run_preamble_args(state):
     """(tier, prototype) a run's preamble is built with, as its spawn did."""
-    if getattr(state, "kind", None) == "node-agent":
+    kind = getattr(state, "kind", None) or ""
+    if kind.startswith("planner:"):
+        return getattr(state, "tier", None) or context_policy.planner_tier(kind.split(":", 1)[1]), getattr(state, "prototype", None)
+    if kind == "node-agent":
         return getattr(state, "tier", None) or "leaf", getattr(state, "prototype", None)
     return (_normalize_chat_tier(getattr(state, "tier", None)),
             getattr(state, "prototype", None) or getattr(state, "branch", None) or "main")
@@ -19015,7 +19193,7 @@ def _resume_preamble_pick(state, fresh_session):
     session (a compacted run, a codex replay) has only the user's own words,
     not the parts later messages carried, so those parts go back in."""
     pick = getattr(state, "preamble_pick", None)
-    if not pick or not fresh_session:
+    if not pick or not pick.get("skip") or not fresh_session:
         return pick
     told = _preamble_told(state)
     return dict(pick, skip=[i for i in (pick.get("skip") or []) if i not in told])
@@ -20097,6 +20275,10 @@ class H(http.server.SimpleHTTPRequestHandler):
             m_sp = re.match(r"^/__scratch/(sp_[A-Za-z0-9]{4,32})$", parsed.path)
             if m_sp:
                 return self._scratch_save(m_sp.group(1), qs)
+            if parsed.path == "/__workflow/review":
+                return self._workflow_review(qs)
+            if parsed.path == "/__workflow/surface":
+                return self._workflow_surface(qs)
             if parsed.path == "/__workflow/nodes/add":
                 return self._workflow_nodes_add(qs)
             if parsed.path == "/__design_system":
@@ -22081,6 +22263,17 @@ class H(http.server.SimpleHTTPRequestHandler):
                             posted_val = n.get(f)
                             if not _is_empty(posted_val): continue  # user edit wins
                             n[f] = disk_val  # only override empty-posted with non-empty disk
+                        if (build_recipes.is_surface(disk_n) or
+                                (disk_n.get("planId") and (game_progress.is_builder(disk_n)
+                                 or disk_n.get("kind") == "game-experience"))):
+                            # Run, status and commit own versioned evidence. A canvas save
+                            # can edit the surrounding graph even during those writes.
+                            for field in ("planId", "recipeVersion", "activeSurfaceBrief", "runId", "runRunId", "runStatus",
+                                          "runError", "outputs", "commitRef"):
+                                if field in disk_n:
+                                    n[field] = disk_n[field]
+                                else:
+                                    n.pop(field, None)
                         # Auto-intermediary text guard: if disk has its own text
                         # (from an orchestrator POST), keep it. If the editor is
                         # echoing back a GET-time projected text (recognisable by
@@ -22435,7 +22628,47 @@ class H(http.server.SimpleHTTPRequestHandler):
             return self._reply(400, {"error": "body must be an object"})
         return self._workflow_nodes_add_body(project_root, body)
 
-    def _workflow_nodes_add_body(self, project_root, body):
+    def _workflow_review(self, qs):
+        """Serialize independent reviewer entries for prototypes with concurrent slots."""
+        try:
+            root = resolve_project_root(qs, require_explicit=True)
+            body = self._read_json_body() or {}
+            prototype, entry = body.get("prototype"), body.get("entry")
+            if not isinstance(prototype, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", prototype):
+                raise ValueError("invalid prototype")
+            if (not isinstance(entry, dict) or entry.get("lens") != "reviewer"
+                    or not entry.get("componentId") or entry.get("verdict") not in ("pass", "fail")):
+                raise ValueError("an independent slot verdict is required")
+            source = os.path.realpath(os.path.join(root, "source", prototype))
+            path = os.path.realpath(os.path.join(source, "QUALITY_REPORT.json"))
+            if (not os.path.isdir(source) or os.path.commonpath([source, os.path.realpath(root)]) != os.path.realpath(root)
+                    or os.path.dirname(path) != source):
+                raise ValueError("missing or invalid prototype report location")
+            with _workflow_lock("quality-report:" + path):
+                report = game_progress.read_json(path)
+                report.setdefault("version", "1")
+                rows = report.setdefault("verdicts", [])
+                if not isinstance(rows, list):
+                    raise ValueError("the current report has invalid verdicts")
+                if entry not in rows:
+                    rows.append(entry)
+                    _write_json_atomic(path, report)
+            return self._reply(200, {"ok": True})
+        except (ValueError, OSError, TypeError, AttributeError) as exc:
+            return self._reply(400, {"error": str(exc)})
+
+    def _workflow_surface(self, qs):
+        try:
+            root = resolve_project_root(qs, require_explicit=True)
+            body = self._read_json_body()
+            with open(os.path.join(root, "pipeline.json"), encoding="utf-8") as f:
+                plan = json.load(f)
+            graph, surface = build_recipes.surface_graph(root, plan, body)
+        except (ValueError, OSError) as error:
+            return self._reply(400, {"error": str(error)})
+        return self._workflow_nodes_add_body(root, graph, surface=surface, reuse_saved=body.get("reuseSaved") is True)
+
+    def _workflow_nodes_add_body(self, project_root, body, surface=None, reuse_saved=False):
         if "edges" in body:
             return self._reply(400, {"error": "use addEdges, not edges"})
         add_nodes = body.get("addNodes") or []
@@ -22458,11 +22691,35 @@ class H(http.server.SimpleHTTPRequestHandler):
                 try:
                     with open(path, "r", encoding="utf-8") as f:
                         wf = json.load(f) or {}
-                except Exception:
+                except FileNotFoundError:
                     wf = {}
+                except (ValueError, OSError) as exc:
+                    return self._reply(409, {"error": "Cannot append to unreadable workflow: " + str(exc)})
+                if not isinstance(wf, dict) or any(not isinstance(wf.get(k, []), list) for k in ("nodes", "edges")):
+                    return self._reply(409, {"error": "Cannot append to an invalid saved workflow"})
                 wf_nodes = wf.get("nodes") or []
                 wf_edges = wf.get("edges") or []
                 existing_ids = {n.get("id") for n in wf_nodes if isinstance(n, dict)}
+
+                response_fields = {}
+                if surface is not None:
+                    # Never silently reuse stale briefs, steal another node's
+                    # runtime, or replace a partial graph after a user edit.
+                    conflict = build_recipes.scaffold_conflict(wf_nodes, wf_edges, body)
+                    if conflict:
+                        legacy = build_recipes.legacy_owner(wf_nodes, body["addNodes"][1])
+                        if legacy and reuse_saved and _use_legacy_surface_phase(project_root, surface):
+                            return self._reply(200, {"legacyPhase": surface["family"] + "-orchestrator",
+                                                     "containerNode": legacy.get("id")})
+                        if not reuse_saved or legacy:
+                            return self._reply(409, {"error": conflict, "legacyContainer": (legacy or {}).get("id")})
+                        plan = game_progress.read_json(os.path.join(project_root, "pipeline.json"))
+                        if not build_recipes.reuse_surface(wf_nodes, wf_edges, body, plan.get("brief", "")):
+                            return self._reply(409, {"error": conflict})
+                        response_fields["reused"] = True
+                    if not _register_surface(project_root, surface):
+                        return self._reply(409, {"error": "The selected surface plan changed"})
+                    response_fields["surface"] = surface
 
                 # ── resolve batch placement (overlap avoidance) ──────────
                 # Orchestrator playbooks POST their scaffold with NO x/y, so
@@ -22491,6 +22748,11 @@ class H(http.server.SimpleHTTPRequestHandler):
                     entry["kind"] = kind
                     staged.append(entry)
                     existing_ids.add(nid)
+                try:
+                    game_builders, rebound = game_progress.bind_nodes(
+                        project_root, add_nodes, {n["id"]: n for n in wf_nodes + staged if n.get("id")})
+                except ValueError as exc:
+                    return self._reply(409, {"error": str(exc)})
                 dx, dy = _autoplace_new_nodes(wf_nodes, staged, add_edges,
                                               _place_layout, placement, anchor_id)
 
@@ -22513,9 +22775,11 @@ class H(http.server.SimpleHTTPRequestHandler):
                     wf_edges.append({"from": f_str, "to": t_str})
                     existing_edge_keys.add((f_str, t_str))
                     added_edges += 1
-                if not added_ids and not added_edges:
+                if not added_ids and not added_edges and not rebound:
+                    if game_builders:
+                        _register_game_slots(project_root, game_builders)
                     return self._reply(200, {"ok": True, "addedNodes": [], "addedEdges": 0,
-                                              "note": "nothing new to add (ids/edges already present)"})
+                                              **response_fields, "note": "nothing new to add (ids/edges already present)"})
                 wf["nodes"] = wf_nodes
                 wf["edges"] = wf_edges
                 try:
@@ -22526,13 +22790,14 @@ class H(http.server.SimpleHTTPRequestHandler):
                                            label=f"Add {len(added_ids)} node(s) to canvas",
                                            source="workflow-nodes-add",
                                            extra={"addedNodes": added_ids, "addedEdges": added_edges}):
-                        with open(path, "w", encoding="utf-8") as f:
-                            json.dump(wf, f, indent=2)
+                        _write_json_atomic(path, wf)
+                    if game_builders:
+                        _register_game_slots(project_root, game_builders)
                 except Exception as e:
                     return self._reply(500, {"error": f"could not write workflow.json: {e}"})
                 _broadcast_workflow_change(project_id)
                 return self._reply(200, {"ok": True, "addedNodes": added_ids,
-                                          "addedEdges": added_edges})
+                                          "addedEdges": added_edges, **response_fields})
             finally:
                 _lk.release()
         finally:
@@ -22605,7 +22870,7 @@ class H(http.server.SimpleHTTPRequestHandler):
     # failure - caller passes error_dict to self._reply.
     def _spawn_node_agent(self, *, project_root, project_id, branch,
                           node_id, system_prompt, prompt_text, title,
-                          chain_rest=None, agent_id=None, bare=False, model=None, agent_type=None):
+                          chain_rest=None, agent_id=None, bare=False, model=None, agent_type=None, compact_owner=False, run_id=None):
         # `agent_type`: the Woven agent the node names (its `name`), which
         # holds the run to that agent's `tools:` line like a planner.
         _node_spec = _agent_spec(agent_type)
@@ -22730,7 +22995,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                 from kinds.capabilities import capabilities_preamble
                 # a per-node spawn is a LEAF task by design unless the node id names
                 # an orchestrator; the leaf tier is ~25K tokens slimmer.
-                _tier = "setup" if "orchestrator" in (node_id or "").lower() else "leaf"
+                _tier = "setup" if "orchestrator" in (node_id or "").lower() and not compact_owner else "leaf"
                 _node_tier = _tier   # recorded on the RunState below for resume weight
                 # A node run is a child thread: the checklist reads its own brief.
                 _node_pick = _preamble_pick_for(project_root, _tier, _node_context.get("prototype"),
@@ -22767,7 +23032,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         # stdin stream-json frame); the stdin write below is claude-only.
         if not defs["prompt_via_stdin"]:
             spawn_args.append(prompt_text)
-        run_id = uuid.uuid4().hex[:16]
+        run_id = run_id or uuid.uuid4().hex[:16]
         env = _build_child_env(agent_id, run_id,
                                project_root=project_root, project_id=project_id)
         # Leaf-delegation gate discriminator: a per-node spawn IS the leaf
@@ -22892,8 +23157,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         """Generate an animated-sprite node's sheet + atlas HEADLESSLY -
         mirror of the editor's client-side Generate (app.js
         WorkflowAnimatedSpriteNode.runGenerate): ONE subject-preserving i2i
-        call renders the whole cycle as a uniform grid on a plain background,
-        rembg knocks the background out, then the grid is sliced into a
+        call renders the whole cycle as a verified cutout grid, then packs a
         horizontal 256px-cell strip PNG + a Phaser/PixiJS atlas JSON. Writes
         the canonical animated-sprite-<id>.json and mutates the node fields
         exactly like the client, so the editor UI picks the result up as if
@@ -22969,9 +23233,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             "top-to-bottom, evenly spaced, every cell the SAME size with the character centred at the SAME scale "
             "in each cell. %s - real articulated movement, NOT the same "
             "drawing rescaled. Keep the character's identity, colours, proportions and art style identical to the "
-            "reference. Place the whole grid on a PLAIN, FLAT, SOLID light-grey background with NO scenery, NO "
-            "shadows and NO gradients, clearly separated from the character so the background can be cleanly "
-            "removed afterwards. No gridlines, no borders, no frame numbers, no text."
+            "reference. Isolate each frame against a transparent background with no scenery, shadows or gradients. No gridlines, no borders, no frame numbers, no text."
         ) % (cycle, n, cols, rows, cols, rows, loop_clause)
         if facing:
             sheet_prompt += (" The character must be %s in EVERY frame - never rotated or mirrored away "
@@ -23050,28 +23312,13 @@ class H(http.server.SimpleHTTPRequestHandler):
                     "generated - regenerate the base plate with the facing stated explicitly in its prompt, "
                     "then re-run this node." % (src, facing, verdict))
 
-        raw_rel = "source/%s/sprites/animated-sprite-%s/__sheet_raw.png" % (branch, node_id)
-        cut_rel = "source/%s/sprites/animated-sprite-%s/__sheet_cut.png" % (branch, node_id)
-
-        # 1) whole-cycle grid sheet via subject-preserving i2i
+        pack_rel = "source/%s/sprites/animated-sprite-%s/__sheet_cut.png" % (branch, node_id)
         self._self_api_post("/__asset_generate", {
-            "skill": "generate-image", "provider": "openai", "model": "gpt-image-2",
-            "output": raw_rel, "aspect": aspect, "input_path": src,
+            "skill": "generate-image", "options": {"cutout": True},
+            "output": pack_rel, "aspect": aspect, "input_path": src,
             "prompt": subject_directive + "\n\n" + sheet_prompt,
         }, project_id, timeout=660)
 
-        # 2) background removal; degrade to the raw sheet if rembg is absent
-        pack_rel = cut_rel
-        try:
-            self._self_api_post("/__asset_generate", {
-                "skill": "rembg", "provider": "local", "model": "u2net",
-                "input_path": raw_rel, "output": cut_rel,
-            }, project_id, timeout=300)
-        except Exception as _rb_err:
-            print("[animated-sprite] rembg unavailable (%s) - packing the raw sheet" % _rb_err, flush=True)
-            pack_rel = raw_rel
-
-        # 3) slice the even grid into a horizontal 256px-cell strip
         CELL = 256
         raw_img = Image.open(_safe_join(project_root, pack_rel)).convert("RGBA")
         gw, gh = raw_img.size
@@ -23084,7 +23331,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             fr = min(CELL / float(cell_img.width), CELL / float(cell_img.height))
             dw, dh = max(1, int(cell_img.width * fr)), max(1, int(cell_img.height * fr))
             cell_img = cell_img.resize((dw, dh), Image.LANCZOS)
-            strip.paste(cell_img, (i * CELL + (CELL - dw) // 2, (CELL - dh) // 2), cell_img)
+            strip.paste(cell_img, (i * CELL + (CELL - dw) // 2, (CELL - dh) // 2))
 
         # Verify the generated frames BEFORE committing anything - the i2i
         # redraw can flip the facing even when the source plate was right
@@ -23162,6 +23409,42 @@ class H(http.server.SimpleHTTPRequestHandler):
                     print("[animated-sprite] typed-judge finding: %s" % f["message"], flush=True)
         return out
 
+    def _run_audio_skill(self, project_root, project_id, node_id, body):
+        from audio_nodes import generation_request
+        guard = _workflow_lock("audio-run:" + project_root + ":" + node_id)
+        if not guard.acquire(blocking=False):
+            return self._reply(409, {"error": "audio generation already running", "nodeId": node_id})
+        try:
+            def update(status, error=None, output=None):
+                with _workflow_lock(project_id):
+                    wf, nodes, path, read_error = _load_workflow_nodes(project_root)
+                    if read_error or node_id not in nodes:
+                        raise ValueError("audio skill no longer exists")
+                    node = nodes[node_id]
+                    node["runStatus"] = status
+                    node.pop("runError", None)
+                    if error:
+                        node["runError"] = error
+                    if output:
+                        node.setdefault("outputs", {})["output"] = output
+                    _write_json_atomic(path, wf)
+                _broadcast_workflow_change(project_id)
+                return node, nodes, wf.get("edges") or []
+            node, nodes, edges = update("running")
+            try:
+                payload = generation_request(node, nodes, edges, body.get("prompt"))
+                self._self_api_post("/__asset_generate", payload, project_id)
+                if not os.path.getsize(_safe_join(project_root, payload["output"])):
+                    raise ValueError("audio output is empty")
+            except Exception as exc:
+                update("error", str(exc))
+                return self._reply(502, {"ok": False, "error": str(exc), "nodeId": node_id})
+            update("done", output=payload["output"])
+            return self._reply(200, {"ok": True, "nodeId": node_id, "kind": "skill",
+                                     "runStatus": "done", "output": payload["output"]})
+        finally:
+            guard.release()
+
     def _workflow_node_run(self, qs, node_id):
         try:
             project_root = resolve_project_root(qs, require_explicit=True)
@@ -23209,6 +23492,10 @@ class H(http.server.SimpleHTTPRequestHandler):
         node = nodes_by_id.get(node_id)
         if not node:
             return self._reply(404, {"error": f"node not found: {node_id!r}", "known": sorted(nodes_by_id.keys())[:20]})
+
+        if node.get("kind") == "skill" and node.get("skill") == "audio-gen":
+            project_id = (qs.get("project") or [os.path.basename(project_root)])[0]
+            return self._run_audio_skill(project_root, project_id, node_id, body)
 
         # Contract-driven edge I/O: one walk keyed on each connected node's
         # `io` contract (KIND_IO in kinds/registry.py) builds the upstream
@@ -23336,21 +23623,18 @@ class H(http.server.SimpleHTTPRequestHandler):
                 # context about wired inputs. Returns the runId immediately;
                 # the canvas node flips to "done" / "error" automatically
                 # when the subprocess exits via _drain_stdout's hook.
-                branch = (_qs_prototype(qs, default=None) if hasattr(qs, "get") else None) \
-                    or self._default_prototype_slug(project_root) or "main"
-                # Resolve the prototype slug - prefer the explicit ?prototype=
-                # param, else the project's default prototype (editor/data.js
-                # sourceRoot slug: "prototype" for new projects, "main" legacy).
-                try:
-                    ws_json = os.path.join(project_root, "..", "..", "workspace.json")
-                    if os.path.isfile(ws_json):
-                        # Branch hint from workspace.json may be future work;
-                        # the workflow only scaffolds against branch=main.
-                        pass
-                except Exception: pass
+                bound_surface = build_recipes.is_surface(node)
+                bound_proto = None
+                if bound_surface or node.get("planId"):
+                    bound_proto = node.get("prototype") or node.get("branch")
+                branch = bound_proto or _qs_prototype(qs, default=None) or self._default_prototype_slug(project_root) or "main"
                 preamble_title, preamble_body = _node_preambles.render(
-                    node_id, node.get("text") or "", branch,
+                    node_id, body.get("prompt") or node.get("text") or "", branch,
                 )
+                if build_recipes.is_surface(node) and "activeSurfaceBrief" in node:
+                    preamble_body += ("\nThis saved surface is now executing plan " + node["planId"]
+                                      + ". Use its current brief for this attempt: "
+                                      + json.dumps(node["activeSurfaceBrief"], ensure_ascii=False))
                 # Compose the per-run prompt: upstream context block + a short
                 # kick-off line + downstream output destinations. The system
                 # prompt carries the task framing.
@@ -23360,39 +23644,60 @@ class H(http.server.SimpleHTTPRequestHandler):
                 if downstream_text:
                     prompt_text += "\n\n<output-destinations>\n" + downstream_text + "\n</output-destinations>"
                 project_id = (qs.get("project") or ["default"])[0] if hasattr(qs, "get") else "default"
-                run_id, err_reply = self._spawn_node_agent(
-                    project_root = project_root,
-                    project_id   = project_id,
-                    branch       = branch,
-                    node_id      = node_id,
-                    system_prompt= preamble_body,
-                    prompt_text  = prompt_text,
-                    title        = preamble_title,
-                    chain_rest   = chain_rest,
-                    agent_type   = node.get("name"),
-                )
-                if err_reply:
-                    raise RuntimeError(err_reply[1].get("error") or "spawn failed")
-                # Leave runStatus="running" - the subprocess completion hook
-                # will set it to "done" or "error" when it exits.
-                node["runStatus"] = "running"
-                # write BOTH field names. `runRunId` is the original
-                # daemon-side field (kept for daemon-merge backward compat in
-                # app.js:11297); `runId` is what WorkflowAgentNode (app.js
-                # :26435 and ~12 other sites) actually reads to fetch the
-                # SSE-backed transcript via /__run/<id>. Without `runId` the
-                # chat tab on agent nodes shows nothing even though the subprocess
-                # is producing events the daemon captured.
-                node["runId"]    = run_id
-                node["runRunId"] = run_id
-                node.pop("runError", None)
-                async_dispatched = True
-                out = {
-                    "spawned": True,
-                    "runId":   run_id,
-                    "kind":    kind,
-                    "hint":    "Subprocess dispatched. Poll /__run/<runId> for live status; the node's runStatus will flip on the canvas when the subprocess exits.",
-                }
+                model = None
+                if bound_surface:
+                    model = (_subagent_override_model_for_node("", node.get("name"), node.get("name") or "")
+                             or _orch_override_model_for_node(node["family"] + "-orchestrator", ""))
+                # Reserve the attempt before spawning. Prompt preparation and process
+                # startup may run concurrently for distinct slots.
+                run_id = uuid.uuid4().hex[:16]
+                lock_key = os.path.basename(project_root.rstrip("/"))
+                with _workflow_lock(lock_key):
+                    live, live_nodes, path, read_error = _load_workflow_nodes(project_root)
+                    if read_error or not live_nodes or node_id not in live_nodes:
+                        return self._reply(409, {"error": "agent node changed during dispatch"})
+                    current = live_nodes[node_id]
+                    if current.get("kind") != "agent":
+                        return self._reply(409, {"error": "agent node was replaced"})
+                    if (build_recipes.is_surface(current) and node_id == current["gateNode"]
+                            and not build_recipes.built(live_nodes.get(current["builderNode"], {}))):
+                        return self._reply(409, {"error": "Finish the current surface build before starting review"})
+                    with _history_bracket(project_root, ["workflow/workflow.json"], kind="workflow-op",
+                                          label="Run node: " + (current.get("title") or node_id), source="workflow",
+                                          extra={"nodeId": node_id, "kind": kind}):
+                        current.update(runId=run_id, runRunId=run_id, runStatus="running")
+                        current.pop("runError", None)
+                        if game_progress.is_builder(current):
+                            game_progress.reset_nodes(current, live_nodes)
+                            _record_game_progress(project_root, current, "start")
+                        if current.get("gameId") and node_id.startswith("qa_gate_"):
+                            builder = live_nodes.get("game_build_" + current["gameId"]) or {}
+                            current["reviewingBuilderRunId"] = builder.get("runId")
+                        if bound_surface:
+                            build_recipes.start_attempt(live, current)
+                        _write_json_atomic(path, live)
+                _broadcast_workflow_change(project_id)
+                try:
+                    _, failure = self._spawn_node_agent(
+                        project_root=project_root, project_id=project_id, branch=branch,
+                        node_id=node_id, system_prompt=preamble_body, prompt_text=prompt_text,
+                        title=preamble_title, chain_rest=chain_rest, agent_type=current.get("name"), model=model,
+                        run_id=run_id, compact_owner=(current.get("recipeVersion") == build_recipes.VERSION
+                        and node_id.startswith("phase_owner_")))
+                except Exception as exc:
+                    failure = (500, {"error": str(exc)})
+                if failure:
+                    with _workflow_lock(lock_key):
+                        live, live_nodes, path, _ = _load_workflow_nodes(project_root)
+                        current = (live_nodes or {}).get(node_id, {})
+                        if current.get("runId") == run_id:
+                            current.update(runStatus="error", runError=failure[1].get("error") or "spawn failed")
+                            _write_json_atomic(path, live)
+                    _broadcast_workflow_change(project_id)
+                    return self._reply(*failure)
+                return self._reply(200, {"ok": True, "nodeId": node_id, "kind": kind, "runStatus": "running",
+                                         "output": {"spawned": True, "runId": run_id, "kind": kind,
+                                                    "hint": "Poll the run for live status."}})
 
             elif kind == "assistant-research":
                 # AGENT-RUN comparative research: one tracked bare run that
@@ -23933,9 +24238,9 @@ class H(http.server.SimpleHTTPRequestHandler):
     def _pipeline_write(self, project_root, rel, abs_path, manifest, label):
         with _history_bracket(project_root, [rel], kind="workflow-op",
                               label=f"Pipeline: {label}", source="workflow"):
-            with open(abs_path, "w", encoding="utf-8") as f:
-                json.dump(manifest, f, indent=2)
+            _write_json_atomic(abs_path, manifest)
 
+    @_pipeline_mutation
     def _pipeline_lock(self, project_root, orchestrators, resolution=None, brief=None,
                        run_id=None):
         """Freeze the picked orchestrators into <project>/pipeline.json. Called
@@ -23993,16 +24298,33 @@ class H(http.server.SimpleHTTPRequestHandler):
             prev_owns = set(prior_rec.get("ownsSurface") or [])
             if new_owns and new_owns == prev_owns:
                 resolution = prior_rec.get("resolved")
-        phases, rec = _pipeline_assemble(orchestrators, resolution)
+        # Preserve the recipe that an existing plan and its canvas were built with.
+        # A fork has a fresh graph contract and may use the current defaults.
+        if old and not superseded:
+            recipe_version = old.get("recipeVersion", 1)
+        else:
+            recipe_version = 1 if os.environ.get("WOVEN_LEGACY_BUILD") == "1" else build_recipes.VERSION
+        phases, rec = _pipeline_assemble(orchestrators, resolution, recipe_version)
+        old_phases = {p.get("id"): p for p in ((old or {}).get("phases") or [])}
+        if not superseded:
+            for ph in phases:
+                if old_phases.get(ph["id"], {}).get("usesSavedGraph"):
+                    ph.update(_pipeline_template_phase(ph["id"], 1))
+                    ph.pop("execution", None)
+                    ph.update(recipeVersion=1, usesSavedGraph=True)
+                for key in ("slotRuns", "surfaceNodes"):
+                    if key in old_phases.get(ph["id"], {}):
+                        ph[key] = old_phases[ph["id"]][key]
         for ph in phases:
             for s in ph["steps"]:
                 p = prior.get((ph["id"], s["id"]))
                 if p:
-                    for k in ("status", "verdict", "verdictBy", "selfIssued", "artifacts"):
+                    for k in ("status", "verdict", "verdictBy", "selfIssued", "artifacts", "attempts"):
                         if k in p:
                             s[k] = p[k]
         manifest = {
             "version": 1,
+            "recipeVersion": recipe_version,
             # A stable id per lock generation: preserved across a plain re-lock
             # (same plan, edited roster) and minted fresh on a fork, so the
             # panel's dropdown can key on it.
@@ -24034,6 +24356,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             plan_id = str(manifest.get("planId") or "").strip() or _pipeline_new_id()
             plan_id = re.sub(r"[^A-Za-z0-9_.-]", "", plan_id)[:80] or _pipeline_new_id()
             snapshot = dict(manifest)
+            _refresh_surface_progress(project_root, snapshot)
             snapshot["planId"] = plan_id
             snapshot["archivedAt"] = int(time.time())
             rel = f"pipelines/{plan_id}.json"
@@ -24045,6 +24368,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             print(f"[pipeline] archive failed: {e}", flush=True)
             return None
 
+    @_pipeline_mutation
     def _pipeline_reconcile_resolve(self, project_root, resolution):
         """Re-lock the ledger with an archetype resolution (whole / section /
         separate) from the surface-reconciliation gate. Reads the roster already
@@ -24076,6 +24400,7 @@ class H(http.server.SimpleHTTPRequestHandler):
     # ledger-computed next action (run solution-proposer -> re-dispatch the drawer
     # -> re-gate, capped at 3) - so the fix-loop is driven by ledger state the
     # driver reads, not doctrine it may skip.
+    @_pipeline_mutation
     def _pipeline_step(self, qs):
         try:
             project_root = resolve_project_root(qs, require_explicit=True)
@@ -24110,9 +24435,27 @@ class H(http.server.SimpleHTTPRequestHandler):
         if not step:
             return self._reply(404, {"error": f"unknown step: {phase_id}/{step_id}"})
         kind = step.get("kind", "build")
+        _refresh_surface_progress(project_root, manifest)
+        if phase.get("id", "").removesuffix("-orchestrator") in build_recipes.SURFACES and phase.get("recipeVersion") == build_recipes.VERSION and status == "done":
+            if step.get("status") != "done":
+                return self._reply(409, {"error": "This phase requires current results for every registered surface"})
+            self._pipeline_write(project_root, rel, abs_path, manifest, f"{phase_id}/{step_id} verified")
+            return self._reply(200, {"ok": True, "step": step, "complete": not _pipeline_outstanding(manifest)})
+        if (phase is game_progress.compact_phase(manifest) and step_id in ("build", "gate-final")
+                and status == "done"):
+            if step.get("status") != "done" or not phase.get("slotRuns"):
+                return self._reply(409, {"error": "game completion is recorded by builder and gate results"})
+            return self._reply(200, {"ok": True, "step": step, "complete": not _pipeline_outstanding(manifest)})
 
         # Guard 2 - a lens/qa row going `done` needs an independent cold judge.
-        if status == "done" and kind in ("lens", "qa") and (verdict is not None or verdict_by):
+        compact = phase.get("recipeVersion") == build_recipes.VERSION
+        if compact and status == "done":
+            prior_steps = phase["steps"][:phase["steps"].index(step)]
+            if any(s.get("status") != "done" for s in prior_steps):
+                return self._reply(409, {"error": "Complete the preceding approved phase steps first"})
+            if kind == "qa" and (verdict != "pass" or not body.get("artifacts")):
+                return self._reply(409, {"error": "Closing QA requires a pass with its evidence artifacts"})
+        if status == "done" and kind in ("lens", "qa") and (compact or verdict is not None or verdict_by):
             if verdict_by.lower() in _PIPELINE_NON_INDEPENDENT:
                 step["status"] = "blocked"
                 step["selfIssued"] = True
@@ -24131,7 +24474,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             outstanding = [{"stepId": s.get("id"), "title": s.get("title"), "status": s.get("status")}
                            for s in phase.get("steps", [])
                            if s.get("id") != "gate-final"
-                           and s.get("kind") in _PIPELINE_GATE_KINDS
+                           and (s.get("kind") in _PIPELINE_GATE_KINDS or phase.get("recipeVersion") == build_recipes.VERSION)
                            and s.get("status") != "done"]
             if outstanding:
                 step["status"] = "blocked"
@@ -24174,6 +24517,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                 manifest = json.load(f)
         except Exception as e:
             return self._reply(500, {"error": f"pipeline.json unreadable: {e}"})
+        _refresh_surface_progress(project_root, manifest)
         outstanding = _pipeline_outstanding(manifest)
         return self._reply(200, {"locked": True, "complete": not outstanding,
                                  "outstanding": outstanding,
@@ -24199,6 +24543,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                     current = json.load(f)
             except Exception:
                 current = None
+        if current:
+            _refresh_surface_progress(project_root, current)
         if want and current and str(current.get("planId") or "") == want:
             return self._reply(200, {"manifest": current, "current": True})
         arch_dir = _safe_join(project_root, "pipelines")
@@ -24371,6 +24717,13 @@ class H(http.server.SimpleHTTPRequestHandler):
                                     "you're intentionally leaving the node empty."
                                 ),
                             })
+                    if v == "done" and build_recipes.is_surface(node):
+                        return self._reply(409, {"error": "Use the surface commit endpoint with current evidence"})
+                    if v == "done" and (game_progress.is_builder(node) or node.get("kind") == "game-experience"):
+                        from kinds.validate import validate_node
+                        issues = validate_node(node, "status:done", project_root=project_root)
+                        if issues:
+                            return self._reply(400, {"error": "game contract incomplete", "violations": issues})
                     node["runStatus"] = v
                     changed["runStatus"] = v
                     if v != "error": node.pop("runError", None)
@@ -24578,6 +24931,14 @@ class H(http.server.SimpleHTTPRequestHandler):
             if not node:
               return self._reply(404, {"error": f"node not found: {node_id!r}"})
 
+            if run_status == "done" and node.get("planId") and game_progress.is_builder(node):
+              if not node.get("runId") or posted_outputs.get("builderRunId") != node["runId"]:
+                return self._reply(409, {"error": "game builder commit must identify its current runId"})
+            if run_status == "done":
+              problem = build_recipes.commit_problem(project_root, node, nodes_by_id, posted_outputs)
+              if problem:
+                return self._reply(409, {"error": problem})
+
             # Resolve the contract (kind + per-id overrides)
             try:
               from kinds.registry import kind_contract
@@ -24593,6 +24954,11 @@ class H(http.server.SimpleHTTPRequestHandler):
             if duplicates:
               return self._reply(400, {"error": "addNodes cannot update existing nodes; use node update", "ids": duplicates})
 
+            try:
+              game_builders, _ = game_progress.bind_nodes(
+                  project_root, add_nodes, {n["id"]: n for n in add_nodes if isinstance(n, dict) and n.get("id")})
+            except ValueError as exc:
+              return self._reply(409, {"error": str(exc)})
             # Build a probe-node mirroring the proposed final state for
             # validation. Don't mutate workflow.json yet.
             probe = dict(node)
@@ -24769,6 +25135,10 @@ class H(http.server.SimpleHTTPRequestHandler):
                 "hint": "fix the violations and retry, OR set runStatus=error with runError",
               })
 
+            if run_status == "done" and node.get("kind") == "game-experience":
+              current = game_progress.active_phase(game_progress.read_json(os.path.join(project_root, "pipeline.json")), node)
+              if current is not None and not posted_outputs.get("builderRunId"):
+                return self._reply(400, {"error": "game gate commit must identify its builderRunId"})
             # Mutate workflow.json
             now_iso = time.strftime("%Y-%m-%dT%H:%M:%S")
             node["runStatus"] = run_status
@@ -24780,6 +25150,8 @@ class H(http.server.SimpleHTTPRequestHandler):
               "callerSessionId": caller_session_id,
               "requestId": getattr(self, "request_id", None),
             }
+            if build_recipes.is_surface(node) and node_id == node["containerNode"] and run_status == "done":
+              node["bakedPath"] = build_recipes.runtime_path(node).as_posix()
             # Append addNodes / addEdges if extendsGraph
             extends_graph = bool(contract.get("extendsGraph"))
             added_node_ids = []
@@ -24830,6 +25202,10 @@ class H(http.server.SimpleHTTPRequestHandler):
             except Exception as e:
               return self._reply(500, {"error": f"failed to persist workflow.json: {e}"})
 
+            if game_builders:
+              _register_game_slots(project_root, game_builders)
+            if run_status == "done" and node.get("kind") == "game-experience":
+              _record_game_progress(project_root, node, "reviewed")
             _broadcast_workflow_change(project_id)
             if files_written:
               _broadcast_asset_change(project_id, files_written)
@@ -27890,7 +28266,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         if not isinstance(body, dict):
             return self._reply(400, {"error": "body must be an object"})
         # Whitelist capability keys + shape per row.
-        _CAPS = {"agent", "image", "video", "svg", "3d", "lottie"}
+        _CAPS = {"agent", "image", "video", "svg", "3d", "lottie", "audio"}
         cleaned: dict = {}
         for cap, row in body.items():
             if cap not in _CAPS: continue
@@ -28493,6 +28869,17 @@ class H(http.server.SimpleHTTPRequestHandler):
         output   = (body.get("output") or "").strip()
         aspect   = (body.get("aspect") or "1:1").strip()
         options  = body.get("options") or {}
+        image_skill = skill in ("generate-image", "pose-subject", "slice9-frame")
+        if not isinstance(options, dict):
+            return self._reply(400, {"error": "options must be an object"})
+        cutout = image_skill and options.get("cutout") is True
+        if cutout and not output.lower().endswith(".png"):
+            return self._reply(400, {"error": "Cutout output must be a PNG path"})
+        if cutout or image_skill and options.get("background") == "transparent":
+            try:
+                import PIL.Image
+            except ImportError:
+                return self._reply(503, {"error": "Install Pillow to verify transparent images before generating a cutout"})
         # soft gate: every image-gen call SHOULD carry a `medium`
         # classified by the visual-orchestrator subagent (raster-foreground,
         # raster-photo, vector-icon, vector-mark, shader, particle-2d,
@@ -28521,7 +28908,9 @@ class H(http.server.SimpleHTTPRequestHandler):
         # name when medium is unclassified.
         if not provider or not model:
             _s = skill.lower()
-            if medium in ("vector-icon", "vector-mark"):
+            if skill == "audio-gen":
+                _cap = "audio"
+            elif medium in ("vector-icon", "vector-mark"):
                 _cap = "svg"
             elif medium == "video":
                 _cap = "video"
@@ -28539,10 +28928,21 @@ class H(http.server.SimpleHTTPRequestHandler):
                         else "svg" if "svg" in _s
                         else "image")
             _ud = _default_providers_get().get(_cap) or {}
-            if not provider and _ud.get("provider"):
-                provider = _ud["provider"]
-            if not model and _ud.get("model"):
-                model = _ud["model"]
+            if skill == "audio-gen":
+                provider = provider or _ud.get("provider") or "elevenlabs"
+                if not model and _ud.get("provider") == provider:
+                    model = _ud.get("model") or ""
+                model = model or "elevenlabs/tts"
+            elif image_skill:
+                provider = provider or _image_model_row(model).get("provider") or _ud.get("provider") or "openai"
+                if not model and _ud.get("provider") == provider:
+                    model = _ud.get("model") or ""
+                model = model or _catalog_model_for(skill, provider)
+            else:
+                if not provider and _ud.get("provider"):
+                    provider = _ud["provider"]
+                if not model and _ud.get("model"):
+                    model = _ud["model"]
         # An image-conditioned video pick (Higgsfield DoP, any fal i2v tier) is
         # a legitimate standing default - but it cannot serve a request that
         # arrives with no start frame. Resolve those to something runnable
@@ -28650,6 +29050,22 @@ class H(http.server.SimpleHTTPRequestHandler):
             # image must be forwarded to the provider, never silently dropped.
             raw_uri = body.get("input_data_uri")
             in_path = (body.get("input_path") or "").strip()
+            if image_skill and raw_uri and not re.fullmatch(r"data:image/[A-Za-z0-9.+-]+;base64,[A-Za-z0-9+/=]+", str(raw_uri)):
+                return self._reply(400, {"error": "input_data_uri must be a base64 image data URI"})
+            if body.get("mask_data_uri") and image_skill:
+                if not (raw_uri or in_path) or not _reference_edit_supported(provider, model, masked=True):
+                    return self._reply(400, {"error": "A mask requires an input image and an OpenAI image edit model"})
+                if not re.fullmatch(r"data:image/png;base64,[A-Za-z0-9+/=]+", str(body["mask_data_uri"])):
+                    return self._reply(400, {"error": "mask_data_uri must be a base64 PNG"})
+            if image_skill and options.get("background") == "transparent":
+                if options.get("output_format", "png") not in ("png", "webp"):
+                    return self._reply(400, {"error": "Transparent output requires PNG or WebP"})
+                if provider == "nanobanana" and not cutout and options.get("output_format", "png") != "png":
+                    return self._reply(400, {"error": "Gemini transparent output requires PNG"})
+                if not cutout and (use_codex_image_fallback or "alpha" not in _image_model_row(model).get("caps", [])):
+                    return self._reply(400, {"error": "This model and transport cannot request native transparency. Use options.cutout for verified PNG extraction."})
+            if image_skill and options.get("input_extra") and (provider != "nanobanana" or raw_uri or in_path):
+                return self._reply(400, {"error": "input_extra requires Gemini and a single source of reference input"})
             if raw_uri or in_path:
                 # Video skills are image-to-video capable: an input frame IS
                 # the (first clip's) start frame, so it's allowed here
@@ -28663,28 +29079,10 @@ class H(http.server.SimpleHTTPRequestHandler):
                     skill == "video-chain"
                     or (provider in ("higgsfield", "fal") and skill == "video-gen"))
                 if not _hf_video:
-                    # i2i needs an OpenAI gpt-image model. If the caller omitted
-                    # `model` (relying on the default), fill it from the CONFIGURED
-                    # default image model (media-models.js `default: true`) instead
-                    # of rejecting. Never hardcode a model id, and never force the
-                    # agent to hand-pick one - that is what steered callers to the
-                    # deprecated gpt-image-1.
-                    if provider == "openai" and not model:
-                        try:
-                            from kinds.capabilities import _parse_media_models
-                            _dflt = (_parse_media_models() or {}).get("defaultImageModel") or {}
-                        except Exception:
-                            _dflt = {}
-                        if _dflt.get("provider") == "openai" and _dflt.get("id"):
-                            model = _dflt["id"]
-                    if provider != "openai" or not model.startswith("gpt-image"):
-                        return self._reply(400, {
-                            "error":
-                                "image-to-image needs an OpenAI gpt-image model. Set "
-                                "provider=openai and omit `model` to use the configured "
-                                "default image model, or wire a transform skill "
-                                "(rembg / upscale / etc.).",
-                        })
+                    supports_edit = (skill in ("generate-image", "pose-subject")
+                                     and _reference_edit_supported(provider, model, body.get("mask_data_uri")))
+                    if not supports_edit:
+                        return self._reply(400, {"error": f"{provider} {model} cannot take a reference image for {skill}"})
                 if isinstance(raw_uri, str) and raw_uri.startswith("data:"):
                     input_data_uri = raw_uri
                 elif in_path:
@@ -28726,7 +29124,12 @@ class H(http.server.SimpleHTTPRequestHandler):
         # already sent its own reply - the validation paths inside the chain do
         # that, and a validation failure must NEVER reroute (it would fail
         # identically on the next provider and bill a second one for the answer).
-        def _attempt(provider, model, api_key):
+        request_options = options
+
+        def _attempt(provider, model, api_key, native=True):
+            use_cli = provider == "openai" and not api_key and use_codex_image_fallback
+            options = (_image_options(provider, model, request_options, native and not use_cli)
+                       if image_skill else request_options)
             scrub_gop = None   # set by the video branches when options.scrub is on
             bytes_ = None
             # Recomputed per attempt: the renderer family is keyed on
@@ -28751,9 +29154,10 @@ class H(http.server.SimpleHTTPRequestHandler):
                         return self._reply(400, {"error": f"invalid output path: {e}"})
                     bytes_ = _slice9_oneshot(api_key, provider, model, prompt, aspect,
                                              options, _s9_out, project_root,
-                                             use_codex=use_codex_image_fallback)
+                                             use_codex=use_cli, native=native,
+                                             require_cutout=cutout or request_options.get("background") == "transparent")
                 elif has_image_input and provider == "openai":
-                    if use_codex_image_fallback:
+                    if use_cli:
                         return self._reply(400, {
                             "error":
                                 "Image-to-image (input image attached) requires the OpenAI HTTP /v1/images/edits endpoint. "
@@ -28785,7 +29189,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                     bytes_ = _openai_edit_image(api_key, prompt, model, img_bytes, img_mime, aspect, options,
                                                 mask_bytes=mask_bytes, mask_mime=mask_mime)
                 elif provider == "openai":
-                    if use_codex_image_fallback:
+                    if use_cli:
                         # no API key + codex on PATH: run the agent.
                         # Timeout is generous (5 min) - codex's agent loop
                         # can take a while for image gen.
@@ -28873,6 +29277,9 @@ class H(http.server.SimpleHTTPRequestHandler):
                     # quick, music can take a couple of minutes (renderer sets
                     # its own per-mode timeout).
                     bytes_ = _elevenlabs_generate_audio(api_key, prompt, model, aspect, options)
+                    if output.lower().endswith(".mp3"):
+                        from audio_nodes import check_mp3
+                        check_mp3(bytes_, _ffmpeg_bin() if _ffmpeg_have() else None)
                 elif provider == "worldlabs" and skill == "text-to-world":
                     # Marble text → 3D world (.spz + collider .glb). Async; the
                     # renderer submits, polls the operation, downloads the splat,
@@ -28888,6 +29295,10 @@ class H(http.server.SimpleHTTPRequestHandler):
                 elif provider == "bfl":
                     bytes_ = _bfl_generate_image(api_key, prompt, model, aspect, options)
                 elif provider == "nanobanana":
+                    if has_image_input:
+                        uri = _file_to_data_uri(input_abs) if input_abs else input_data_uri
+                        header, encoded = uri.split(",", 1)
+                        options["input_extra"] = {"type": "image", "mime_type": header[5:].split(";")[0], "data": encoded}
                     bytes_ = _gemini_generate_image(api_key, prompt, model, aspect, options)
                 elif provider == "leonardo":
                     bytes_ = _leonardo_generate_image(api_key, prompt, model, aspect, options)
@@ -28934,6 +29345,8 @@ class H(http.server.SimpleHTTPRequestHandler):
                                                        project_root=project_root, output=output)
                 else:
                     return self._reply(400, {"error": f"unhandled transform provider: {provider}"})
+            if skill in ("generate-image", "pose-subject") and (cutout or options.get("background") == "transparent"):
+                bytes_ = _finish_cutout(bytes_, "png" if cutout else options.get("output_format", "png"))
             return bytes_, scrub_gop, model
 
         # A video request that already carries a start frame needs an i2v-capable
@@ -28948,13 +29361,34 @@ class H(http.server.SimpleHTTPRequestHandler):
             ) else "t2v"
         if video_input:
             _need_cap = "v2v"
+        if image_skill and (input_abs or input_data_uri):
+            _need_cap = "inpaint" if body.get("mask_data_uri") else "i2i"
         _ladder = _failover_ladder(skill, provider, model, api_key, _need_cap)
+        if image_skill:
+            alternates = _ladder[1:]
+            if input_abs or input_data_uri:
+                alternates = [entry for entry in alternates
+                              if _reference_edit_supported(entry[0], entry[1], body.get("mask_data_uri"))]
+            if options.get("input_extra"):
+                alternates = []
+            if options.get("background") == "transparent" and not cutout:
+                alternates = [entry for entry in alternates
+                              if "alpha" in _image_model_row(entry[1]).get("caps", [])
+                              and not (entry[0] == "nanobanana" and options.get("output_format") == "webp")]
+            _ladder = _ladder[:1] + alternates
         _failover = None      # set when an attempt after the first one succeeds
         _attempts_log = []    # every provider tried, with why it was abandoned
         _res = None
         for _i, (_p, _m, _k) in enumerate(_ladder):
             try:
-                _res = _attempt(_p, _m, _k)
+                try:
+                    _res = _attempt(_p, _m, _k)
+                except urllib.error.HTTPError as error:
+                    preview_cutout = ((cutout or skill == "slice9-frame") and _p == "openai"
+                                      and _m in ("gpt-image-2", "gpt-image-2-2026-04-21"))
+                    if not preview_cutout or not _preview_rejected_alpha(error):
+                        raise
+                    _res = _attempt(_p, _m, _k, native=False)
             except urllib.error.HTTPError as e:
                 _reason = _availability_failure_reason(e)
                 _body = getattr(e, "_th_body", None)
@@ -29223,11 +29657,12 @@ class H(http.server.SimpleHTTPRequestHandler):
         # inherits the parent's context including this preamble - we need to
         # do the same explicitly for `/__dispatch_planner`'s subprocess
         # spawn since it has no parent context to inherit.
+        planner_pick = _default_preamble_pick()
         try:
             from kinds.capabilities import capabilities_preamble
             caps_text = capabilities_preamble(project_root=project_root,
                 tier=context_policy.planner_tier(planner_type),
-                prototype=_planner_context.get("prototype"), guards=_planner_context.get("guards"))
+                prototype=_planner_context.get("prototype"), guards=_planner_context.get("guards"), pick=planner_pick)
         except Exception:
             caps_text = ""
         # Resolve explicit overrides before selecting the binary. An absent
@@ -29391,6 +29826,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                          project_id=project_id, project_root=project_root)
         state.bin_path = bin_path
         state.permission_mode = "bypassPermissions"
+        state.preamble_pick = planner_pick
         state.tier = context_policy.planner_tier(planner_type)
         state.prototype = _planner_context.get("prototype")
         state.guards = _planner_context.get("guards")
@@ -29403,6 +29839,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         state.append("status", {"label": "planner-dispatched",
                                 "type": planner_type, "runtime": agent_id, "qaCheck": qa_check,
                                 "temporaryQa": temporary_qa,
+                                **({"preamblePick": planner_pick} if planner_pick else {}),
                                 **context_policy.handoff_metadata(state)})
         state.append("worker_brief", {"text": brief})
         _notify_bridge_parent(state, "running")
@@ -32833,6 +33270,18 @@ class H(http.server.SimpleHTTPRequestHandler):
         report["exitCode"] = proc.returncode
         report["outDir"] = out_dir
         report = review_evidence.attach(report, judge)
+        surface_id = _qs_get(qs, "surface")
+        if surface_id and use_cases and not _qs_get(qs, "scope"):
+            root = resolve_project_root(qs, require_explicit=True)
+            _, nodes, _, _ = _load_workflow_nodes(root)
+            saved = build_recipes.record_checks(root, (nodes or {}).get(surface_id, {}),
+                        _qs_get(qs, "builderRunId"), info.get("page"), report, _write_json_atomic)
+            if saved:
+                report["surfaceReport"] = saved
+        builder_run = _qs_get(qs, "builderRunId")
+        if builder_run and use_cases and scope_doc is None and mode == "interactive":
+            report["gameQaId"] = _record_game_checks(resolve_project_root(qs), builder_run,
+                                                      info.get("page"), report, os.path.basename(out_dir))
         # Typed visual checks leave a report page (questions, answers, the
         # images exactly as sent) outside the temp dir, linked from the reply.
         try:
@@ -37597,7 +38046,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        if section == "orchestrators":
+        if section in ("orchestrators", "plan-gate"):
             try:
                 from kinds.capabilities import orchestrator_routing_text
                 # Resolve the same disable-state target the registry uses, so the
@@ -37606,7 +38055,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                     project_root = self._orchestrators_disable_target(qs or {})
                 except Exception:
                     project_root = None
-                text = orchestrator_routing_text(project_root)
+                text = orchestrator_routing_text(project_root, plan_only=section == "plan-gate")
                 body = text.encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/markdown; charset=utf-8")
@@ -41579,6 +42028,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         return H._create_from_body(self, qs, body)
 
     def _create_from_body(self, qs, body):
+        request_started = time.monotonic()
         # workspace system threads bypass project resolution entirely
         # (there is no project; cwd is the workspace root).
         if (body.get("scope") or "").strip().lower() == "system":
@@ -41918,6 +42368,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         # The checklist pick (see _preamble_pick_for): the parts of the
         # preamble this thread's first message does not need. Fixed at spawn
         # like the tier, persisted on the banner, re-used on resume.
+        context_started = time.monotonic()
         _chat_preamble_pick = (_preamble_pick_for(project_root, _chat_tier, _chat_proto, _chat_guards, request_text,
                                                   mode=_chat_mode)
                                if kind == "freeform" else None)
@@ -41957,6 +42408,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                 + "===== USER REQUEST =====\n"
                 + prompt_text
             )
+        context_ready = time.monotonic()
         # The agent's workspace is the PROJECT only. We do NOT add
         # INSTALL_ROOT to --add-dir - that would extend the writable
         # sandbox to the editor binary itself, which several past runs
@@ -41996,6 +42448,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         # told it may look and then blocked from looking.
         _apply_guard_env(env, _chat_guards)
 
+        runtime_started = time.monotonic()
         try:
             proc = _spawn_runtime_process(agent_id,
                 [bin_path, *spawn_args],
@@ -42014,6 +42467,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             context_artifacts.release_run(project_root, run_id)
             return self._reply(500, {"error": f"spawn failed: {type(e).__name__}: {e}"})
 
+        runtime_ready = time.monotonic()
         state = RunState(run_id, proc, agent_id, branch, kind, title,
                          project_id=project_id, project_root=project_root)
         if auto_chat and kind == "freeform":
@@ -42057,6 +42511,15 @@ class H(http.server.SimpleHTTPRequestHandler):
         # CLI's first frame arrives.
         state.append("status", {
             "label": "spawned",
+            # Disjoint local intervals. Claude's Popen and the Codex thread
+            # handshake return at different points in the native startup.
+            "setupMs": {
+                "routing": round((context_started - request_started) * 1000),
+                "preamble": round((context_ready - context_started) * 1000),
+                "launchPreparation": round((runtime_started - context_ready) * 1000),
+                "openRuntime": round((runtime_ready - runtime_started) * 1000),
+                "historyAndRegistration": round((time.monotonic() - runtime_ready) * 1000),
+            },
             "agentId": agent_id,
             "binPath": bin_path,
             "branch": branch,
@@ -43133,7 +43596,7 @@ class H(http.server.SimpleHTTPRequestHandler):
             from kinds.capabilities import capabilities_preamble
             caps_text = capabilities_preamble(project_root=state.project_root,
                 tier=state.tier or context_policy.planner_tier(planner_type),
-                prototype=state.prototype, guards=state.guards)
+                prototype=state.prototype, guards=state.guards, pick=state.preamble_pick)
         except Exception:
             caps_text = ""
         sys_prompt_parts = [planner_body]

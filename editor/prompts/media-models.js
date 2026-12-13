@@ -73,9 +73,9 @@
     nanobanana: {
       id: "nanobanana",
       label: "Nano Banana (Gemini)",
-      hint: "Google · text-to-image via Gemini",
+      hint: "Google · image generation and reference edits",
       docsUrl: "https://aistudio.google.com/apikey",
-      integrated: false,
+      integrated: true,
       testable: false,
     },
     leonardo: {
@@ -213,12 +213,15 @@
   // models can be selected on a skill node. Non-integrated rows are reserved
   // for the future and don't appear in the dropdown.
   const IMAGE_MODELS = [
-    // OpenAI - gpt-image-2 is the current flagship (May 2026). gpt-image-1
-    // is on the deprecation list (Oct 23, 2026) but still callable.
-    { id: "gpt-image-2",       provider: "openai", label: "gpt-image-2",       hint: "OpenAI · current flagship",     caps: ["t2i", "i2i", "inpaint"], integrated: true, default: true },
-    { id: "gpt-image-1.5",     provider: "openai", label: "gpt-image-1.5",     hint: "OpenAI · mid-tier",             caps: ["t2i", "i2i", "inpaint"], integrated: true },
-    { id: "gpt-image-1",       provider: "openai", label: "gpt-image-1",       hint: "OpenAI · deprecates Oct 2026",  caps: ["t2i", "i2i", "inpaint"], integrated: true },
-    { id: "gpt-image-1-mini",  provider: "openai", label: "gpt-image-1-mini",  hint: "OpenAI · low-cost",             caps: ["t2i", "i2i"],            integrated: true, light: true },
+    // Keep the established default and preserve retired IDs for old nodes.
+    { id: "gpt-image-2",       provider: "openai", label: "gpt-image-2",       hint: "OpenAI · transparent output in preview",     caps: ["t2i", "i2i", "inpaint", "alpha"], integrated: true, default: true },
+    { id: "gpt-image-2.6-sunburst", provider: "openai", label: "gpt-image-2.6-sunburst", hint: "OpenAI · reference edits and transparent backgrounds", caps: ["t2i", "i2i", "inpaint", "alpha"], integrated: true },
+    { id: "gpt-image-2.6-flare", provider: "openai", label: "gpt-image-2.6-flare", hint: "OpenAI · reference edits and transparent backgrounds", caps: ["t2i", "i2i", "inpaint", "alpha"], integrated: true },
+    { id: "gpt-image-2.5-sunburst", provider: "openai", label: "gpt-image-2.5-sunburst", hint: "OpenAI · reference edits and transparent backgrounds", caps: ["t2i", "i2i", "inpaint", "alpha"], integrated: true },
+    { id: "gpt-image-2.5-flare", provider: "openai", label: "gpt-image-2.5-flare", hint: "OpenAI · reference edits and transparent backgrounds", caps: ["t2i", "i2i", "inpaint", "alpha"], integrated: true },
+    { id: "gpt-image-1.5",     provider: "openai", label: "gpt-image-1.5",     hint: "OpenAI · mid-tier",             caps: ["t2i", "i2i", "inpaint", "alpha"], integrated: true },
+    { id: "gpt-image-1",       provider: "openai", label: "gpt-image-1",       hint: "OpenAI · retired October 2026",  caps: ["t2i", "i2i", "inpaint"], integrated: false },
+    { id: "gpt-image-1-mini",  provider: "openai", label: "gpt-image-1-mini",  hint: "OpenAI · low-cost",             caps: ["t2i", "i2i", "alpha"],            integrated: true, light: true },
 
     // fal.ai - sync endpoints at fal.run/<model-id>
     { id: "fal-ai/flux/schnell",      provider: "fal", label: "flux/schnell",      hint: "fal · FLUX fast (4-step)", caps: ["t2i"], integrated: true, light: true },
@@ -251,6 +254,7 @@
 
     // Nano Banana / Gemini. POST v1beta/interactions, falling back to the
     // older :generateContent route (see _gemini_generate_image).
+    { id: "gemini-nano-banana-3", provider: "nanobanana", label: "Nano Banana 3", hint: "Google · reference images and transparent backgrounds", caps: ["t2i", "i2i", "alpha"], integrated: true },
     { id: "gemini-3.1-flash-image",      provider: "nanobanana", label: "nano-banana",       hint: "Google · Gemini 3.1 Flash Image (4K workhorse)", caps: ["t2i"], integrated: true },
     { id: "gemini-3.1-flash-lite-image", provider: "nanobanana", label: "nano-banana-lite",  hint: "Google · fastest / cheapest tier",               caps: ["t2i"], integrated: true, light: true },
     { id: "gemini-3-pro-image",          provider: "nanobanana", label: "nano-banana-pro",   hint: "Google · premium tier for complex composition",  caps: ["t2i"], integrated: true },
@@ -286,7 +290,7 @@
     // at the top of their provider's filter so they're easy to find.
     { id: "codex-default",   provider: "openai",    label: "Codex CLI default", hint: "OpenAI · uses Codex CLI's own default model", caps: ["text"],           integrated: true, cliOnly: true },
     { id: "gpt-6.2-astra",   provider: "openai",    label: "gpt-6.2-astra",     hint: "OpenAI · frontier",           caps: ["text", "vision"], integrated: true },
-    { id: "gpt-6.2-sol",     provider: "openai",    label: "gpt-6.2-sol",       hint: "OpenAI · current flagship",   caps: ["text", "vision"], integrated: true },
+    { id: "gpt-6.2-sol",     provider: "openai",    label: "gpt-6.2-sol",       hint: "OpenAI · transparent output in preview",   caps: ["text", "vision"], integrated: true },
     { id: "gpt-6.1-sol",     provider: "openai",    label: "gpt-6.1-sol",       hint: "OpenAI · prior flagship",     caps: ["text", "vision"], integrated: true },
     { id: "gpt-6.1-terra",   provider: "openai",    label: "gpt-6.1-terra",     hint: "OpenAI · balanced mid-tier",  caps: ["text", "vision"], integrated: true },
     { id: "gpt-6-luna",      provider: "openai",    label: "gpt-6-luna",        hint: "OpenAI · fast + cheap",       caps: ["text", "vision"], integrated: true },
@@ -493,7 +497,7 @@
       inputs: ["prompt"],
       output: "image",
       hasModelDropdown: true,
-      modelsFilter: (m) => m.caps && m.caps.includes("t2i") && m.integrated,
+      modelsFilter: (m) => ["openai", "fal", "nanobanana"].includes(m.provider) && m.caps.includes("t2i") && m.integrated,
       defaultModel: "gpt-image-2",
       hasAspect: true,
     },

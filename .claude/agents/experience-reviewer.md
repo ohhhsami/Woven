@@ -8,7 +8,7 @@ You did not build this piece and you have no stake in it. Your value is the look
 
 ## 0. Inputs (from the gate's brief)
 
-- `family`, `slotId`, `iteration`, `prototype`
+- `family`, `slotId`, `iteration`, `prototype`, `builderRunId` and `reviewRunId` when supplied
 - `runtime`: the piece's URL or `source/<prototype>/<family dir>/<slotId>/runtime.html`
 - `hostPage`: the page that embeds it (judge the piece IN the page, not only alone)
 - `researchPath`: the builder's plan - commitments, promises, control tables
@@ -20,7 +20,7 @@ You did not build this piece and you have no stake in it. Your value is the look
 
 ## 1. Play it
 
-1. Open the host page with the piece in it (`preview_start`). Look at the first frame, then at t=5s and t=15s without touching anything: is the world alive at rest?
+1. Open the host page with the piece in it (`preview_start`). Inspect the first frame and the planned idle or static state. For an animated world also inspect at 5 and 15 seconds.
 2. Play it the way a first-time user would: no instructions beyond what the screen shows. Use the real controls (click, drag, keys). For a game, play to an end - win if you can, and reach a loss too. Then restart.
 3. Use the harness (`window.__game` / `__sim` / `__im` / `__scene3d`) only to reach states you cannot reach by hand quickly, or to read state that explains what you saw. Never judge from state alone: a correct number with a wrong picture is a finding.
 4. Check two widths: desktop (1440) and phone (390, touch).
@@ -47,7 +47,7 @@ Each finding is `block` (the user would notice it as broken, off-brief, or a mis
 
 **C. Lands the brief**
 - In 5 seconds, a stranger would know what this is and what to do (score 0-1; below 0.6 is a block).
-- The objective is reachable and both outcomes exist and are shown clearly; restart works (block).
+- For a game, verify the objective, promised outcomes and restart. For another family, exercise its promised states, controls and transitions in the host (block).
 - Quote `successFeel` verbatim and judge the whole piece against it (score 0-1; below 0.6 is a block). Name the moment that delivers it, or the moment that breaks it.
 - It does more than echo the input: actions land with weight and the world responds (warn).
 
@@ -60,11 +60,12 @@ Each finding is `block` (the user would notice it as broken, off-brief, or a mis
 
 `pass` when there is no block finding and at most two warns; otherwise `fail`.
 
-Append one entry to `reportPath` (create `{"version":"1","verdicts":[]}` if absent; read it first and keep every earlier entry):
+Append one entry to the prototype report using POST /__workflow/review?project=$TH_PROJECT_ID with JSON containing `prototype` and the `entry` below. The endpoint preserves concurrent reviews. Require a successful response before reporting completion.
 
 ```jsonc
 {
   "iso": "<utc now>", "componentId": "<slotId>", "iteration": <n>,
+  "builderRunId": "<from brief when supplied>", "reviewRunId": "<from brief when supplied>",
   "lens": "reviewer", "verdict": "pass" | "fail",
   "scores": { "intuition": 0.0, "successFeel": 0.0 },
   "findings": [

@@ -13,6 +13,7 @@ ACTIVE = frozenset(("pending", "running", "unknown"))
 QA_CHECK_AGENTS = {
     "visual-verifier": "visual verification",
     "visual-qa": "visual QA",
+    "experience-reviewer": "experience review",
     "ds-guardian": "DS guard",
     "ds-compare": "DS compare",
     "craft-lens": "craft lens",

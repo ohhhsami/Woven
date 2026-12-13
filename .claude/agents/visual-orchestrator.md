@@ -1,6 +1,6 @@
 ---
 name: visual-orchestrator
-description: After source HTML/CSS/JS is written, enumerate every visual slot (img tags, background-image rules, canvas elements, inline SVGs, <video> tags, declared shader/particle/lottie/3d/video/motion paths), classify each one's medium (raster-foreground, raster-photo, vector-icon, vector-mark, shader, particle-2d, particle-gl, lottie, 3d, video, motion, or none), SCAFFOLD A NODE TRIO PER ASSET INTO workflow/workflow.json (prompt + skill + asset, with optional rembg for raster-foreground), and dispatch one per-medium subagent per asset. The node trios are first-class workflow canvas nodes - the user sees them appear in the editor and can re-run each pipeline individually like any other workflow node.
+description: After source HTML/CSS/JS is written, enumerate every visual slot (img tags, background-image rules, canvas elements, inline SVGs, <video> tags, declared shader/particle/lottie/3d/video/motion paths), classify each one's medium (raster-foreground, raster-photo, vector-icon, vector-mark, shader, particle-2d, particle-gl, lottie, 3d, video, motion, or none), SCAFFOLD A NODE TRIO PER ASSET INTO workflow/workflow.json (prompt + skill + asset), and dispatch one per-medium subagent per asset. The node trios are first-class workflow canvas nodes - the user sees them appear in the editor and can re-run each pipeline individually like any other workflow node.
 tools: Read, Write, Edit, Bash, Glob, Grep, Task
 ---
 
@@ -68,7 +68,7 @@ This is the critical bit you must internalise. Your output is **not** "files on 
 
 ### Artifact 1: workflow/workflow.json - the canvas node graph
 
-For each `keep` asset, append a node TRIO (or quartet for raster-foreground which gets rembg post-processing) plus the edges that wire them together. Node ids are stable, derived from `assetId` (so re-runs update in place rather than duplicate):
+For each `keep` asset, append a node TRIO plus the edges that wire them together. Node ids are stable, derived from `assetId` (so re-runs update in place rather than duplicate):
 
 ```jsonc
 // Always:
@@ -78,7 +78,7 @@ For each `keep` asset, append a node TRIO (or quartet for raster-foreground whic
 
 { "id": "s_<assetId>", "kind": "skill",
   "skill": "<generate-image | svg-gen | shader | threejs | canvas-gen | lottie-gen | video-gen | motion-gen | rembg>",
-  "params": { /* aspect, model, transparent, … */ },
+  "aspect": "<slot aspect>",
   // generate-image only - OPTIONAL reference image (img2img). Set both to lock a
   // style or a subject to an existing image; see "Step 4.5". Omit when none.
   "refImagePath": "<source/… image to use as the reference>",
@@ -86,11 +86,9 @@ For each `keep` asset, append a node TRIO (or quartet for raster-foreground whic
   "code": "",                              // per-medium subagent fills this for Pathway B
   "x": <auto>, "y": <auto>, "w": 280, "h": 220 }
 
-// raster-foreground only - adds rembg post-processor between skill and asset.
-// v3.2 - explicit w/h so the canvas renders the Run button with enough
-// vertical room. Without these defaults, scaffolded rembg nodes inherit
-// arbitrary user-resize state and may crop the button.
-{ "id": "r_<assetId>", "kind": "skill", "skill": "rembg", "x": <auto>, "y": <auto>, "w": 260, "h": 220 }
+// On new raster-foreground generators set top-level options: { "cutout": true }.
+// Treat legacy inventory transparency: "rembg" as this same output requirement.
+// Preserve explicit cleanup nodes and their edges on existing graphs.
 
 // Asset sink - reuse its id if one already exists from a prior Expose-flow run:
 { "id": "a_<assetId>", "kind": "asset",
@@ -106,11 +104,6 @@ Edges:
 // Single-step pipeline:
 { "from": "p_<id>.out", "to": "s_<id>.in" }
 { "from": "s_<id>.out", "to": "a_<id>.in" }
-
-// raster-foreground (chained through rembg):
-{ "from": "p_<id>.out", "to": "s_<id>.in" }
-{ "from": "s_<id>.out", "to": "r_<id>.in" }
-{ "from": "r_<id>.out", "to": "a_<id>.in" }
 
 // v3.6 - character-consistency link (see "Step 4.5"). When a DEPENDENT asset
 // must match an ANCHOR asset's character identity, wire the anchor's OUTPUT
@@ -145,7 +138,7 @@ Per-medium subagents (1.V.\*) return a structured envelope:
 
 1. Open `workflow/workflow.json`.
 2. For each drawer return, find `nodes[i]` where `id === nodeIds.prompt` (i.e. `p_<assetId>`). Set `nodes[i].text = promptText`. Update `nodes[i].title` to a one-line summary if the drawer returned one.
-3. Find `nodes[i]` where `id === nodeIds.skill`. Merge `params` into `nodes[i].params`. For Pathway B skills (skill id is `svg-gen` / `shader` / `viz` / `threejs`) - write `skillCode` into `nodes[i].code`.
+3. Find `nodes[i]` where `id === nodeIds.skill`. Merge `params` into `nodes[i].params`. For image skills also copy aspect and explicitly selected model/provider to the top-level skill fields. Merge drawer `options` into the skill node’s top-level `options`. For new foreground generators set `options.cutout = true`. Preserve existing explicit cleanup chains. For Pathway B skills (skill id is `svg-gen` / `shader` / `viz` / `threejs`) - write `skillCode` into `nodes[i].code`.
 4. Save workflow.json.
 
 A drawer that produced an asset but didn't return a prompt is broken - re-dispatch it with explicit `MUST RETURN promptText` framing or fall back to writing a description into the prompt node yourself ("Image generated by raster-foreground subagent; rerun to regenerate").
@@ -270,7 +263,7 @@ Run this AFTER classification (Steps 2-3) and BEFORE you write the dispatch mani
 3. **Link each dependent to its anchor.** On the dependent's skill node `s_<depId>` set the SAME two reference fields the human "ref image" control writes (so agent-built and user-built links are one mechanism, the node shows the reference chip, and a manual canvas re-Run reproduces it):
    - `refImagePath = "<anchor outputPath>"` (e.g. `source/<branch>/images/<anchorAssetId>.png`) - the reference image fed to the model.
    - `refMode = "subject"` - keep the anchor's subject identity (face, proportions, outfit, colour) and recompose per the prompt. (Character consistency = the `subject` mode.)
-   - The canvas Run reads these, injects the consistency directive, and auto-promotes to a gpt-image model. **Image-to-image only works on the OpenAI gpt-image family**; the daemon 400s any other model carrying an input image (`editor/serve.py`), so the dependent effectively overrides the project image model. Non-linked assets keep the project model unchanged. (You do NOT need to also set `params.provider/model/input_path` - the `refImagePath`/`refMode` fields are canonical; the daemon promotes to its edit endpoint.)
+   - Run sends the reference and its consistency directive to the selected image edit model. Both OpenAI image edits and Gemini Nano Banana 3 accept references.
    - Wire the typed reference edge `{ "from": "a_<anchorId>.out", "to": "s_<depId>.ref", "kind": "reference" }` (see Edges above).
    - Append the character-consistency clause to the dependent prompt node text, after its `ASSET:` line (template: `docs/research/imagegen-playbook.md` "character consistency"):
      ```
@@ -316,7 +309,7 @@ For each `keep` asset, score against:
 | **Subject match** | Does the asset depict what the intent said? "Wizard character" intent + a generated photo of a forest = subject mismatch. | Regenerate with sharper subject framing. |
 | **Aspect / shape fit** | Does the asset's natural aspect ratio match the slot's CSS expectation? A 16:9 panorama dropped into a square 1:1 slot will get cropped or letterboxed. Check the slot's CSS (`object-fit`, `aspect-ratio`, container `width × height`) against the asset's actual dimensions. | (i) If close (within ±20%), edit the slot's CSS to fit. (ii) If wildly off, regenerate the asset at the target aspect. |
 | **Composition / safe-area** | Is the subject centered enough that it survives the slot's CSS crop? A character whose head is at the top edge dies when `object-fit: cover` crops to a square. | Regenerate with composition guidance: "center the subject; leave 15% margin top/bottom". |
-| **Background / cutout** | If the slot expects transparency (alpha background), does the asset have it? Raster-foreground should have rembg-cleaned alpha; a stray sky/floor behind a "character cutout" is wrong. | Re-dispatch rembg on the existing asset (cheap), OR regenerate with explicit `transparent: true` in the params. |
+| **Background / cutout** | Does the foreground composite cleanly over the actual UI? | Check the PNG and the generator’s cutout option. Use the extraction skill for a supplied image. |
 | **Slot placement** | Is the asset's `<img src=…>` actually pointing at the file the drawer wrote, with correct relative path? CSS background-image URLs broken? | Edit the HTML/CSS to fix the path. |
 | **Duplication** | Does the asset re-draw something the page already renders live (e.g. a baked PNG of a chart whose data the HTML already has)? | Either delete the slot (the live render is better) OR keep the asset and remove the live render. |
 | **Key text is comfortably readable (critical)** | Does the asset sit BEHIND or beside any **button, nav item, title/heading, or other important text**? If so, can you read those elements **comfortably at a glance** - not "does it pass a ratio", just "would a person read this without straining or squinting"? Example: page has light-yellow background + green text; you drop in a hero with green leaves; the green text now sits over green leaves and disappears - fail. Read the asset's dominant colours (Read returns the image; sample a handful of representative pixels), and judge the load-bearing elements (buttons, nav, titles, important body text) against what's now behind them. Ignore decorative/incidental text - this is about the elements the user must read to use the page. **This is a perceptual judgment, NOT a WCAG ratio check** - if it reads comfortably, pass; if it's strained, busy-behind-text, or a colour collision, fail. | Fix in priority order: (i) **Edit CSS** - add a semi-opaque scrim under the text (`background: rgba(0,0,0,0.35)` or a soft gradient), move the text off the asset's footprint, or swap the text colour for a higher-contrast token. Cheapest. (ii) **Regenerate asset** with composition guidance: "leave a calm darker/lighter zone where the [title/nav/button] sits - overlaid text will be `<colour>`". (iii) **Replace medium**: demote a busy raster-foreground behind critical text to a softer particle field or low-opacity watermark. |
@@ -382,7 +375,7 @@ The skill node `s_<id>` you create has a `skill` field that points at the **work
 
 | medium             | subagent_type      | skill node value  | Pathway | Notes |
 |--------------------|--------------------|-------------------|---------|-------|
-| raster-foreground  | `raster-foreground`| `generate-image`  | A       | + chained `rembg` skill for transparency |
+| raster-foreground  | `raster-foreground`| `generate-image`  | A       | set `options.cutout = true` on the generator |
 | raster-photo       | `raster-photo`     | `generate-image`  | A       | |
 | vector-icon        | `vector-icon`      | `svg-gen`         | B       | Claude writes .svg directly |
 | vector-mark        | `vector-mark`      | `svg-gen`         | B       | same - different prompt style |

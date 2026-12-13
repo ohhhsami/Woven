@@ -13,6 +13,10 @@ ground truth, tokens are an approximation for intuition). Run:
     python3 editor/tools/measure_preamble.py [project_root]
 """
 import os, re, sys
+import argparse
+import statistics
+import tempfile
+import time
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _EDITOR = os.path.dirname(_HERE)
@@ -64,8 +68,49 @@ def report(label, text):
     return total, secs
 
 
+def compare(project_root):
+    from preamble_pick import COMPACT_PROFILE
+    from serve import _chat_system_prompt, _codex_chat_preamble, _compact_chat_protocol
+
+    compact = {"profile": COMPACT_PROFILE}
+    print("tier       full chars   compact chars   full ms   compact ms")
+    for tier in ("setup", "normal", "scoped", "leaf"):
+        sizes, medians = [], []
+        for pick in (None, compact):
+            times = []
+            for _ in range(8):
+                start = time.perf_counter()
+                text = capabilities_preamble(project_root, tier=tier, pick=pick, jev=False)
+                times.append(1000 * (time.perf_counter() - start))
+            sizes.append(len(text))
+            medians.append(statistics.median(times[1:]))
+        print(f"{tier:7} {sizes[0]:12,} {sizes[1]:15,} {medians[0]:9.1f} {medians[1]:12.1f}")
+
+    for name in ("claude", "codex"):
+        sizes = []
+        for pick in (None, compact):
+            if name == "claude":
+                body = _chat_system_prompt(project_root, "main", "normal", None, pick=pick)
+            else:
+                body = _codex_chat_preamble("codex", project_root, "example", "main", "normal", None, pick=pick)
+            sizes.append(len(_compact_chat_protocol(body)))
+        print(f"{name} normal chat wrapper included: {sizes[0]:,} -> {sizes[1]:,} characters")
+
+
 def main():
-    project_root = sys.argv[1] if len(sys.argv) > 1 else None
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("project_root", nargs="?")
+    parser.add_argument("--compare", action="store_true",
+                        help="Measure full and compact preambles locally, using an empty project by default")
+    args = parser.parse_args()
+    project_root = args.project_root
+    if args.compare:
+        if project_root:
+            compare(project_root)
+        else:
+            with tempfile.TemporaryDirectory() as project_root:
+                compare(project_root)
+        return
     print(f"project_root = {project_root!r}")
 
     full = capabilities_preamble(project_root, tier="full")

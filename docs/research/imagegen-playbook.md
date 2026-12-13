@@ -179,34 +179,11 @@ to every request.
 
 ## Transparent backgrounds
 
-The right path depends on what the chosen model supports. There's no single
-correct workflow - pick by model and by subject complexity.
+For a new isolated subject, use one `generate-image` node with `options.cutout=true` and a PNG output path. The daemon selects the configured image model, requests native transparency when available, and checks the returned alpha channel before saving. Describe the subject and its edges. For glass or soft shadows, describe the desired translucency.
 
-1. **Model supports `background=transparent` natively** (e.g., gpt-image-1.5,
-   FLUX in some configurations, recraft-v3 with the `image_type=png` flag) →
-   request transparent output directly. Cleanest path for hair, fur, glass,
-   smoke, liquids, translucent materials, reflective objects, soft shadows.
-2. **Model doesn't support native transparency** (gpt-image-2 today) →
-   generate on a flat solid chroma-key background, then post-process. In
-   Woven that's a separate node: chain a `generate-image` node into a
-   `rembg` node. Choose a key color unlikely to appear in the subject:
-   - default `#00ff00` (green)
-   - `#ff00ff` (magenta) when the subject is green
-   - avoid `#0000ff` (blue) for blue subjects
-3. **Subject too complex for chroma-key** (delicate edges, translucency,
-   reflections) AND your model doesn't support native transparency → switch
-   to a model that does for this asset.
+Gemini Nano Banana 3 accepts transparent PNG generation and reference edits through the Interactions API. GPT Image 2 supports alpha in preview, and the 2.5 and 2.6 Sunburst and Flare models support transparent output. [Gemini image generation](https://aistudio.google.com/docs/image-generation#native-alpha-transparency) and [OpenAI image generation](https://developers.openai.com/api/docs/guides/image-generation).
 
-When prompting for the chroma-key path, include explicit language that
-forbids background variation:
-
-```text
-Subject on a perfectly flat solid #00ff00 chroma-key background for background removal.
-The background must be one uniform color with no shadows, gradients, texture, reflections, floor plane, or lighting variation.
-Keep the subject fully separated from the background with crisp edges and generous padding.
-Do not use #00ff00 anywhere in the subject.
-No cast shadow, no contact shadow, no reflection, no watermark, and no text unless explicitly requested.
-```
+For an opaque return, the cutout operation tries local rembg and verifies the result. Explicit rembg nodes remain useful for extracting a subject from an imported image. Keep them in saved workflows when their output has its own versions.
 
 ## Per-use-case tips
 
@@ -254,7 +231,7 @@ No cast shadow, no contact shadow, no reflection, no watermark, and no text unle
   shadows, atmosphere, precipitation); keep geometry, framing, subject
   identity.
 - **`background-extraction`** - for simple opaque subjects, request a clean
-  cutout on a flat chroma-key background (see [Transparent backgrounds]);
+  cutout using the transparent output option (see [Transparent backgrounds]);
   crisp silhouette; generous padding; no shadows; no halos; preserve label
   text exactly; no restyling.
 - **`style-transfer`** - specify style cues to preserve (palette, texture,

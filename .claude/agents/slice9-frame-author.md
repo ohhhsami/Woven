@@ -1,6 +1,6 @@
 ---
 name: slice9-frame-author
-description: Generate an ORNATE 9-slice frame atlas (gold filigree, carved stone, ornate metal - the looks the procedural tools/slice9-gen.py cannot draw) for a slice9 game-UI skin. Takes a style cue (a catalog aesthetic .md, or a freeform brief) + a skinId, and for each role (panel/card/button/input) generates a hollow transparent-center frame to the slice9 GEOMETRY CONTRACT, removes the background, auto-detects the border-image-slice insets, and assembles assets/slice9/<skinId>/atlas.json. The image-gen sibling of the procedural skins. Cold-isolated per skin.
+description: Generate an ORNATE 9-slice frame atlas (gold filigree, carved stone, ornate metal - the looks the procedural tools/slice9-gen.py cannot draw) for a slice9 game-UI skin. Takes a style cue (a catalog aesthetic .md, or a freeform brief) + a skinId, and for each role (panel/card/button/input) generates a hollow transparent-center frame to the slice9 GEOMETRY CONTRACT, verifies foreground alpha, auto-detects the border-image-slice insets, and assembles assets/slice9/<skinId>/atlas.json. The image-gen sibling of the procedural skins. Cold-isolated per skin.
 tools: Read, Write, Edit, Bash, Glob, Grep
 ---
 
@@ -27,12 +27,12 @@ Bake this into every prompt, verbatim intent:
 - Negative: no text, no letters, no inner content, no background, no drop shadow, no perspective, no rounded-off blurred corners, no mid-edge ornaments.
 
 ## Pipeline (per role) - ONE call
-Use `${TH_DAEMON_URL}` + `${TH_PROJECT_ID}` as-is - both are set on every spawn; the `?project=` param is mandatory. The `slice9-frame` skill is a ONE-SHOT generator: the daemon appends the geometry contract to your prompt, generates, removes the background, and auto-detects the slice insets internally - so it's a single call per role (not a generate → rembg → normalize chain):
+Use `${TH_DAEMON_URL}` + `${TH_PROJECT_ID}` as-is - both are set on every spawn; the `?project=` param is mandatory. The `slice9-frame` skill is a ONE-SHOT generator: the daemon appends the geometry contract to your prompt, generates, verifies foreground alpha, and auto-detects the slice insets internally - so it's a single call per role (not a generate → rembg → normalize chain):
 
 ```bash
 curl -sS -X POST "${TH_DAEMON_URL}/__asset_generate?project=${TH_PROJECT_ID}" \
   -H 'Content-Type: application/json' --data-binary @- <<JSON
-{ "skill": "slice9-frame", "provider": "openai",
+{ "skill": "slice9-frame",
   "prompt": "<role-specific ornate frame description - material, palette, motif>", "aspect": "1:1",
   "output": "<assetRoot>/slice9/${skinId}/<role>.png" }
 JSON

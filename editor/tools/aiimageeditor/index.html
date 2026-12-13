@@ -186,7 +186,7 @@
       <label for="instruction">Whole-image instruction</label>
       <textarea id="instruction" placeholder="e.g. warmer evening light, remove the logo, photoreal finish"></textarea>
     </div>
-    <div class="rc-hint">Drag a box (or its ghost) to reposition. Add a comment per object for local edits. Regenerate runs gpt-image-2 (needs an OpenAI key).</div>
+    <div class="rc-hint">Drag a box (or its ghost) to reposition. Add a comment per object for local edits. Regenerate uses the configured image model for reference edits.</div>
   </div>
 </div>
 
@@ -209,7 +209,7 @@ let BRANCH = 'main';
 let DOC = freshDoc();
 let SRC = { url:null, img:null, dataUrl:null, w:0, h:0 };   // loaded source image
 let RESULT_URL = null;                                       // last regenerated result (cache-busted)
-let PROV = { vision:null, visionModel:null, imageEdit:false, raw:[] };
+let PROV = { vision:null, visionModel:null, raw:[] };
 let applying = false;          // guard: applying external state must not echo aiimg:state
 let autoAnalyzePending = false;
 
@@ -596,8 +596,6 @@ async function loadCaps(){
     if(an==='key'){ PROV.vision='anthropic'; PROV.visionModel='claude-sonnet-4-6'; }
     else if(oa==='key'){ PROV.vision='openai'; PROV.visionModel='gpt-4o'; }
     else { PROV.vision=null; }
-    // image edit requires an OpenAI API key (Codex CLI has no edit tool).
-    PROV.imageEdit = (oa==='key');
   }catch(e){}
 }
 
@@ -726,20 +724,19 @@ function loadGhostImg(o){
 }
 
 // ============================================================================
-// REGENERATE  (composite guidance image → gpt-image-2 image-to-image)
+// REGENERATE  (composite guidance image → configured image edit model)
 // ============================================================================
 async function regenerate(){
   if(!SRC.img){ done('Wire an image first.','err'); return; }
-  if(!PROV.imageEdit){ done('Regenerate needs an OpenAI API key (gpt-image-2). Add one in Settings.','err'); return; }
   busy('Building guidance…');
   let guidance; try{ guidance=buildGuidance(); }catch(e){ done('Guidance failed (cross-origin image?).','err'); return; }
   if(!guidance){ done('Could not build guidance image.','err'); return; }
   const instruction=buildInstruction();
   const outPath='source/'+BRANCH+'/images/ai-image-'+NODE+'.png';
-  busy('Regenerating with gpt-image-2…');
+  busy('Regenerating…');
   try{
     const r=await fetch(api('/__asset_generate'),{ method:'POST', headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({ skill:'generate-image', provider:'openai', model:'gpt-image-2', prompt:instruction, input_data_uri:guidance, output:outPath, medium:'raster-photo', aspect:aspectFor() }) });
+      body:JSON.stringify({ skill:'generate-image', prompt:instruction, input_data_uri:guidance, output:outPath, medium:'raster-photo', aspect:aspectFor() }) });
     const j=await r.json().catch(()=>({}));
     if(!r.ok || (j&&j.ok===false)){ done('Regenerate failed: '+((j&&(j.error||(j.detail&&JSON.stringify(j.detail))))||('HTTP '+r.status)),'err'); return; }
     DOC.resultPath=outPath;

@@ -15,17 +15,19 @@ runs the checks, one independent reviewer looks, the builder fixes.
 `familyDir` (e.g. `games`), and the brief fields (subject, objective, successFeel,
 styleCue, antiPatterns).
 
+Read the live builder from GET /__workflow?project=$TH_PROJECT_ID at the start of every round. Use its completed runId as builderRunId. When the builder carries planId, require its committed outputs.builderRunId to match. Pass builderRunId to the reviewer and to /__qa/run as a query parameter. For this plan the daemon returns gameQaId only when the current attempt's runtime cases ran. Use that value for qaReport.
+
 ## The loop (at most 3 rounds)
 
 ```
 for round in 1..3:
   # 1. CODE CHECKS - deterministic, no model
-  qa = GET $TH_DAEMON_URL/__qa/run?page=<prototype>/<familyDir>/<slotId>/runtime.html&mode=interactive&project=$TH_PROJECT_ID
+  qa = GET $TH_DAEMON_URL/__qa/run?page=<prototype>/<familyDir>/<slotId>/runtime.html&mode=interactive&builderRunId=<builderRunId>&project=$TH_PROJECT_ID
        # by page, not node: the container has no bakedPath until the editor bakes it
        # runs the seam test (games), every case in test-cases.json - journeys, matrix,
        # abuse, soak, control-semantics AND deliverable cases - plus blank / console checks
   plates = grep -RInE '_artdir|artdirection' source/<prototype>/ --include='*.html' --include='*.css' --include='*.js'
-  if qa.verdict != pass or plates:
+  if qa.verdict != pass or (builder.planId and not qa.gameQaId) or plates:
       send_fix(round, code_findings(qa, plates)); continue      # do not spend the reviewer on a broken build
 
   # 2. ONE INDEPENDENT REVIEWER - fresh context, plays the piece in the host page
@@ -70,13 +72,15 @@ diagnose or rewrite them: the builder reads the code, the reviewer saw the scree
 ```bash
 curl -fsS -X POST "$TH_DAEMON_URL/__workflow/node/<containerNode>/commit?project=$TH_PROJECT_ID" \
   -H "Content-Type: application/json" \
-  -d '{"outputs": {"lensVerdict": "pass", "iterationCount": <round>, "reviewer": "pass", "qaReport": "<id>"}, "runStatus": "done"}'
+  -d '{"outputs": {"lensVerdict": "pass", "iterationCount": <round>, "reviewer": "pass", "builderRunId": "<builderRunId>", "qaReport": "<id>"}, "runStatus": "done"}'
 ```
 
 Final message: three lines - the code checks (cases passed / total), the reviewer verdict
 with its scores, and any WARN lines the user may want to know about.
 
 ## At the cap
+
+For a builder carrying planId, use cp_game_gate_<builderRunId> as the decision ID so that a previous acceptance cannot approve this attempt. Include builderRunId in the container commit after the user accepts. Existing graphs use the slot-based ID below.
 
 When round 3 ends without a pass, do not commit. End your final message with the card (a
 node run cannot render it; the chat relays it verbatim):

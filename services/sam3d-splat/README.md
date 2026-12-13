@@ -19,13 +19,12 @@ POST <endpoint>/convert
 ```
 
 The daemon also accepts a JSON reply `{"ply_b64": "..."}` or `{"ply_url": "..."}`
-if you prefer (see `editor/serve.py` `_sam3d_convert`). `mask` is optional - if the
-incoming PNG has alpha (it will, after rembg) the object mask is taken from it.
+if you prefer (see `editor/serve.py` `_sam3d_convert`). `mask` is optional - the service uses the alpha channel of a transparent input PNG as the object mask.
 
 ## Pipeline
 
 ```
-raster-foreground (image-gen)  →  rembg (transparent PNG)  →  Image → Splat (this service)  →  Splat Lab
+raster-foreground (generate-image, options.cutout=true) → Image → Splat (this service) → Splat Lab
 ```
 
 ## Deploy

@@ -10633,13 +10633,13 @@ function composeModeAwarePrompt(mode, userText) {
   const text = (userText || "").trim();
   if (!text) return text;
   const routing = {
-    workflow: "For explicit canvas node, edge or whiteboard operations, use project-scoped workflow endpoints. For interactive app nodes explicitly requested or selected, fetch /__logic_guide and dispatch app-node-orchestrator. Otherwise use prototype routing for builds.",
+    workflow: "For explicit canvas node, edge or whiteboard operations, use project-scoped workflow endpoints. For interactive app nodes explicitly requested or selected, fetch /__logic_guide. Use the saved app-node phase when present. For a standalone request use app-node-orchestrator. Otherwise use prototype routing for builds.",
     editor: "Use the selected frame, project editor data and bound design system for editor requests. Use workflow nodes only when explicitly requested.",
   }[mode];
   if (routing) return [
     `[Context: you're chatting from ${mode.toUpperCase()} MODE of the prototype editor.]`,
     routing,
-    "Answer discussions in chat. Before any source build, including games or simulations, read $TH_PROTOCOL_ROOT/PROTOTYPE.md and follow its direction-options and approval pipeline.",
+    "Answer discussions in chat. Before a source build, follow the direction and approval procedure in $TH_PROTOCOL_ROOT/PROTOTYPE.md. For a locked plan, execute each phase using its saved execution procedure.",
     "", text,
   ].join("\n");
   return text;
@@ -34079,13 +34079,7 @@ function OnboardingLocalToolRow({ pkg, autoInstall }) {
   `;
 }
 
-/* Sub-card inside ModelSetupCard listing every LOCAL_PACKAGES entry the
-   daemon knows how to install on demand. Packages flagged `required: true`
-   (e.g. rembg → raster-foreground cutout) get the same REQUIRED treatment
-   as the agent-model gap above; optional ones (none today) get the calm
-   "skip for now" framing. The eyebrow flips between Required / Optional
-   based on what's in LOCAL_PACKAGES so adding non-required packages later
-   doesn't lie to the user. */
+/* Show the installation requirements declared by the local package registry. */
 function OnboardingLocalToolsSection({ headless, autoInstall } = {}) {
   const hasRequired = LOCAL_PACKAGES.some(p => p.required);
   return html`
@@ -34096,7 +34090,7 @@ function OnboardingLocalToolsSection({ headless, autoInstall } = {}) {
           <div className="onboarding-section-title">Install on-demand local tools</div>
           <div className="onboarding-section-desc">
             ${hasRequired
-              ? html`Local Python packages the daemon runs as subprocesses - no API key required. Marked <strong>REQUIRED</strong> are needed before the matching asset pipeline can run (e.g. <code>rembg</code> for raster-foreground cutouts). Optional ones can wait until you need them.`
+              ? html`Local Python packages the daemon runs as subprocesses - no API key required. Marked <strong>REQUIRED</strong> are needed before the matching asset pipeline can run. Optional ones can wait until you need them.`
               : "Local Python packages the daemon runs as subprocesses - no API key required. They cover skills that don't fit any provider above (e.g. background removal). Skip for now if you don't need them; you can come back via the gear icon any time."}
           </div>
         </div>
@@ -43345,6 +43339,7 @@ const WORKFLOW_NODE_FACTORY = {
     if (p.model)    node.model    = p.model;
     if (p.provider) node.provider = p.provider;
     if (p.aspect)   node.aspect   = p.aspect;
+    if (p.options)  node.options  = { ...p.options };
     return node;
   },
   "asset": (p) => {
@@ -43513,7 +43508,7 @@ const WORKFLOW_NODE_FACTORY = {
     return {
       kind: "iterator-remix", w: 360, h: 400, n,
       variants: p.variants || Array.from({ length: n }, () => ""),
-      model: p.model || "gpt-image-2",
+      model: p.model || "",
     };
   },
   "iterator-blend": (p) => {
@@ -43522,7 +43517,7 @@ const WORKFLOW_NODE_FACTORY = {
       kind: "iterator-blend", w: 380, h: 420, n,
       slots: p.slots || Array.from({ length: n }, () => ({ weight: 1, criteria: "" })),
       outputKind: p.outputKind || "image",   // image | text
-      model: p.model || "gpt-image-2",
+      model: p.model || "",
     };
   },
   // ── Assistant family (agent-backed research / testing / interviewing) ────
@@ -52177,7 +52172,7 @@ const WORKFLOW_ADD_CATALOG = [
   { kind: "mm-composer",       label: "Interactive composer", glyph: "❖", sub: "layers · triggers · fx" },
   { kind: "animated-sprite",   label: "Animated sprite",      glyph: "◳", sub: "image → sprite sheet" },
   { kind: "skill",             label: "Pose / restyle set",   glyph: "⟳", sub: "subject → pose set",
-    payload: { skill: "pose-subject", model: "gpt-image-2", aspect: "1:1" } },
+    payload: { skill: "pose-subject", aspect: "1:1" } },
   // Building blocks
   { kind: "layer",             label: "Layer",                glyph: "▤", sub: "content + behaviour" },
   { kind: "layer-group",       label: "Layer group",          glyph: "▦", sub: "shared transform · fx · trigger" },
@@ -62879,15 +62874,24 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
       // If the chain HEAD is a transform skill (rembg / upscale), it needs
       // an asset upstream of it. Walk for the asset feeding the head.
       const headWantsAsset = (chainHead.spec.inputs || []).includes("asset");
-      let chainHeadAssetPath = null;
+      const imageHead = chainHead.spec.id === "generate-image";
+      let chainHeadAssetPath = imageHead && chainHead.node.refImagePath || null;
       let chainHeadAssetDataUri = null;
-      if (headWantsAsset) {
+      if (headWantsAsset || imageHead) {
+        if (!chainHeadAssetPath && imageHead && promptNode) {
+          const tokens = workflowPromptBadgeTokens(promptNode.text || "");
+          const attached = workflowPromptAttachedAssets(promptNode.id, cur.nodes || [], cur.edges || []);
+          const ref = attached.find(asset => tokens.includes(workflowAssetFileName(asset)));
+          if (ref && ref.path && !ref.path.startsWith("inline:")) chainHeadAssetPath = ref.path;
+          else if (ref && ref.src && ref.src.trim().startsWith("<svg")) chainHeadAssetDataUri = await workflowRasterizeSvgToPng(ref.src);
+        }
         const headInEdges = (cur.edges || []).filter(e => {
           const tt = workflowParseEdgeRef(e.to);
           return tt && tt.node === chainHead.node.id;
         });
         const probed = [];
         for (const e of headInEdges) {
+          if (chainHeadAssetPath || chainHeadAssetDataUri) break;
           const ff = workflowParseEdgeRef(e.from);
           if (!ff) continue;
           const upAsset = (cur.nodes || []).find(nn => nn.id === ff.node);
@@ -62905,7 +62909,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
             catch (ex) { probed[probed.length - 1].rasterErr = String(ex.message || ex); }
           }
         }
-        if (!chainHeadAssetPath && !chainHeadAssetDataUri) {
+        if (headWantsAsset && !chainHeadAssetPath && !chainHeadAssetDataUri) {
           const probedList = probed.length
             ? probed.map(p => `${p.kind}${p.path ? "(" + p.path + ")" : "." + p.port}`).join(", ")
             : "(no upstream wired)";
@@ -62927,13 +62931,10 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
         const providers = cfg.providers || {};
         const hasKey = (p) => p === "local" || !!providers[p]?.has_key;
         for (const { node: stageNode, spec: stageSpec } of chain) {
-          const stageProvider =
-            stageNode.provider ||
-            stageSpec.provider ||
-            (/^fal-/i.test(stageNode.model || "") ? "fal"
-              : /^gpt-image/i.test(stageNode.model || "") || /^dall-e/i.test(stageNode.model || "") ? "openai"
-              : "openai");
-          if (!hasKey(stageProvider)) {
+          const chosen = (window.TH_MEDIA?.imageModels || []).find(row => row.id === stageNode.model);
+          const stageProvider = stageNode.provider || stageSpec.provider || chosen?.provider;
+          // The daemon resolves omitted defaults and can use local credentials for OpenAI.
+          if (stageProvider && stageProvider !== "openai" && !hasKey(stageProvider)) {
             let alt = "";
             if (stageSpec.id === "rembg" && stageProvider !== "local") {
               // Surface the OFFENDING node id + check if another rembg
@@ -63098,18 +63099,15 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
               const isStageTerminal = (stage === chain.length - 1);
               const outPath = isStageTerminal ? finalOutputPath : tempPathFor(stageNode.id, i);
               const wantsP = (stageSpec.inputs || []).includes("prompt");
-              const wantsA = (stageSpec.inputs || []).includes("asset");
-              const guessedProvider =
-                stageNode.provider ||
-                stageSpec.provider ||
-                (/^fal-/i.test(stageNode.model || "") ? "fal"
-                  : /^gpt-image/i.test(stageNode.model || "") ? "openai"
-                  : /^dall-e/i.test(stageNode.model || "") ? "openai"
-                  : "openai");
+              const generatesImage = stageSpec.id === "generate-image";
+              const wantsA = (stageSpec.inputs || []).includes("asset") || generatesImage;
+              const model = _resolveLiveModel(stageSpec.model || stageNode.model || (generatesImage ? "" : stageSpec.defaultModel) || "");
+              const row = (window.TH_MEDIA?.imageModels || []).find(item => item.id === model);
               const body = {
                 skill: stageSpec.id,
-                provider: guessedProvider,
-                model: _resolveLiveModel(stageNode.model || stageSpec.defaultModel || "gpt-image-2"),
+                provider: stageNode.provider || stageSpec.provider || row?.provider,
+                model,
+                options: { ...stageSpec.defaultOptions, ...stageNode.options },
                 output: outPath,
                 aspect: stageNode.aspect || "1:1",
               };
@@ -63121,6 +63119,10 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
                 } else {
                   body.input_path = writtenByStage[chain[stage - 1].node.id];
                 }
+              }
+              if (generatesImage && (body.input_path || body.input_data_uri)) {
+                const directive = workflowRefModeDirective(stageNode.refMode);
+                if (directive) body.prompt += "\n\n" + directive;
               }
               const r = await fetch(apiUrl("/__asset_generate"), {
                 method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
@@ -63487,11 +63489,12 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
             const r = await fetch(apiUrl("/__asset_generate"), {
               method: "POST", headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
-                skill: "generate-image", provider: "openai", model: _resolveLiveModel(rmx.model || "gpt-image-2"),
+                skill: "generate-image", model: _resolveLiveModel(rmx.model),
                 output: variantPaths[i], aspect: sourceAspect, prompt: variantPrompt,
               }),
             });
             if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error("Variant " + (i + 1) + ": " + (j.error || ("HTTP " + r.status))); }
+            const rendered = await r.json();
             updateNode(variantIds[i], {
               runStatus: null, runError: null,
               promptUsed: variantPrompt,
@@ -63503,7 +63506,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
                 dsRef: variantDsRef,
                 dsBlock,
                 producedPrompt: variantPrompt,
-                model: "claude-opus-4-8 → " + (rmx.model || "gpt-image-2"),
+                model: "claude-opus-4-8 → " + rendered.model,
                 variantIndex: i + 1, n,
               },
             });
@@ -64033,11 +64036,12 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
           const r = await fetch(apiUrl("/__asset_generate"), {
             method: "POST", headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              skill: "generate-image", provider: "openai", model: "gpt-image-2",
+              skill: "generate-image", model: _resolveLiveModel(blend.model),
               output: blendOutPath, aspect: blendAspect, prompt: synthPrompt,
             }),
           });
           if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || ("HTTP " + r.status)); }
+          const rendered = await r.json();
           updateNode(blendOutId, {
             runStatus: null, runError: null,
             promptUsed: synthPrompt,
@@ -64049,7 +64053,7 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
               dsRef: blend.dsRef || null,
               dsBlock: blendDsBlock,
               producedPrompt: synthPrompt,
-              model: "claude-opus-4-8 → gpt-image-2",
+              model: "claude-opus-4-8 → " + rendered.model,
             },
           });
           window.dispatchEvent(new CustomEvent("th:asset-refresh", { detail: { paths: [blendOutPath] } }));
@@ -66657,6 +66661,10 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
             ? workflowRefModeDirective(skillNode.refMode) : "";
           const body = { skill: skillSpec.id, provider, model, output: outputPath, aspect,
             options: chainAnchors ? { ...(options || {}), anchors: chainAnchors } : options };
+          if (["generate-image", "pose-subject", "slice9-frame"].includes(skillSpec.id) && !skillNode.model && !skillSpec.model) {
+            body.provider = skillNode.provider || undefined;
+            body.model = undefined;
+          }
           if (wantsPrompt) body.prompt = refDirective ? ((prompt ? prompt + "\n\n" : "") + refDirective) : prompt;
           else if (skillSpec.id === "pose-subject" && prompt) body.prompt = prompt;
           // Send the resolved asset for any image-producing skill - not just
@@ -66669,13 +66677,6 @@ function WorkflowSurface({ embedded, data, setData, deletedIdsRef, deletedWbIdsR
           if (hasRefImg) {
             if (assetInputPath)    body.input_path = assetInputPath;
             else if (assetInputDataUri) body.input_data_uri = assetInputDataUri;
-            // img2img only works on i2i-capable models. When generate-image has
-            // a reference image but the chosen model is text-only, auto-promote
-            // to the default gpt-image model so it never silently 400s.
-            if ((skillSpec.id === "generate-image" || skillSpec.id === "pose-subject") && !workflowModelHasI2I(model)) {
-              body.model = WORKFLOW_I2I_DEFAULT_MODEL;
-              body.provider = "openai";
-            }
           }
           if (skillSpec.id === "video-gen" && /\.(mp4|mov|webm)$/i.test(assetInputPath || "")) {
             const rows = (window.TH_MEDIA && window.TH_MEDIA.videoModels) || [];
@@ -76175,7 +76176,7 @@ function WorkflowLibrary({ tab = "nodes" }) {
             const payload = { kind: "skill", skill: s.id };
             if (s.model)        payload.model    = s.model;
             if (s.provider)     payload.provider = s.provider;
-            if (s.defaultModel) payload.model    = s.defaultModel;
+            if (s.defaultModel && !["generate-image", "slice9-frame"].includes(s.id)) payload.model = s.defaultModel;
             if (s.hasAspect)    payload.aspect   = "1:1";
             // Subtitle: provider-fixed skills show "<provider> · <model>";
             // dropdown skills show the default model.
@@ -76623,7 +76624,7 @@ function WorkflowLibrary({ tab = "nodes" }) {
             draggable=${true}
             onDragStart=${(e) => {
               e.dataTransfer.effectAllowed = "copy";
-              e.dataTransfer.setData("application/x-th-workflow", JSON.stringify({ kind: "skill", skill: "pose-subject", model: "gpt-image-2", aspect: "1:1" }));
+              e.dataTransfer.setData("application/x-th-workflow", JSON.stringify({ kind: "skill", skill: "pose-subject", aspect: "1:1" }));
             }}
             title="Drag onto canvas - Pose / restyle set. Wire a subject image (character / object) into the input, tick which angles / expressions / poses you want, and Generate once - it batch-generates the whole set (identity-preserving image-to-image) and auto-links a Pose viewer to browse them."
           >
@@ -94723,7 +94724,7 @@ function WorkflowAnimatedSpriteNode({ node, zoom, onMove, onResize, onRemove, on
       ? `The ${n} frames must form ONE smooth, seamless loop (the last flows back into the first) with the pose VISIBLY changing between consecutive frames`
       : `The ${n} frames must play ONCE from start to finish - the FIRST frame matches the reference pose and the LAST frame holds the cycle's end state, NOT returning to the first pose${endState ? ` (the final frame must show the subject ${endState})` : ""} - with the pose VISIBLY changing between consecutive frames`;
     const facingClause = facing ? ` The character must be ${facing} in EVERY frame - never rotated or mirrored away from that facing.` : "";
-    return `Redraw the character from the reference image as a SPRITE SHEET of ${cycle}. Lay out EXACTLY ${n} frames on a uniform ${cols}x${rows} grid (${cols} columns, ${rows} rows), read left-to-right then top-to-bottom, evenly spaced, every cell the SAME size with the character centred at the SAME scale in each cell. ${loopClause} - real articulated movement, NOT the same drawing rescaled. Keep the character's identity, colours, proportions and art style identical to the reference. Place the whole grid on a PLAIN, FLAT, SOLID light-grey background with NO scenery, NO shadows and NO gradients, clearly separated from the character so the background can be cleanly removed afterwards. No gridlines, no borders, no frame numbers, no text.${facingClause}`;
+    return `Redraw the character from the reference image as a SPRITE SHEET of ${cycle}. Lay out EXACTLY ${n} frames on a uniform ${cols}x${rows} grid (${cols} columns, ${rows} rows), read left-to-right then top-to-bottom, evenly spaced, every cell the SAME size with the character centred at the SAME scale in each cell. ${loopClause} - real articulated movement, NOT the same drawing rescaled. Keep the character's identity, colours, proportions and art style identical to the reference. Isolate each frame against a transparent background with no scenery, shadows or gradients. No gridlines, no borders, no frame numbers, no text.${facingClause}`;
   }
 
   const loadImg = useCallback((url) => new Promise((res, rej) => {
@@ -94787,7 +94788,7 @@ function WorkflowAnimatedSpriteNode({ node, zoom, onMove, onResize, onRemove, on
     window.dispatchEvent(new CustomEvent("th:asset-refresh", { detail: { paths: [sheetPath] } }));
   }, [node.id, node.frameCount, node.animation, node.fps, branch, onChange, loadImg]);
 
-  // Generate the cycle (one i2i call) -> rembg cut-out -> slice (repack).
+  // Generate one cutout sheet and pack the frames.
   const runGenerate = useCallback(async () => {
     const src = node.source || upstreamSource || "";
     if (!src) { setGen({ phase: "error", step: 0, total: 0, error: "Wire a source image into the input port first." }); return; }
@@ -94797,38 +94798,25 @@ function WorkflowAnimatedSpriteNode({ node, zoom, onMove, onResize, onRemove, on
     const cols = Math.ceil(Math.sqrt(n));
     const rows = Math.ceil(n / cols);
     const aspect = cols > rows ? "3:2" : cols < rows ? "2:3" : "1:1";
-    setGen({ phase: "running", step: 0, total: 3, error: "" });
+    setGen({ phase: "running", step: 0, total: 2, error: "" });
     const reportErr = (resp, body, fallback) => {
       const d = body && body.detail;
       const dmsg = d && ((d.error && (d.error.message || d.error)) || d.message || (typeof d === "string" ? d : JSON.stringify(d)));
       return new Error([body && (body.error || body.hint), dmsg].filter(Boolean).join(" - ") || `${fallback} (HTTP ${resp.status})`);
     };
     try {
-      const rawOut = `source/${branch}/sprites/animated-sprite-${node.id}/__sheet_raw.png`;
       const cutOut = `source/${branch}/sprites/animated-sprite-${node.id}/__sheet_cut.png`;
-      // 1) Generate the whole sheet on a PLAIN background (gpt-image won't emit
-      //    transparency for this org) ...
       const r = await fetch(apiUrl("/__asset_generate"), {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          skill: "generate-image", provider: "openai", model: WORKFLOW_I2I_DEFAULT_MODEL,
-          output: rawOut, aspect, input_path: src,
+          skill: "generate-image", options: { cutout: true },
+          output: cutOut, aspect, input_path: src,
           prompt: subjectDirective + "\n\n" + spriteSheetPrompt(anim, n, cols, rows),
         }),
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || !j.ok) throw reportErr(r, j, "sheet generation failed");
-      // 2) ... then knock the background out the normal Woven way: local rembg.
-      setGen({ phase: "running", step: 1, total: 3, error: "" });
-      const rb = await fetch(apiUrl("/__asset_generate"), {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ skill: "rembg", provider: "local", model: "u2net", input_path: rawOut, output: cutOut }),
-      });
-      const rbj = await rb.json().catch(() => ({}));
-      if (!rb.ok || !rbj.ok) throw reportErr(rb, rbj, "background removal (rembg) failed - is the rembg package installed? (Settings > local packages)");
-      // 3) Slice the cut-out grid into the strip (default even grid; the user
-      //    can then fine-tune the boundaries below without re-generating).
-      setGen({ phase: "running", step: 2, total: 3, error: "" });
+      setGen({ phase: "running", step: 1, total: 2, error: "" });
       await repackFromRaw(cutOut, { cols, rows, offX: 0, offY: 0, gutX: 0, gutY: 0 });
       setGen({ phase: "done", step: 1, total: 1, error: "" });
     } catch (e) {
@@ -94992,7 +94980,7 @@ function WorkflowAnimatedSpriteNode({ node, zoom, onMove, onResize, onRemove, on
             onClick=${(e) => { e.stopPropagation(); runGenerate(); }} disabled=${genBusy}
             title="Redraw the source image into a frame cycle and bake a sprite sheet (i2i, subject-preserving)">
             ${genBusy
-              ? html`<span className="workflow-node-skill-spinner"/><span>${["Generating sheet…", "Removing background…", "Packing frames…"][gen.step] || "Working…"}</span>`
+              ? html`<span className="workflow-node-skill-spinner"/><span>${["Generating sheet…", "Packing frames…"][gen.step] || "Working…"}</span>`
               : gen.phase === "done" ? "Regenerate ↺"
               : gen.phase === "error" ? "Retry"
               : html`<${React.Fragment}><${Icon.Play}/> Generate frames<//>`}
@@ -110648,14 +110636,6 @@ function workflowPoseAssetHtml(poses) {
 </body></html>`;
 }
 
-// True when an image model can consume an input image (image-to-image). Guards
-// the control + the auto-promote so an attached reference never silently 400s.
-function workflowModelHasI2I(modelId) {
-  const list = (window.TH_MEDIA && window.TH_MEDIA.imageModels) || [];
-  const m = list.find(x => x.id === modelId);
-  return !!(m && Array.isArray(m.caps) && m.caps.includes("i2i"));
-}
-const WORKFLOW_I2I_DEFAULT_MODEL = "gpt-image-2";
 
 function workflowRefImageName(path) {
   if (typeof path !== "string") return "";
@@ -110782,9 +110762,9 @@ function WorkflowPoseSetNode({ node, zoom, dragging, onHandleDown, onResizeDown,
   const [draft, setDraft] = useState("");     // custom-pose text field
 
   const { w, h } = workflowNodeDrawnSize(node);
-  const model    = node.model || WORKFLOW_I2I_DEFAULT_MODEL;
+  const model    = _resolveLiveModel(node.model || "");
   const provider = ((window.TH_MEDIA && window.TH_MEDIA.imageModels) || [])
-    .find(m => m.id === model)?.provider || "openai";
+    .find(m => m.id === model)?.provider;
   const aspect   = node.aspect || "1:1";
   const custom   = Array.isArray(node.poseCustom) ? node.poseCustom : [];
   const sel      = node.poseSel || {};
@@ -110965,6 +110945,7 @@ function WorkflowPoseSetNode({ node, zoom, dragging, onHandleDown, onResizeDown,
             placeholder="＋ subject image" />
           <select className="workflow-pose-sel wpose-model" value=${model} title="Image model (image-to-image)"
             onChange=${(e) => onChange({ model: e.target.value })} onMouseDown=${(e) => e.stopPropagation()}>
+            <option value="">Configured image default</option>
             ${((window.TH_MEDIA && window.TH_MEDIA.imageModels) || []).filter(m => m.caps && m.caps.includes("i2i") && m.integrated)
               .map(m => html`<option key=${m.id} value=${m.id}>${m.label}</option>`)}
           </select>
@@ -111071,8 +111052,8 @@ function WorkflowPoseViewerNode({ node, zoom, selected, onSelect, onMove, onResi
       if (up && isImg(up.path)) { subject = up.path; break; }
     }
   }
-  const model    = (gen && gen.model) || WORKFLOW_I2I_DEFAULT_MODEL;
-  const provider = ((window.TH_MEDIA && window.TH_MEDIA.imageModels) || []).find(m => m.id === model)?.provider || "openai";
+  const model    = _resolveLiveModel(gen?.model || "");
+  const provider = ((window.TH_MEDIA && window.TH_MEDIA.imageModels) || []).find(m => m.id === model)?.provider;
   const aspect   = (gen && gen.aspect) || "1:1";
 
   const downstreamAssetPaths = () => {
@@ -118205,14 +118186,7 @@ const LOCAL_PACKAGES = [
     hint: "background removal · github.com/danielgatis/rembg · ~170 MB ONNX model on first use",
     skills: "Remove background",
     docsUrl: "https://github.com/danielgatis/rembg",
-    // Marked required: rembg is the cutout step in the
-    // raster-foreground asset pipeline (every character / mascot / isolated
-    // subject runs through it). Foreground asset generation fails at the
-    // cutout stage without it. OnboardingLocalToolRow / Section render a
-    // warning badge + red dot when a required package is not installed,
-    // matching the "NO MODEL CONFIGURED" treatment for the agent model.
-    required: true,
-    requiredReason: "Cutout step in the raster-foreground asset pipeline (characters, mascots, isolated subjects). Foreground asset generation fails without it.",
+    required: false,
   },
   {
     id: "cloudflared",
@@ -119120,7 +119094,8 @@ function WorkflowSkillNode({ node, zoom, selected, onSelect, onMove, onResize, o
     const source = (allNodes || []).find(n => n.id === from.node);
     return source && (source.kind === "composer-3d" || /\.(mp4|mov|webm)$/i.test(source.path || source.bakedPath || ""));
   });
-  const rawModel  = skillSpec.model || node.model || skillSpec.defaultModel || "";
+  const inheritsImageModel = ["generate-image", "slice9-frame"].includes(skillId) && !skillSpec.model;
+  const rawModel  = skillSpec.model || node.model || (inheritsImageModel ? "" : skillSpec.defaultModel) || "";
   const model     = hasDraftVideo && !(allModels.find(m => m.id === rawModel)?.caps || []).includes("v2v")
     ? "fal-ai/kling-video/o3/pro/video-to-video/edit" : _resolveLiveModel(rawModel);
   const modelWasDeprecated = _modelWasDeprecated(rawModel);
@@ -119190,6 +119165,7 @@ function WorkflowSkillNode({ node, zoom, selected, onSelect, onMove, onResize, o
                 ? `Pick model + provider - saved value \`${rawModel}\` was deprecated, currently resolved to \`${model}\` from the live catalog.`
                 : "Pick model + provider"}
             >
+              ${inheritsImageModel && html`<option value="">Configured image default</option>`}
               ${Object.keys(modelsByProvider).map(pid => html`
                 <optgroup key=${pid} label=${(providerLabels[pid] && providerLabels[pid].label) || pid}>
                   ${modelsByProvider[pid].map(m => html`
@@ -119231,6 +119207,11 @@ function WorkflowSkillNode({ node, zoom, selected, onSelect, onMove, onResize, o
             <//>`;
           })()}
           ${skillId === "generate-image" && html`
+            <label title="Generate a PNG with a transparent background">
+              <input type="checkbox" checked=${!!node.options?.cutout}
+                onChange=${(e) => onChange({ options: { ...node.options, cutout: e.target.checked } })}/>
+              Transparent PNG
+            </label>
             <${WorkflowRefImagePicker}
               node=${node}
               onChange=${onChange}

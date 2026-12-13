@@ -73,7 +73,7 @@ Task(subagent_type: "visual-orchestrator",
      description: "Handlettering: <word>",
      prompt: ""\"intent: hand-lettered '<word>' in <coreAesthetic> style, <styleCue verbatim>
 medium-hint: raster-foreground
-transparency: rembg
+transparency: cutout
 aspect: <from inventory entry>
 outputPath: <from inventory entry>""\")
 ```

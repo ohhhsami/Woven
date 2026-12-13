@@ -9,6 +9,7 @@ change to the preamble that adds a section without its row fails here.
 Run: python3 -m unittest discover -s editor/tests -p test_preamble_pick.py -v
 """
 from pathlib import Path
+import os
 import re
 import shutil
 import sys
@@ -392,7 +393,71 @@ class DaemonSeams(unittest.TestCase):
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp, True)
 
+    def test_compact_profile_skips_only_the_prompt_selection_judge(self):
+        with patch.dict(os.environ, {"WOVEN_PREAMBLE_MODE": ""}), \
+             patch.object(self.serve, "_typed_text_judge", side_effect=AssertionError("remote selector called")):
+            pick = self.serve._preamble_pick_for(self.root, "normal", None, {}, "build a screen")
+            self.assertEqual(pick, {"profile": preamble_pick.COMPACT_PROFILE})
+            st = _fake_run(self.root, pick)
+            for fresh in (False, True):
+                self.assertEqual(self.serve._resume_preamble_pick(st, fresh), pick)
+            self.assertEqual(self.serve._preamble_send(st, "next", "next", None), ("next", None))
+
+    def test_compact_reference_guides_are_recoverable_on_every_tier(self):
+        pick = {"profile": preamble_pick.COMPACT_PROFILE}
+        guards = {"plan": True, "reqQa": True, "impactQa": True}
+        for tier in TIERS:
+            with self.subTest(tier=tier):
+                args = dict(tier=tier, guards=guards, jev=False)
+                full = caps.capabilities_preamble(self.root, **args)
+                compact = caps.capabilities_preamble(self.root, pick=pick, **args)
+                index = compact.split("**Capability guides.**", 1)[1].split("\n\n", 1)[0]
+                ids = re.findall(r"\bapp\.[\w-]+", index)
+                self.assertTrue(ids)
+                units = {u["id"]: u for u in preamble_pick.units(full)}
+                for key in ids:
+                    body = preamble_pick.extract(full, [key])
+                    self.assertTrue(body.strip())
+                    self.assertNotIn(body.strip(), compact)
+                for u in units.values():
+                    if u["kind"] == "catalog" or u["id"] in preamble_pick._INLINE_BLOCKS:
+                        self.assertIn(full[u["start"]:u["end"]].strip(), compact)
+                self.assertIn("execution.procedure", compact)
+                self.assertLess(len(compact), len(full))
+                if tier == "setup":
+                    self.assertIn("## Orchestrator plan gate", compact)
+                    self.assertNotIn("## THE MENTAL MODEL", compact)
+                if tier != "leaf":
+                    self.assertIn(caps.PLAN_MODE_STUB.strip(), compact)
+                    self.assertIn(caps.UPDATED_SCREENS_STUB.strip(), compact)
+
+    def test_deciding_a_new_plan_fetches_only_the_gate(self):
+        gate = caps.orchestrator_routing_text(self.root, plan_only=True)
+        self.assertTrue(gate.startswith("## Orchestrator plan gate"))
+        self.assertIn("## THE MENTAL MODEL", caps.orchestrator_routing_text(self.root))
+        self.assertNotIn("## THE MENTAL MODEL", gate)
+        compact = caps.capabilities_preamble(self.root, tier="normal",
+                                             pick={"profile": preamble_pick.COMPACT_PROFILE})
+        self.assertIn("section=plan-gate", compact)
+        self.assertIn("section=part&id=role-a", compact)
+        full = caps.capabilities_preamble(self.root, tier="normal")
+        self.assertIn("THE DRIVE MECHANICS", preamble_pick.extract(full, ["role-a"]))
+
+    def test_recovered_planner_keeps_its_context_policy(self):
+        s = self.serve
+        state = s.RunState("rcompactplanner", None, "codex", "planner", "planner:visual-verifier",
+                           "planner", project_id="p", project_root=self.root)
+        pick = {"profile": preamble_pick.COMPACT_PROFILE}
+        state.append("status", {"label": "planner-dispatched", "tier": "leaf", "prototype": "proto",
+                                "guards": {"visual": True}, "preamblePick": pick})
+        recovered = s._rehydrate_run_from_jsonl(state.run_id, self.root)
+        self.assertEqual(s._run_preamble_args(recovered), ("leaf", "proto"))
+        self.assertEqual(s._resume_preamble_pick(recovered, True), pick)
+
     def _with_judge(self, judge):
+        mode = patch.dict(os.environ, {"WOVEN_PREAMBLE_MODE": "legacy"})
+        mode.start()
+        self.addCleanup(mode.stop)
         p = patch.object(self.serve, "_typed_text_judge", lambda guards, kind: judge)
         p.start()
         self.addCleanup(p.stop)

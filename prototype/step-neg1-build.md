@@ -106,6 +106,8 @@ The user can always override the seeded proposal in their reply - buildPolicy se
 
 **`owns-surface` picks are a DIRECTION decision, not a slot tick - and this is no longer prose you apply by hand.** Some candidates are tagged `directionImpact: "owns-surface"` in their manifest (game-experience / simulation / motion-studio / interactive-media / narrative-experience / scene-3d). Each embeds a self-contained runtime that owns a whole surface with its OWN feel - picking one is choosing what KIND of app this is, not adding a slot. The base "Prototype build" phase is always a website/app shell. So the instant an owns-surface family shares the roster with the page build, the plan is ambiguous ("a game AND a website") and the code REFUSES to treat it as a flat peer concatenation.
 
+**Execution version.** After the surface decision is resolved, inspect each phase of `pipeline.json`. A phase carrying `recipeVersion: 2` and `execution` uses the owner, steps and procedure stored there. Read `docs/agents/compact-build.md` and execute that phase with its selected owner. Use the per-family dispatch and lens chains below for unversioned phases. Use saved node briefs when rerunning an existing graph.
+
 **When the orchestrator-plan decision is saved, the daemon computes `reconciliation` into `pipeline.json` (`_pipeline_reconcile`).** After the A.5 reply, `GET /__pipeline?project=<id>` and read `manifest.reconciliation`:
 - `reconciliation.required == false` → no owns-surface collision; proceed straight to Phase A.7 / B as before.
 - `reconciliation.required == true` → the owns-surface phases are marked `unresolved` and the build is BLOCKED (they surface in `_pipeline_outstanding`). You MUST render the reconciliation gate and wait - do NOT dispatch Phase E, do NOT proceed to source, do NOT hand-resolve it silently. Emit the ledger's `reconciliation.choices` as a decision card at the end of your turn:
@@ -221,6 +223,8 @@ Then **READ the captured frame PNGs it returns** (the `idleFrames[].path` images
 Do NOT reach for `preview_start` / the Chrome MCP first: those tools are frequently absent in this runtime (the daemon spawn often has no preview MCP and the chrome-devtools-mcp handshake races a timeout), and a missing tool is NOT a reason to skip verification or to fall back to plumbing-only. `/__qa/run` is the path that always works here; use it, read the frames, and never report "verified" off HTTP status alone.
 
 ## Phase E - Post-build orchestrator dispatch
+
+For each approved phase with a saved execution procedure, run that procedure once in the ledger's order. It covers the selected family's work and its review. The dispatch sequence below applies to approved phases without an execution procedure.
 
 **Phase E is reachable ONLY after Phases A → B → C → D complete in this turn.** Orchestrators enumerate slots in *already-written source HTML*; they do not exist for pre-commit previews, +draft mockups, "show me an image" requests, or any other pre-build flow. If `source/<branch>/` has no files in it AND no Phase A lock has been written, every orchestrator listed below is **forbidden**. The agent in studio2 broke this by dispatching `visual-orchestrator` from inside the +draft loop - that's a Phase E rule violation and a category error.
 

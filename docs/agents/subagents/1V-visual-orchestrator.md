@@ -79,13 +79,13 @@ Two artifacts:
         "writeBack": "img.src"
       },
       "medium": "raster-foreground",
-      "pipeline": ["prompt", "generate-image", "rembg"],
+      "pipeline": ["prompt", "generate-image"],
       "brief": "Hand-drawn pencil sketch of a café floor plan, top-down view, warm graphite on warm paper, isolated subject",
-      "params": { "aspect": "4:3", "model": "gpt-image-1", "transparent": true },
+      "params": { "aspect": "4:3" },
+      "options": { "cutout": true },
       "nodeIds": {
         "prompt": "p_hero_cafe_floorplan",
         "skill":  "s_hero_cafe_floorplan",
-        "post":   "r_hero_cafe_floorplan",
         "asset":  "a_hero_cafe_floorplan"
       }
     }
@@ -160,7 +160,7 @@ For every member of the candidate set, output exactly one of:
 | `<img>` referencing `assets/logos/`, `assets/partners/` - small, single-color silhouette or brand mark | `vector-mark` | `prompt → svg-gen` (Pathway B - LLM writes SVG) |
 | Nav rail / toolbar `mask:` icon or `<img>` in `assets/icons/`, ≤32px, currentColor-tinted | `vector-icon` | `prompt → svg-gen` (typically skipped if already inline SVG) |
 | `img-placeholder` with `PHOTO` token in label, full-bleed / scene composition | `raster-photo` | `prompt → generate-image` (Pathway A) |
-| `img-placeholder` with object / person / product subject, will composite over UI | `raster-foreground` | `prompt → generate-image → rembg` (Pathway A + cutout) |
+| `img-placeholder` with object / person / product subject, will composite over UI | `raster-foreground` | `prompt → generate-image` (Pathway A + cutout) |
 | `background-image:` on hero / wash / aurora / gradient panel where genre allows decoration | `shader` | `prompt → shader` (Pathway B) |
 | `<canvas data-three>` / `<div data-three>` declared in markup | `3d` | `prompt → threejs` (Pathway B) |
 | `3d` signal AND hero-register (see escalation rule below) | `3d-hero` | **dispatch `hero-3d-orchestrator`** (orchestrator, not a drawer - scaffolds its own `h3d_*` node graph; no trio) |
@@ -224,7 +224,7 @@ If your slot's classified medium isn't in the allowed list, drop it as `drop:gen
 
 ### Step 3 - Scaffold workflow.json nodes + edges
 
-For each `keep` asset, generate the node trio (or quartet for `raster-foreground` which adds rembg). Node ids are stable, derived from `assetId`:
+For each `keep` asset, generate the node trio. Node ids are stable, derived from `assetId`:
 
 ```jsonc
 // Always:
@@ -234,12 +234,13 @@ For each `keep` asset, generate the node trio (or quartet for `raster-foreground
 
 { "id": "s_<assetId>", "kind": "skill",
   "skill": "<generate-image|svg-gen|shader|threejs|canvas-gen|lottie-gen|video-gen>",
-  "params": { /* aspect, model, transparent, ... */ },
+  "aspect": "<slot aspect>",
   "code": "",                                       // 1.V.* fills this for Pathway B
   "x": <auto>, "y": <auto> }
 
-// raster-foreground only - adds rembg post-processor:
-{ "id": "r_<assetId>", "kind": "skill", "skill": "rembg", "x": <auto>, "y": <auto> }
+// On new raster-foreground generators set top-level options: { "cutout": true }.
+// Treat legacy inventory transparency: "rembg" as this same output requirement.
+// Preserve explicit cleanup nodes and their edges on existing graphs.
 
 // Asset sink (may already exist from a prior Expose-flow run - reuse its id if so):
 { "id": "a_<assetId>", "kind": "asset",
@@ -256,11 +257,6 @@ Edges:
 { "from": "p_<id>.out", "to": "s_<id>.in" }
 { "from": "s_<id>.out", "to": "a_<id>.in" }
 
-// raster-foreground (chained through rembg):
-{ "from": "p_<id>.out", "to": "s_<id>.in" }
-{ "from": "s_<id>.out", "to": "r_<id>.in" }
-{ "from": "r_<id>.out", "to": "a_<id>.in" }
-
 // v3.6 - character-consistency link (see Step 3.5). Anchor OUTPUT into the
 // dependent skill node's `ref` port - a typed reference edge, not the pipeline:
 { "from": "a_<anchorId>.out", "to": "s_<depId>.ref", "kind": "reference" }
@@ -276,7 +272,7 @@ When the SAME character / mascot / specific subject recurs across >= 2 `keep` sl
 
 1. **Group by IDENTITY, not style.** Cluster assets depicting one recurring named character / subject. Clusters of size 1 are not groups (no link, dispatched in parallel as before). Style coherence is already handled by the style cue + the illustration catalog's "one entry per page" rule; this is about same face / body / outfit.
 2. **Pick the anchor** - the fullest, most front-facing view (hero register / largest bbox / earliest in DOM). The rest are `dependents`.
-3. **Link each dependent.** On `s_<depId>` set the canonical reference fields `refImagePath = "<anchor outputPath>"` + `refMode = "subject"` (the SAME fields the human "ref image" control writes; the canvas Run reads them, injects the consistency directive, and auto-promotes to a gpt-image model - img2img only works on gpt-image, the daemon 400s any other model carrying an input image, `editor/serve.py`). Add the typed `reference` edge (see Edges) for the visible link, and append the character-consistency clause to `p_<depId>.text` (template: `docs/research/imagegen-playbook.md` "character consistency"). Pass a `reference: { referenceAssetId, referenceImagePath, identityNote }` block to the dependent's drawer at dispatch. Anchors stay normal trios. (No need to set `params.provider/model/input_path` - `refImagePath`/`refMode` are canonical.)
+3. **Link each dependent.** On `s_<depId>` set the canonical reference fields `refImagePath = "<anchor outputPath>"` + `refMode = "subject"` (the SAME fields the human "ref image" control writes; the canvas Run reads them, injects the consistency directive, and forwards the reference to the chosen image edit model). Add the typed `reference` edge (see Edges) for the visible link, and append the character-consistency clause to `p_<depId>.text` (template: `docs/research/imagegen-playbook.md` "character consistency"). Pass a `reference: { referenceAssetId, referenceImagePath, identityNote }` block to the dependent's drawer at dispatch. Anchors stay normal trios. (No need to set `params.provider/model/input_path` - `refImagePath`/`refMode` are canonical.)
 4. **Record in `visual-plan.json`:** a `characterGroups[]` array (`{ characterId, anchorAssetId, dependentAssetIds[], identityNote }`) and a `dispatchOrder` (`wave1` = anchors + unlinked, `wave2` = dependents). No groups → `wave1` = all assets, `wave2` = []  (today's behaviour).
 
 ### Step 4 - Update slot markup (minimum-surface)
@@ -305,11 +301,11 @@ Envelope handed to each 1.V.\*:
 === ENVELOPE ===
 assetId:        "hero-cafe-floorplan"
 medium:         "raster-foreground"
-pipeline:       ["prompt", "generate-image", "rembg"]
+pipeline:       ["prompt", "generate-image"]
 slot:           { file, line, selector, outputPath, writeBack }
 genre:          "Editorial - magazine / longform"
 projectVoice:   "measured, narrative, varied sentence length"
-nodeIds:        { prompt, skill, post, asset }
+nodeIds:        { prompt, skill, asset }
 brief:          "Hand-drawn pencil sketch of a café floor plan, top-down view, …"
 reference:      { referenceAssetId, referenceImagePath, identityNote }  // v3.6, dependents only - omit otherwise
 codeContext:    <50 lines around slot.line from slot.file>
@@ -381,10 +377,10 @@ Each item requires **evidence** (a tool call).
 - [ ] I ran every grep in §Step 1's table and unioned the candidate set.
 - [ ] I applied the genre filter FIRST, before the medium classifier.
 - [ ] Every candidate has exactly one decision (keep + medium, or drop + reason).
-- [ ] Every `keep` asset has a node trio (or quartet) in `workflow.json`.
+- [ ] Every `keep` asset has a node trio in `workflow.json`.
 - [ ] Every `keep` asset has `nodeIds.*` recorded in `visual-plan.json`.
 - [ ] No two assets share an `outputPath`.
-- [ ] No `raster-foreground` asset skips the rembg step.
+- [ ] Each new foreground generator writes the final PNG with top-level `options.cutout = true`.
 - [ ] Nodes outside my asset namespace (`p_*`, `s_*`, `r_*`, `a_*` keyed to my ids) are preserved verbatim.
 - [ ] Decision log written to `NOTES.md` with the section header `## <date> · Subagent 1.V - Visual-slot candidate decisions`.
 - [ ] I did NOT draw any asset myself. Every prompt and code blob came from a 1.V.\* drawer.

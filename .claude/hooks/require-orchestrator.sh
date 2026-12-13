@@ -89,6 +89,45 @@ if [ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ]; then
     esac
 fi
 
+# Keep the existing write boundary. Point the main chat to the owner in the
+# current plan when the denied write belongs to a selected compact phase.
+compact_owner_message() {
+    local ledger="${TH_PROJECT_ROOT:-}/pipeline.json"
+    [ -n "${TH_PROJECT_ROOT:-}" ] && [ -r "$ledger" ] || return 1
+    local candidates
+    case "$1" in
+        simulations) candidates=simulation-orchestrator ;;
+        interactives) candidates=interactive-media-orchestrator ;;
+        narratives) candidates=narrative-experience-orchestrator ;;
+        scene3d|hero3d) candidates="scene-3d-orchestrator hero-3d-orchestrator" ;;
+        games) candidates=game-experience-orchestrator ;;
+        motionscenes) candidates=motion-studio-orchestrator ;;
+        appnodes) candidates=app-node-orchestrator ;;
+        _polish) candidates=interactive-polish-orchestrator ;;
+        _material) candidates=material-orchestrator ;;
+        _artdir) candidates=art-director-orchestrator ;;
+        audio) candidates="sound-orchestrator voice-interaction-orchestrator" ;;
+        visual) candidates=visual-orchestrator ;;
+        *) return 1 ;;
+    esac
+    local phase
+    phase=$(jq -er --arg names "$candidates" '
+        select(.reconciliation.required != true) | .phases[]?
+        | select(.recipeVersion == 2 and .execution.procedure and .deferred != true)
+        | .id as $id | select(($names | split(" ") | index($id)) != null) | .id
+    ' "$ledger" 2>/dev/null) || return 1
+    [ -n "$phase" ] || return 1
+    local action
+    case "$1" in
+        simulations|interactives|narratives|scene3d|hero3d)
+            action="Run the owning surface node. For a new mounted surface, use /__workflow/surface." ;;
+        games) action="Use the saved game builder and review nodes. If the game has no graph yet, scaffold it once." ;;
+        visual) action="Run the approved asset operation or its owning node." ;;
+        *) action="Run the existing owner or append the phase owner described in docs/agents/compact-build.md." ;;
+    esac
+    echo "This file belongs to a selected compact phase ($phase). Read its saved execution procedure in pipeline.json. $action" >&2
+}
+
 # ── LEAF-TERRITORY HARD GATE (main chat thread only) ─────────────────────
 # Reaching here means: not a Task subagent, not a node-agent spawn, not an
 # editor-mode chat. This is the long-lived main working thread. It must not
@@ -105,6 +144,7 @@ case "$FILE_PATH" in
     */source/*/_artdir/*      | */source/*/audio/*)
         TERRITORY=$(echo "$FILE_PATH" | sed -E 's#.*/source/[^/]+/([^/]+)/.*#\1#')
         BASENAME="${FILE_PATH##*/}"
+        if compact_owner_message "$TERRITORY"; then exit 2; fi
         cat >&2 <<MSG
 [Woven v3.9 leaf-delegation gate] Blocked: the main chat thread must not write ${BASENAME} inside the ${TERRITORY}/ territory - not even a small fix. Leaf work done inline bloats this thread's context (every later turn re-reads it) and starves the owning node of its history.
 
@@ -187,6 +227,7 @@ fi
 
 # ── Block with a clear, actionable message ──────────────────────────────
 BASENAME="${FILE_PATH##*/}"
+if [ "$REQUIRED" = visual-orchestrator ] && compact_owner_message visual; then exit 2; fi
 cat >&2 <<MSG
 [Woven v3.8 enforcement] Cannot write this ${KIND} ($BASENAME) until ${REQUIRED} has been dispatched this session.
 

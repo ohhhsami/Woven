@@ -148,7 +148,7 @@ Walk through the composition idiom you committed and enumerate **every raster as
       "assetId": "hero-chrome-bust",
       "role": "hero",                                  // hero | photo | sticker | cutout | texture | handlettering | sequence-frame
       "medium": "raster-foreground",                   // visual-orchestrator medium hint
-      "transparency": "rembg",                         // none | rembg | already-transparent
+      "transparency": "cutout",                         // none | cutout | already-transparent
       "aspect": "1:1",
       "naturalSize": "768x768",
       "intent": "Greek bust statue with chrome metallic finish, dramatic studio lighting, holographic reflections, vaporwave",
@@ -161,7 +161,7 @@ Walk through the composition idiom you committed and enumerate **every raster as
       "assetId": "palm-leaf-1",
       "role": "sticker",
       "medium": "raster-foreground",
-      "transparency": "rembg",
+      "transparency": "cutout",
       "aspect": "3:4",
       "intent": "single palm leaf, tropical, vaporwave aesthetic, slight neon outline",
       "outputPath": "source/<branch>/scrapbooks/<sbId>/assets/palm-leaf-1.png",
@@ -194,7 +194,7 @@ Walk through the composition idiom you committed and enumerate **every raster as
       "assetId": "headline-VIBES",
       "role": "handlettering",
       "medium": "raster-foreground",
-      "transparency": "rembg",
+      "transparency": "cutout",
       "aspect": "5:1",
       "intent": "hand-lettered chrome word 'VIBES' in vaporwave style, holographic shine, drop shadow",
       "outputPath": "source/<branch>/scrapbooks/<sbId>/assets/headline-VIBES.png",
@@ -205,7 +205,7 @@ Walk through the composition idiom you committed and enumerate **every raster as
       "assetId": "ui-enter-button",
       "role": "ui-element",                              // MANDATORY baseline - at least one per interactive piece
       "medium": "raster-foreground",
-      "transparency": "rembg",
+      "transparency": "cutout",
       "aspect": "3:1",
       "intent": "chrome-bevelled rectangular button reading 'enter', vaporwave palette, holographic outer glow, slight Y2K plastic bevel, transparent background",
       "outputPath": "source/<branch>/scrapbooks/<sbId>/assets/ui-enter-button.png",
@@ -223,7 +223,7 @@ Walk through the composition idiom you committed and enumerate **every raster as
       "frameCount": 4,
       "frameRate": 4,                                   // fps
       "loop": true,
-      "transparency": "rembg",
+      "transparency": "cutout",
       "aspect": "1:4",
       "outputPaths": [
         "source/<branch>/scrapbooks/<sbId>/sequences/blinking-cursor/0.png",
@@ -239,7 +239,7 @@ Walk through the composition idiom you committed and enumerate **every raster as
       "frameCount": 8,
       "frameRate": 8,
       "loop": true,
-      "transparency": "rembg",
+      "transparency": "cutout",
       "aspect": "8:1",
       "outputPaths": [/* 8 paths */],
       "compositionRole": "section-divider"
@@ -252,15 +252,15 @@ Walk through the composition idiom you committed and enumerate **every raster as
 
 | `role` | Meaning | Typical medium |
 |---|---|---|
-| `hero` | The biggest, most central asset | `raster-foreground` (with rembg) |
+| `hero` | The biggest, most central asset | `raster-foreground` (verified alpha) |
 | `photo` | A photographic plate (no cutout) | `raster-photo` |
-| `sticker` | Cutout PNG with transparency, scattered into the composition | `raster-foreground` (rembg) |
-| `cutout` | A photographic cutout (real-life object on transparent background) | `raster-foreground` (rembg) |
+| `sticker` | Cutout PNG with transparency, scattered into the composition | `raster-foreground` (verified alpha) |
+| `cutout` | A photographic cutout (real-life object on transparent background) | `raster-foreground` (verified alpha) |
 | `texture` | Background pattern, paper, fabric, grain, scratches | `raster-photo` (or `shader` for procedural noise) |
-| `handlettering` | Raster typography (display word, headline, signature) | `raster-foreground` (rembg) |
-| `sequence-frame` | One frame of a PNG-sequence loop | `raster-foreground` (rembg) - frames go in `sequences/<id>/` |
+| `handlettering` | Raster typography (display word, headline, signature) | `raster-foreground` (verified alpha) |
+| `sequence-frame` | One frame of a PNG-sequence loop | `raster-foreground` (verified alpha) - frames go in `sequences/<id>/` |
 | `bullet` | Tiny decorative mark (sparkle, dot, glitter pixel) | `vector-mark` (smaller; could also be raster) |
-| `ui-element` | Raster representation of an interactive control on a transparent background - button, nav tab, scroll arrow, form input frame, marker checkbox, scribbled toggle, sticker-shaped CTA. Composites onto the textured substrate without a hard CSS rectangle. | `raster-foreground` (rembg) |
+| `ui-element` | Raster representation of an interactive control on a transparent background - button, nav tab, scroll arrow, form input frame, marker checkbox, scribbled toggle, sticker-shaped CTA. Composites onto the textured substrate without a hard CSS rectangle. | `raster-foreground` (verified alpha) |
 
 **The `ui-element` role - what makes scrapbook UI feel made, not configured:**
 
@@ -370,8 +370,8 @@ Every visible image in the composition the composition drawer will assemble MUST
 ### 4.2 Roles are accurate (block)
 
 `role` determines which visual-orchestrator medium the composition drawer dispatches:
-- `hero` / `sticker` / `cutout` / `handlettering` / `sequence-frame` → `raster-foreground` (with rembg)
-- `photo` / `texture` → `raster-photo` (no rembg)
+- `hero` / `sticker` / `cutout` / `handlettering` / `sequence-frame` → `raster-foreground` (verified alpha)
+- `photo` / `texture` → `raster-photo` (opaque)
 - `bullet` → `vector-mark` (for very small marks that benefit from vector cleanliness)
 
 Wrong role = wrong dispatch chain = wrong output.

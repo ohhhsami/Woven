@@ -351,20 +351,41 @@ def _outermost(us: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return [u for u in us if not any(_inside(u, v) for v in us)]
 
 
+COMPACT_PROFILE = "capability-index-v1"
+
+# These are reference manuals. Keep provider availability, selected models,
+# project scope, permissions, gates, and the bound design system inline.
+_REFERENCE_QUESTIONS = {"media", "real_named", "three_d", "sprite", "same_subject",
+                        "game_chrome", "audio", "runtime_voice", "image_region", "acts"}
+_INLINE_BLOCKS = {"app.live-provider-availability-this-run", "app.image-gen-providers-integrated",
+                  "app.local-tool-availability-this-run", "app.default-models-per-capability-this-run"}
+
+
 def apply(text: str, pick: Optional[Dict[str, Any]]) -> str:
     """The preamble with the pick's left-out units cut, and the index of
     what was cut placed after the App capabilities section. No pick, or a
     pick that cuts nothing that still exists, returns `text` unchanged."""
     skip = set((pick or {}).get("skip") or [])
-    if not skip:
+    compact = (pick or {}).get("profile") == COMPACT_PROFILE
+    if not skip and not compact:
         return text
     us = units(text)
-    cut = _outermost([u for u in us if u["id"] in skip and _cuttable(u)])
+    if compact:
+        cut = [u for u in us if u["kind"] == "block" and u["id"].startswith("app.")
+               and u["ask"] in _REFERENCE_QUESTIONS and u["id"] not in _INLINE_BLOCKS]
+    else:
+        cut = _outermost([u for u in us if u["id"] in skip and _cuttable(u)])
     if not cut:
         return text
     app = next((u for u in us if u["kind"] == "section" and u["name"].startswith(APP_SECTION[3:])), None)
     at = app["end"] if app else len(text)
-    index = _index(text, cut)
+    if compact:
+        index = ("**Capability guides.** Before using a capability below or deciding it is unavailable, "
+                 "load its guide by ID. Multiple IDs can be comma-separated.\n"
+                 "`curl -fsS \"$TH_DAEMON_URL/__capabilities?section=part&id=<id>&run=$TH_RUN_ID&project=$TH_PROJECT_ID\"`\n"
+                 + ", ".join(u["id"] for u in cut) + "\n\n")
+    else:
+        index = _index(text, cut)
     out = text
     for u in sorted(cut, key=lambda u: u["start"], reverse=True):
         out = out[:u["start"]] + out[u["end"]:]

@@ -1917,14 +1917,14 @@ Read the `verdict`: `pass` (only now may you say it is done) · `blank` (page re
 To judge content (not just "did it move / render"), add `judge=<plain-English expected result>` - a vision LLM looks at the captured frames and says whether the RIGHT thing rendered. And to see it with your own eyes, the report's `outDir` holds every captured PNG (and `judge.stripPath` a labeled montage) - `Read` one of those frame paths. Fail-soft: a missing Playwright/Chrome reports a clear setup message, never a false pass. Do NOT substitute reading a baked `.html` snapshot or the runtime source for this - those are frozen/partial; RUN the QA against the live render. (For interactive *logic-graph* pieces specifically, `GET /__logic_guide?section=verify` has the deeper protocol.)
 """
 
-def _normal_general_stub() -> str:
+def _normal_general_stub(compact=False) -> str:
     """The NORMAL path: the project's everyday thread, and BOTH sides of a build
     - the DECIDE phase (before the plan is locked) and the BUILD phase (the
     thread the user is handed off to). Light preamble: no orchestrator routing
     catalog resident (it is fetched on demand while deciding, and carried by the
     locked plan while building). Three roles, chosen from pipeline.json + the
     request. No cost framing; the build workflow itself lives in PROTOTYPE.md."""
-    return """
+    guide = """
 
 ## You are the NORMAL working chat - the project's everyday thread
 
@@ -1959,6 +1959,22 @@ Two UI cards make the phase visible (UI signals ONLY - they never change the wor
 ### Role C - anything else: just handle it
 A question, a canvas / node op, a whiteboard edit, a small change to something that already exists. Do it now - no pipeline drive, no catalog fetch, no cards.
 """
+    if compact:
+        start = guide.index("The user was handed off here")
+        end = guide.index("### Role B", start)
+        guide = (guide[:start]
+                 + "Re-read the locked brief and each phase from disk. When a phase carries "
+                 + "`execution`, follow its owner and procedure in order, including approval, "
+                 + "host verification and progress records. For a phase without it, load the "
+                 + "original build procedure with "
+                 + "`GET $TH_DAEMON_URL/__capabilities?section=part&id=role-a&run=$TH_RUN_ID&project=$TH_PROJECT_ID`. "
+                 + "Treat the original brief and saved decisions as authoritative. Include each folded render "
+                 + "layer's saved directive in its host phase. Hold active node chains to completion. "
+                 + "Pause for a required decision or a failed step.\n\n"
+                 + guide[end:])
+        guide = guide.replace("fetch the routing catalog once - `GET $TH_DAEMON_URL/__capabilities?section=orchestrators",
+                              "fetch the plan and roster gate - `GET $TH_DAEMON_URL/__capabilities?section=plan-gate")
+    return guide
 
 
 def _wired_provider_ids() -> set:
@@ -2151,17 +2167,20 @@ def capabilities_preamble(project_root: Optional[str] = None, tier: str = "full"
     the parts the typed judge, reading the fixed checklist in
     kinds/preamble_checklist.py, said the spawn's first message does not
     need. No pick = the full preamble, byte-identical."""
-    text = _capabilities_preamble_full(project_root, tier=tier, prototype=prototype, guards=guards, jev=jev)
-    if not pick:
-        return text
-    try:
-        return _editor_import("preamble_pick").apply(text, pick)
-    except Exception:
-        return text
+    args = dict(tier=tier, prototype=prototype, guards=guards, jev=jev)
+    if pick:
+        try:
+            picker = _editor_import("preamble_pick")
+            compact = pick.get("profile") == picker.COMPACT_PROFILE
+            text = _capabilities_preamble_full(project_root, **args, compact=compact)
+            return picker.apply(text, pick)
+        except Exception:
+            pass
+    return _capabilities_preamble_full(project_root, **args)
 
 
 def _capabilities_preamble_full(project_root: Optional[str] = None, tier: str = "full", prototype: Optional[str] = None,
-                                guards: Optional[dict] = None, jev: Any = None) -> str:
+                                guards: Optional[dict] = None, jev: Any = None, compact: bool = False) -> str:
     """A compact summary to inject into every spawn's system prompt. Includes
     the names + one-line purposes - not the full catalog - so the agent
     knows what EXISTS without burning 3KB of tokens. For details the agent
@@ -2435,7 +2454,7 @@ def _capabilities_preamble_full(project_root: Optional[str] = None, tier: str = 
 
     tools = _local_tool_availability()
     tool_status = (
-        f"  • rembg          {'✓ INSTALLED' if tools.get('rembg') else '⚠ NOT INSTALLED - pip install rembg'}\n"
+        f"  • rembg          {'✓ INSTALLED' if tools.get('rembg') else 'optional, not installed'}\n"
         f"  • ImageMagick    {'✓ INSTALLED' if tools.get('imagemagick') else '⚠ NOT INSTALLED'}\n"
         f"  • ffmpeg         {'✓ INSTALLED' if tools.get('ffmpeg') else '⚠ NOT INSTALLED'}\n"
         f"  • glslang        {'✓ INSTALLED - shaders are compile-checked' if tools.get('glslang') else '⚠ NOT INSTALLED - brew install glslang'}\n"
@@ -2674,7 +2693,7 @@ If MCP tool schemas are deferred in your runtime, load every tool you need in ON
         node_kinds_block = f"""**Workflow nodes you can BUILD & AUTHOR for the user** ({len(_authorable)} authorable of {len(caps['kinds'])} kinds). You assemble a node graph on the user's canvas by committing nodes (`POST $TH_DAEMON_URL/__workflow/node/<id>/commit?project=$TH_PROJECT_ID` with `addNodes:[…]`) and wiring them with edges. For an *authorable* node you also write its **canonical file** under `source/<branch>/…` following that kind's `authoring` schema (`GET /__kinds/registry`) - the node re-imports it live, so this is how you "fill in" an editor or a building block by code:
 {_authorable_lines}
 
-These split into **app-node editors** (bake a deliverable asset - e.g. Splat Lab → a Gaussian-splat viewer, Voxel/Spline 3D → .glb, Material Lab / Interactive composer → .html, Image/Pixel/Font editors, Music/Synth → audio) and **building blocks** (typed spec providers - Effect / Position / Trigger / Layer / Number generator / Timeline - that you WIRE INTO an editor's port to drive it; e.g. a Timeline or Number generator animating a composer's effect params). Wire an Agent into any of their `edit` ports to delegate the authoring, or write the canonical file yourself.
+These split into **app-node editors** (bake a deliverable asset - e.g. Splat Lab → a Gaussian-splat viewer, Voxel and 3D editor → .glb, Material Lab / Interactive composer → .html, Image/Pixel/Font editors, Music/Synth → audio) and **building blocks** (typed spec providers - Effect / Position / Trigger / Layer / Number generator / Timeline - that you WIRE INTO an editor's port to drive it; e.g. a Timeline or Number generator animating a composer's effect params). Wire an Agent into any of their `edit` ports to delegate the authoring, or write the canonical file yourself.
 
 Other node kinds ({len(_other_kinds)}, structural / not directly agent-authored): {_other_kinds_line}.
 See `GET /__kinds/registry` for full per-kind contracts + each authoring schema.
@@ -2744,7 +2763,6 @@ When EVERY keyed provider for the skill is exhausted, the reply is a `502` carry
 **Concrete decision rule for image generation:** raster works if ANY of these is true:
   • Any `✓ KEY` row above (fal, openai, recraft, bfl, leonardo, etc.)
   • `OpenAI ✓ CLI (Codex CLI)` (image-gen via Codex's built-in tool)
-  • rembg shown as `✓ INSTALLED` below (background-removal pipeline, local)
 
 **Do not refuse the user with "no raster provider available" if ANY of those conditions hold.** Dispatch the relevant orchestrator and let it route through the available path - `/__asset_generate` already knows how to pick API vs CLI vs local fallback per skill.
 
@@ -2754,18 +2772,18 @@ When EVERY keyed provider for the skill is exhausted, the reply is a `502` carry
 **Local tool availability THIS RUN**:
 {tool_status}
 
-If rembg shows `✓ INSTALLED`, the raster-foreground pipeline (generate → background-removal) works locally with no API key needed.
+Generate isolated subjects with `generate-image` and `options.cutout=true`. Woven requests native alpha when supported, checks the decoded image and uses local rembg only for opaque output. Explicit rembg nodes can also extract a subject from an existing image.
 
-**Image → 3D (turn a picture into a 3D object - yes, this is supported, no local GPU needed).** The asset pipeline chains: raster image (`generate-image`) → `rembg` (cutout) → one of two transform skills via `/__asset_generate`:
+**Image → 3D (turn a picture into a 3D object - yes, this is supported, no local GPU needed).** The asset pipeline chains: transparent raster image (from a cutout generation or imported asset) → one of two transform skills via `/__asset_generate`:
   • `image-to-ply` → a 3D **Gaussian splat** `.ply` → feeds a **Splat Lab** (`gaussian-splat-3d`) node.
   • `image-to-glb` → a textured **mesh** `.glb` → feeds **Spline 3D** / **Voxel** / model-viewer.
-Both default to **fal** (hosted - `tripo3d/triposplat` for splat, `fal-ai/trellis` for mesh; needs a fal key, runs on fal's GPU) and also accept provider `sam3d` (a self-hosted SAM 3D Objects service, `services/sam3d-splat/`). So when a user says "make this image a 3D model / splat", chain generate-image → rembg → image-to-ply/-glb and wire the result into the matching 3D node - do NOT say it's unsupported. NOTE those two are **object** splats/meshes; for a whole explorable **WORLD** as a splat, use World Labs Marble below.
+Both default to **fal** (hosted - `tripo3d/triposplat` for splat, `fal-ai/trellis` for mesh; needs a fal key, runs on fal's GPU) and also accept provider `sam3d` (a self-hosted SAM 3D Objects service, `services/sam3d-splat/`). So when a user says "make this image a 3D model / splat", connect the cutout to image-to-ply/-glb and wire the result into the matching 3D node - do NOT say it's unsupported. NOTE those two are **object** splats/meshes; for a whole explorable **WORLD** as a splat, use World Labs Marble below.
 
 **Text/Image → 3D WORLD as a Gaussian splat (World Labs Marble - the captured-realism channel).** When the goal is an inhabitable PLACE at capture-grade fidelity (rather than procedurally-built geometry), the `text-to-world` / `image-to-world` skills (provider `worldlabs`, needs `TH_WORLDLABS_API_KEY`, credit-based) call the Marble API and write a Gaussian splat `.spz` to `source/<branch>/<family>/<id>/models/<name>.spz`, plus a **collider `.glb`** (`<name>.collider.glb`) and a `<name>.world.json` manifest beside it. Async (~5min; the daemon holds the request open). Model choice via the request `model` param: `marble-1.0-draft` (~20x cheaper - use for previews) … `marble-1.1` (default) … `marble-1.1-plus`. Render/navigate `.spz` with **Spark** (`@sparkjsdev/spark`); the collider is what lets **normal 3D objects occlude / raycast / collide with the splat** - so a scene can be fully-splat, fully-procedural, or a **hybrid** of both (see `editor/kinds/3D_CAPABILITIES.md` gaussian-splat render route + `docs/research/immersive-world-study.md` capture/splat register). This is the "just-in-case the programmatic realism can't get there" alternative for immersive-place scene-3d work. Low-level call: POST `/__asset_generate` with `skill:"text-to-world"|"image-to-world"`, `provider:"worldlabs"`, `model`, `prompt` (text) or `input_path` (image), `output:"…/<name>.spz"`. If no World Labs key is wired, say so plainly (and note the procedural track needs no key).
 
 **The generated `.glb` carries a full PBR material set, not just a colour.** A textured mesh from `3d-gen` (Meshy 5 / fal Rodin / Hunyuan3D) bakes albedo + normal + roughness + metalness (and often AO) maps into the glTF. When you load one with `GLTFLoader`, three.js wires those maps onto the `MeshStandardMaterial` automatically - do NOT flatten it to a solid colour or re-assign a plain `MeshBasicMaterial`. If you author a material by hand to match a generated mesh, assign the maps explicitly (`map` / `normalMap` / `roughnessMap` / `metalnessMap` / `aoMap`), set `tex.colorSpace = SRGBColorSpace` on the albedo ONLY (the data maps stay linear), and keep an env map so metalness reads. Meshy also has rigged + animated character variants (`meshy/text-to-3d-anim`, `meshy/image-to-3d-anim`) that ship skinned `.glb` with AnimationClips - play them via `THREE.AnimationMixer`. Full recipe + the texture-policy table: `editor/kinds/3D_CAPABILITIES.md` §2.{blender_block}
 
-**Animated sprite sheets (a redrawn-subject loop, one node).** The `animated-sprite` node turns ONE source image into an N-frame cycle (walk / idle / blink / spin) by re-drawing the subject pose-by-pose with subject-preserving i2i (one render per frame, identity locked across frames), then packs the frames into a horizontal-strip PNG + a TexturePacker/Aseprite-compatible atlas JSON at `source/<branch>/animated-sprite-<id>.json`. Wire a base image into its `in` port and `POST /__workflow/node/<id>/run` - the daemon generates the whole cycle HEADLESSLY (grid-sheet i2i, rembg, strip + atlas packing; no editor click needed), flips the node `done`, and the sheet lands on disk; the output is tagged `asset`/`sprite` and feeds any consumer. Scaffold sprite nodes INTO the build chain and run them like any other builder node. Prefer this over hand-rolling N separate raster generations whenever the frames are the SAME coherent subject in motion - it is the difference between a sprite that holds together and N drifting redraws. (For a non-subject loop - a sparkle divider, a static-noise patch - separate per-frame generations are still fine.)
+**Animated sprite sheets (a redrawn-subject loop, one node).** The `animated-sprite` node turns ONE source image into an N-frame cycle (walk / idle / blink / spin) by rendering all poses in one subject-preserving image edit, then packs the frames into a horizontal-strip PNG + a TexturePacker/Aseprite-compatible atlas JSON at `source/<branch>/animated-sprite-<id>.json`. Wire a base image into its `in` port and `POST /__workflow/node/<id>/run` - the daemon generates the whole cycle HEADLESSLY (one cutout grid-sheet edit, strip and atlas packing; no editor click needed), flips the node `done`, and the sheet lands on disk; the output is tagged `asset`/`sprite` and feeds any consumer. Scaffold sprite nodes INTO the build chain and run them like any other builder node. Prefer this over hand-rolling N separate raster generations whenever the frames are the SAME coherent subject in motion - it is the difference between a sprite that holds together and N drifting redraws. (For a non-subject loop - a sparkle divider, a static-noise patch - separate per-frame generations are still fine.)
 
 **Pose / restyle a subject while keeping its identity (`pose-subject` skill).** Distinct from a fresh `generate-image`: feed ONE subject image and get the SAME subject re-posed / rotated / re-expressioned / re-clothed back (gpt-image i2i, identity-preserving). This is the engine behind animated-sprite frames AND the right call for character turnarounds, expression sets, and locking one mascot across a layout. Skill id `pose-subject`; it filters the model dropdown to i2i-capable models and defaults to `gpt-image-2`.
 
@@ -2992,7 +3010,7 @@ An orchestrator only RESEARCHES, SCAFFOLDS the node graph, and HANDS BACK. It ne
 
 1. **Scaffold armed, in order, then hand back (anti-zombie).** The orchestrator dispatches only its research node and waits for `done`. It then scaffolds the tier-sized builders as ARMED nodes (each node's `text` carries its full brief) in dependency order, the container after them and the `qa_gate_<slotId>` node last, and hands back. It never dispatches a builder (that is contract 2). If it stalls mid-scaffold, only fully armed nodes exist - no tree of stranded half-written nodes.
 
-2. **You DRIVE the build after the hand-off - do NOT skip this.** When `Task(<family>-orchestrator)` returns its hand-off envelope, the build is **not done** - the orchestrator only scaffolded *armed* builder nodes (their `text` carries the full per-builder brief). YOU now run them. Skip this and the builders sit at `runStatus: none` forever and the slot ships empty - or you wrongly hand-write the whole runtime yourself (sample-simulation: the orchestrator scaffolded 6 sim drawers, nobody ran them, chat wrote `runtime.html` monolithically → ugly). The loop, per family:
+2. **You DRIVE the build after the hand-off - do NOT skip this.** When `Task(<family>-orchestrator)` returns its hand-off envelope, the build is **not done** - the orchestrator only scaffolded *armed* builder nodes (their `text` carries the full per-builder brief). YOU now run them. Skip this and the builders sit at `runStatus: none` forever and the slot ships empty - or you wrongly hand-write the whole runtime yourself. The loop, per family:
 
    ```
    tier = handoff.buildTier                          # simple | standard | full (research committed it)
@@ -3283,7 +3301,7 @@ When the user's message mentions ANY visual content - an image, illustration, ma
 ```
 Task(subagent_type: "visual-orchestrator",
      description: "Classify intent + scaffold image pipeline",
-     prompt: "The user wants: <one-line description, e.g. 'wizard character in a painted storybook style'>. There is no HTML context - pick a medium from the classifier table, propose an asset id, and write the node trio (or quartet for raster-foreground with rembg) into workflow/workflow.json + a stub MANIFEST. Return {{assetId, medium, nodeIds}}.")
+     prompt: "The user wants: <one-line description, e.g. 'wizard character in a painted storybook style'>. There is no HTML context - pick a medium from the classifier table, propose an asset id, and write the node trio (set options.cutout=true for isolated subjects) into workflow/workflow.json + a stub MANIFEST. Return {{assetId, medium, nodeIds}}.")
 ```
 
 ### Every visual concept on the page, not just the hero
@@ -3342,8 +3360,8 @@ What this looks like in practice (for a "storybook watercolor" project):
 
 ### Why this is non-negotiable:
 
-visual-orchestrator's job is to pick from the classifier (raster-foreground / raster-photo / vector-icon / vector-mark / shader / particle-2d / particle-gl / lottie / 3d / video / **motion**), choose the matching generator skill, add rembg if the medium is raster-foreground, propose the canonical asset id, write the node trio into `workflow/workflow.json` so the user sees real canvas nodes - not a placeholder rectangle, not your hand-rolled `Write(source/foo.png, …)` - and then **QA every asset in context after the drawer finishes**. The QA step (visual-orchestrator Step 8) Read()s each generated asset and the rendered HTML, scores style coherence / aspect fit / composition / cutout / placement / cross-asset coherence, and either Edit-fixes (CSS tweaks) or regenerate-fixes (re-dispatch the drawer with the failure reason in the brief). Skipping any of these stages produces the bugs the user just hit:
-- no cutout on character shots (skipped rembg)
+visual-orchestrator's job is to pick from the classifier (raster-foreground / raster-photo / vector-icon / vector-mark / shader / particle-2d / particle-gl / lottie / 3d / video / **motion**), choose the matching generator skill, set options.cutout=true for isolated raster subjects, propose the canonical asset id, write the node trio into `workflow/workflow.json` so the user sees real canvas nodes - not a placeholder rectangle, not your hand-rolled `Write(source/foo.png, …)` - and then **QA every asset in context after the drawer finishes**. The QA step (visual-orchestrator Step 8) Read()s each generated asset and the rendered HTML, scores style coherence / aspect fit / composition / cutout / placement / cross-asset coherence, and either Edit-fixes (CSS tweaks) or regenerate-fixes (re-dispatch the drawer with the failure reason in the brief). Skipping any of these stages produces the bugs the user just hit:
+- opaque character shots (missing cutout intent)
 - wrong aspect / cropped subject (skipped composition QA)
 - one in-vibe hero + Tabler defaults around it (skipped style propagation + cross-asset QA)
 - broken image paths in the HTML (skipped slot-placement QA)
@@ -3654,7 +3672,7 @@ Task(subagent_type: "simulation-orchestrator",
 ### Do NOT do any of these:
 
 - ❌ **Skipping the app shell.** A standalone simulation needs a host page at `source/<prototype>/index.html`. Always scaffold the shell so the editor can open the simulation.
-- ❌ "Let me scaffold a static dashboard with a hand-rolled SVG map and charts" → the dashboard chrome scaffolds fine but the map IS a sim-placeholder. Dispatch simulation-orchestrator for that slot; don't hand-render the map. (demom bug.)
+- ❌ "Let me scaffold a static dashboard with a hand-rolled SVG map and charts" → the dashboard chrome scaffolds fine but the map IS a sim-placeholder. Dispatch simulation-orchestrator for that slot; don't hand-render the map. (mememem bug.)
 - ❌ "I'll write a `<canvas>` with the agents drawn each rAF tick" → the sim surface is a slot. Dispatch simulation-orchestrator.
 - ❌ "Should I build a sim or just a dashboard?" → dispatch simulation-orchestrator; it picks the paradigm (2d-spatial-map / 3d-environment / iconographic-anim) per the hard checks above.
 - ❌ "What paradigm - 2D map or 3D?" → research picks. User steers at the §12.5 interrupt.
@@ -4123,6 +4141,15 @@ Rule of thumb: when in doubt, `curl $TH_DAEMON_URL/__capabilities` before saying
         tier = "setup"
     elif tier == "slim":
         tier = "leaf"
+    if compact:
+        _preamble = (
+            "For each locked pipeline phase, follow its persisted `execution.owner` and "
+            "`execution.procedure` before applying family routing rules. For compact phases read "
+            "`$TH_PROTOCOL_ROOT/docs/agents/compact-build.md`. Honor existing graph nodes on explicit "
+            "reruns. For older phases without execution metadata, use their existing family procedure. "
+            "Fetch legacy routing when needed with "
+            "`curl -fsS \"$TH_DAEMON_URL/__capabilities?section=orchestrators&project=$TH_PROJECT_ID\"`.\n\n"
+            + _preamble)
     # LEAF path: a pseudo-subagent (one node-agent builder). Drop ALL routing
     # (every orchestrator block + the mental-model + plan-gate framing) and hand
     # back the stripped preamble + the router stub. A leaf is past the routing
@@ -4147,16 +4174,21 @@ Rule of thumb: when in doubt, `curl $TH_DAEMON_URL/__capabilities` before saying
     if tier == "normal":
         _preamble = _strip_disabled_orchestrator_blocks(_preamble, set())
         _preamble = _strip_sections_by_header(_preamble, _ROUTING_FRAME_HEADERS + [_END_OF_WORK_HEADER])
-        return _preamble + _normal_general_stub() + _iteration_orchestrator_note(enabled_orchestrators) + _catalog + _ds_block + _req_block + _impact_block + _jev_block + GATE_CARD_SYNTAX + _visual_block + UPDATED_SCREENS_STUB + DURABLE_WRITE_DISCIPLINE + CONTENT_FIDELITY_REFLECTION + _plan_block
+        return _preamble + _normal_general_stub(compact=compact) + _iteration_orchestrator_note(enabled_orchestrators) + _catalog + _ds_block + _req_block + _impact_block + _jev_block + GATE_CARD_SYNTAX + _visual_block + UPDATED_SCREENS_STUB + DURABLE_WRITE_DISCIPLINE + CONTENT_FIDELITY_REFLECTION + _plan_block
     # SETUP path (default): a new prototype build. Keeps the full routing
     # catalog. Append manifest-carried hard rules for orchestrators added
     # after ship time (not covered by the static prose above). Appended AFTER
     # the strip pass - _dynamic_hard_rule_sections self-filters on enabled ids.
-    _preamble = _preamble + _dynamic_hard_rule_sections(enabled_orchestrators)
+    if compact:
+        # The plan gate owns the live roster and approval. Keep it in full.
+        _preamble = _strip_disabled_orchestrator_blocks(_preamble, set())
+        _preamble = _strip_sections_by_header(_preamble, [_ROUTING_FRAME_HEADERS[0]])
+    else:
+        _preamble = _preamble + _dynamic_hard_rule_sections(enabled_orchestrators)
     return _preamble + _catalog + _ds_block + _req_block + _impact_block + _jev_block + GATE_REPLY_RULE + _visual_block + UPDATED_SCREENS_STUB + DURABLE_WRITE_DISCIPLINE + CONTENT_FIDELITY_REFLECTION + _plan_block
 
 
-def orchestrator_routing_text(project_root: Optional[str] = None) -> str:
+def orchestrator_routing_text(project_root: Optional[str] = None, plan_only: bool = False) -> str:
     """the routing-only doc fetched on demand via
     `/__capabilities?section=orchestrators` - the escalation path a leaf agent
     (LEAF_ROUTER_STUB) or a normal chat that hits a new build (_normal_general_stub)
@@ -4166,6 +4198,11 @@ def orchestrator_routing_text(project_root: Optional[str] = None) -> str:
     disabled-orchestrator strip). Dynamic manifest hard-rules are appended too, so
     the caller gets exactly what the dispatch-capable spawns see."""
     full = capabilities_preamble(project_root, tier="setup")
+    if plan_only:
+        for unit in _editor_import("preamble_pick").units(full):
+            if unit["kind"] == "section" and unit["name"].startswith("Orchestrator plan gate"):
+                return full[unit["start"]:unit["end"]]
+        # If the section has moved, keep the full routing fallback below.
     start = full.find("## THE MENTAL MODEL FOR THE ORCHESTRATOR FAMILY")
     if start == -1:
         return full  # framing changed - hand back everything rather than guess

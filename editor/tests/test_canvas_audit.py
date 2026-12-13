@@ -15,6 +15,8 @@ import urllib.parse
 
 EDITOR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(EDITOR))
+import build_recipes
+from kinds import game_progress
 from kinds.registry import KINDS, KIND_IO, LOGIC_NODE_DEFS, io_contract_violations
 from kinds.validate import validate_node
 from kinds.io_resolve import resolve_downstream
@@ -56,7 +58,8 @@ class HandlerTests(unittest.TestCase):
         wanted = {'_workflow_nodes_add_body', '_workflow_node_commit', '_workflow_node_status', '_qa_resolve_url'}
         methods = [n for n in handler.body if isinstance(n, ast.FunctionDef) and n.name in wanted]
         error = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == '_QAResolveError')
-        cls.ns = {'os': os, 'json': json, 'time': time, 're': re, 'urllib': urllib,
+        cls.ns = {'build_recipes': build_recipes, 'game_progress': game_progress,
+                  'os': os, 'json': json, 'time': time, 're': re, 'urllib': urllib,
                   '_history_bracket': lambda *a, **k: contextlib.nullcontext(),
                   '_request_semaphore': lambda *a: threading.Semaphore(1),
                   '_workflow_lock': lambda *a: threading.Lock(),

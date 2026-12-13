@@ -238,6 +238,8 @@ def _check_required_outputs(node, contract):
         if not isinstance(spec, dict): continue
         if not spec.get("required"): continue
         v = outputs_val.get(key)
+        if key == "runRunId" and node.get("kind") == "agent":
+            v = node.get("runRunId") or v
         if v is None or (isinstance(v, (str, list, dict)) and len(v) == 0):
             viols.append(_violation(REQUIRED_MISSING,
                 f"required output {key!r} missing or empty",
@@ -287,6 +289,16 @@ def validate_node(node, action, project_root=None):
     viols.extend(_check_required_outputs(node, contract))
     if project_root:
         viols.extend(_check_files_exist(node, contract, project_root))
+        from . import game_progress
+        if game_progress.is_builder(node) and not (node.get("gameId") or (node.get("vars") or {}).get("gameId")):
+            viols.append(_violation(REQUIRED_MISSING, "game builder requires a gameId"))
+        if kind == "game-experience":
+            try:
+                error = game_progress.evidence_error(node, project_root)
+            except (ValueError, OSError, TypeError, KeyError) as exc:
+                error = "unreadable game gate evidence: " + str(exc)
+            if error:
+                viols.append(_violation(REQUIRED_MISSING, error))
     return viols
 
 

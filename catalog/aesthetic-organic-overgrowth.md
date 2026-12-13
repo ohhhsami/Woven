@@ -27,7 +27,7 @@ The defining gesture is the **interpenetration seam**: the exact pixel where lea
 - Growth as the metric metaphor - the number grows, the plant grows.
 - Light: greenhouse softbox or dappled canopy; never flat studio.
 
-**Raster required:** the interpenetration only works with real botanical raster (photo `surreal-tableau` / `eco-infrastructure`, or 3D renders). CSS leaves = clipart. Cutout layering (`raster-foreground` + rembg) is the core technique - foliage layers must sandwich the UI elements.
+**Raster required:** the interpenetration only works with real botanical raster (photo `surreal-tableau` / `eco-infrastructure`, or 3D renders). CSS leaves = clipart. Cutout layering (`raster-foreground` with `options.cutout=true`) is the core technique - foliage layers must sandwich the UI elements.
 
 ## Voice register
 

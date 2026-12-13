@@ -80,7 +80,7 @@ Merge, in this order:
 | `video` | 1 co-dispatch (`medium-hint: video`) | `assets/<sceneId>.mp4` (+ `.webm` when the provider emits it) + `assets/<sceneId>-poster.jpg` |
 | `raster` | 1 co-dispatch (`medium-hint: raster-photo`) | `assets/<sceneId>.jpg` |
 | `raster-sequence` | 1 co-dispatch **per frame batch as the technique's library entry instructs** (frame count + "FRAME i of N" phrasing per frame) | `assets/<sceneId>/seq/<i>.png` |
-| `layered-raster` | 1 co-dispatch **per layer**, transparency flag per `layers[].transparent` (`transparency: rembg` when true) | `assets/<sceneId>/<layerId>.png` |
+| `layered-raster` | 1 co-dispatch **per layer**, transparency flag per `layers[].transparent` (`transparency: cutout` when true) | `assets/<sceneId>/<layerId>.png` |
 
 One co-dispatch per asset. No batching unrelated assets into one prompt, no silent drops - every storyboard asset becomes bytes on disk or a recorded degradation (§2.4).
 
@@ -96,7 +96,7 @@ curl -fsS -X POST "$TH_DAEMON_URL/__workflow?project=$TH_PROJECT_ID" \\
   -d '{
     "addNodes": [
       {"id": "ms_asset_<msId>_<sceneId>[_<layerId>|_f<i>]", "kind": "agent", "name": "visual-orchestrator",
-       "text": "intent: <merged generation brief from §2.1>\\nmedium-hint: <video|raster-photo|raster-foreground>\\ntransparency: <none|rembg>\\naspect: 16:9\\nresolution: <from storyboard, ≥1920x1080>\\noutputPath: source/<prototype>/motionscenes/<msId>/assets/<canonical path per §2.2>\\nstyleCue: <verbatim>"}
+       "text": "intent: <merged generation brief from §2.1>\\nmedium-hint: <video|raster-photo|raster-foreground>\\ntransparency: <none|cutout>\\naspect: 16:9\\nresolution: <from storyboard, ≥1920x1080>\\noutputPath: source/<prototype>/motionscenes/<msId>/assets/<canonical path per §2.2>\\nstyleCue: <verbatim>"}
     ]
   }'
 curl -fsS -X POST "$TH_DAEMON_URL/__workflow/node/ms_asset_<msId>_<sceneId>/run?project=$TH_PROJECT_ID" -d '{}'

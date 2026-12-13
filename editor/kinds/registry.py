@@ -170,6 +170,22 @@ KINDS = {
             # ──────────────────────────────────────────────────────────────────
 
             # ── Simulation component drawers (wildcard prefixes) ──────────────
+            "surface_build_": {
+                "outputsRoot": "source/{prototype}/{familyDir}/{slotId}",
+                "completion": {"requires": [
+                    "files: research.md exists, non-empty",
+                    "files: runtime.html exists, non-empty",
+                    "files: test-cases.json exists, non-empty",
+                    "outputs.builderRunId non-empty",
+                ]},
+            },
+            "surface_review_": {
+                "completion": {"requires": [
+                    "outputs.lensVerdict in {pass}",
+                    "outputs.builderRunId non-empty",
+                    "outputs.qaReport non-empty",
+                ]},
+            },
             "sim_research_": {
                 "outputsRoot": "source/{prototype}/simulations/{simId}/research.md",
                 "completion": {"requires": ["files: research.md exists, non-empty"]},
@@ -534,7 +550,9 @@ KINDS = {
             "game_build_": {
                 "outputsRoot": "source/{prototype}/games/{gameId}/runtime.html",
                 "completion": {"requires": [
-                    "files: research.md, test-cases.json and runtime.html exist, non-empty",
+                    "files: research.md exists, non-empty",
+                    "files: test-cases.json exists, non-empty",
+                    "files: runtime.html exists, non-empty",
                 ]},
                 "notes": (
                     "The ONE builder (game-builder). Writes the plan (research.md) "
@@ -2277,7 +2295,7 @@ KINDS = {
         "graphExtensionScope": "the builder node (game_build_) and the final gate (qa_gate_)",
         "runStatusFlow": ["queued", "done"],
         "completion":   {"requires": [
-            "outputs.lensVerdict in {pass}",
+            "outputs.lensVerdict in {pass, accept-override}",
             "outputs.iterationCount non-empty",
         ]},
         "pauseAfter":   False,
@@ -2548,6 +2566,23 @@ KINDS = {
     # ── illustration-enrichment (container) ──────────────────────────────
     # Sibling of photography-enrichment - same shape, illustration catalog.
     # See `illustration-orchestrator.md §3`.
+    "shader-enrichment": {
+        "title": "Shader enrichments",
+        "category": "container",
+        "inputs": {
+            "projectId": {"type": "text", "required": True},
+            "totalSlots": {"type": "number"},
+            "stacksUsed": {"type": "array"},
+            "boundTo": {"type": "object"},
+        },
+        "outputs": {},
+        "dispatch": "none",
+        "extendsGraph": True,
+        "graphExtensionScope": "pe_shader_<slotId> shader stacks",
+        "runStatusFlow": ["queued", "done"],
+        "completion": {"requires": ["outputs.enrichmentNodes non-empty"]},
+    },
+
     "illustration-enrichment": {
         "title":        "Illustration enrichments",
         "category":     "container",

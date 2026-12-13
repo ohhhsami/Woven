@@ -56,7 +56,7 @@ Start these in parallel as soon as the plan is written, then write code while th
 
 - **Generated images** (backdrops, props, portraits, UI art): one direct `POST $TH_DAEMON_URL/__asset_generate?project=$TH_PROJECT_ID` per asset, or dispatch `visual-orchestrator` (Task) for a batch. i2i-condition on the art-direction plate when the model supports it. Never ship `_artdir/` or `workflow/artdirection/` files - they are planning plates with baked chrome.
 - **Animated sprites** (raster-sprite paradigm): one `animated-sprite` node per entity wired to its base plate, run with `POST /__workflow/node/<id>/run`; wait for each. Check facing on the base plate first (reference §12). Never trade a committed sprite for a procedural stand-in.
-- **3d-environment world**: MANDATORY route - dispatch `scene-3d-orchestrator` (Task) with `mode: "host-driven"`, `caller: "game:<gameId>"`, `immersionHint: "immersive-place"`, the world inventory as `subsystemHints`, `drivenHandles` = the bodies your physics moves, and the contract. It scaffolds its own `s3d_*` nodes and hands back; drive its chain per its hand-off (`POST /__workflow/node/<first>/run?chain=<rest>`), poll until its gate is done. Your loop then drives it via `window.__scene3d.step(state, alpha)` (reference §12). Never hand-build a whole 3D world in one file.
+- **3d-environment world**: For a version 2 game plan, build the host-driven world with the game when one owner can implement and verify it. Keep the same renderer contract. Split independent effects when they warrant separate rendering and checks. For an earlier plan, follow its saved route - dispatch `scene-3d-orchestrator` (Task) with `mode: "host-driven"`, `caller: "game:<gameId>"`, `immersionHint: "immersive-place"`, the world inventory as `subsystemHints`, `drivenHandles` = the bodies your physics moves, and the contract. It scaffolds its own `s3d_*` nodes and hands back; drive its chain per its hand-off (`POST /__workflow/node/<first>/run?chain=<rest>`), poll until its gate is done. Your loop then drives it via `window.__scene3d.step(state, alpha)` (reference §12). Never hand-build a whole 3D world in one file.
 - **Audio**: if sound-orchestrator ran, a `pe_sound_<gameId>` node in `GET /__workflow` carries the audio decision and overrides your own: its `outputs.loudness` is your gain budget, `outputs.sfxPalette[].assetPath` are the clips for the events they name, `outputs.musicDirection.assetPath` is the bed, and each entry's `synthFallback` covers anything missing or parametric (a plan-only run leaves every path null). Without it, synthesise cues (reference §7); commission a fixed characterful one-shot with `POST /__asset_generate` (skill `audio-gen`, provider `elevenlabs`) only when the brief wants recorded-quality sound and the key is wired. Audio starts after a user gesture.
 - **Screenshots**: never take or Read them in your own context (a hook blocks it). Dispatch `visual-verifier` (Task) with a self-contained brief and keep only its text verdict.
 - A large self-contained module (a procedural terrain generator, a custom solver) MAY go to a general-purpose subagent with an exact interface. Default: write it yourself.
@@ -90,12 +90,12 @@ Rules that hold everywhere: no allocation in the tick or per input event; fixed 
 3. One `visual-verifier` pass: the game at rest (alive, not flat), mid-play, the end card, at 1440 px and 390 px. Fix what it reports.
 4. Walk the reference §13 checklist.
 
-Then commit:
+Then commit. Substitute the actual value of $TH_RUN_ID for <builderRunId>.
 
 ```bash
 curl -fsS -X POST "$TH_DAEMON_URL/__workflow/node/game_build_<gameId>/commit?project=$TH_PROJECT_ID" \
   -H "Content-Type: application/json" \
-  -d '{"outputs": {"paradigm": "<p>", "files": ["runtime.html", "..."], "promises": <n>, "cases": <n>, "qaReport": "<id>", "hostEdits": "<one line>"}, "runStatus": "done"}'
+  -d '{"outputs": {"builderRunId": "<builderRunId>", "paradigm": "<p>", "files": ["runtime.html", "..."], "promises": <n>, "cases": <n>, "qaReport": "<id>", "hostEdits": "<one line>"}, "runStatus": "done"}'
 ```
 
 End your final message with a five-line summary: what the game is, the files, the promises and how each is checked, the QA result, anything not done.

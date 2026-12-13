@@ -38,7 +38,7 @@ Skip the push-back when the user delegated ("just build", "you pick"): write you
 
 ## 4. Scaffold three nodes per slot
 
-One `POST $TH_DAEMON_URL/__workflow?project=$TH_PROJECT_ID` with `addNodes` + `addEdges` (idempotent: same ids update in place). Every agent node needs `id`, `kind`, `name`, `title`, `gameId`, `branch` and `text` - without `name` the card shows "Untitled agent", without `text` the run does not know what to do.
+Send one POST to $TH_DAEMON_URL/__workflow/nodes/add?project=$TH_PROJECT_ID containing addNodes and addEdges for all selected slots before starting a builder. Existing matching nodes retain their edited content. Reusing a game ID at a different binding requires a distinct slot ID. Every agent node needs `id`, `kind`, `name`, `title`, `gameId`, `branch` and `text` - without `name` the card shows "Untitled agent", without `text` the run does not know what to do.
 
 ```jsonc
 { "addNodes": [
@@ -106,7 +106,7 @@ Return this as your final text and stop:
       "gateNode": "qa_gate_<gameId>"
     }
   } ],
-  "nextStep": "For each slot: POST /__workflow/node/game_build_<gameId>/run?parent=$TH_RUN_ID&chain=qa_gate_<gameId> (slots may run in parallel), poll until the gate is done or error, then relay the gate's final message. A cp_game_gate_<gameId> card in it is relayed verbatim and the pick routed per docs/agents/build-gate.md. The builder fits the iframe and its wrapper in the host page itself; do not run a separate host-page QA pass."
+  "nextStep": "For each slot: POST /__workflow/node/game_build_<gameId>/run?parent=$TH_RUN_ID&chain=qa_gate_<gameId> (slots may run in parallel), poll until the gate is done or error, then relay the gate's final message. A game gate decision card in it is relayed verbatim and the pick routed per docs/agents/build-gate.md. The builder fits the iframe and its wrapper in the host page itself; do not run a separate host-page QA pass."
 }
 ```
 
