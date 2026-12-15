@@ -11999,11 +11999,12 @@ def _queue_deliverable(state, mode: str) -> bool:
     if getattr(state, "stop_reason", None) in ("user-stop", "model-switch"):
         return False
     if mode == "stdin":
+        # is_live checks the current input stream. A persistent driver such as
+        # Codex app-server accepts replies even when its CLI takes argv at launch.
         # A parking process is exiting; its drain re-runs this with "resume".
         return bool(state.is_live and not state.done and getattr(state, "turn_done", False)
-                    and getattr(state, "stop_reason", None) != "parked"
-                    and AGENT_DEFS.get(state.agent_id, {}).get("prompt_via_stdin"))
-    return not state.is_live
+                    and getattr(state, "stop_reason", None) != "parked")
+    return not state.process_running
 
 
 def _queue_drain_maybe(state, mode: str = "stdin") -> None:
@@ -12012,10 +12013,8 @@ def _queue_drain_maybe(state, mode: str = "stdin") -> None:
     if the user had typed it at the prompt.
 
     Two delivery routes, and the CALLER picks which by `mode`, so they can
-    never race each other on a single-shot runtime (codex / opencode exit after
-    every turn, so their turn-end and process-exit moments are microseconds
-    apart):
-      - "stdin"  - turn-end on a live stream-json process: write the user frame.
+    never race each other on a single-shot runtime (e.g. codex exec):
+      - "stdin"  - turn-end on a live driver or stream-json process: write the user frame.
       - "resume" - process exit: respawn through our own /resume handler, which
         is the only thing that knows how to rebuild this thread's spawn. Doing
         it inline here would duplicate the tier / prototype / guards / MCP
@@ -12049,16 +12048,16 @@ def _queue_drain_maybe(state, mode: str = "stdin") -> None:
                             _queue_drop(state, head.get("id"))
                             return
                         send, chat_mode = _mode_send(state, text, head.get("mode"), head.get("critic"), head.get("canvasNotes"), head.get("userText"), head.get("turnContext"))
-                        # Same lock as /user-message: never write into a process
-                        # the idle loop has just started parking. The message stays
-                        # queued and the parked run's drain delivers it via resume.
-                        with _PARK_LOCK:
-                            if getattr(state, "stop_reason", None) not in ("parked", "model-switch"):
-                                state.proc.stdin.write(_claude_user_frame(send))
-                                state.proc.stdin.flush()
-                                state.turn_done = False
-                                ok = True
-                        if ok:
+                        # A reply or Stop may have won the race with this worker.
+                        # As in /user-message, hold driver events until the echo
+                        # is recorded, even if the next turn finishes immediately.
+                        with _PARK_LOCK, state.delivery_lock:
+                            if not _queue_deliverable(state, mode):
+                                return
+                            state.proc.stdin.write(_claude_user_frame(send))
+                            state.proc.stdin.flush()
+                            state.turn_done = False
+                            ok = True
                             echo = {"text": head.get("text") or text, "queued": True,
                                     **({"turnText": text} if text != head.get("text") else {}), "queueId": head.get("id"),
                                     **chat_mode}
@@ -12078,7 +12077,12 @@ def _queue_drain_maybe(state, mode: str = "stdin") -> None:
             # A failed delivery leaves the message at the head: the next turn
             # boundary (or the next enqueue) retries. Never silently drop.
         finally:
-            state._queue_draining = False
+            with _QUEUE_LOCK:
+                state._queue_draining = False
+        # A fast turn can finish while _queue_drop saves the queue. Its drain
+        # saw the busy flag, so check again once delivery has succeeded.
+        if ok and state.msg_queue:
+            _queue_drain_maybe(state, mode="resume" if state.done else "stdin")
 
     threading.Thread(target=_work, daemon=True,
                      name=f"queue-drain-{state.run_id}").start()
@@ -17107,8 +17111,8 @@ def _drain_stdout_body(state: "RunState") -> None:
             pass
         # The process is gone and the user still has follow-ups queued: respawn
         # through /resume and hand it the next one. This is the ONLY route for
-        # single-shot runtimes (codex / opencode exit after every turn) and the
-        # recovery route for a claude chat that crashed or was stopped by
+        # single-shot runtimes (e.g. codex exec) and the recovery route
+        # for a persistent chat that crashed or was stopped by
         # something other than the user.
         try:
             if not quota_turn:

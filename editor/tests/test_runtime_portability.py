@@ -338,6 +338,16 @@ class QueueEchoTests(unittest.TestCase):
         self.assertEqual(sent, {"text": "make it blue", "queueId": "q1"})
         self.assertEqual(serve._user_echo("go on", auto="compact-continue"), {"text": "go on", "auto": "compact-continue"})
 
+    def test_single_shot_codex_queue_waits_for_process_exit(self):
+        proc = Mock(stdin=None, poll=Mock(return_value=None))
+        state = serve.RunState("p", proc, "codex", "main", "freeform", "test")
+        state.msg_queue = [{"id": "q1", "text": "Later"}]
+        state.turn_done = True
+        self.assertFalse(serve._queue_deliverable(state, "stdin"))
+        self.assertFalse(serve._queue_deliverable(state, "resume"))
+        proc.poll.return_value = 0
+        self.assertTrue(serve._queue_deliverable(state, "resume"))
+
 
 class MCPTests(unittest.TestCase):
     def test_remote_and_timeout_units(self):
@@ -416,6 +426,81 @@ class DriverReplayTests(unittest.TestCase):
         self.assertEqual(driver.request.call_count, 1)
         self.assertEqual(driver.request.call_args.args[0], "turn/steer")
         self.assertEqual(driver.request.call_args.args[1]["expectedTurnId"], "turn1")
+
+    def test_codex_queue_starts_one_follow_up_per_completed_turn(self):
+        driver = self.codex()
+        driver.poll = Mock(return_value=None)
+        driver.turn_id = "first"
+        driver.request = Mock(side_effect=[
+            {"turn": {"id": turn, "status": "inProgress"}} for turn in ("second", "third")
+        ])
+        with tempfile.TemporaryDirectory() as root, patch.object(serve.threading, "Thread") as worker:
+            state = serve.RunState("p", driver, "codex", "main", "freeform", "test", project_root=root)
+            state.msg_queue = [{"id": "q1", "text": "Blue"}, {"id": "q2", "text": "Green"}]
+            for turn, text in (("first", "Blue"), ("second", "Green")):
+                worker.reset_mock()
+                serve._queue_drain_maybe(state, "stdin")
+                serve._queue_drain_maybe(state, "resume")
+                worker.assert_not_called()
+
+                driver.notification("turn/completed", {"turn": {"id": turn, "status": "completed"}})
+                state.turn_done = True
+                serve._queue_drain_maybe(state, "stdin")
+                worker.assert_called_once()
+                worker.call_args.kwargs["target"]()
+                self.assertFalse(state.turn_done)
+                method, params = driver.request.call_args.args
+                self.assertEqual(method, "turn/start")
+                self.assertEqual(params["input"][0]["text"], text)
+
+            self.assertEqual(driver.request.call_count, 2)
+            self.assertEqual([e["data"]["queueId"] for e in state.events if e["type"] == "user_message"],
+                             ["q1", "q2"])
+            self.assertFalse(state.msg_queue)
+
+    def test_codex_queue_worker_holds_message_if_stopped_or_busy_again(self):
+        driver = self.codex()
+        driver.poll = Mock(return_value=None)
+        driver.request = Mock()
+        with tempfile.TemporaryDirectory() as root, patch.object(serve.threading, "Thread") as worker:
+            state = serve.RunState("p", driver, "codex", "main", "freeform", "test", project_root=root)
+            state.msg_queue = [{"id": "q1", "text": "Later"}]
+            for stopped in (False, True):
+                worker.reset_mock()
+                driver.turn_id = None
+                state.turn_done = True
+                serve._queue_drain_maybe(state, "stdin")
+                worker.assert_called_once()
+                if stopped:
+                    state.stop_reason = "user-stop"
+                else:
+                    state.turn_done = False
+                    driver.turn_id = "other-reply"
+                worker.call_args.kwargs["target"]()
+                driver.request.assert_not_called()
+                self.assertEqual([m["id"] for m in state.msg_queue], ["q1"])
+
+    def test_codex_turn_finishes_while_previous_queue_save_is_pending(self):
+        driver = self.codex()
+        driver.poll = Mock(return_value=None)
+        driver.request = Mock(return_value={"turn": {"id": "fast", "status": "completed"}})
+
+        def save(state):
+            if state.msg_queue:
+                state.turn_done = True
+                serve._queue_drain_maybe(state, "stdin")
+
+        with tempfile.TemporaryDirectory() as root, patch.object(serve.threading, "Thread") as worker, \
+             patch.object(serve, "_queue_persist", side_effect=save):
+            state = serve.RunState("p", driver, "codex", "main", "freeform", "test", project_root=root)
+            state.turn_done = True
+            state.msg_queue = [{"id": "q1", "text": "Blue"}, {"id": "q2", "text": "Green"}]
+            serve._queue_drain_maybe(state, "stdin")
+            worker.call_args.kwargs["target"]()
+            self.assertEqual(worker.call_count, 2)
+            worker.call_args.kwargs["target"]()
+            self.assertEqual(driver.request.call_count, 2)
+            self.assertFalse(state.msg_queue)
 
     def test_codex_parent_done_does_not_finish_native_child(self):
         driver = self.codex()
