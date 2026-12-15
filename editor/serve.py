@@ -19754,9 +19754,10 @@ def _ensure_sanitised_codex_home():
 
     Strategy: create a private .codex-home in the Mac runtime directory
     or the standalone installation. Symlink
-    every entry from the user's real ~/.codex/ into it EXCEPT `skills/`
-    and the thread storage. Codex reads auth.json / config.toml etc.
-    through the symlinks (login persists) and keeps its threads in this
+    every entry from the user's real ~/.codex/ into it EXCEPT `skills/`,
+    config.toml and the thread storage. Authentication stays linked (login
+    persists); config is generated with private model defaults and shared
+    settings. Codex keeps its threads in this
     home's own sessions/ and databases. It looks for skills
     inside CODEX_HOME/skills/ - which doesn't exist in our dir - and
     finds none.
@@ -19787,7 +19788,8 @@ def _ensure_sanitised_codex_home():
                 # The whole point - never link skills/.
                 continue
             if name == "config.toml":
-                # Generated below: the user's config plus Woven's hooks.
+                # Generated below: shared settings, private model defaults,
+                # and Woven's hooks.
                 continue
             src = os.path.join(real_home, name)
             dst = os.path.join(sanitised, name)

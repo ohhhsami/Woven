@@ -125,14 +125,54 @@ class GeneratedConfig(unittest.TestCase):
         # The user's own file is untouched.
         self.assertNotIn("cli-gate", (self.real / "config.toml").read_text())
 
-    def test_probes_once_until_user_config_changes(self):
+    def test_codex_model_changes_do_not_change_woven_default(self):
         self.ensure()
         self.ensure()
         self.assertEqual(len(self.calls), 1)
         (self.real / "config.toml").write_text('model = "y"\n')
         self.ensure()
         self.assertEqual(len(self.calls), 2)
-        self.assertIn('model = "y"', (self.home / "config.toml").read_text())
+        self.assertIn('model = "x"', (self.home / "config.toml").read_text())
+        self.assertIn('model = "y"', (self.real / "config.toml").read_text())
+
+    def test_only_codex_model_changes_do_not_reprobe(self):
+        self.ensure()
+        path = self.real / "config.toml"
+        path.write_text(path.read_text().replace('"x"', '"y"'))
+        self.ensure()
+        self.assertEqual(len(self.calls), 1)
+
+    def test_woven_model_and_effort_edits_survive_shared_config_sync(self):
+        self.ensure()
+        dst = self.home / "config.toml"
+        dst.write_text(dst.read_text().replace('model = "x"',
+                       'model = "woven-model"\nmodel_reasoning_effort = "low"'))
+        shared = 'model = "codex-model"\nmodel_reasoning_effort = "high"\n[features]\nmemories = true\n'
+        (self.real / "config.toml").write_text(shared)
+        self.ensure()
+        text = dst.read_text()
+        self.assertIn('model = "woven-model"', text)
+        self.assertIn('model_reasoning_effort = "low"', text)
+        self.assertIn('memories = true', text)
+        self.assertNotIn('codex-model', text)
+        self.assertEqual((self.real / "config.toml").read_text(), shared)
+        self.ensure()
+        self.assertEqual(len(self.calls), 2)
+
+    def test_absent_woven_defaults_stay_absent(self):
+        self.ensure()
+        dst = self.home / "config.toml"
+        dst.write_text(dst.read_text().replace('model = "x"\n', ''))
+        self.ensure()
+        self.assertNotIn('model =', dst.read_text())
+
+    def test_model_defaults_preserve_quoted_keys_and_nested_models(self):
+        defaults, rest = codex_hooks.split_model_defaults(
+            '\"model\" = \'woven\' # keep\n\'model_reasoning_effort\' = "low"\n'
+            '[profiles.other]\nmodel = "nested"\n')
+        self.assertIn('\"model\" = \'woven\' # keep', defaults)
+        self.assertIn("'model_reasoning_effort'", defaults)
+        self.assertEqual(rest, '[profiles.other]\nmodel = "nested"\n')
 
     def test_failed_probe_is_not_retried_and_fails_open(self):
         def broken(*a):
