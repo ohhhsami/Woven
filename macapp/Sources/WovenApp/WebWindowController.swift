@@ -15,6 +15,7 @@ final class WebWindowController: NSWindowController, WKUIDelegate, WKNavigationD
     private(set) static var registry = Set<WebWindowController>()
     static var openWindowCount: Int { registry.count }
     private(set) static weak var main: WebWindowController?
+    static var useLocalRendering = false
 
     /// Called whenever a window opens or closes, so the app can flip its
     /// activation policy between .regular and .accessory.
@@ -39,7 +40,34 @@ final class WebWindowController: NSWindowController, WKUIDelegate, WKNavigationD
         // terminal-flavored instructions for menu-bar ones. Child windows
         // inherit this via the opener-derived configuration.
         cfg.applicationNameForUserAgent = "Woven/1"
+        if useLocalRendering || CommandLine.arguments.contains("--local-rendering-probe") {
+            configureLocalRendering(cfg.preferences)
+        }
         return cfg
+    }
+
+    // WebKit can finish navigation and run JS while its GPU process is still
+    // waiting for CoreAudio. Move both drawing and media off that process.
+    // These switches are WebKit SPI, so discover support at runtime.
+    private static func configureLocalRendering(_ preferences: WKPreferences) {
+        let features = NSSelectorFromString("_features")
+        let setter = NSSelectorFromString("_setEnabled:forFeature:")
+        guard WKPreferences.responds(to: features), preferences.responds(to: setter),
+              let items = WKPreferences.perform(features)?.takeUnretainedValue() as? [NSObject] else {
+            NSLog("[woven] WebKit local rendering unavailable")
+            return
+        }
+        let keys: Set<String> = [
+            "UseGPUProcessForDOMRenderingEnabled", "UseGPUProcessForCanvasRenderingEnabled",
+            "UseGPUProcessForWebGLEnabled", "UseGPUProcessForMediaEnabled"
+        ]
+        typealias SetFeature = @convention(c) (AnyObject, Selector, Bool, AnyObject) -> Void
+        let setFeature = unsafeBitCast(preferences.method(for: setter), to: SetFeature.self)
+        for item in items where item.responds(to: NSSelectorFromString("key")) {
+            guard let key = item.value(forKey: "key") as? String, keys.contains(key) else { continue }
+            setFeature(preferences, setter, false, item)
+            NSLog("[woven] local rendering: disabled \(key)")
+        }
     }
 
     // MARK: - Creation
@@ -86,15 +114,10 @@ final class WebWindowController: NSWindowController, WKUIDelegate, WKNavigationD
         super.init(window: window)
         window.delegate = self
 
-        let wv = WKWebView(frame: rect, configuration: configuration)
-        wv.uiDelegate = self
-        wv.navigationDelegate = self
-        wv.allowsMagnification = true
-        window.contentView = wv
-        webView = wv
-
+        installWebView(in: window, configuration: configuration)
         if isMain {
             window.setFrameAutosaveName("WovenEditor")
+            if Self.useLocalRendering { showRecoveryBanner(in: window) }
         }
         Self.registry.insert(self)
         Self.onWindowCountChange?()
@@ -107,6 +130,79 @@ final class WebWindowController: NSWindowController, WKUIDelegate, WKNavigationD
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func installWebView(in window: NSWindow, configuration: WKWebViewConfiguration) {
+        let view = WKWebView(frame: NSRect(origin: .zero, size: window.contentLayoutRect.size),
+                             configuration: configuration)
+        view.uiDelegate = self
+        view.navigationDelegate = self
+        view.allowsMagnification = true
+        window.contentView = view
+        webView = view
+    }
+
+    // Keep the banner outside the page so it cannot cover the editor toolbar.
+    private func showRecoveryBanner(in window: NSWindow) {
+        let banner = NSTitlebarAccessoryViewController()
+        banner.layoutAttribute = .bottom
+        let row = NSView(frame: NSRect(x: 0, y: 0, width: window.frame.width, height: 34))
+        banner.view = row
+        let icon = NSImageView(image: NSImage(systemSymbolName: "speaker.slash.fill",
+                                              accessibilityDescription: nil) ?? NSImage())
+        icon.contentTintColor = .systemOrange
+        let title = NSTextField(labelWithString: "Recovery mode")
+        title.font = .systemFont(ofSize: 12, weight: .semibold)
+        title.textColor = .labelColor
+        let detail = NSTextField(labelWithString: "Video previews may be paused. Restart when audio is working again.")
+        detail.font = .systemFont(ofSize: 12)
+        detail.textColor = .labelColor
+        let restart = NSButton(title: "Restart editor", target: self, action: #selector(restartEditor(_:)))
+        restart.controlSize = .small
+        restart.toolTip = "Check audio first. If it responds, reload this editor window and keep the server running."
+        let stack = NSStackView(views: [icon, title, detail, restart])
+        stack.orientation = .horizontal
+        stack.alignment = .centerY
+        stack.spacing = 8
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        row.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: row.centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: row.centerYAnchor)
+        ])
+        recoveryBanner = banner
+        recoveryMessage = detail
+        window.addTitlebarAccessoryViewController(banner)
+    }
+
+    private weak var recoveryBanner: NSTitlebarAccessoryViewController?
+    private weak var recoveryMessage: NSTextField?
+
+    @objc private func restartEditor(_ button: NSButton) {
+        guard button.isEnabled, Self.main === self else { return }
+        button.isEnabled = false
+        recoveryMessage?.stringValue = "Checking audio..."
+        DispatchQueue.global(qos: .userInitiated).async {
+            let responsive = EnvProbe.audioDeviceResponds()
+            DispatchQueue.main.async { [weak self] in
+                guard let self, Self.main === self, let window = self.window else { return }
+                guard responsive else {
+                    self.recoveryMessage?.stringValue = "Audio is still slow to respond. Try again later."
+                    button.isEnabled = true
+                    return
+                }
+                // WebKit copies its rendering settings at creation. A page reload
+                // alone would keep the fallback. Leave the daemon and child windows alone.
+                let url = self.webView.url ?? WovenPaths.editorURL
+                self.webView.navigationDelegate = nil
+                self.webView.stopLoading()
+                Self.useLocalRendering = false
+                self.recoveryBanner?.removeFromParent()
+                self.installWebView(in: window, configuration: Self.makeConfiguration())
+                self.webView.load(URLRequest(url: url))
+                window.makeFirstResponder(self.webView)
+            }
+        }
     }
 
     // MARK: - Internal/external routing

@@ -125,14 +125,12 @@ final class DaemonManager {
         env["WOVEN_MACAPP"] = "1"
         proc.environment = env
 
-        let pipe = Pipe()
-        proc.standardOutput = pipe
-        proc.standardError = pipe
-        pipe.fileHandleForReading.readabilityHandler = { [weak self] h in
-            let chunk = h.availableData
-            guard !chunk.isEmpty else { return }
-            self?.logHandle?.write(chunk)
-        }
+        // A pipe loses its reader if the app is force-quit. The daemon then
+        // drops HTTP requests when logging the response raises BrokenPipeError.
+        // Inherit the log descriptor so a surviving server remains attachable.
+        let output = logHandle ?? FileHandle.nullDevice
+        proc.standardOutput = output
+        proc.standardError = output
         proc.terminationHandler = { [weak self] p in
             DispatchQueue.main.async { self?.handleTermination(status: p.terminationStatus) }
         }

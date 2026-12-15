@@ -44,6 +44,26 @@ daemon (`editor/serve.py`), and renders the editor in its own native window
 - Updates never restart the daemon by themselves - the menubar shows
   "Update ready - Restart Daemon to apply" and the user picks the moment.
 
+## Blank window on launch
+
+WebKit can finish loading the editor while its graphics process waits for
+macOS to report the default audio device. Woven checks that lookup in a
+separate process during startup. On failure or a timeout after 1.5 seconds,
+it asks WebKit to render locally for this launch. The switches depend on
+WebKit version. You can test the fallback with `--local-rendering-probe`.
+
+Check that the board draws and that clicking My taste and Suggestions
+changes the visible cards. A successful navigation log alone cannot verify
+drawing. Video cards can show still posters in this mode. For playback,
+open the editor in Chrome at `http://localhost:5731/editor/` (substitute
+your configured port).
+
+In recovery mode, save any unsaved edits and click **Restart editor** in the
+banner. Woven checks audio again. If the check fails, the editor stays open.
+If it passes, Woven reloads the current URL with normal rendering and removes
+the banner. The daemon and other windows keep running. A full app relaunch
+also checks the device.
+
 ## Build
 
 Requires only the Xcode Command Line Tools (Swift 6+):

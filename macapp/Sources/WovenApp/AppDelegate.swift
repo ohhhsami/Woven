@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// no daemon and installs no Woven files (safe to run beside a daemon).
     private var checkOnly = false
     private var creepTimer: Timer?
+    private let renderingCheck = DispatchGroup()
 
     // Overall progress bands (percent).
     private let prereqBand = 0.0...40.0
@@ -37,6 +38,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         installManager = InstallManager()
         checkOnly = CommandLine.arguments.contains("--check-prereqs")
+        if !checkOnly {
+            renderingCheck.enter()
+            DispatchQueue.global(qos: .userInitiated).async {
+                let responsive = EnvProbe.audioDeviceResponds()
+                DispatchQueue.main.async {
+                    WebWindowController.useLocalRendering = !responsive
+                    self.renderingCheck.leave()
+                }
+            }
+        }
         setupWindow = SetupWindowController()
         gateEditor = checkOnly || !installManager.setupComplete || !installManager.isInstalled
         if gateEditor { showSetup() }
@@ -332,8 +343,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func openEditorWindow() {
-        WebWindowController.openMain(url: WovenPaths.editorURL)
-        updateActivationPolicy()
+        renderingCheck.notify(queue: .main) { [weak self] in
+            guard let self, self.daemonManager?.isServing == true else { return }
+            WebWindowController.openMain(url: WovenPaths.editorURL)
+            self.updateActivationPolicy()
+        }
     }
 
     private func updateActivationPolicy() {

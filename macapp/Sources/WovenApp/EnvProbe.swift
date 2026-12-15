@@ -10,6 +10,12 @@ enum EnvProbe {
 
     private static var cachedPATH: String?
 
+    /// Called off the main thread, in parallel with the prerequisite checks.
+    static func audioDeviceResponds() -> Bool {
+        guard let executable = Bundle.main.executablePath else { return true }
+        return run(executable, ["--check-audio-device"], timeout: 1.5)?.status == 0
+    }
+
     // MARK: - Python
 
     /// Resolve a python3 that satisfies the daemon's 3.9 floor, searching the
