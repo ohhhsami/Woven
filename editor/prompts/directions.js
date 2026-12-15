@@ -11,7 +11,7 @@ window.TH_DIRECTIONS = [
     displayFont: "EB Garamond",
     bodyFont:    "IBM Plex Mono",
     palette:     ["#111111", "#F5F1EB", "#C8B89A", "#E8E2D9", "#6B5B45"],
-    references:  [],
+    references:  ["Serif headlines", "Fine rules", "Text columns"],
   },
   {
     id:          "warm-craft",
@@ -20,7 +20,7 @@ window.TH_DIRECTIONS = [
     displayFont: "Fraunces",
     bodyFont:    "Space Grotesk",
     palette:     ["#2C1A0E", "#F7F0E6", "#D4956A", "#A85C38", "#EDE0CF"],
-    references:  [],
+    references:  ["Warm paper", "Natural light", "Soft contrast"],
   },
   {
     id:          "minimal-tech",
@@ -29,7 +29,7 @@ window.TH_DIRECTIONS = [
     displayFont: "IBM Plex Sans",
     bodyFont:    "IBM Plex Mono",
     palette:     ["#0F172A", "#F8FAFC", "#3B82F6", "#E2E8F0", "#64748B"],
-    references:  [],
+    references:  ["Hairline borders", "Tight spacing", "Quiet color"],
   },
   {
     id:          "bold-type",
@@ -38,7 +38,7 @@ window.TH_DIRECTIONS = [
     displayFont: "Fraunces",
     bodyFont:    "IBM Plex Sans",
     palette:     ["#0D0D0D", "#FFED00", "#FF2D55", "#FFFFFF", "#1A1A1A"],
-    references:  [],
+    references:  ["Oversized type", "Sharp contrast", "Full bleed"],
   },
   {
     id:          "bright-modern",
@@ -47,7 +47,7 @@ window.TH_DIRECTIONS = [
     displayFont: "Space Grotesk",
     bodyFont:    "IBM Plex Sans",
     palette:     ["#18181B", "#F4F4F5", "#6366F1", "#A5B4FC", "#EDE9FE"],
-    references:  [],
+    references:  ["Rounded shapes", "Bright accents", "Open space"],
   },
   {
     id:          "hacker-mono",
@@ -56,7 +56,7 @@ window.TH_DIRECTIONS = [
     displayFont: "JetBrains Mono",
     bodyFont:    "JetBrains Mono",
     palette:     ["#0D1117", "#F0F6FC", "#39D353", "#21262D", "#7EE787"],
-    references:  [],
+    references:  ["Mono labels", "High contrast", "Dense rows"],
   },
 ];
 

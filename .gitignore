@@ -83,3 +83,4 @@ run-titles.json
 
 # Chat evidence retained by saved threads
 /editor/chat-evidence/
+/editor/chat.jsonl
