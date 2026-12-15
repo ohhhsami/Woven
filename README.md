@@ -1,278 +1,195 @@
-<div align="center">
-  <img src="docs/woven-social-preview.jpg?v=2" alt="Woven - built-in design orchestration and canvas" width="720" />
-  <hr width="720" />
-  <p>
-    <img alt="required: macOS" src="https://img.shields.io/badge/required-macOS-000000?logo=apple&logoColor=white" />
-    <img alt="required: Python 3.9+" src="https://img.shields.io/badge/required-Python%203.9%2B-3776AB?logo=python&logoColor=white" />
-    <img alt="required: Node.js 18+" src="https://img.shields.io/badge/required-Node.js%2018%2B-339933?logo=nodedotjs&logoColor=white" />
-    <img alt="supported CLI: Claude · Codex · opencode · Gemini" src="https://img.shields.io/badge/supported%20CLI-Claude%20%C2%B7%20Codex%20%C2%B7%20opencode%20%C2%B7%20Gemini-8A63D2" />
-  </p>
-</div>
-
 # Woven
 
-Toss Woven an idea. Get a whole app back, drawn live on the canvas. Every illustration, every screen, every shader lands as its own node, so you can noodle on one, riff on another, branch off a weird take, or just trash the lot and try again. Freeform generation, freeform editing, pure chaos.
+Woven is a Mac app for building interactive prototypes with a coding agent. Collect references on the **Board**, describe a project in **Chat**, then try it in **Preview**. On the **Canvas**, you can trace a screen back to its assets, change one illustration, or keep two versions side by side.
 
-Each kind of visual has its own pipeline. Raster portraits get generated and cut out. Shaders stay GLSL. Vectors stay paths. Particles, Lottie, and 3D each have their own subagent. The result reads as drawn.
+![Woven's design catalog and an example trail guide open in Preview](docs/woven-social-preview.jpg)
 
-The output is real. Plain HTML, CSS, and JS in `source/`. Opens by double-clicking. Emails to a designer who's never heard of Woven.
+[Install](#install-on-mac) · [Connect an agent](#connect-an-agent) · [Build a prototype](#build-your-first-prototype) · [Board](#give-woven-visual-references) · [Sharing](#share-or-export) · [Run from source](#run-from-source) · [Troubleshooting](#troubleshooting)
 
-You bring the agent (Claude Code, Codex, opencode, Gemini CLI, or an API key). Woven is the canvas around it.
+## Install on Mac
 
-This guide covers installation, setup and your first project, a watercolor forest companion app generated from one prompt.
+**Woven installs missing prerequisites and local tools automatically.** Start with macOS 13 or later and an internet connection. You can leave Python, Node.js and npm to Woven.
 
----
+1. Download **Woven-macos.zip** from [GitHub Releases](https://github.com/heysami/Woven/releases/latest). Sign in with an account that has repository access if needed. Already have a checkout? You can also [run from source](#run-from-source).
+2. Unzip it, drag **Woven.app** into **Applications**, and open it. The app includes the editor.
+3. If macOS blocks an unnotarized build, verify that it came from the Woven release. In **System Settings > Privacy & Security**, click **Open Anyway** next to Woven.
+4. Let Woven finish setup. If Apple's Command Line Tools installer appears, click **Install**. Allow access to Documents when macOS asks so Woven can create your workspace.
 
-## Table of contents
+Woven shows a checklist on first launch and checks again on later launches. If something is missing, the checklist reappears.
 
-1. [What you need before starting](#1-what-you-need-before-starting)
-2. [Install](#2-install)
-3. [Start the editor](#3-start-the-editor)
-4. [Connect a model](#4-connect-a-model)
-5. [Add asset-provider keys (image · video · SVG)](#5-add-asset-provider-keys-image--video--svg)
-6. [Review orchestrators](#6-review-orchestrators)
-7. [Local services](#7-local-services)
-8. [Finish onboarding](#8-finish-onboarding)
-9. [Create your first project](#9-create-your-first-project)
-10. [Open the workflow and send your first prompt](#10-open-the-workflow-and-send-your-first-prompt)
-11. [The final prototype](#11-the-final-prototype)
+<img src="docs/screenshots/mac-setup.png" width="480" alt="Woven setup has finished checking Python, Node.js and the local server and is installing the shader render check.">
 
----
+| What Woven checks | What happens automatically |
+| --- | --- |
+| Apple Command Line Tools, Python 3.9+, Node.js 18+ and npm | Woven uses compatible installations it finds. It opens Apple's installer when needed and puts a fallback Python or Node.js in `~/Woven/runtime/`. |
+| Editor and local server | Woven unpacks the bundled editor, starts its local server and opens the editor in an app window. If a Woven server is already running on the configured port, the app connects to it. |
+| Local tools | When the app starts the server, it installs missing tools for background removal (`rembg`), share links (`cloudflared`), shader compilation (`glslang`) and render checks (Playwright and Chromium). |
 
-## 1. What you need before starting
+**You choose a coding agent and sign in.** Media provider keys, Blender, user testing and Figma integration are optional. If you already have an agent and the required tools, you can [go straight to Projects](#build-your-first-prototype).
 
-Here's what Woven needs. You don't have to install the first three yourself: on every start, Woven.app and `editor/serve.command` check them first, show a 0-100% bar, and install whatever is missing before the editor starts (see [Start the editor](#3-start-the-editor)). The wizard then installs a few local tools for you too (see [Local services](#7-local-services)).
+For updates, use **Check for Updates** in the Woven menu bar. When an update is ready, finish any active runs and choose **Restart Daemon** to apply it. Your projects live separately from the installed editor.
 
-| Requirement      | Minimum                                              | Why                                                                          | How to check                          |
-| ---------------- | --------------------------------------------------- | ---------------------------------------------------------------------------- | ------------------------------------- |
-| **macOS**        | a recent version                                     | Woven is macOS-only. The daemon, launch scripts, and setup tooling assume a Mac. | `sw_vers`                             |
-| **Apple Command Line Tools** | any                                       | git (project versioning) and the system `python3`. **Installed for you:** the check opens Apple's installer window and waits; click **Install** there. | `xcode-select -p`                     |
-| **Python**       | **3.9 or newer**                                    | The editor daemon (`serve.py` + sibling modules) is pure Python, stdlib only. 3.9 is the floor (it matches the `python3` the Command Line Tools ship). **Installed for you** if none qualifies (a standalone Python in `~/Woven/runtime/python`). | `python3 --version`                   |
-| **Node.js**      | **18 or newer**                                     | Runs the headless shader render-check (Playwright needs Node 18+; npm ships with Node). **Installed for you** if missing or too old (Node.js LTS in `~/Woven/runtime/node`, no admin password). | `node --version`                      |
-| **A model connection** | **one of:** Claude Code CLI · Codex CLI · opencode CLI · Gemini CLI · an Anthropic / OpenAI API key | At least one way to reach a text model so the agent can run workflows. **A CLI is the required path for agentic workflows** (a pasted API key only powers single-shot "simple prompt" nodes). You'll wire this up when you [connect a model](#4-connect-a-model). | `claude --version` / `codex --version` / `opencode --version` / `gemini --version` |
+## Connect an agent
 
-The **editor itself** has no build step; it ships as static HTML + pure-Python files (stdlib only). Homebrew is not required: the only tool that still uses it is the optional User Testing transcription (whisper-cpp).
+Open **Projects** using the folder icon. On a fresh workspace, Woven shows a setup card if it still needs a model or a required tool. If you land on the Board, **Finish setup** takes you there.
 
----
+1. Choose **Install a CLI** to see the install and sign-in commands for **Claude Code**, **Codex**, **opencode** and **Gemini CLI**. Pick one, run its commands in Terminal and complete sign-in.
+2. Click **I've installed it · refresh**. If you already use one of these tools, choose **I've already set one up · refresh** on the first screen instead.
+3. Choose your chat send key and click **Next**. You can leave the model and orchestrator defaults in place for your first build.
+4. Under **Local services**, wait for the required tools to finish. On **Done**, click **Got it**. The quick tour shows you how to start a project.
 
-## 2. Install
+<img src="docs/screenshots/01-onboarding-step1.png" width="480" alt="First setup step with Install a CLI, refresh and chat send key choices.">
 
-**Easiest (Mac): the app.** From the [latest release](https://github.com/heysami/Woven/releases/latest), download **Woven-macos.zip**, unzip it, drag **Woven.app** into Applications and open it. It is not notarized yet, so the first time macOS blocks it: open System Settings > Privacy & Security and click **Open Anyway** next to Woven. The app checks and installs everything it needs, then opens the editor, so you can skip to [Connect a model](#4-connect-a-model).
+<details>
+<summary>See the CLI commands and the remaining setup screens</summary>
 
-**From the files.** Download `Woven-<version>.zip` from the same [latest release](https://github.com/heysami/Woven/releases/latest) and unpack it wherever you like, then follow [Start the editor](#3-start-the-editor).
+### Agent model
 
-**Publishing a release (maintainers).** Push a tag like `v0.1.2` (or run the *Release* workflow in the Actions tab with a tag). [.github/workflows/release.yml](.github/workflows/release.yml) builds Woven.app on a Mac runner and attaches both zips to the release. To build the app on your own Mac instead, run `macapp/build.sh <version>`; the zip lands in `macapp/dist/Woven-macos.zip`.
+The dialog has a **Copy** button for each command. The install command sets up the CLI and the second command starts sign-in.
 
----
+<img src="docs/screenshots/02-onboarding-cli-picker.png" width="700" alt="Install a model CLI dialog with four providers and their command pairs.">
 
-## 3. Start the editor
+### Models & keys
 
-Navigate into the folder you unzipped, then:
+Add only the providers your work needs. For example, fal.ai supports images and video, Quiver AI generates SVG, ElevenLabs provides audio, Meshy creates 3D models and Exa supplies web search. You can change these later in **Settings > Model Config > API keys**.
+
+An API key alone can run simple prompts with a supported text provider. **Continue without agents** leaves chat, agent workflows and orchestrators disabled until you connect a CLI.
+
+<img src="docs/screenshots/03-onboarding-asset-providers.png" width="480" alt="Provider key rows with links to get keys and a collapsed Default models section.">
+
+### Orchestrators
+
+An orchestrator coordinates specialists for a task such as choosing an art direction or building a game. These switches set defaults for new projects. Open **Settings > Orchestrators** inside a project to change its selection.
+
+<img src="docs/screenshots/03c-onboarding-orchestrators.png" width="480" alt="Orchestrator switches for Art Director, Creative visual, Game experience and Hero 3D.">
+
+### Local services
+
+This screen automatically tries to install any missing required services. **New project** needs cloudflared, glslang and Shader render-verify. Background removal is optional in the editor, even though the Mac app installs it. Choose **Install Blender** here if you need it for 3D work.
+
+<img src="docs/screenshots/03b-onboarding-local-skills.png" width="480" alt="Local services with four tools installed and an optional Install Blender button.">
+
+### Done
+
+**All set!** confirms the agent CLI and required services are ready. You can return to user testing and Figma setup later.
+
+<img src="docs/screenshots/03d-onboarding-done.png" width="480" alt="All set screen with optional user testing, Send to Figma, browser information and Got it.">
+
+</details>
+
+## Build your first prototype
+
+In **Projects**, click **New project** or **Create your first project**. The arrow beside **New project** also lets you start **From GitHub**.
+
+![Projects tab with the folder icon selected and both project creation buttons visible](docs/screenshots/04-projects-landing.png)
+
+Name the project **Weekend Walks**. Woven shows the folder ID `weekend-walks`. Leave **No design system** selected, keep the other defaults and click **+ Create**. This starts a blank canvas. You can ask the agent to create a design system as part of the build.
+
+<details>
+<summary>See the project form and design system options</summary>
+
+<img src="docs/screenshots/05-new-project-wizard.png" width="420" alt="Weekend Walks project form with an optional export folder, design system, brand, orchestrators and MCP servers.">
+
+- **Template design system** offers two starting points. Choose **Gallery based** for written guidance and sample components, or **Code based** for [reusable components](docs/features/component-ds-format.md). Click **Customize** to preview a style on several layouts before tuning the details.
+- **Existing global design system** links a system another project has promoted to the workspace. You can push and pull changes between them.
+- **Brand** gives a brand's preferences priority over your own. **Orchestrators** and **MCP servers** control which specialists and connected tools the project can use.
+- **Export folder** sets the destination for exported assets. You can change it in **Settings > Exports**.
+
+![Code based template customizer with a landing page preview, layout tabs and a choice of visual styles](docs/screenshots/customize.png)
+
+</details>
+
+### Send a brief
+
+Paste this into **Your workflow is empty** and click **Send**. You can also drop reference images or files into the box.
+
+> Build Weekend Walks, a responsive trail guide. Show three walks with distance, time and difficulty. Draw the landscapes in SVG. Let me save walks, see the count and remove them from Saved. Include an empty state.
+
+![The Weekend Walks brief in the Canvas composer, ready to send](docs/screenshots/canvas.png)
+
+Follow the run in **Chat**. If the agent offers visual directions, choose one there. For later changes, **Normal** starts work directly, **Plan** lets you review the proposed changes first, and **Triage** examines the impact without editing. The model menu lets you choose a model for a thread. See [Model per part](docs/features/model-policy.md) for workspace defaults.
+
+### Try the result
+
+Woven switches to **Preview** as the first prototype takes shape. Use the desktop, tablet and mobile buttons above the page to check how it adapts. Here is one example of the trail guide with **Heron Lake** saved. Your design will vary.
+
+![Example Weekend Walks prototype showing three illustrated trails, a selected bookmark and Saved (1)](docs/screenshots/preview.jpg)
+
+Starting with no saved walks, save two and open **Saved**. Remove one and check that the count drops to one. Remove the last one and check what the empty list says. For a follow-up, try asking the same chat to “Remember my saved walks after I reload the page.”
+
+### Keep iterating
+
+- **Canvas** shows how prompts, tools and outputs connect. The bottom toolbar has whiteboard tools, **Nodes** and **App nodes**. Use **Prototypes & HTML** or **Visual assets** on the left to find a result.
+- To compare two takes, branch an asset into a sibling node. Pin a version you want to keep, or restore a previous version. [How asset versions work](docs/features/asset-versioning.md)
+- Use the right side of the editor for tasks, comments and Git. The **…** menu beside **Preview** opens additional views including **Testing**, **Architecture** and **Develop**.
+
+## Give Woven visual references
+
+The **Board** is the first icon on the home screen. Open **Catalog** to browse styles, photography, illustration, motion, materials, fonts and other references. Try searching for a style, open a card and mark the part you like. A note like “Keep the muted greens, but use larger labels” gives the agent a specific preference to work with.
+
+![Board with Catalog selected, filters for Vibes and Patterns, a search box and visual reference cards](docs/screenshots/board.jpg)
+
+**My taste** collects your pins, reactions and notes. Drag in your own references or use **Add**. **Suggestions** holds finds from the Caretaker for you to review before adding them to the catalog. See the [Board guide](docs/features/catalog-board.md) for brands, regions and filters.
+
+## Share or export
+
+Open **Share** in the project toolbar. **Prototype / HTML** is for individual pages and prototypes, **Visual Assets** is for artwork, and **Project** starts a [live co-editing session](docs/features/live-session.md). Guests in a live session use the host's agent.
+
+| Review link | What the reviewer sees | Does your Mac need to stay online? |
+| --- | --- | --- |
+| **Hosted** | An uploaded snapshot. Choose **Update snapshot** after edits. | No |
+| **Stable link** | The live prototype at a reusable address. | Yes |
+| **Randomised URL** | The live prototype at a temporary address. Copy the new URL after a restart. | Yes |
+
+Available options depend on your sharing configuration. Manage links and review comments from **Shares** on the home screen. For a file handoff, use **Export** on the selected asset. To send editable layers to Figma, follow **Settings > Send to Figma**.
+
+## Run from source
+
+From a checkout or the unpacked `Woven-<tag>.zip`, double-click **editor/serve.command** in Finder or run the following from the repository root.
 
 ```bash
-# macOS: double-click in Finder, or run it from a terminal
 open editor/serve.command
 ```
 
-`serve.command` first checks what Woven needs (Apple Command Line Tools, Python 3.9+, Node.js 18+) with a 0-100% bar, installs anything missing, and only then starts the daemon. Running `python3 editor/serve.py` directly skips that check.
+The launcher checks and installs prerequisites, starts the server and opens [the editor](http://localhost:5731/editor/) in your browser. Use **Local services** in setup to finish installing required tools. The editor has no build step.
 
-The daemon prints the URL it's listening on (default **http://localhost:5731/editor/**) and a Finder window / browser tab opens automatically.
-
-To run with a separate workspace folder (multi-project mode), set `TH_WORKSPACE_DIR`:
+If Python, Node.js and npm are already available, you can start the server directly. This skips the launcher checks. Create the workspace directory first, then open the URL printed in Terminal.
 
 ```bash
-TH_WORKSPACE_DIR="$HOME/my-prototypes" python3 editor/serve.py
+mkdir -p "$HOME/WovenProjects"
+TH_WORKSPACE_DIR="$HOME/WovenProjects" python3 editor/serve.py
 ```
 
----
+For Mac app builds and release packaging, see the [Mac app guide](macapp/README.md) and [release workflow](.github/workflows/release.yml).
 
-## 4. Connect a model
+## Where your work lives
 
-On first launch the **Projects** page shows a setup card that walks you through connecting a model, adding asset keys, and reviewing orchestrators. Until a model is connected the top-right pill reads **No model configured** and the **+ New project** button stays disabled. It opens on connecting a model:
+The Mac app uses `~/Documents/Woven/` by default. A fresh source checkout uses the repository root unless you set `TH_WORKSPACE_DIR`. One project can contain several prototypes.
 
-![Onboarding · connect a model](docs/screenshots/01-onboarding-step1.png)
-
-This wires up the model the agent runs on. There are two paths, and they are **not** equivalent:
-
-### 4a · Install a CLI (required for agents)
-
-A **Claude Code, Codex, opencode, or Gemini CLI on your `PATH` is the required backend.** The agent loop, file tools, and context compaction all live in the CLI harness, so node runs, chat, and orchestrators only work once a CLI is connected. Pick **ONE**:
-
-```bash
-# Claude Code - native installer, no npm required (recommended):
-curl -fsSL https://claude.ai/install.sh | bash
-claude login
-
-# or Codex - standalone installer, no npm required:
-curl -fsSL https://chatgpt.com/codex/install.sh | sh
-codex login
-
-# or opencode (multi-provider):
-curl -fsSL https://opencode.ai/install | bash      # or: npm i -g opencode-ai
-opencode auth login                                # then `opencode models` to pick a default
-
-# or Gemini CLI (Google):
-npm install -g @google/gemini-cli                  # or: brew install gemini-cli
-gemini                                             # once, to sign in with Google; then /quit
+```text
+<workspace>/
+  workspace.json                     Project registry
+  design-systems/                    Shared design systems
+  projects/<project-id>/
+    source/<prototype-id>/           HTML, CSS, JavaScript and assets
+    design-systems/                  Project design systems
+    editor/                          Canvas data and chat history
+    workflow/workflow.json           Nodes, connections and whiteboard
+    workflow/runs/                   Asset versions
+    workflow/views/                  Saved combinations of asset versions
 ```
 
-opencode is a multi-provider harness: it manages its own auth and default model, so after `opencode auth login` you connect any provider it supports (Anthropic, OpenAI, etc.) and Woven shells out to it for text-output runs.
-
-Gemini CLI signs in with a Google account. If you have not signed it in but saved a Gemini key in Woven (Settings, Nano Banana / Gemini), Woven runs the CLI on that key instead. Pick **pro**, **flash** or **flash-lite** as the agent model, or leave it on the CLI default.
-
-In the app you can click **Install a CLI** to open the **Install a model CLI** popup (it lists the same commands); once you've run them, click **I've installed it · refresh** (or **I've already set one up · refresh**) and the status dot flips to green.
-
-![Onboarding · install-a-CLI popup](docs/screenshots/02-onboarding-cli-picker.png)
-
-### 4b · Paste an API key (simple prompts only)
-
-Click **Paste an API key** to drop in an Anthropic or OpenAI key via Settings. The key is stored locally at `~/.test-harness/media-config.json` (file mode `0600`, never sent anywhere except the provider's own API).
-
-A key on its own runs **single-shot "simple prompt" nodes** only - it does **not** enable agentic workflows. If you finish onboarding on a key alone, the top-right pill turns amber and reads **Agents disabled - no CLI** as a standing nudge to install one.
-
----
-
-## 5. Add asset-provider keys (image · video · SVG)
-
-Connecting a model only covers the **agent's text model**. To unlock image generation, video, vector SVG, audio, etc., add the relevant provider keys here:
-
-![Onboarding · asset providers](docs/screenshots/03-onboarding-asset-providers.png)
-
-Each row shows what the provider covers and lets you paste a key inline, no need to leave the page:
-
-| Provider      | Covers                                                              | Where to get a key                                       |
-| ------------- | ------------------------------------------------------------------- | -------------------------------------------------------- |
-| **fal.ai**    | image · video · 3D · background removal · upscale (one key, many skills) | https://fal.ai/dashboard/keys                       |
-| **Quiver AI** | vector SVG generation                                              | https://docs.quiver.ai/getting-started/quickstart        |
-| **OpenAI**    | raster image (`gpt-image-2`) · text models                          | https://platform.openai.com/api-keys                     |
-| **Anthropic** | Claude text models · vision-based describe                          | https://console.anthropic.com/settings/keys              |
-| **ElevenLabs**| audio - voiceover · sound effects · music (one key, all three)      | https://elevenlabs.io/app/settings/api-keys              |
-| **Meshy**     | 3D - text/image to textured `.glb`                                  | https://docs.meshy.ai/                                   |
-| **Exa**       | web search for the Research assistant                               | https://dashboard.exa.ai/api-keys                        |
-
-These are **optional**. Projects can still be created without them; you just won't be able to run the matching skill nodes (image-generate, video-gen, svg-gen, audio-gen, 3D, web-search, etc.) until the key is in place. You can always come back later via the **gear icon** in the top-right. A handful of additional providers (xAI, BFL, Recraft, Leonardo, Higgsfield, and more) are available from that same Settings panel.
-
----
-
-## 6. Review orchestrators
-
-This is an optional review step. Orchestrators dispatch whole families of subagents for richer artefacts. The editor ships **17** of them, auto-discovered from their manifests, so the list stays current as new ones land:
-
-- **Art direction & assets** - Art Director, Visual, Photography, Illustration, Illustrative shaders, Creative visual, Material
-- **Immersive & interactive** - Simulation, Narrative experience, Game experience, Interactive media, Motion Studio, Scrapbook experience
-- **3D** - Scene 3D, Hero 3D
-- **Polish & ship** - Interactive polish, Publish
-
-Each row has a toggle, so you can turn off any family you don't want auto-dispatched - you can still invoke them by name later.
-
-![Onboarding · orchestrators](docs/screenshots/03c-onboarding-orchestrators.png)
-
-Rows whose pipeline depends on a key you haven't added under asset keys (photography and illustration need an image model; audio-bearing families need an audio key) are shown as **limited** with a short note about what's missing. Nothing here blocks project creation; if in doubt, leave the defaults and click **Next →**.
-
----
-
-## 7. Local services
-
-The **Local services** step installs a handful of on-demand tools the asset / sharing / shader pipelines depend on - background removal (rembg), share tunnels (cloudflared), and the shader lint + headless render-check (glslang + shader-verify). They install **automatically** when the step opens: each row shows live progress and flips green as it lands (the render-check pulls a Chromium, so it's the slowest - give it a minute or three).
-
-You don't have to run anything by hand, but do glance over this step before moving on: if a row stalls or shows an error (for example shader-verify when Node.js is missing), it surfaces a hint and a manual **Install** button - fix the prerequisite, hit **Re-check**, and wait for green.
-
-![Onboarding · local services](docs/screenshots/03b-onboarding-local-skills.png)
-
----
-
-## 8. Finish onboarding
-
-Once the required steps are satisfied, the **Done** step confirms you're set (**"All set!"** when a CLI is connected, or **"Continue without agents"** if you finished on a key alone). It also carries the optional **User testing mode** toggle. Click **Got it** to dismiss the card, and the **+ New project** button lights up.
-
-![Onboarding · done](docs/screenshots/03d-onboarding-done.png)
-
----
-
-## 9. Create your first project
-
-Once a model is configured, the top-right warning pill disappears, the daemon + CLI chips both go green, and the **+ New project** button lights up. The header carries tabs for **Projects** (your gallery), **Shares**, and **Capabilities** (a bundled reference for the orchestrators, skills, subagents, and node kinds the editor ships with), reachable from anywhere on the landing.
-
-![Projects landing · model configured, + New project enabled](docs/screenshots/04-projects-landing.png)
-
-Click **+ New project** (or **+ Create your first project** in the empty state - the caret next to it also offers **From GitHub…** to clone an existing repo). The new-project modal opens:
-
-![New project modal](docs/screenshots/05-new-project-wizard.png)
-
-It has these things on it:
-
-- **Project name** - type a folder-safe id (alphanumeric + `.` `_` `-`); the modal echoes the slug it will use.
-- **Export folder** (optional) - where per-asset Export (the ⤓ on a selected node) drops bundles. On macOS a **Pick…** button opens Finder; you can also change this later from the **Exports** button in the workflow toolbar.
-- **Design system** - one choice of three:
-  - **No design system** (the default) - start blank; add one later from the design system node on the canvas.
-  - **Template design system** - a ready-made system you recolour, round and retype in the next step, in one of two kinds:
-    - **Gallery based** - written guidance (DESIGN.md) plus a gallery of sample components. Agents read it and write their own markup: flexible, but screens can drift.
-    - **Code based** - every component is its own piece of code that pages place directly as `<ds-*>` tags, so screens always match the system (spec: [docs/features/component-ds-format.md](docs/features/component-ds-format.md)).
-  - **Existing global design system** - reuse one your workspace shares across projects, linked so changes push and pull (disabled until a project's design system is promoted).
-
-With **No design system**, click **+ Create** and you land straight on a clean workflow canvas - no scope picker, no multi-step wizard. The earlier "Blank / Quick designs / Design system / PRD only / Full guided / Custom" branching was removed; every fresh project starts blank and you tell the agent what you want from chat. Need one of the old guided runs? Just ask the agent in plain English on the next screen ("brainstorm three design directions", "write a PRD first", "do the full guided flow", …) and the orchestrator skill picks the right stages.
-
-With **Template design system**, the button reads **Customize →** and advances to a wider **design-system customizer** step - a live preview where you tune colour, roundness, type, and spacing before the project is created with that DS baked in. The code-based kind previews its own sample pages.
-
----
-
-## 10. Open the workflow and send your first prompt
-
-The editor drops you into **workflow mode**. The left sidebar is the **Library** of node types (basic tools, asset generators, iterators, and more…). In the middle of the empty canvas, the editor shows a **"Your workflow is empty"** card with a composer right where you need it. No menus to open, no drawers to expand.
-
-Type a description into the composer. For example, try this prompt for a small mobile app.
-
-> Make a watercolor forest companion app for a phone. Draw an original leafy creature sleeping under a tree. Let me gather berries, drag one from my pantry to feed it, and watch it wake up. Show a running count of berries and keep a journal of our visits.
-
-Send the prompt and follow the run in the chat drawer. If the agent asks you to choose a visual direction, pick the one that fits your idea. You can reopen the drawer from the workflow canvas to continue the same session.
-
----
-
-## 11. The final prototype
-
-When the run finishes, open the live prototype on the canvas. Select an image node to inspect its artwork or follow the incoming connections to see which assets the prototype uses.
-
-Try a full visit. Gather two berries, feed one to the creature, then check that one remains in the pantry. Open the journal and look for the new entry. If you want to change the interaction, describe the change in the chat drawer. For example, ask for a tap option alongside dragging.
-
----
+Woven stores provider keys separately in `~/.test-harness/media-config.json`. Keep this file private. The Mac app keeps editor releases under `~/Woven/app/` and writes its server log to `~/Library/Logs/Woven/daemon.log`.
 
 ## Troubleshooting
 
-| Symptom                                              | Fix                                                                                                    |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| Trouble installing (a tool missing or out of date)   | Start Woven with `editor/serve.command` (or Woven.app): it re-checks Command Line Tools, Python and Node.js and installs what is missing. The check script is `editor/prereqs.sh`; its downloads land in `~/Woven/runtime` (delete that folder to force a fresh install). |
-| Top-right pill stays red after pasting a key         | Click the **gear icon → Test** on that provider row in Settings to verify the key.                     |
-| **Claude CLI missing** chip is amber                 | `which claude`. If empty, run `curl -fsSL https://claude.ai/install.sh \| bash` then `claude login`. (Shows **Codex CLI missing** or **opencode CLI missing** if that's your preferred CLI, install via `curl -fsSL https://chatgpt.com/codex/install.sh \| sh` / `curl -fsSL https://opencode.ai/install \| bash` then its login command.) |
-| **Daemon down** chip is red                          | The Python server crashed or was stopped. Re-run `python3 editor/serve.py` from the unpacked folder.   |
-| Port 5731 already in use                             | Set a different port: `EDITOR_PORT=5740 python3 editor/serve.py`.                                      |
-| Image / video / SVG nodes fail with "no API key"     | Open **Settings (gear)** and add the relevant provider key (see [Add asset-provider keys](#5-add-asset-provider-keys-image--video--svg)). |
-| A share link stops opening after a restart           | Randomised links (`*.trycloudflare.com`) change every time the daemon or tunnel restarts - that's how Cloudflare quick tunnels work. Open the **Shares** tab: the share carries a **⚠ Need refresh** badge next to its new URL - copy and resend that one. If you need a link that survives restarts, turn on the share's stable `*.getwoven.design` link instead. |
-| Share link is dead but the Shares tab shows it live  | More than one daemon is probably running (for example the Woven app's own daemon **plus** a `python3 editor/serve.py` you started by hand). Each daemon runs its own tunnels and rewrites the same share registry, so the URL on screen can belong to a daemon that has since stopped. Run `pgrep -fl serve.py` - if more than one line comes back, quit the extras so exactly one daemon remains, then toggle the share off and back on to mint a working link. |
-| Share won't turn on ("cloudflared not found")        | The tunnel binary from onboarding's **Local services** step is missing. Install it via **Settings ⚙ → Local services** (or `brew install cloudflared`), then start the share again. |
-
----
-
-## Where things live on disk
-
-In multi-project mode the workspace dir (`TH_WORKSPACE_DIR`) is **separate from the editor folder** and holds only the daemon-managed data below. (If you run from the unpacked folder with no workspace dir, this same `projects/` tree lives alongside the editor's own `editor/`, `PROTOTYPE.md`, `catalog/`, etc.)
-
-```
-<workspace-dir>/
-├── workspace.json                          # project registry (auto-managed)
-├── shares.json                             # live-share registry (auto-managed)
-├── .trash/                                 # recoverable deleted projects (Housekeeping → empty)
-├── design-systems/<gds-id>/                # workspace-wide DS library (promoted / pushed / pulled across projects)
-└── projects/
-    └── <project-id>/
-        ├── source/prototype/               # the generated prototype HTML/CSS/JS (one dir per prototype; default "prototype")
-        ├── editor/data.js                  # canvas state (frames, nodes, arrows)  ·  + chat.jsonl
-        ├── workflow/workflow.json          # workflow graph  ·  + runs/ + views/ snapshots
-        ├── design-systems/<ds-id>/         # design systems you build for this project (empty until then)
-        └── .history/, .thumbnail*, …       # edit history + gallery metadata (auto-managed)
-
-~/.test-harness/media-config.json           # your provider API keys (mode 0600, per-user)
-```
-
-(`fonts/` and `.system-chats/` also appear at the workspace root once you upload a font or use the Capabilities agent.)
-
-That's it. You're set up.
+| Symptom | What to try |
+| --- | --- |
+| Setup stops during installation | Read the failed row and choose **Retry**. For local tool failures, **Continue** opens the editor. Retry missing tools under **Settings > Things to install**. |
+| **New project** is disabled | Check that Woven detects a CLI or provider key and all three required local services. Use **Re-check** after an install. The shader render check downloads Chromium and can take a few minutes. |
+| Terminal says `npm` is missing when installing a CLI | If Woven installed Node.js for you, run `export PATH="$HOME/Woven/runtime/node/bin:$PATH"` in that Terminal window, then retry the CLI command. |
+| A CLI is installed but agents are disabled | Run the CLI in Terminal and complete sign-in. If you just changed your shell path, reopen Woven and refresh detection. A provider key alone only enables simple prompts. |
+| An image, video or audio node needs a key | Check the selected provider under **Settings > Model Config > Default models**, then add its key under **API keys**. |
+| The app window is blank or video shows a still | Try [the browser editor](http://localhost:5731/editor/) while the app is running. See [Mac rendering recovery](macapp/README.md#blank-window-on-launch). |
+| The server is down or port 5731 is busy | Use **Restart Daemon** in the Mac app. For a separate source server, run `EDITOR_PORT=5740 python3 editor/serve.py` and open the URL it prints. Avoid running two servers on one workspace. |
+| A reviewer sees an old page or a dead link | For **Hosted**, update the snapshot. For a live link, keep Woven running and copy the active address from **Shares**. |
