@@ -7,8 +7,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const app = fs.readFileSync(path.join(__dirname, '../app.js'), 'utf8');
-const start = app.indexOf('function buildBlocks(events) {');
-const src = app.slice(start, app.indexOf('\n}\n', start) + 2);
+const start = app.indexOf('function buildBlocks(');
+const notices = app.indexOf('function dropTypedTaskNotices(', start);
+const src = app.slice(start, app.indexOf('\n}\n', notices) + 2);
 const buildBlocks = new Function(src + '\nreturn buildBlocks;')();
 
 const ev = data => ({ event: 'agent', data });

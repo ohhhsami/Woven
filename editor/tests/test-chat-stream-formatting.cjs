@@ -37,6 +37,28 @@ const completedEvents = [
   agent({ type: 'status', label: 'done' }),
 ];
 const completed = buildBlocks(completedEvents);
+const cacheLine = 'codex_models_manager::manager: failed to renew cache TTL: trailing characters at line 1545 column 2';
+const stderr = text => ({ event: 'stderr', data: { text } });
+const cacheLogs = [
+  stderr('\x1b[2m2026-12-15T10:59:06.964865Z\x1b[0m \x1b[31mERROR\x1b[0m \x1b[2mcodex_models_manager::manager\x1b[0m\x1b[2m:\x1b[0m failed to renew cache TTL: trailing characters at line 1545 column 2'),
+  stderr(cacheLine),
+];
+const interruptedByCache = [
+  agent({ type: 'text_delta', delta: 'One **cont' }),
+  ...cacheLogs,
+  agent({ type: 'text_delta', delta: 'inuous** reply' }),
+];
+assert.deepEqual(completeText(buildBlocks(interruptedByCache, 'auto')), [['One **continuous** reply', false]]);
+const thinking = agent({ type: 'system', subtype: 'thinking_tokens', tokens: 12 });
+assert.deepEqual(buildBlocks([thinking, ...cacheLogs], 'auto').map(b => b.kind), ['thinking_progress']);
+assert.deepEqual(buildBlocks([...completedEvents, ...cacheLogs], 'auto'), completed);
+assert.deepEqual(buildBlocks(cacheLogs, 'always').map(b => b.data), cacheLogs.map(e => e.data));
+const otherErrors = [
+  stderr('another_service: failed to renew cache TTL: permission denied'),
+  stderr('codex_models_manager::manager: failed to refresh available models: unauthorized'),
+  stderr('trailing characters at line 1545 column 2'),
+];
+assert.deepEqual(buildBlocks([...cacheLogs, ...otherErrors], 'auto').map(b => b.data), otherErrors.map(e => e.data));
 const timeout = { event: 'stderr', data: {
   text: '\x1b[31mERROR\x1b[0m codex_models_manager::manager\x1b[2m:\x1b[0m failed to refresh available models: request timed out'
 } };

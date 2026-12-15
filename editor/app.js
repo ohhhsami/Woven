@@ -20101,7 +20101,7 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
 
   // Phase 2 block builder. Coalesces consecutive text/thinking deltas, pairs
   // tool_use ↔ tool_result by id, groups parallel-Agent dispatches.
-  const blocks = useMemo(() => buildBlocks(events), [events]);
+  const blocks = useMemo(() => buildBlocks(events, viewMode), [events, viewMode]);
 
   // Apply the chat view mode. In "auto", activity blocks (tool
   // cards, agent grids, thinking) that belong to a FINISHED turn are DROPPED
@@ -25249,7 +25249,7 @@ function ChatStatusChip({ status, error }) {
 
    Pairing is by `tool_use.id === tool_result.toolUseId`. Built up front so
    later events can attach their result without re-walking. */
-function buildBlocks(events) {
+function buildBlocks(events, viewMode) {
   const resultById = new Map();
   for (const ev of events) {
     if (ev.event === "agent" && ev.data?.type === "tool_result" && ev.data.toolUseId) {
@@ -25342,6 +25342,11 @@ function buildBlocks(events) {
       : (d && d.type);
     return (typeof t === "string" && t) ? t.replace(/[_-]+/g, " ") : "event";
   };
+  // Skip cache maintenance before it can split a reply or interrupt live
+  // progress. Keep the original stderr events available in Steps shown.
+  const cleanStderr = d => String(d?.text || "").replace(/\x1b\[[0-9;]*m/g, "");
+  const hideCacheRenewal = ev => viewMode === "auto" && ev?.event === "stderr" &&
+    /^\s*(?:\d{4}-\d\d-\d\dT\S+\s+)?(?:ERROR\s+)?codex_models_manager::manager:\s+failed to renew cache TTL:.*$/.test(cleanStderr(ev.data));
   let latestThinkingTokens = null;
   let latestThinkingTokensIdx = -1;
   let latestTaskProgress = null;
@@ -25354,6 +25359,7 @@ function buildBlocks(events) {
   // etc.) arrives after them.
   for (let i = events.length - 1; i >= 0; i--) {
     const ev = events[i];
+    if (hideCacheRenewal(ev)) continue;
     if (ev && ev.event === "agent" && isThinkingTokensEv(ev.data)) {
       if (latestThinkingTokens === null) {
         latestThinkingTokens = thinkingTokensData(ev.data);
@@ -25410,8 +25416,7 @@ function buildBlocks(events) {
   let turnOutcome = null;
   // Older logs predate the structured flag. Ignore only this diagnostic.
   const isRefreshTimeout = d => d.modelRefresh === "timeout" ||
-    /\bcodex_models_manager::manager:\s+failed to refresh available models: request timed out\s*$/.test(
-      String(d.text || "").replace(/\x1b\[[0-9;]*m/g, ""));
+    /\bcodex_models_manager::manager:\s+failed to refresh available models: request timed out\s*$/.test(cleanStderr(d));
   const completeTurnText = () => {
     for (const block of turnTextBlocks) block.complete = true;
     turnTextBlocks = [];
@@ -25576,6 +25581,7 @@ function buildBlocks(events) {
       continue;
     }
     if (ev.event === "stderr" && d) {
+      if (hideCacheRenewal(ev)) continue;
       if (isRefreshTimeout(d)) {
         refreshTimeout = true;
         continue;
