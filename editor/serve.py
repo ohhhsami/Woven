@@ -17241,11 +17241,15 @@ def _drain_stderr_body(state: "RunState") -> None:
             pass
         return
     try:
-        for raw in state.proc.stderr:
+        proc = state.proc
+        for raw in proc.stderr:
             line = raw.decode("utf-8", errors="replace").rstrip("\n")
             if not line:
                 continue
-            state.append("stderr", {"text": line})
+            data = {"text": line}
+            if isinstance(proc, runtime_drivers.CodexDriver) and proc.handle_model_timeout(line):
+                data["modelRefresh"] = "timeout"
+            state.append("stderr", data)
     except Exception:
         pass
 

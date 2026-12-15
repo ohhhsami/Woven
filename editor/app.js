@@ -25405,6 +25405,13 @@ function buildBlocks(events) {
   // partial output remains visible as literal text.
   let turnTextBlocks = [];
   let hasReply = false;
+  let refreshNotice = null;
+  let refreshTimeout = false;
+  let turnOutcome = null;
+  // Older logs predate the structured flag. Ignore only this diagnostic.
+  const isRefreshTimeout = d => d.modelRefresh === "timeout" ||
+    /\bcodex_models_manager::manager:\s+failed to refresh available models: request timed out\s*$/.test(
+      String(d.text || "").replace(/\x1b\[[0-9;]*m/g, ""));
   const completeTurnText = () => {
     for (const block of turnTextBlocks) block.complete = true;
     turnTextBlocks = [];
@@ -25468,6 +25475,12 @@ function buildBlocks(events) {
         continue; // already attached to its owning tool/agent_grid block
       }
       if (d.type === "status") {
+        if (d.modelRefresh === "unavailable") {
+          refreshNotice = d;
+          continue;
+        }
+        if (d.label === "done" || d.label === "error" || d.isError)
+          turnOutcome = d.label === "done" && !d.isError ? "done" : "failed";
         // Suppress the "starting · <model>" banner - it's noise. Only the
         // turn-final status frame (label === "done"/"error" with durationMs
         // and costUsd) carries useful info; render that as the footer.
@@ -25509,6 +25522,7 @@ function buildBlocks(events) {
         continue;
       }
       if (d.type === "error") {
+        turnOutcome = "failed";
         retireTurnText();
         closeAll();
         blocks.push({ kind: "error", data: d, key: `e-${i}` });
@@ -25541,6 +25555,7 @@ function buildBlocks(events) {
       continue;
     }
     if (ev.event === "error") {
+      turnOutcome = "failed";
       retireTurnText();
       continue;
     }
@@ -25550,6 +25565,8 @@ function buildBlocks(events) {
       // a successful completion marker stay plain, which covers stopped runs.
       turnTextBlocks = [];
       hasReply = false;
+      turnOutcome = refreshNotice = null;
+      refreshTimeout = false;
       blocks.push({ kind: "user_message", data: d, key: `um-${i}`, seq: ev.id });
       continue;
     }
@@ -25559,6 +25576,10 @@ function buildBlocks(events) {
       continue;
     }
     if (ev.event === "stderr" && d) {
+      if (isRefreshTimeout(d)) {
+        refreshTimeout = true;
+        continue;
+      }
       closeAll();
       blocks.push({ kind: "stderr", data: d, key: `er-${i}` });
       continue;
@@ -25574,6 +25595,19 @@ function buildBlocks(events) {
     }
   }
   closeAll();
+  // Keep the actual assistant answer last. Never infer success from idle time.
+  if (turnOutcome !== "failed" && (refreshTimeout || refreshNotice)) {
+    const done = turnOutcome === "done";
+    if (done && !hasReply) {
+      blocks.push({ kind: "status", key: "refresh-done", data: {
+        label: "Your last turn finished. The model list timed out, but you don’t need to resend your message."
+      } });
+    } else if (refreshNotice) {
+      const index = done ? blocks.findLastIndex(b => b.kind === "text") : -1;
+      blocks.splice(index < 0 ? blocks.length : index, 0,
+        { kind: "status", key: "refresh-notice", data: refreshNotice });
+    }
+  }
   // Append the rolling thinking-tokens progress block IF the model
   // is still in the thinking phase (i.e. latestThinkingTokens is set and
   // it was the most recent meaningful event we saw).
@@ -30551,6 +30585,7 @@ function ChatEventRow({ ev, runId, answers, onAnswered }) {
     return html`<div className="chat-row chat-user-msg"><span className="chat-row-tag">you</span> answered: ${preview}</div>`;
   }
   if (ev.event === "stderr" && data) {
+    if (data.modelRefresh === "timeout") return null;
     return html`<div className="chat-row chat-stderr"><span className="chat-row-tag">stderr</span> ${data.text}</div>`;
   }
   if (ev.event === "end" && data) {
@@ -33385,7 +33420,7 @@ const DS_STYLE_SAMPLES = [
       baseFontPx: 16, typeRatio: 1.333, typeTouched: true,
       spacingBasePx: 16, spacingRatio: 1.50, spacingTouched: true } },
   { id: "glassmorphism", name: "Glassmorphism", styleId: "glassmorphism", dark: false, js: true,
-    note: "iOS liquid-glass: translucent backdrop-blur surfaces with a live dispersion-prism edge accent.",
+    note: "Refractive glass: translucent backdrop-blur surfaces with a live dispersion-prism edge accent.",
     tune: { paletteName: "Teal & Coral", fontKey: "manrope", roundness: 1,
       baseFontPx: 16, typeRatio: 1.414, typeTouched: true,
       spacingBasePx: 16, spacingRatio: 1.45, spacingTouched: true } },
@@ -36180,8 +36215,7 @@ function McpLanding() {
           "+ Add server" above writes both files for you. Hand-editing also
           works: <code>${data.catalogPath}</code> (display metadata) and
           <code>${data.configPath}</code> (the Claude-Code runtime config).
-          Both files are mirrored between <code>Woven/</code> and
-          <code>the active installation/</code>. Manually wired servers missing a
+          Both files are mirrored to the active installation. Manually wired servers missing a
           catalog entry still surface to agents (and here) as anonymous
           entries.
         </div>
@@ -85391,8 +85425,7 @@ function WorkflowSimOrInteractiveNode({ node, family, zoom, orphaned, selected, 
   // manually scaffolded outside the lens pipeline) - they have a fully
   // built `runtime.html` on disk but `runStatus === null`, so the
   // listener stayed active and the iframe remounted on every asset
-  // refresh, never getting to render. The demo project surfaced
-  // this: runtime served fine standalone, MapLibre + canvas loaded, but
+  // refresh, never getting to render. The runtime worked standalone, MapLibre + canvas loaded, but
   // the workflow-canvas iframe was caught in a permanent reload loop.
   //
   // Active-only is the right rule. While the build is running, drawers
@@ -95432,9 +95465,7 @@ function DsPrimitivePresetChips({ value, onChange }) {
   </div>`;
 }
 
-/* Default primitive preset - calibrated to the breadth + depth of a real
-   shipped DS (the reference at /examples/sample gallery/
-   prototype/design-system.html: 40 sections, 65 sample blocks, ~2200 lines).
+/* Default primitive preset for a comprehensive component gallery.
    Each entry is a section the LLM must produce; per-section variant matrices
    are demanded by the build prompt below. Keep this list ambitious - a thin
    gallery is the failure mode this exhaustiveness is meant to prevent. */
@@ -114242,7 +114273,7 @@ function WorkflowAgentBadge({ keyId, nx, ny, w, h, members, invZoom, zoom, pan, 
         mvInit = true;
       }
       let bx, by;
-      // architecture journal = a pause AT the just-arrived waypoint (pFrom) before the next
+      // Dwell = a pause AT the just-arrived waypoint (pFrom) before the next
       // leg starts - NOT at the upcoming target (returning pTo here teleported
       // the worker to the next waypoint and back).
       if (dwell > 0) { dwell -= dt; legT = t; bx = pFrom[0]; by = pFrom[1]; }

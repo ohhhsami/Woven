@@ -8,6 +8,7 @@ import io
 import json
 import os
 import queue
+import re
 import socket
 import subprocess
 import threading
@@ -116,12 +117,16 @@ class MissingCodexRollout(RuntimeError):
 class CodexDriver(ProcessDriver):
     mode = "app-server"
     steerable = True
+    refresh_delays = (1, 2, 4)
 
     def __init__(self, binary, config_args, cwd, env, model=None, session_id=None, discovery=False, ephemeral=False):
         super().__init__()
         self.model, self.cwd = model, cwd
         self.responses, self.response_lock, self.write_lock = {}, threading.Lock(), threading.Lock()
         self.completed_turns = set()
+        self.refresh_lock = threading.Lock()
+        self.refresh_timeout = threading.Event()
+        self.refresh_running = False
         self.proc = subprocess.Popen([binary, "app-server", *config_args], cwd=cwd, env=env,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
         self.stderr = self.proc.stderr
@@ -147,6 +152,47 @@ class CodexDriver(ProcessDriver):
         except Exception:
             self.terminate()
             raise
+
+    def handle_model_timeout(self, line):
+        clean = re.sub(r"\x1b\[[0-9;]*m", "", line)
+        if not re.search(r"\bcodex_models_manager::manager:\s+failed to refresh available models: request timed out\s*$", clean):
+            return False
+        # Keep draining stderr while the read-only RPC runs. The RPC itself
+        # can log this same diagnostic and return cached models.
+        with self.refresh_lock:
+            if self.refresh_running:
+                self.refresh_timeout.set()
+            else:
+                self.refresh_running = True
+                threading.Thread(target=self._retry_models, daemon=True).start()
+        return True
+
+    def _retry_models(self):
+        try:
+            for delay in self.refresh_delays:
+                time.sleep(delay)
+                if self.poll() is not None:
+                    return
+                self.refresh_timeout.clear()
+                try:
+                    result = self.request("model/list", {"limit": 100})
+                except TimeoutError:
+                    continue
+                except OSError:
+                    break
+                except RuntimeError as error:
+                    if "timed out" in str(error).lower() or "timeout" in str(error).lower():
+                        continue
+                    break
+                # stdout and stderr are drained independently.
+                if result.get("data") and not self.refresh_timeout.wait(0.25):
+                    return
+            if self.poll() is None:
+                self.emit({"type": "status", "modelRefresh": "unavailable",
+                           "label": "The model list may be out of date. This does not interrupt your task."})
+        finally:
+            with self.refresh_lock:
+                self.refresh_running = False
 
     def _write(self, packet):
         with self.write_lock:

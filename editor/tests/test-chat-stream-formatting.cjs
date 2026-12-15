@@ -37,6 +37,19 @@ const completedEvents = [
   agent({ type: 'status', label: 'done' }),
 ];
 const completed = buildBlocks(completedEvents);
+const timeout = { event: 'stderr', data: {
+  text: '\x1b[31mERROR\x1b[0m codex_models_manager::manager\x1b[2m:\x1b[0m failed to refresh available models: request timed out'
+} };
+const unavailable = agent({ type: 'status', modelRefresh: 'unavailable', label: 'Model list unavailable' });
+assert.deepEqual(buildBlocks([...completedEvents, timeout]), completed);
+const afterRetries = buildBlocks([...completedEvents, timeout, unavailable]);
+assert.equal(afterRetries[1].data.label, 'Model list unavailable');
+assert.deepEqual(afterRetries.slice(2), completed.slice(1));
+assert.match(buildBlocks([agent({ type: 'status', label: 'done' }), timeout]).at(-1).data.label, /last turn finished/);
+assert.deepEqual(buildBlocks([timeout]), []);
+assert.equal(buildBlocks([{ event: 'stderr', data: { text: 'another request timed out' } }])[0].kind, 'stderr');
+const genuineFailure = agent({ type: 'status', label: 'error', isError: true });
+assert.deepEqual(buildBlocks([genuineFailure, timeout, unavailable]), buildBlocks([genuineFailure]));
 assert.deepEqual(completed.filter(b => b.kind === 'text' || b.kind === 'thinking').map(b => b.complete), [true, true]);
 
 const sidechainDone = buildBlocks([

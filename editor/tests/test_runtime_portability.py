@@ -365,8 +365,47 @@ class DriverReplayTests(unittest.TestCase):
         drivers.ProcessDriver.__init__(driver)
         driver.session_id, driver.model = "root", "gpt-6-astra"
         driver.completed_turns = set()
+        driver.refresh_lock = threading.Lock()
+        driver.refresh_timeout = threading.Event()
+        driver.refresh_running = False
         driver.emit = Mock()
         return driver
+
+    model_timeout = "\033[31mERROR\033[0m codex_models_manager::manager\033[2m:\033[0m failed to refresh available models: request timed out"
+
+    def test_refresh_retries_only_listing_and_preserves_stderr(self):
+        driver = self.codex()
+        driver.poll = Mock(return_value=None)
+        driver.request = Mock(side_effect=[TimeoutError(), {"data": ["model"]}])
+        driver.stderr = io.BytesIO((self.model_timeout + "\nother error\n").encode())
+        state = SimpleNamespace(agent_id="codex", proc=driver, append=Mock())
+        with patch.object(drivers.threading, "Thread") as worker:
+            serve._drain_stderr_body(state)
+            worker.assert_called_once()
+            self.assertEqual(state.append.call_args_list[0].args[1]["modelRefresh"], "timeout")
+            state.append.assert_called_with("stderr", {"text": "other error"})
+        with patch.object(drivers.time, "sleep") as sleep:
+            worker.call_args.kwargs["target"]()
+            self.assertEqual([c.args[0] for c in sleep.call_args_list], [1, 2])
+        self.assertEqual([c.args[0] for c in driver.request.call_args_list], ["model/list"] * 2)
+        driver.emit.assert_not_called()
+        self.assertFalse(driver.refresh_running)
+
+    def test_refresh_cached_fallback_does_not_spawn_more_retries(self):
+        driver = self.codex()
+        driver.poll = Mock(return_value=None)
+        def cached(method, params):
+            self.assertTrue(driver.handle_model_timeout(self.model_timeout))
+            return {"data": ["cached"]}
+        driver.request = Mock(side_effect=cached)
+        with patch.object(drivers.threading, "Thread") as worker, patch.object(drivers.time, "sleep") as sleep:
+            driver.handle_model_timeout(self.model_timeout)
+            worker.call_args.kwargs["target"]()
+            worker.assert_called_once()
+            self.assertEqual([c.args[0] for c in sleep.call_args_list], [1, 2, 4])
+        self.assertEqual(driver.request.call_count, 3)
+        self.assertEqual(driver.emit.call_args.args[0]["modelRefresh"], "unavailable")
+        self.assertFalse(driver.refresh_running)
 
     def test_codex_turn_steering_and_ambiguous_delivery(self):
         driver = self.codex()
