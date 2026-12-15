@@ -1,9 +1,12 @@
-# Woven.app - macOS menubar app
+# Woven.app for macOS
 
-An alternative install path for Woven. The zip flow stays exactly as-is; this
-app is purely additive: it downloads the same Release zip, runs the same
-daemon (`editor/serve.py`), and renders the editor in its own native window
-(WKWebView) - no Terminal, no browser.
+The desktop app is the recommended way to use Woven. Follow the
+[Mac installation steps](../README.md#install-on-mac) to download
+**Woven-macos.zip** and open Woven for the first time.
+
+Woven.app bundles the editor, starts the local server (`editor/serve.py`)
+and displays the editor in a native window (WKWebView). The menu bar
+provides access to updates and server controls.
 
 ## What it does
 
@@ -94,9 +97,9 @@ then notarize + staple (commands are printed by the script).
 
 ## Distribution notes (until Developer ID signing lands)
 
-- Ad-hoc signed builds downloaded from the internet are quarantined; on
-  macOS 15+ users must allow the app once via System Settings > Privacy &
-  Security > "Open Anyway".
+- macOS may block the first launch of an ad-hoc signed build. The
+  [first-launch instructions](../README.md#install-on-mac) cover the
+  app-specific `xattr` command and Apple's **Open Anyway** option.
 - First write into `~/Documents/Woven` and the first download into
   `~/Downloads` each trigger a one-time macOS permission prompt.
 

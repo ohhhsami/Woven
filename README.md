@@ -4,16 +4,27 @@ Woven is a Mac app for building interactive prototypes with a coding agent. Coll
 
 ![Woven's design catalog and an example trail guide open in Preview](docs/woven-social-preview.jpg)
 
-[Install](#install-on-mac) · [Connect an agent](#connect-an-agent) · [Build a prototype](#build-your-first-prototype) · [Board](#give-woven-visual-references) · [Sharing](#share-or-export) · [Run from source](#run-from-source) · [Troubleshooting](#troubleshooting)
+[Install the desktop app](#install-on-mac) · [Connect an agent](#connect-an-agent) · [Build a prototype](#build-your-first-prototype) · [Board](#give-woven-visual-references) · [Sharing](#share-or-export) · [Troubleshooting](#troubleshooting)
 
 ## Install on Mac
 
-**Woven installs missing prerequisites and local tools automatically.** Start with macOS 13 or later and an internet connection. You can leave Python, Node.js and npm to Woven.
+**[Download Woven for Mac](https://github.com/heysami/Woven/releases/latest)** and choose **Woven-macos.zip**. If GitHub shows a 404, sign in with an account that has repository access.
 
-1. Download **Woven-macos.zip** from [GitHub Releases](https://github.com/heysami/Woven/releases/latest). Sign in with an account that has repository access if needed. Already have a checkout? You can also [run from source](#run-from-source).
-2. Unzip it, drag **Woven.app** into **Applications**, and open it. The app includes the editor.
-3. If macOS blocks an unnotarized build, verify that it came from the Woven release. In **System Settings > Privacy & Security**, click **Open Anyway** next to Woven.
+The desktop app requires macOS 13 or later and an internet connection for setup. It includes the editor and automatically installs missing tools.
+
+1. Double-click **Woven-macos.zip** in Downloads. Drag **Woven.app** into **Applications**.
+2. Open **Woven** from Applications. If it opens normally, skip to step 4.
+3. **If macOS says it can't verify the developer**, close the alert. Apple hasn't notarized Woven yet. Only proceed if you downloaded the app from the official Woven release and trust it. Open **Terminal**, paste this command and press **Return**. It removes the download quarantine flag from this copy of Woven.
+
+   ```bash
+   xattr -d com.apple.quarantine "/Applications/Woven.app"
+   ```
+
+   Open **Woven** again. If you prefer to skip Terminal, use [Apple's Open Anyway option](https://support.apple.com/en-us/102445) under **System Settings > Privacy & Security** after the blocked launch.
+
 4. Let Woven finish setup. If Apple's Command Line Tools installer appears, click **Install**. Allow access to Documents when macOS asks so Woven can create your workspace.
+
+For everyday use, open **Woven** from Applications or pin it to your Dock. The app starts the local server for you.
 
 Woven shows a checklist on first launch and checks again on later launches. If something is missing, the checklist reappears.
 
@@ -143,7 +154,8 @@ Open **Share** in the project toolbar. **Prototype / HTML** is for individual pa
 
 Available options depend on your sharing configuration. Manage links and review comments from **Shares** on the home screen. For a file handoff, use **Export** on the selected asset. To send editable layers to Figma, follow **Settings > Send to Figma**.
 
-## Run from source
+<details>
+<summary>Developer instructions for running the editor from source</summary>
 
 From a checkout or the unpacked `Woven-<tag>.zip`, double-click **editor/serve.command** in Finder or run the following from the repository root.
 
@@ -161,6 +173,8 @@ TH_WORKSPACE_DIR="$HOME/WovenProjects" python3 editor/serve.py
 ```
 
 For Mac app builds and release packaging, see the [Mac app guide](macapp/README.md) and [release workflow](.github/workflows/release.yml).
+
+</details>
 
 ## Where your work lives
 

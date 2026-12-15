@@ -45,15 +45,22 @@ jobs:
       - name: Publish the release
         run: |
           cat > notes.md <<'EOF'
-          ## Install on a Mac
+          ## Install the Woven desktop app
 
-          1. Download **Woven-macos.zip** below and double-click it.
-          2. Drag **Woven.app** into Applications and open it.
-          3. The first time, macOS blocks it because it is not notarized yet: open
-             System Settings > Privacy & Security, scroll down and click
-             **Open Anyway** next to Woven.
-          4. Woven checks and installs what it needs (with a progress bar), then
-             opens the editor.
+          1. Download **Woven-macos.zip** below and double-click it to unzip.
+          2. Drag **Woven.app** into **Applications** and open it. If it opens normally, skip to step 4.
+          3. **If macOS says it can't verify the developer**, close the alert. Apple hasn't notarized Woven yet.
+             Only proceed if you trust this release. In **Terminal**, run this command to remove the
+             download quarantine flag from this copy of Woven.
+
+             ```bash
+             xattr -d com.apple.quarantine "/Applications/Woven.app"
+             ```
+
+             Open **Woven** again. To skip Terminal, use [Apple's Open Anyway option](https://support.apple.com/en-us/102445)
+             under **System Settings > Privacy & Security** after the blocked launch.
+
+          4. Woven installs missing tools automatically. If Apple's Command Line Tools installer appears, click **Install**.
 
           `Woven-<tag>.zip` is the Woven files on their own, used by installed
           apps to update. You do not need to download it.
