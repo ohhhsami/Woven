@@ -36,6 +36,26 @@ class NewChatRoutingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             serve._new_chat_profile({"agentId": "gemini", "model": "gpt-custom"})
 
+    def test_handoff_launch_uses_the_exact_model_on_the_selected_cli(self):
+        handler = Mock()
+        handler._default_prototype_slug.return_value = "main"
+        handler._read_json_body.return_value = {
+            "prompt": "Summary and next request", "agentId": "gemini", "modelChosen": True,
+            "model": "gemini:gemini-test", "handoffFrom": "previous-run",
+        }
+        with tempfile.TemporaryDirectory() as root, \
+             patch.object(serve, "resolve_project_root", return_value=root), \
+             patch.object(serve, "_model_policy_pick") as judge, \
+             patch.object(serve, "detect_agent_bin",
+                          side_effect=lambda runtime: "/fixture/gemini" if runtime == "gemini" else None), \
+             patch.object(serve, "_spawn_runtime_process", side_effect=FileNotFoundError) as spawn:
+            serve.H._run_create(handler, {})
+        judge.assert_not_called()
+        runtime, argv = spawn.call_args.args
+        self.assertEqual(runtime, "gemini")
+        self.assertEqual(argv[0], "/fixture/gemini")
+        self.assertEqual(argv[argv.index("--model") + 1], "gemini-test")
+
     def test_existing_parent_keeps_its_model_including_cli_default(self):
         for model in (None, "pro"):
             parent = SimpleNamespace(agent_id="gemini", model=model)

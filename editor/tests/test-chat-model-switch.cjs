@@ -1,5 +1,4 @@
-/* The thread's model menu: a Strong / Mid / Economy pick is staged, and the
-   next Send summarises the thread and opens a new one on that tier.
+/* The thread's model menu stages a tier or an exact model for the next Send.
    Real ChatDrawer against a local stub, no model calls. */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -16,6 +15,8 @@ const history = [
   { seq: 4, type: 'agent', data: { type: 'status', label: 'done' } },
 ];
 const posts = [];
+let failHandoff = false;
+let failSpawn = false;
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://fixture');
   res.setHeader('content-type', 'application/json');
@@ -25,17 +26,34 @@ const server = http.createServer((req, res) => {
     req.on('end', () => {
       posts.push({ path: url.pathname, body: JSON.parse(body || '{}') });
       if (url.pathname === '/__run/run1/handoff') {
+        if (failHandoff) {
+          failHandoff = false;
+          res.statusCode = 502;
+          return res.end('{"error":"Summary unavailable"}');
+        }
         return res.end(JSON.stringify({ ok: true, summary: 'Settings page drawn.', title: 'Settings',
-          context: { agent_id: 'claude', model: 'claude-opus-5-5', tier: 'normal', prototype: 'demo', guards: {} } }));
+          context: { agent_id: 'claude', model: 'claude-opus-5-5', tier: 'normal', prototype: 'demo', guards: {},
+            execution_profile: { reasoningPicked: true, reasoning: 'max' } } }));
       }
-      if (url.pathname === '/__run') return res.end(JSON.stringify({ runId: 'run2', title: 'next' }));
+      if (url.pathname === '/__run') {
+        if (failSpawn) {
+          failSpawn = false;
+          res.statusCode = 400;
+          return res.end('{"error":"Selected runtime unavailable"}');
+        }
+        return res.end(JSON.stringify({ runId: 'run2', title: 'next' }));
+      }
       res.end('{"ok":true,"queue":[]}');
     });
     return;
   }
-  if (url.pathname === '/__chat') return res.end(JSON.stringify({ events: history }));
+  if (url.pathname === '/__chat') return res.end(JSON.stringify({
+    events: url.searchParams.get('runId') === 'run2' ? [] : history,
+  }));
+  if (url.pathname === '/__media_config') return res.end('{"steerable_agents":["claude","gemini"]}');
   if (url.pathname === '/__compact_config') {
-    return res.end(JSON.stringify({ midModels: { claude: 'claude-sonnet-5-5' }, economyModels: { claude: 'claude-haiku-5-5' } }));
+    return res.end(JSON.stringify({ midModels: { claude: 'claude-sonnet-5-5' }, economyModels: { claude: 'claude-haiku-5-5' },
+      modelCatalog: [{ runtime: 'gemini', id: 'gemini:gemini-test', model: 'gemini-test', label: 'Gemini Test Model' }] }));
   }
   if (url.pathname === '/__stream') {
     res.setHeader('content-type', 'text/event-stream');
@@ -47,10 +65,17 @@ const server = http.createServer((req, res) => {
 });
 const harness = `
 function ModelSwitchHarness() {
-  const [run] = useState(() => ({runId:'run1',title:'Settings',kind:'freeform',agentId:'claude',done:true}));
-  const start = async (prompt, opts) => { window.__started = { prompt, opts }; return triggerRun({ kind: 'freeform', prompt, ...opts }); };
+  const original = {runId:'run1',title:'Settings',kind:'freeform',agentId:'claude',done:true};
+  const [run, setRun] = useState(original);
+  const start = async (prompt, opts) => {
+    const next = await triggerRun({ kind: 'freeform', prompt, ...opts });
+    if (opts.agentId === 'gemini') setRun({ ...next, kind: 'freeform', agentId: opts.agentId });
+    return next;
+  };
   return html\`<div style=\${{width:'500px',height:'900px',display:'flex',flexDirection:'column'}}>
     <\${ChatDrawer} run=\${run} variant="tile" embedded=\${true} onClose=\${() => {}} onStartNewChat=\${start}/>
+    <button type="button" onClick=\${() => setRun(original)}>Reopen original</button>
+    <output>\${run.runId}</output>
   </div>\`;
 }`;
 (async () => {
@@ -67,9 +92,9 @@ function ModelSwitchHarness() {
     await page.evaluate(() => { window.EDITOR_DATA = { meta: { project: 'Fixture', prototype: 'demo' }, frames: [], entities: [], tokens: [], primitives: [], library: [] }; });
     for (const file of ['edit-engine.js', 'edit-components.js', 'edit-controls.js', 'context-policy.js', 'kinds/logic_nodes.js', 'points.js', 'caretaker.js']) await page.addScriptTag({ path: path.join(root, file) });
     let app = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
-    const boot = 'createRoot(document.getElementById("root")).render(html`<${React.Fragment}><${Root}/><${DialogHost}/><//>`);';
+    const boot = 'createRoot(document.getElementById("root")).render(html`<${React.Fragment}><${Root}/>';
     assert.ok(app.includes(boot));
-    app = app.replace(boot, 'createRoot(document.getElementById("root")).render(html`<${React.Fragment}><${ModelSwitchHarness}/><${DialogHost}/><//>`);');
+    app = app.replace(boot, boot.replace('${Root}', '${ModelSwitchHarness}'));
     await page.addScriptTag({ content: app + harness });
     await page.evaluate(() => saveDefaultProviders({ agent: { provider: 'anthropic', model: 'claude-opus-5-5' } }));
 
@@ -111,7 +136,7 @@ function ModelSwitchHarness() {
     await page.locator('.chat-guards-note', { hasText: 'Model: Economy, Effort: High' }).waitFor();
     await page.locator('.chat-composer-input').fill('Now add a dark theme toggle.');
     await page.getByRole('button', { name: 'Send message', exact: true }).click();
-    await page.waitForFunction(() => !!window.__started);
+    await page.waitForFunction(() => !document.querySelector('.chat-composer-input').value);
 
     const handoff = posts.find(p => p.path === '/__run/run1/handoff');
     assert.ok(handoff, 'thread summarised');
@@ -126,6 +151,52 @@ function ModelSwitchHarness() {
     assert.equal(spawn.body.effort, 'high');
     assert.ok(spawn.body.prompt.includes('Settings page drawn.'));
     assert.ok(spawn.body.prompt.includes('Now add a dark theme toggle.'));
+
+    const input = page.locator('.chat-composer-input');
+    const send = page.getByRole('button', { name: 'Send message', exact: true });
+    const exactModel = menu.locator('.chat-model-group', { hasText: 'Gemini' })
+      .getByRole('menuitemradio', { name: 'Gemini Test Model', exact: true });
+    await trigger.click();
+    await menu.getByRole('radio', { name: 'Max', exact: true }).click();
+    await exactModel.click();
+    assert.equal(await trigger.textContent(), 'Claude Opus 5.5 > Gemini / Gemini Test Model');
+    await trigger.click();
+    assert.equal(await menu.locator('.chat-effort-choice').count(), 0);
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Cancel model change' }).click();
+    assert.equal(await trigger.textContent(), 'Claude Opus 5.5');
+    assert.equal(posts.filter(p => p.path === '/__run/run1/handoff').length, 1);
+
+    await trigger.click();
+    await exactModel.click();
+    const message = 'Test the toggle with the exact model.';
+    await input.fill(message);
+    failHandoff = true;
+    failSpawn = true;
+    for (const error of ['Summary unavailable', 'Selected runtime unavailable']) {
+      await send.click();
+      await page.locator('.chat-composer-error', { hasText: error }).waitFor();
+      assert.equal(await input.inputValue(), message);
+      assert.match(await trigger.textContent(), /Gemini Test Model/);
+    }
+    await send.click();
+    await page.waitForFunction(() => !document.querySelector('.chat-composer-input').value);
+    const exactSpawn = posts.filter(p => p.path === '/__run').at(-1).body;
+    assert.equal(exactSpawn.agentId, 'gemini');
+    assert.equal(exactSpawn.model, 'gemini:gemini-test');
+    assert.equal(exactSpawn.modelChosen, true);
+    assert.equal(exactSpawn.modelTier, undefined);
+    assert.equal(exactSpawn.effort, undefined);
+    assert.equal(exactSpawn.prototype, 'demo');
+    assert.equal(exactSpawn.handoffFrom, 'run1');
+    assert.equal(exactSpawn.userText, message);
+    assert.ok(exactSpawn.prompt.includes('Settings page drawn.'));
+    assert.ok(exactSpawn.prompt.includes(message));
+    assert.ok(!posts.some(p => p.path === '/__run/run1/resume'), 'old thread did not receive the draft');
+    await page.locator('output', { hasText: 'run2' }).waitFor();
+    await page.getByRole('button', { name: 'Reopen original' }).click();
+    await page.getByText('Draw the settings page.', { exact: true }).waitFor();
+    assert.equal(await trigger.textContent(), 'Claude Opus 5.5');
     const chosen = await page.evaluate(() => [
       chatThreadEffort({ runtime: 'claude', reasoning: 'low' }),
       chatThreadEffort({ runtime: 'claude', reasoning: 'max', reasoningPicked: true }),
@@ -133,7 +204,7 @@ function ModelSwitchHarness() {
     ]);
     assert.deepEqual(chosen, ['default', 'max', 'low']);
     assert.deepEqual(errors, []);
-    console.log('PASS: model pick stages, then Send hands off to a new thread on the picked tier');
+    console.log('PASS: tier and exact model handoffs, cancel, runtime effort, and draft recovery');
   } finally {
     await browser.close();
     await new Promise(resolve => server.close(resolve));

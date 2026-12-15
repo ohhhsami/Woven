@@ -13398,6 +13398,17 @@ function chatThreadEffort(execution) {
 function chatEffortLabel(value) {
   return (CHAT_EFFORTS.find(o => o.value === value) || CHAT_EFFORTS[0]).label;
 }
+function chatEffortChoices(runtime, modelPick) {
+  if (runtime === "gemini") return [];
+  const supported = modelPick?.efforts;
+  const choices = Array.isArray(supported)
+    ? CHAT_EFFORTS.filter(o => o.value === "default" || supported.includes(o.value))
+    : CHAT_EFFORTS;
+  return choices.length > 1 ? choices : [];
+}
+function specificChatModelLabel(pick) {
+  return RUNTIME_NAMES[pick.runtime] + " / " + modelName(pick.model, pick.label);
+}
 // Which Settings row decides a new thread's model: the surface row unless it
 // is left on "same as its mode", then the mode's row (model_policy.pick).
 function newChatPolicyChoice(cfg, surface, mode) {
@@ -13405,7 +13416,7 @@ function newChatPolicyChoice(cfg, surface, mode) {
   const row = surface && pol[surface] && pol[surface] !== "default" ? pol[surface] : null;
   return row || pol[mode === "plan" || mode === "triage" ? mode : "normal"] || "default";
 }
-// The specific models a new thread can start on, by runtime (the ones that
+// The specific models a thread can start on, by runtime (the ones that
 // can run chats on this machine): a pick pins runtime and model.
 function NewChatModelList({ cfg, picked, onPick }) {
   useRuntimeModelCatalog();
@@ -13418,15 +13429,17 @@ function NewChatModelList({ cfg, picked, onPick }) {
       <div className="chat-model-group-head">${RUNTIME_NAMES[g.runtime]}</div>
       ${g.models.map(m => {
         const on = picked && picked.runtime === g.runtime && picked.model === m.id;
+        const registered = cfg?.modelCatalog?.find(row => row.runtime === g.runtime && row.id === m.id);
+        const efforts = registered?.efforts ?? m.efforts;
         return html`<button key=${m.id} type="button" className="perm-item" role="menuitemradio" aria-checked=${!!on} data-active=${!!on}
-          onClick=${() => onPick(on ? null : { runtime: g.runtime, model: m.id })}>
+          onClick=${() => onPick(on ? null : { runtime: g.runtime, model: m.id, label: m.label, efforts })}>
           <span className="perm-item-body"><span className="perm-item-label">${modelName(m.id, m.label)}</span></span>
         </button>`;
       })}
     </div>`)}
   </div>`;
 }
-function ChatModelPicker({ runModel, runtime, events, execution, pending, pendingEffort, onPick, onPickEffort, openUp, locked, isNewThread, mode, autoOn, pendingModel, onPickModel }) {
+function ChatModelPicker({ runModel, runtime, events, execution, pending, pendingEffort, onPick, onPickEffort, openUp, locked, busy, isNewThread, mode, autoOn, pendingModel, onPickModel }) {
   const [open, setOpen] = useState(false);
   const { ref, menuRef, pos, style } = useFixedMenu(open, setOpen, { openUp, width: 320 });
   const cfg = useChatTierConfig(open);
@@ -13439,15 +13452,19 @@ function ChatModelPicker({ runModel, runtime, events, execution, pending, pendin
   const policyTier = policyChoice === "auto" ? (autoOn === false ? "strong" : "auto") : policyChoice === "default" ? "strong" : policyChoice;
   const current = isNewThread ? policyTier : chatThreadTier(events, runModel, names);
   const effort = chatThreadEffort(execution);
-  const hasEffort = runtime !== "gemini";
+  const effortChoices = chatEffortChoices(pendingModel?.runtime || runtime, pendingModel);
+  const targetEffort = (!pendingModel || pendingModel.runtime === runtime) && effortChoices.some(o => o.value === effort)
+    ? effort : "default";
   const shown = pending || current;
-  const shownEffort = pendingEffort || effort;
+  const shownEffort = pendingEffort || targetEffort;
   const tierOptions = isNewThread && policyTier === "auto" ? [{ value: "auto", label: "Auto" }, ...CHAT_MODEL_TIERS] : CHAT_MODEL_TIERS;
   const label = isNewThread
     ? (() => { const t = cfg ? tierOptions.find(o => o.value === policyTier) : null; return t ? t.label + (names && names[t.value] ? " - " + names[t.value] : "") : "Model"; })()
     : runModel ? modelName(runModel) : "Model";
-  const pendingOpt = pendingModel ? { label: modelName(pendingModel.model) } : pending && tierOptions.find(t => t.value === pending);
-  const effortNote = hasEffort && effort !== "default" ? ", " + chatEffortLabel(effort).toLowerCase() : "";
+  const pendingOpt = pendingModel
+    ? { label: isNewThread ? modelName(pendingModel.model, pendingModel.label) : specificChatModelLabel(pendingModel) }
+    : pending && tierOptions.find(t => t.value === pending);
+  const effortNote = runtime !== "gemini" && effort !== "default" ? ", " + chatEffortLabel(effort).toLowerCase() : "";
   // On a new thread the pick is the model it starts on, not a handoff: the
   // chip shows it directly.
   const next = isNewThread ? "" : [pendingOpt && pendingOpt.label, pendingEffort && chatEffortLabel(pendingEffort).toLowerCase() + " effort"].filter(Boolean).join(", ");
@@ -13461,6 +13478,7 @@ function ChatModelPicker({ runModel, runtime, events, execution, pending, pendin
         data-pending=${!!next}
         aria-haspopup="menu"
         aria-expanded=${open}
+        disabled=${busy}
         title=${next ? `Model - ${next} on your next message` : `Model - ${label}${effortNote}`}
         onClick=${() => setOpen(o => !o)}
       >${isNewThread
@@ -13487,24 +13505,24 @@ function ChatModelPicker({ runModel, runtime, events, execution, pending, pendin
               </span>
             </button>
           `)}
-          ${isNewThread && html`<${NewChatModelList} cfg=${cfg} picked=${pendingModel} onPick=${m => { setOpen(false); if (m) onPick(null); onPickModel(m); }}/>`}
-          ${hasEffort && html`
+          ${effortChoices.length > 0 && html`
             <div className="guards-scope chat-effort-choice">
               <div className="guards-scope-row">
                 <span className="guards-scope-label">Effort</span>
                 <div className="guards-scope-seg" role="radiogroup" aria-label="Effort">
-                  ${CHAT_EFFORTS.map(o => html`<button
+                  ${effortChoices.map(o => html`<button
                     key=${o.value}
                     type="button"
                     role="radio"
                     aria-checked=${shownEffort === o.value ? "true" : "false"}
                     className=${"guards-scope-opt" + (shownEffort === o.value ? " is-active" : "")}
-                    onClick=${() => onPickEffort(o.value === effort ? null : o.value)}
+                    onClick=${() => onPickEffort(o.value === targetEffort ? null : o.value)}
                   >${o.label}</button>`)}
                 </div>
               </div>
             </div>
           `}
+          ${onPickModel && html`<${NewChatModelList} cfg=${cfg} picked=${pendingModel} onPick=${m => { setOpen(false); if (m) onPick(null); onPickModel(m); }}/>`}
           <div className="perm-menu-foot">${isNewThread ? "A pick here skips the Auto judge for this thread." : "Another model or effort starts a new thread with a summary of this one when you send."}</div>
         </div>
       `, document.body)}
@@ -19449,7 +19467,7 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
   // A Strong / Mid / Economy pick staged the same way (ChatModelPicker).
   const [pendingTier, setPendingTier] = useState(null);
   const [pendingEffort, setPendingEffort] = useState(null);
-  // A specific model ({runtime, model}) picked on the new-thread chip.
+  // A specific model and runtime picked in the model menu.
   const [pendingModel, setPendingModel] = useState(null);
   // The new-chat shell's typed-judgment choice (CHAT_JUDGE_OPTIONS): only the
   // toggles the user moved AWAY from Settings, never persisted, cleared with
@@ -20551,6 +20569,21 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
   const effMode = pickedMode === "auto" && autoAvailable === false ? "normal" : pickedMode;
   const guardsChanged = !isNew && !!pendingGuards
                         && !sameChatGuards(pendingGuards, runGuards || GUARD_SPAWN_DEFAULTS, judgeDefaults);
+  const modelChanged = !isNew && !!(pendingModel || pendingTier || pendingEffort);
+  const stageModel = (pick) => {
+    const runtime = isNew ? run?.agentId : runExecution.runtime;
+    const target = pick?.runtime || runtime;
+    if (target !== (pendingModel?.runtime || runtime)
+        || !chatEffortChoices(target, pick).some(o => o.value === pendingEffort)) {
+      setPendingEffort(null);
+    }
+    setPendingModel(pick);
+  };
+  const cancelModelChange = () => {
+    setPendingModel(null);
+    setPendingTier(null);
+    setPendingEffort(null);
+  };
   // The isNew spawn path. The composer calls onStartNewChat(body) with no
   // options, so the footer's checks and mode are handed over here. Explicit
   // opts still win, which keeps the handoff path (which passes its own)
@@ -20600,38 +20633,41 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
   // when it handled the send; throws so the composer can surface the error
   // (and keeps the typed text, because nothing was consumed).
   const handoffSend = useCallback(async (env) => {
-    const tierPick = !isNew && pendingTier ? pendingTier : null;
-    const effortPick = !isNew && pendingEffort ? pendingEffort : null;
-    if ((!guardsChanged && !tierPick && !effortPick) || !run?.runId || !onStartNewChat) return false;
-    // The new thread keeps this one's effort unless another was picked.
-    const nextEffort = effortPick || chatThreadEffort(runExecution);
+    if ((!guardsChanged && !modelChanged) || !run?.runId || !onStartNewChat) return false;
+    const runtime = pendingModel?.runtime || runExecution.runtime;
+    const inheritedEffort = runtime === runExecution.runtime ? chatThreadEffort(runExecution) : "default";
+    const requestedEffort = pendingEffort || inheritedEffort;
+    const nextEffort = chatEffortChoices(runtime, pendingModel).some(o => o.value === requestedEffort)
+      && requestedEffort !== "default" ? requestedEffort : undefined;
     const live = status === "streaming" || status === "connecting";
     setHandoffBusy(true);
     try {
       const r = await fetch(apiUrl(`/__run/${encodeURIComponent(run.runId)}/handoff`), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ stop: live, reason: guardsChanged ? "checks changed" : tierPick ? "model changed" : "effort changed" }),
+        body: JSON.stringify({ stop: live, reason: guardsChanged ? "checks changed" : pendingModel || pendingTier ? "model changed" : "effort changed" }),
       });
       let j = null;
       try { j = await r.json(); } catch {}
       if (!r.ok || !j || !j.summary) throw new Error((j && (j.error || j.hint)) || `HTTP ${r.status}`);
       const prompt = composeGuardHandoffPrompt(j.summary, env.send, run.title);
-      // A tier pick keeps the thread's runtime and lets the daemon name the
-      // tier's model (no pinned model); otherwise the old model carries over.
+      // A specific model pins the destination. A tier lets the daemon choose
+      // the model on the current runtime.
       await onStartNewChat(prompt, WovenContext.handoffOptions(j.context, {
         userText: env.text, turnContext: env.turnContext, critic: criticSend, guards: effGuards, mode: effMode, handoffFrom: run.runId,
-        ...(tierPick ? { model: undefined, modelTier: tierPick, agentId: runExecution.runtime || j.context?.agent_id } : {}),
-        ...(nextEffort !== "default" && runExecution.runtime !== "gemini" ? { effort: nextEffort } : {}),
+        ...(pendingModel ? { model: pendingModel.model, agentId: pendingModel.runtime }
+          : pendingTier ? { model: undefined, modelTier: pendingTier, agentId: runtime || j.context?.agent_id } : {}),
+        effort: nextEffort,
       }));
       setPendingGuards(null);
       setPendingTier(null);
       setPendingEffort(null);
+      setPendingModel(null);
       return true;
     } finally {
       setHandoffBusy(false);
     }
-  }, [guardsChanged, isNew, pendingTier, pendingEffort, run?.runId, run?.title, onStartNewChat, effGuards, effMode, criticSend, status, runExecution]);
+  }, [guardsChanged, modelChanged, pendingModel, pendingTier, pendingEffort, run?.runId, run?.title, onStartNewChat, effGuards, effMode, criticSend, status, runExecution]);
 
   // Point tool on the transcript (only the drawer that has the tool): while
   // it is armed for this thread a press on a message points at it, and the
@@ -20877,30 +20913,28 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
           <strong>Build-agent thread</strong> - don't continue the discussion here. Reply in the project chat instead.
         </div>
       `}
-      ${guardsChanged && html`
+      ${handoffBusy && html`
+        <div className="chat-leaf-note chat-guards-note" role="status">
+          <strong>Preparing the new thread…</strong> It will open with a summary and your message.
+        </div>
+      `}
+      ${guardsChanged && !handoffBusy && html`
         <div className="chat-leaf-note chat-guards-note" role="note">
-          ${handoffBusy ? html`
-            <strong>Summarising this thread…</strong> - the new thread opens with the summary and your message as soon as it lands.
-          ` : html`
-            <strong>${chatGuardsDiffHead(runGuards || GUARD_SPAWN_DEFAULTS, pendingGuards)}</strong> - ${chatGuardsDiffLabel(runGuards || GUARD_SPAWN_DEFAULTS, pendingGuards, judgeDefaults)}.
+          <strong>${chatGuardsDiffHead(runGuards || GUARD_SPAWN_DEFAULTS, pendingGuards)}</strong> - ${chatGuardsDiffLabel(runGuards || GUARD_SPAWN_DEFAULTS, pendingGuards, judgeDefaults)}.
             Checks are fixed when a thread starts, so Send
             ${(status === "streaming" || status === "connecting") ? " stops this thread and starts " : " starts "}
             a new one with the new settings, carrying a summary of this one. This thread stays reopenable with its full history.
             ${" "}<button type="button" className="chat-guards-note-undo" onClick=${() => setPendingGuards(null)}>Keep this thread's settings</button>
-          `}
         </div>
       `}
-      ${!guardsChanged && !isNew && (pendingTier || pendingEffort) && html`
+      ${modelChanged && !handoffBusy && html`
         <div className="chat-leaf-note chat-guards-note" role="note">
-          ${handoffBusy ? html`
-            <strong>Summarising this thread…</strong> - the new thread opens with the summary and your message as soon as it lands.
-          ` : html`
-            <strong>${[pendingTier && "Model: " + (CHAT_MODEL_TIERS.find(t => t.value === pendingTier) || {}).label,
-                       pendingEffort && "Effort: " + chatEffortLabel(pendingEffort)].filter(Boolean).join(", ")}</strong> - Send
+            <strong>${[pendingModel ? "Model: " + specificChatModelLabel(pendingModel)
+                       : pendingTier && "Model: " + CHAT_MODEL_TIERS.find(t => t.value === pendingTier)?.label,
+                       pendingEffort && "Effort: " + chatEffortLabel(pendingEffort)].filter(Boolean).join(", ")}</strong>. Send
             ${(status === "streaming" || status === "connecting") ? " stops this thread and starts " : " starts "}
-            a new thread on it, carrying a summary of this one. This thread stays reopenable with its full history.
-            ${" "}<button type="button" className="chat-guards-note-undo" onClick=${() => { setPendingTier(null); setPendingEffort(null); }}>Keep this model</button>
-          `}
+            a new thread with these settings, carrying a summary of this one. This thread stays reopenable with its full history.
+            ${" "}<button type="button" className="chat-guards-note-undo" onClick=${cancelModelChange}>${pendingModel ? "Cancel model change" : "Keep this model"}</button>
         </div>
       `}
       ${readOnly ? null : html`<${ChatComposer}
@@ -20912,7 +20946,7 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
         getTurnContext=${getTurnContext}
         chatMode=${effMode}
         critic=${criticSend}
-        interceptSend=${guardsChanged || (!isNew && (pendingTier || pendingEffort)) ? handoffSend : null}
+        interceptSend=${guardsChanged || modelChanged ? handoffSend : null}
         agentId=${runExecution.runtime}
         runtimeDriver=${runExecution.driver}
         userMsgCount=${userMsgCount}
@@ -20963,7 +20997,7 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
               pendingEffort=${pendingEffort}
               pendingModel=${pendingModel}
               onPick=${setPendingTier}
-              onPickModel=${setPendingModel}
+              onPickModel=${stageModel}
               onPickEffort=${setPendingEffort}
               openUp=${true}
             />
@@ -20976,9 +21010,12 @@ function ChatDrawer({ run, onClose, onStop, onRunComplete, onStatusChange, permi
               execution=${runExecution}
               pending=${pendingTier}
               pendingEffort=${pendingEffort}
+              pendingModel=${pendingModel}
               onPick=${setPendingTier}
+              onPickModel=${stageModel}
               onPickEffort=${setPendingEffort}
               openUp=${true}
+              busy=${handoffBusy}
               locked=${isNew || variant === "system" || run?.kind !== "freeform" || !onStartNewChat || !!run?.historical}
             />
           `}
@@ -24738,7 +24775,7 @@ function ChatComposer({ runId, isNew, disabled, locked, onSent, onStartNewChat, 
             title=${(() => {
               const baseTitle = canSend
                 ? (interceptSend
-                    ? "Checks changed - Send starts a new thread with them, carrying a summary of this one  ⌘/Ctrl+Enter"
+                    ? "Send starts a new thread and carries over a summary of this one  ⌘/Ctrl+Enter"
                     : wouldQueue
                     ? "Agent is working - Send will queue this and fire it the moment the turn ends  ⌘/Ctrl+Enter"
                     : (isNew
@@ -127781,7 +127818,7 @@ function App() {
     //     is already scoped to the project default/main prototype, so switching
     //     to the Prototype tab opens THAT first.
     // One-shot per project (see markAutoProtoFired); never repeats once fired.
-    if (view !== "prototype"
+    if (!opts?.handoffFrom && view !== "prototype"
         && !autoProtoAlreadyFired()
         && looksLikePrototypeRequest(text)) {
       _pendingFirstProtoZoom = true;   // PrototypeView opens this first one at 75%
